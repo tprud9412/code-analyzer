@@ -16,9 +16,9 @@ from . import sinks as S
 from .graph import Graph
 
 CONF_RANK = {"high": 3, "medium": 2, "low": 1}
-VERDICT_RANK = {"CLIENT_SIDE": 5, "EXTERNAL": 7, "FRONTEND_CALLED": 6, "DIRECT_FILE": 5, "EXPOSURE_UNKNOWN": 5, "INTERNAL_ENTRY": 4, "NOT_ROUTED": 4,
+VERDICT_RANK = {"CONFIG": 3, "CLIENT_SIDE": 5, "EXTERNAL": 7, "FRONTEND_CALLED": 6, "DIRECT_FILE": 5, "EXPOSURE_UNKNOWN": 5, "INTERNAL_ENTRY": 4, "NOT_ROUTED": 4,
                 "NO_CALLER": 2, "SANITIZED": 1, "LIMIT": 0}
-VERDICT_WEIGHT = {"CLIENT_SIDE": 2.0, "EXTERNAL": 3.0, "FRONTEND_CALLED": 2.6, "DIRECT_FILE": 2.4, "EXPOSURE_UNKNOWN": 2.2, "INTERNAL_ENTRY": 1.5,
+VERDICT_WEIGHT = {"CONFIG": 0.9, "CLIENT_SIDE": 2.0, "EXTERNAL": 3.0, "FRONTEND_CALLED": 2.6, "DIRECT_FILE": 2.4, "EXPOSURE_UNKNOWN": 2.2, "INTERNAL_ENTRY": 1.5,
                   "NOT_ROUTED": 1.4, "NO_CALLER": 0.8, "SANITIZED": 0.3, "LIMIT": 0.8}
 VERDICT_LABEL = {
     "EXTERNAL": "외부 노출 경로로 도달",
@@ -28,6 +28,7 @@ VERDICT_LABEL = {
     "NOT_ROUTED": "서비스는 라우팅되나 이 경로는 미포함",
     "EXPOSURE_UNKNOWN": "진입점까지 도달 (라우팅 설정이 없어 외부 노출 여부 미확인)",
     "CLIENT_SIDE": "브라우저 코드 (사용자 입력이 그대로 화면/이동에 사용)",
+    "CONFIG": "보안 설정 점검 대상 (값 추적 없음)",
     "NO_CALLER": "호출자 없음 (끊긴 체인)",
     "SANITIZED": "모든 경로가 sanitizer 를 거침",
     "LIMIT": "탐색 한도 도달",
@@ -142,6 +143,155 @@ def _return_sources(fid: str, cat: str, depth: int = 0) -> tuple[set, bool]:
     return set(cl["sources"]), bool(cl["sources"] or cl["fields"] or cl["unknown"] or cl["params"])
 
 
+_CONST_RET: dict = {}
+# Java 완전한 이름(org.owasp.x.Utils.DIR, java.io.File)의 패키지 조각은 변수가 아니다
+_JAVA_PKG_ROOTS = {"java", "javax", "jakarta", "org", "com", "net", "io", "sun", "android", "androidx", "kotlin", "lombok",
+                   "edu", "gov", "kr", "jp", "cn", "de", "uk", "fr"}
+
+
+_PKG_CACHE: dict = {}
+
+
+def _java_pkg_token(fn: dict, name: str) -> bool:
+    """선언되지 않은 소문자 이름이 함수 안에서 늘 'a.b.Class' 같은 패키지 경로 조각으로만 쓰이면 변수가 아니다"""
+    k = (fn["id"], name)
+    if k in _PKG_CACHE:
+        return _PKG_CACHE[k]
+    texts = [a.get("text", "") for lst in (fn.get("assigns") or {}).values() for a in lst]
+    if _G is not None:
+        texts += [c["code"] for c in _G._calls_by_caller.get(fn["id"], [])][:400]
+    seen = pkg = 0
+    rx_any = re.compile(r"(?<![\w$])" + re.escape(name) + r"\b")
+    rx_pkg = re.compile(r"(?:[a-z_]\w*\.)*(?<![\w$])" + re.escape(name) + r"(?:\.[a-z_]\w*)*\.[A-Z]")
+    rx_mid = re.compile(r"[a-z_]\w*\." + re.escape(name) + r"\.")
+    for t in texts:
+        for m in rx_any.finditer(t):
+            seen += 1
+            seg = t[max(0, m.start() - 60):m.end() + 60]
+            if rx_pkg.search(seg) or rx_mid.search(seg):
+                pkg += 1
+    r = seen > 0 and pkg == seen
+    _PKG_CACHE[k] = r
+    return r
+
+
+def _const_return(repo: str, name: str, cat: str) -> bool:
+    """같은 레포의 이 이름 함수들이 모두 상수/내부 값만 돌려주는지 (반환값에 외부 입력·파라미터·필드가 없음)."""
+    if _G is None or not name:
+        return False
+    k = (repo, name, cat)
+    if k in _CONST_RET:
+        return _CONST_RET[k]
+    _CONST_RET[k] = False      # 재귀 방지
+    cands = _G.by_name.get((repo, name), [])
+    ok = 0 < len(cands) <= 4
+    for cf in cands if ok else []:
+        f = _G.funcs.get(cf)
+        if not f or not (f.get("assigns") or {}).get("<return>"):
+            ok = False
+            break
+        srcs, has = _return_sources(cf, cat, 1)
+        if srcs or has:
+            ok = False
+            break
+    _CONST_RET[k] = ok
+    return ok
+
+
+def _const_call_idents(fn: dict, a: dict, ids: list, cat: str) -> list:
+    """대입식 안의 호출 중 상수만 돌려주는 함수 호출(getTheValue() → return "bar")의 수신자/인자 식별자는 제외."""
+    calls = a.get("calls") or []
+    if not calls or fn["lang"] not in ("java", "kotlin", "swift", "python", "php", "javascript", "typescript", "tsx"):
+        return ids
+    drop = set()
+    rest = a.get("text", "")
+    for c in calls:
+        if c.get("name") and _const_return(fn["repo"], c["name"], cat):
+            drop.update(c.get("idents") or [])
+            drop.add("()" + c["name"])
+            rest = rest.replace(c.get("text", "") or "\x00", " ")
+    if not drop:
+        return ids
+    return [i for i in ids if i not in drop or re.search(r"(?<![\w.])" + re.escape(i.split(".")[0]) + r"\b", rest)]
+
+
+_GET_RX = re.compile(r"^\s*\(?\s*(?:\([\w.<>\[\]]+\)\s*)?([A-Za-z_$][\w$]*)\.(get|elementAt|getOrDefault)\(\s*([^,()]+?)\s*(?:,[^()]*)?\)\s*\)?\s*;?\s*$")
+
+
+def _unq(t: str):
+    t = (t or "").strip()
+    if len(t) >= 2 and t[0] in "\"'" and t[-1] == t[0]:
+        return ("s", t[1:-1])
+    if re.fullmatch(r"-?\d+", t):
+        return ("i", int(t))
+    return None
+
+
+def _collection_get(fn: dict, a: dict):
+    """bar = map.get("keyA") / bar = list.get(1) 를 같은 함수의 put/add/remove 순서로 계산.
+    반환: 실제로 꺼낸 값의 인자 정보 dict, 값 없음이면 {} , 계산 불가면 None"""
+    m = _GET_RX.match(a.get("text") or "")
+    if not m:
+        return None
+    var, _, key = m.group(1), m.group(2), _unq(m.group(3))
+    ops = [o for o in (fn.get("coll_ops") or {}).get(var, []) if o["line"] <= a["line"]]
+    if not ops or key is None:
+        return None
+    if any(o["op"] in ("put", "putIfAbsent", "putAll") for o in ops):
+        val = None
+        for o in sorted(ops, key=lambda o: o["line"]):
+            if o["op"] == "putAll" or len(o["args"]) < 2 and o["op"] != "clear":
+                return None
+            if o["op"] == "clear":
+                val = None
+            elif o["op"] in ("put", "putIfAbsent"):
+                k = _unq(o["args"][0].get("text"))
+                if k is None:
+                    return None
+                if k == key and not (o["op"] == "putIfAbsent" and val is not None):
+                    val = o["args"][1]
+            elif o["op"] == "remove":
+                k = _unq(o["args"][0].get("text")) if o["args"] else None
+                if k is None:
+                    return None
+                if k == key:
+                    val = None
+        return val or {}
+    if key[0] != "i":
+        return None
+    lst = []
+    for o in sorted(ops, key=lambda o: o["line"]):
+        op, args = o["op"], o["args"]
+        if op in ("add", "addLast", "push", "append", "offer") and len(args) == 1:
+            lst.append(args[0])
+        elif op in ("add", "insert") and len(args) == 2 and _unq(args[0].get("text")) and _unq(args[0].get("text"))[0] == "i":
+            lst.insert(_unq(args[0]["text"])[1], args[1])
+        elif op in ("addFirst", "unshift") and len(args) == 1:
+            lst.insert(0, args[0])
+        elif op == "remove" and len(args) == 1 and _unq(args[0].get("text")) and _unq(args[0].get("text"))[0] == "i":
+            i = _unq(args[0]["text"])[1]
+            if not 0 <= i < len(lst):
+                return None
+            lst.pop(i)
+        elif op in ("poll", "shift", "removeFirst") and not args:
+            if lst:
+                lst.pop(0)
+        elif op in ("pop", "removeLast") and not args:
+            if lst:
+                lst.pop()
+        elif op == "clear":
+            lst = []
+        elif op == "set" and len(args) == 2 and _unq(args[0].get("text")) and _unq(args[0].get("text"))[0] == "i":
+            i = _unq(args[0]["text"])[1]
+            if not 0 <= i < len(lst):
+                return None
+            lst[i] = args[1]
+        else:
+            return None
+    i = key[1]
+    return lst[i] if 0 <= i < len(lst) else {}
+
+
 def _empty():
     return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": []}
 
@@ -184,7 +334,11 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
         if "." in v and not v.startswith("this.") and _safe_field(fn, base, v.split(".")[1].split("(")[0]):
             res["sanitized"].append({"var": v, "line": fn["line"], "text": v, "names": ["필드 검증"]})
             continue
-        asg = fn["assigns"].get(v) or fn["assigns"].get(base)
+        asg0 = fn["assigns"].get(v) or fn["assigns"].get(base)
+        asg = [a for a in asg0 if not a.get("dead")] if asg0 else asg0
+        if asg0 and not asg:
+            res["sanitized"].append({"var": v, "line": asg0[0]["line"], "text": asg0[0]["text"], "names": ["실행되지 않는 분기 (상수 조건)"]})
+            continue
         if asg and all(a.get("guarded") for a in asg):
             res["sanitized"].append({"var": v, "line": asg[0]["line"], "text": asg[0]["text"], "names": ["허용 목록"]})
             continue
@@ -194,7 +348,23 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
             ids_l, srcs_l, san_l = S.effective(last, fn["lang"], cat)
             only_last = bool(san_l) and len(asg) > 1
             for a in ([last] if only_last else asg):
+                cg = _collection_get(fn, a)
+                if cg is not None:
+                    # 컬렉션에서 꺼낸 값: 실제로 그 키/인덱스에 넣은 값만 따라간다
+                    res["via"].append({"var": v, "line": a["line"], "text": a["text"]})
+                    if not cg or cg.get("literal") or not (cg.get("idents") or cg.get("sources")):
+                        res["sanitized"].append({"var": v, "line": a["line"], "text": a["text"], "names": ["컬렉션 상수 값"]})
+                        continue
+                    pa = {"idents": cg.get("idents") or [], "sources": cg.get("sources") or [], "text": cg.get("text") or "",
+                          "calls": cg.get("calls") or [], "line": a["line"]}
+                    ids, srcs, san = S.effective(pa, fn["lang"], cat)
+                    if san:
+                        res["sanitized"].append({"var": v, "line": a["line"], "text": pa["text"], "names": [x["name"] for x in san]})
+                    res["sources"].update(srcs)
+                    work.extend(ids)
+                    continue
                 ids, srcs, san = S.effective(a, fn["lang"], cat)
+                ids = _const_call_idents(fn, a, ids, cat)
                 if san:
                     res["sanitized"].append({"var": v, "line": a["line"], "text": a["text"],
                                              "names": [s["name"] for s in san]})
@@ -215,7 +385,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                 res["params"].add(pi)
         elif v.startswith("this."):
             res["fields"].add(v)
-        elif base in NON_DATA or base.startswith("__") or _is_const(fn, base) or _is_module(fn, base):
+        elif base in NON_DATA or base.startswith("__") or _is_const(fn, base) or _is_module(fn, base) or                 (fn["lang"] in ("java", "kotlin") and (base in _JAVA_PKG_ROOTS or _java_pkg_token(fn, base))):
             continue
         elif not (base[:1].isupper()):
             res["unknown"].add(v)
@@ -256,6 +426,8 @@ def _args_closure(fn: dict, args: list[dict], cat: str, line: int) -> dict:
 class Tracer:
     def __init__(self, g: Graph):
         global _G
+        _CONST_RET.clear()
+        _PKG_CACHE.clear()
         self.g = g
         _G = g
 
@@ -280,7 +452,11 @@ class Tracer:
                   "auth": au["status"], "auth_detail": ad.get("detail", ""),
                   "auth_evidence": au.get("evidence", [])}]
         status = ex["status"]
-        if status == "EXTERNAL":
+        if status == "EXTERNAL" and not ex.get("matches"):
+            # 모바일(딥링크/Intent/WebView 메시지): 라우팅 설정 없이 외부(다른 앱/웹 페이지)에서 직접 들어옴
+            steps.append({"kind": "internet", "label": "외부 앱/웹 (딥링크·Intent·URL 스킴)" if e["framework"] in ("android", "ios")
+                          else "외부 (Internet)"})
+        elif status == "EXTERNAL":
             m = ex["matches"][0]
             r = m["route"]
             steps.append({"kind": "route", "repo": r["repo"], "file": r["file"], "line": 0,
@@ -475,6 +651,19 @@ class Tracer:
 
     def trace_sink(self, sink: dict) -> dict | None:
         fn = self.g.funcs[sink["fid"]]
+        if (sink["cat"] in ("CONFIG", "AUTH") or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new",
+                                                                        "java-rmi-invoker", "java-jackson-typing")) and \
+                S.CATEGORIES.get(sink["cat"]):
+            step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
+                    "code": sink["code"], "confidence": "high", "label": f"[{sink['cat']}] {self._fn_label(sink['fid'])}",
+                    "detail": sink["detail"]}
+            return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:{sink['rule']}", "sink": sink,
+                    "category": S.CATEGORIES[sink["cat"]], "score": round(S.SEV_WEIGHT.get(sink["sev"], 1) * 0.9, 2),
+                    "verdict": "CONFIG", "verdict_label": VERDICT_LABEL["CONFIG"], "confidence": "high",
+                    "source_confirmed": False, "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
+                    "paths": [{"verdict": "CONFIG", "confidence": "high", "source": False, "steps": [step]}],
+                    "path_count": 1, "pruned": [], "pruned_count": 0, "states": 0, "fn_label": self._fn_label(sink["fid"]),
+                    "lang": fn["lang"]}
         first = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
                  "code": sink["code"], "confidence": "high", "label": f"[{sink['cat']}] {self._fn_label(sink['fid'])}",
                  "detail": sink["detail"]}
@@ -543,6 +732,45 @@ def wrapper_candidates(g: Graph, findings: list[dict]) -> list[dict]:
     return sorted(out.values(), key=lambda x: -x["callers"])
 
 
+_GADGETS = [
+    (re.compile(r"^(render|renderFile|compile)$"), re.compile(r"(?i)ejs|pug|jade|handlebars|hbs|nunjucks|lodash|_|dot"),
+     "템플릿 엔진 옵션 (ejs outputFunctionName / pug / handlebars) → 원격 코드 실행"),
+    (re.compile(r"^(spawn|spawnSync|exec|execSync|fork|execFile)$"), re.compile(r"(?i)child|cp|^$"),
+     "child_process 옵션(shell/env/NODE_OPTIONS) → 명령 실행"),
+    (re.compile(r"^(findAll|findOne|findAndCountAll|update|destroy|where|find|query|raw|select)$"),
+     re.compile(r"(?i)^[A-Z]\w*$|model|repo|knex|db|sequelize|prisma|qb|query"),
+     "ORM/쿼리 빌더가 옵션 객체를 읽음 (where/replacements/raw 등 기본값 오염 → SQLi/권한 우회)"),
+    (re.compile(r"^(sign|verify)$"), re.compile(r"(?i)jwt"), "JWT 옵션 (algorithms 등) 오염 → 인증 우회"),
+    (re.compile(r"^(request|get|post|fetch|axios)$"), re.compile(r"(?i)axios|http|got|request|^$"), "HTTP 클라이언트 옵션 (proxy/baseURL) → SSRF"),
+]
+
+
+def _proto_gadgets(g, findings):
+    """프로토타입 오염 결과에, 같은 레포에서 오염된 기본값을 읽어 위험 동작으로 이어질 수 있는 가젯 목록을 붙인다"""
+    by_repo = {}
+    for f in findings:
+        if f["sink"]["cat"] == "PROTO":
+            by_repo.setdefault(f["sink"]["repo"], []).append(f)
+    for repo, fl in by_repo.items():
+        gadgets = []
+        for c in g.calls:
+            fn = g.funcs.get(c["caller"])
+            if not fn or fn["repo"] != repo:
+                continue
+            for nrx, rrx, desc in _GADGETS:
+                if nrx.match(c["name"]) and rrx.search(c["recv"] or ""):
+                    gadgets.append(f"{desc} @ {fn['file']}:{c['line']}")
+                    break
+            if len(gadgets) >= 8:
+                break
+        if gadgets:
+            for f in fl:
+                f["sink"]["detail"] += " | 같은 레포의 오염 가젯 후보: " + "; ".join(dict.fromkeys(gadgets[:5]))
+                f["sink"]["sev"] = "high"
+                f["gadgets"] = gadgets[:8]
+                f["score"] = round(f["score"] * 1.4, 2)
+
+
 def trace_all(g: Graph) -> list[dict]:
     t = Tracer(g)
     out = []
@@ -554,6 +782,7 @@ def trace_all(g: Graph) -> list[dict]:
             out.append(r)
         if (i + 1) % 500 == 0:
             print(f"[trace] {i + 1}/{len(g.sinks)}")
+    _proto_gadgets(g, out)
     out.sort(key=lambda f: f["score"], reverse=True)
     cnt: dict[str, int] = defaultdict(int)
     au: dict[str, int] = defaultdict(int)

@@ -39,6 +39,9 @@ CATEGORIES = {
     "JNDI": "JNDI Injection",
     "PROTO": "Prototype Pollution",
     "HEADER": "응답 헤더 인젝션",
+    "AUTH": "인증 우회 위험 (JWT/세션/쿠키)",
+    "DOS": "서비스 거부 (ReDoS / 무제한 할당·반복·대기)",
+    "CONFIG": "보안 설정 점검 (CSRF/CORS/TLS/암호화/디버그)",
     "CUSTOM": "수동 지정 위치",
 }
 
@@ -316,14 +319,14 @@ rule("js-child-process", "CMDI", "critical", "js", ["exec", "execSync", "spawn",
      recv=r"(?i)^(|child_?process|cp|childProcess|shell|child|proc|require\(['\"]child_process['\"]\))$")
 rule("js-eval", "CODE", "critical", "js", ["eval"], recv="")
 rule("js-timer-string", "CODE", "high", "js", ["setTimeout", "setInterval", "setImmediate"], recv=r"^(|window|global)$",
-     concat=True)
+     require_source=True)
 rule("js-vm-script", "CODE", "critical", "js", ["Script"], recv="new", kind="new")
 rule("js-ssti", "SSTI", "critical", "js", ["render", "compile", "renderString", "template", "renderFile"],
      recv=r"(?i)^(ejs|pug|jade|handlebars|hbs|nunjucks|_|lodash|dot|doT|mustache|Mustache|eta|liquid|twig|swig)$")
 rule("js-proto", "PROTO", "medium", "js", ["merge", "mergeWith", "defaultsDeep", "set", "setWith", "zipObjectDeep",
                                            "extend", "deepmerge", "deepMerge"],
      recv=r"^(_|lodash|\$|jQuery|hoek|Hoek|deepmerge|merge|)$", args="all", require_source=True)
-rule("js-regexp", "CODE", "low", "js", ["RegExp"], recv="new", kind="new", require_source=True)
+rule("js-regexp", "DOS", "medium", "js", ["RegExp"], recv="new", kind="new", require_source=True)
 rule("js-res-send", "XSS", "medium", "js", ["send", "write", "end"], recv=r"(?i)^(res|response|reply|resp)$", args=[0],
      require_source=True)
 rule("js-assign-html", "XSS", "medium", "js", ["=innerHTML", "=outerHTML", "=dangerouslySetInnerHTML", "=srcdoc"],
@@ -357,6 +360,145 @@ rule("js-redirect", "REDIRECT", "medium", "js", ["redirect"], recv=r"(?i)^(res|r
      args="all")
 rule("js-docwrite", "XSS", "medium", "js", ["write", "writeln"], recv=r"^document$")
 
+# ============================================================ Android (Java/Kotlin 공통)
+rule("android-sql", "SQLI", "critical", "java", ["rawQuery", "execSQL", "compileStatement"], recv=r"(?i)db|database|sqlite|writable|readable|\)$",
+     concat=True)
+rule("android-provider-sql", "SQLI", "high", "java", ["query", "update", "delete"], recv=r"(?i)contentResolver|resolver|qb|builder|db$",
+     args=[2], concat=True)
+rule("android-webview-url", "REDIRECT", "medium", "java", ["loadUrl", "postUrl"], recv=r"(?i)web|view|wv", require_source=True)
+rule("android-webview-html", "XSS", "high", "java", ["loadData", "loadDataWithBaseURL", "evaluateJavascript"], recv=r"(?i)web|view|wv",
+     args="all")
+rule("android-js-iface", "CONFIG", "medium", "java", ["addJavascriptInterface"], always=True)
+rule("android-webview-file", "CONFIG", "medium", "java", ["setAllowFileAccess", "setAllowUniversalAccessFromFileURLs",
+                                                        "setAllowFileAccessFromFileURLs", "setAllowContentAccess"],
+     code=r"\(\s*true\s*\)", always=True)
+rule("android-js-enabled", "CONFIG", "low", "java", ["setJavaScriptEnabled"], code=r"\(\s*true\s*\)", always=True)
+rule("android-world-mode", "CONFIG", "medium", "java", ["openFileOutput", "getSharedPreferences", "openOrCreateDatabase"],
+     code=r"MODE_WORLD_(READ|WRIT)ABLE", always=True)
+rule("android-intent-redirect", "REDIRECT", "medium", "java", ["startActivity", "startService", "sendBroadcast", "startActivityForResult"],
+     require_source=True)
+rule("android-log-secret", "CONFIG", "low", "java", ["d", "i", "v", "w", "e"], recv=r"^Log$", code=r"(?i)pass(word|wd)?|token|secret|card|ssn",
+     always=True)
+rule("android-trust-all", "CONFIG", "high", "java", ["onReceivedSslError"], code=r"proceed\(", always=True)
+rule("android-handler-proceed", "CONFIG", "high", "java", ["proceed"], recv=r"(?i)handler", always=True)
+
+# ============================================================ Swift (iOS / Vapor)
+rule("swift-sqlite", "SQLI", "critical", "swift", ["sqlite3_exec", "sqlite3_prepare_v2", "sqlite3_prepare", "sqlite3_prepare_v3"], recv="",
+     args=[1], concat=True)
+rule("swift-fmdb", "SQLI", "critical", "swift", ["executeQuery", "executeUpdate", "executeStatements", "execute", "run", "prepare", "scalar",
+                                                 "raw"], recv=r"(?i)db|database|conn|connection|queue|sql|\)$", concat=True)
+rule("swift-webview-html", "XSS", "high", "swift", ["loadHTMLString", "evaluateJavaScript", "callAsyncJavaScript"], args=[0])
+rule("swift-webview-load", "REDIRECT", "medium", "swift", ["load", "loadFileURL"], recv=r"(?i)web|view|wk", require_source=True)
+rule("swift-open-url", "REDIRECT", "medium", "swift", ["open", "openURL"], recv=r"(?i)UIApplication|shared|NSWorkspace|openURL|environment",
+     require_source=True)
+rule("swift-process", "CMDI", "critical", "swift", ["Process", "NSTask"], recv="new", kind="new", require_source=True, args="all")
+rule("swift-process-args", "CMDI", "critical", "swift", ["=arguments", "=launchPath", "=executableURL"], kind="assign", require_source=True)
+rule("swift-file", "PATH", "high", "swift", ["contents", "createFile", "removeItem", "moveItem", "copyItem", "fileExists", "contentsOfDirectory",
+                                             "write"], recv=r"(?i)FileManager|default|fm|manager|data|\)$", require_source=True, args="all")
+rule("swift-file-init", "PATH", "high", "swift", ["Data", "String", "FileHandle", "NSData", "NSString"], recv="new", kind="new",
+     code=r"contentsOf(File)?:|forReadingAtPath|forWritingAtPath|contentsOf:", require_source=True, args="all")
+rule("swift-url", "SSRF", "medium", "swift", ["URL", "NSURL"], recv="new", kind="new", require_source=True, args="all")
+rule("swift-urlsession", "SSRF", "high", "swift", ["dataTask", "data", "downloadTask", "uploadTask", "download"], recv=r"(?i)session|shared|urlsession",
+     require_source=True, args="all")
+rule("swift-unarchive", "DESER", "high", "swift", ["unarchiveObject", "unarchiveTopLevelObjectWithData", "unarchivedObject"],
+     recv=r"NSKeyedUnarchiver", always=True, nocode=r"requiringSecureCoding:\s*true|ofClass:")
+rule("swift-jscontext", "CODE", "critical", "swift", ["evaluateScript"], args=[0])
+rule("swift-nspredicate", "SQLI", "high", "swift", ["NSPredicate"], recv="new", kind="new", code=r"format:\s*\"[^\"]*\\\(|format:\s*\w",
+     require_source=True, args="all")
+rule("swift-defaults-secret", "CONFIG", "low", "swift", ["set"], recv=r"UserDefaults|standard|defaults", code=r"(?i)token|password|secret|session|jwt",
+     always=True)
+rule("swift-keychain-always", "CONFIG", "medium", "swift", ["SecItemAdd", "SecItemUpdate"], recv="", code=r"kSecAttrAccessibleAlways", always=True)
+rule("swift-weak-hash", "CONFIG", "low", "swift", ["CC_MD5", "CC_SHA1", "md5", "sha1"], recv="", always=True)
+rule("swift-weak-cipher", "CONFIG", "medium", "swift", ["CCCrypt", "CCCryptorCreate"], recv="", code=r"kCCAlgorithmDES|kCCAlgorithm3DES|kCCOptionECBMode|kCCAlgorithmRC4",
+     always=True)
+rule("swift-trust-all", "CONFIG", "high", "swift", ["completionHandler"], recv="",
+     code=r"\.useCredential\s*,\s*URLCredential\(\s*trust:", always=True)
+rule("swift-log-secret", "CONFIG", "low", "swift", ["print", "NSLog", "debugPrint", "os_log"], recv="", code=r"(?i)password|token|secret", always=True)
+rule("swift-redirect", "REDIRECT", "medium", "swift", ["redirect"], recv=r"(?i)req|request|response|Response", require_source=True)
+
+# ============================================================ 서비스 거부 (외부 값이 크기/반복/대기/정규식을 정함)
+rule("java-dos-array", "DOS", "medium", "java", ["new[]"], recv="new", kind="new", args="all", require_source=True)
+rule("java-dos-sleep", "DOS", "low", "java", ["sleep"], recv=r"^(Thread|TimeUnit\.\w+)$", require_source=True)
+rule("java-redos", "DOS", "medium", "java", ["compile", "matches"], recv=r"^Pattern$", args=[0], require_source=True)
+rule("java-redos-str", "DOS", "medium", "java", ["matches", "replaceAll", "replaceFirst", "split"], args=[0], require_source=True)
+rule("java-dos-repeat", "DOS", "low", "java", ["repeat", "nCopies", "range", "rangeClosed", "limit"], args="all",
+     require_source=True)
+rule("java-dos-page", "DOS", "low", "java", ["of", "setMaxResults", "setFetchSize", "limit"], recv=r"(?i)PageRequest|query|^q$|\)$",
+     args="all", require_source=True)
+rule("py-dos-range", "DOS", "low", "python", ["range", "bytearray", "bytes", "repeat", "zeros", "ones", "empty"], args="all",
+     require_source=True)
+rule("py-dos-sleep", "DOS", "low", "python", ["sleep"], recv=r"^(time|asyncio)$", require_source=True)
+rule("py-redos", "DOS", "medium", "python", ["compile", "match", "search", "fullmatch", "findall", "finditer", "sub", "split"],
+     recv=r"^(re|regex)$", args=[0], require_source=True)
+rule("py-dos-page", "DOS", "low", "python", ["limit", "paginate"], args="all", require_source=True)
+rule("js-dos-alloc", "DOS", "medium", "js", ["Array"], recv="new", kind="new", args="all", require_source=True)
+rule("js-dos-buffer", "DOS", "medium", "js", ["alloc", "allocUnsafe", "allocUnsafeSlow"], recv=r"^Buffer$", require_source=True)
+rule("js-dos-repeat", "DOS", "low", "js", ["repeat", "padStart", "padEnd", "limit", "take"], args="all", require_source=True)
+rule("php-dos", "DOS", "low", "php", ["str_repeat", "range", "array_fill", "sleep", "usleep", "str_pad"], recv="", args="all",
+     require_source=True)
+rule("php-redos", "DOS", "medium", "php", ["preg_match", "preg_match_all", "preg_replace", "preg_split"], recv="", args=[0],
+     require_source=True)
+
+# ============================================================ 프로토타입 오염 (키가 외부 값인 대입)
+rule("js-proto-assign", "PROTO", "medium", "js", ["=[]"], kind="assign", args="all", require_source=True)
+
+# ============================================================ 역직렬화 보강
+rule("java-hessian", "DESER", "high", "java", ["HessianInput", "Hessian2Input", "BurlapInput"], recv="new", kind="new")
+rule("java-yaml-new", "DESER", "medium", "java", ["Yaml"], recv="new", kind="new", always=True, nocode=r"SafeConstructor",
+     unless_file=r"SafeConstructor|LoaderOptions\(\)\s*;[^;]*setAllowGlobalTag|TagInspector")
+rule("java-rmi-invoker", "DESER", "medium", "java", ["HttpInvokerServiceExporter", "RmiServiceExporter", "SimpleHttpInvokerServiceExporter"],
+     recv="new", kind="new", always=True)
+rule("js-yaml-load", "DESER", "medium", "js", ["load"], recv=r"(?i)^(yaml|jsyaml|js_?yaml)$", nocode=r"JSON_SCHEMA|FAILSAFE_SCHEMA|safeLoad")
+rule("js-funcster", "DESER", "critical", "js", ["deepDeserialize", "decode"], recv=r"(?i)funcster|cryo")
+rule("py-shelve", "DESER", "medium", "python", ["open"], recv=r"^shelve$")
+rule("php-phar", "DESER", "high", "php", ["file_exists", "is_file", "is_dir", "filesize", "file_get_contents", "fopen", "md5_file",
+                                          "getimagesize", "exif_read_data", "filemtime"], recv="", require_source=True,
+     code=r"phar://|\$_(GET|POST|REQUEST|COOKIE)")
+
+# ============================================================ 보안 설정 점검 (CONFIG / AUTH, 값 추적 없이 위치 보고)
+rule("java-csrf-disable", "CONFIG", "medium", "java", ["disable"], recv=r"(?i)csrf", always=True)
+rule("java-cors-any", "CONFIG", "medium", "java", ["allowedOrigins", "allowedOriginPatterns", "addAllowedOrigin",
+                                                   "setAllowedOrigins"], code=r"\"\*\"", always=True)
+rule("java-cors-anno", "CONFIG", "low", "java", ["CrossOrigin"], kind="new", recv="new", always=True, code=r"@CrossOrigin(?!\s*\(\s*origins)")
+rule("java-trust-all", "CONFIG", "high", "java", ["setHostnameVerifier", "setDefaultHostnameVerifier", "hostnameVerifier"],
+     code=r"(?i)NoopHostnameVerifier|ALLOW_ALL|->\s*true|return\s+true", always=True)
+rule("java-trust-mgr", "CONFIG", "high", "java", ["init"], recv=r"(?i)sslcontext|ctx|sc$", code=r"(?i)trustall|TrustAll|X509TrustManager",
+     always=True)
+rule("java-weak-hash", "CONFIG", "low", "java", ["getInstance"], recv=r"^(MessageDigest|Cipher|KeyGenerator)$",
+     code=r"(?i)[\"'](MD5|MD2|SHA-?1|DES|DESede|RC4|AES/ECB[^\"']*|AES)[\"']", always=True)
+rule("java-weak-random", "CONFIG", "low", "java", ["Random"], recv="new", kind="new", code=r"(?i)token|password|secret|otp|nonce|salt|key",
+     always=True)
+rule("java-cookie-flags", "CONFIG", "low", "java", ["Cookie"], recv="new", kind="new", always=True, unless_file=r"setHttpOnly\(\s*true")
+rule("java-hardcoded-secret", "CONFIG", "medium", "java", ["setPassword", "setSecret", "signWith", "hmacSha256", "HMAC256",
+                                                           "setSigningKey"], code=r"\(\s*\"[^\"]{4,}\"", always=True)
+rule("py-debug", "CONFIG", "medium", "python", ["run"], recv=r"(?i)^(app|application|flask_app)$", code=r"debug\s*=\s*True", always=True)
+rule("py-verify-false", "CONFIG", "high", "python", ["get", "post", "put", "delete", "patch", "request", "Session", "Client",
+                                                       "AsyncClient", "urlopen"], code=r"verify\s*=\s*False", always=True)
+rule("py-weak-hash", "CONFIG", "low", "python", ["md5", "sha1", "new"], recv=r"^hashlib$", always=True,
+     nocode=r"usedforsecurity\s*=\s*False")
+rule("py-csrf-exempt", "CONFIG", "low", "python", ["csrf_exempt"], always=True)
+rule("py-mktemp", "CONFIG", "low", "python", ["mktemp"], recv=r"^(tempfile|os\.path)$", always=True)
+rule("py-chmod", "CONFIG", "low", "python", ["chmod"], recv=r"^os$", code=r"0o?7[0-7]7", always=True)
+rule("py-jwt-noverify", "AUTH", "high", "python", ["decode"], recv=r"^jwt$", code=r"verify_signature['\"]?\s*:\s*False|verify\s*=\s*False|algorithms\s*=\s*\[[^\]]*none",
+     always=True)
+rule("js-jwt-decode", "AUTH", "medium", "js", ["decode"], recv=r"^(jwt|jsonwebtoken|jwtDecode)$", always=True)
+rule("js-jwt-none", "AUTH", "high", "js", ["verify", "sign"], recv=r"^(jwt|jsonwebtoken)$", code=r"(?i)algorithms\s*:\s*\[[^\]]*['\"]none",
+     always=True)
+rule("js-jwt-secret", "AUTH", "medium", "js", ["verify", "sign"], recv=r"^(jwt|jsonwebtoken)$", code=r",\s*['\"][^'\"]{3,}['\"]",
+     always=True)
+rule("js-cookie-flags", "CONFIG", "low", "js", ["cookie"], recv=r"(?i)^(res|response|reply|ctx\.cookies?)$",
+     nocode=r"httpOnly\s*:\s*true", always=True)
+rule("js-cors-any", "CONFIG", "medium", "js", ["cors"], recv="", code=r"origin\s*:\s*(['\"]\*['\"]|true)", always=True)
+rule("js-postmessage-star", "CONFIG", "low", "js", ["postMessage"], code=r",\s*['\"]\*['\"]\s*\)", always=True)
+rule("js-storage-token", "CONFIG", "low", "js", ["setItem"], recv=r"(?i)localStorage|sessionStorage", code=r"(?i)token|jwt|auth|session",
+     always=True)
+rule("js-bypass-trust", "XSS", "medium", "js", ["bypassSecurityTrustHtml", "bypassSecurityTrustUrl", "bypassSecurityTrustResourceUrl",
+                                                 "bypassSecurityTrustScript", "bypassSecurityTrustStyle"])
+rule("js-jsx-href", "XSS", "low", "js", ["=href", "=src", "=action", "=formAction"], recv=r"^jsx$", kind="assign", require_source=True)
+rule("php-phpinfo", "CONFIG", "low", "php", ["phpinfo"], recv="", always=True)
+rule("php-display-errors", "CONFIG", "low", "php", ["ini_set"], recv="", code=r"display_errors['\"]\s*,\s*['\"]?(1|on|true)", always=True)
+rule("php-weak-hash", "CONFIG", "low", "php", ["md5", "sha1"], recv="", code=r"(?i)pass|pwd|token|secret", always=True)
+
 # 서비스 간 HTTP 호출로 연결할 때 사용할 룰 id (SSRF sink 와 공유)
 HTTP_CLIENT_RULES = {"java-resttemplate", "java-webclient", "java-httpclient", "java-url", "php-curl", "php-curlopt",
                      "php-guzzle", "py-requests", "py-requests-req", "py-urlopen", "js-axios", "js-fetch", "java-okhttp"}
@@ -372,7 +514,9 @@ CLIENT_SIDE_IGNORE = {"SSRF", "SQLI", "NOSQLI", "CMDI", "PATH", "DESER", "LFI", 
 SEV_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 
 _CONCAT = {
-    "java": re.compile(r"\+|String\.format|\.append\(|\.formatted\("),
+    # Kotlin 문자열 템플릿("$x", "${x}")도 결합으로 본다 (Kotlin 은 Java 규칙 공유)
+    "java": re.compile(r"\+|String\.format|\.append\(|\.formatted\(|\"[^\"]*\$\{?[A-Za-z_]"),
+    "swift": re.compile(r"\+|\\\(|String\(format:|\.appending\("),
     "js": re.compile(r"\+|\$\{|\.concat\(|util\.format"),
     "python": re.compile(r"\+|%|\.format\(|^[fF][\"']|^[rR]?[fF][\"']|\.join\("),
     "php": re.compile(r"\.\s*\$|\$\w+.*[\"']|[\"'][^\"']*\$\w+|sprintf|\{\$|\.\s*\w+\("),
@@ -386,6 +530,10 @@ def sanitizer(id, fam, names, cats, recv=None, text=None):
     SANITIZERS.append({"id": id, "fam": fam, "names": set(names), "cats": set(cats), "recv": recv, "text": text})
 
 
+sanitizer("swift-num", "swift", ["Int", "Int64", "Int32", "Double", "Float", "Bool", "UUID", "UInt"], NUMERIC)
+sanitizer("swift-bind", "swift", ["sqlite3_bind_text", "sqlite3_bind_int"], {"SQLI"})
+sanitizer("swift-path", "swift", ["lastPathComponent", "standardizedFileURL"], {"PATH"})
+sanitizer("swift-html", "swift", ["addingPercentEncoding", "htmlEscaped", "escapingHTML"], {"XSS", "REDIRECT"})
 sanitizer("java-num", "java", ["parseInt", "parseLong", "parseShort", "parseDouble", "parseFloat", "parseBoolean",
                                "valueOf", "fromString", "toInt", "toLong", "createInteger", "createLong"],
           NUMERIC, recv=r"^(Integer|Long|Short|Double|Float|Boolean|UUID|NumberUtils|Math|BigDecimal|BigInteger)$")
@@ -484,6 +632,8 @@ def load_custom_rules(rules_dir: Path) -> None:
 
 
 def family(lang: str) -> str:
+    if lang == "kotlin":
+        return "java"      # Kotlin 은 같은 JVM API → Java 규칙/sanitizer 공유
     return "js" if lang in ("typescript", "tsx", "javascript") else lang
 
 

@@ -29,20 +29,43 @@ _LANGS = {
     "tsx": Language(tree_sitter_typescript.language_tsx()),
     "javascript": Language(tree_sitter_javascript.language()),
 }
+try:                                    # 모바일: Kotlin(Android/Spring Kotlin), Swift(iOS/Vapor)
+    import tree_sitter_kotlin
+    _LANGS["kotlin"] = Language(tree_sitter_kotlin.language())
+except Exception:  # noqa: BLE001
+    pass
+try:
+    import tree_sitter_swift
+    _LANGS["swift"] = Language(tree_sitter_swift.language())
+except Exception:  # noqa: BLE001
+    pass
 EXT_TO_LANG = {
     ".java": "java", ".py": "python", ".php": "php", ".phtml": "php", ".inc": "php",
     ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "tsx",
     ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
 }
+if "kotlin" in _LANGS:
+    EXT_TO_LANG.update({".kt": "kotlin", ".kts": "kotlin"})
+
+if "swift" in _LANGS:
+    EXT_TO_LANG[".swift"] = "swift"
 _PARSERS: dict[str, Parser] = {}
 
 # 외부 입력(source) 패턴: 표현식 텍스트에 대해 검사
+_SWIFT_SRC = (r"\.queryItems\b|\bqueryItems\b|\burl\.(query|path|fragment|absoluteString|host)\b|\.webpageURL\b|"
+              r"UIPasteboard\.general\.(string|url|items)|\bmessage\.body\b|\.text\b(?=\s*(\?\?|!|$|[,)]))|"
+              r"\boptions\[\.(sourceApplication|annotation)\]|\bopenURLContexts\b|\buserInfo\[|"
+              r"\breq\.(query|parameters|content|body|headers|cookies)\b|\brequest\.(query|parameters|content|body)\b|"
+              r"URLComponents\(|\bdeepLink\w*|\blaunchOptions\[")
 SOURCE_PATTERNS = {
     "java": re.compile(r"\.(getParameter|getParameterValues|getParameterMap|getHeader|getHeaders|getQueryString|"
                        r"getInputStream|getReader|getCookies|getRequestURI|getPathInfo|getPart|getParts|"
-                       r"getOriginalFilename)\s*\(|"
+                       r"getOriginalFilename|getStringExtra|getIntExtra|getBooleanExtra|getBundleExtra|getParcelableExtra|"
+                       r"getSerializableExtra|getStringArrayExtra|getQueryParameter|getQueryParameters|getDataString|"
+                       r"getPrimaryClip)\s*\(|\b(intent|getIntent\(\))\.(extras|data|dataString)\b|"
                        r"\b(request|req|serverRequest|sr)\.(queryParam|queryParams|pathVariable|pathVariables|bodyToMono|"
                        r"bodyToFlux|formData|multipartData|headers)\s*\("),
+    "swift": re.compile(_SWIFT_SRC),
     "php": re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\b|php://input|\$request->(input|get|query|post|all|"
                       r"file|cookie|header|json|getContent|string|integer|boolean|validated|safe)\s*\(|"
                       r"\$this->input->(get|post|cookie|get_post|post_get|server)\s*\(|"
@@ -61,6 +84,7 @@ SOURCE_PATTERNS = {
                      r"\$route\.(query|params)|useSearchParams\(|useParams\(|route\.snapshot|queryParamMap|"
                      r"window\.name|\bmsg\.payload\b"),
 }
+SOURCE_PATTERNS["kotlin"] = SOURCE_PATTERNS["java"]     # 같은 JVM API (Spring/Servlet/Android)
 # 수신자 자체가 위험한 값인 호출 (Path(x).read_text(), zipfile.ZipFile(upload).extractall())
 _RECV_SINK_NAMES = {"read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink", "rmdir", "touch",
                     "iterdir", "rename", "replace", "extractall", "extract"}
@@ -75,6 +99,11 @@ _CONST_CALLS = {"currentTimeMillis", "nanoTime", "now", "randomUUID", "uuid4", "
                 "random", "Math", "Object", "Array", "Map", "Set", "Promise", "Symbol", "require", "getcwd", "cwd",
                 "datetime", "date", "uuid", "UUID", "gettempdir", "mkdtemp", "tempfile", "getpid"}
 # 값을 '쌓는' 호출: 수신자 변수에 인자가 더해지는 것으로 본다 (sb.append(x), list.add(x), m.put(k, v), arr.push(x))
+from .consteval import UNKNOWN as _CE_UNKNOWN, decide as _ce_decide, evaluate as _ce_eval, literal_value as _ce_lit
+
+# 컬렉션 순서 연산 (list 인덱스 / map 키 정밀 추적용)
+_COLL_OPS = {"add", "addLast", "addFirst", "push", "put", "remove", "clear", "set", "append", "insert", "pop", "offer",
+             "poll", "unshift", "shift", "addAll", "putAll", "extend", "putIfAbsent", "removeFirst", "removeLast"}
 _MUTATORS = {"append", "add", "addAll", "push", "unshift", "put", "putAll", "extend", "insert", "update", "setdefault",
              "appendLine", "concat_", "addElement", "offer", "addLast", "addFirst", "push_back", "write", "writelines"}
 
@@ -123,7 +152,7 @@ class FileExtractor:
         self.routes: list[dict] = []
         self.mounts: list[dict] = []     # 라우터 prefix 선언 / 마운트 / 그룹 (graph 에서 전체 경로 계산)
         self._router_vars: set[str] = set()
-        self._source_re = SOURCE_PATTERNS[self.family]
+        self._source_re = SOURCE_PATTERNS.get(self.family) or SOURCE_PATTERNS["java"]
         self._fn_stack: list[dict] = []
         self._cls_stack: list[dict] = []
         self._pending_decorators: list[dict] = []
@@ -202,6 +231,9 @@ class FileExtractor:
         """호출 노드면 (이름, [(자식노드, 'recv'|'args')]) 반환, 아니면 ("", [])."""
         ty = n.type
         f = n.child_by_field_name
+        if self.family in ("kotlin", "swift"):
+            r = self._call_name_mobile(n)
+            return r if r is not None else ("", [])
         if ty == "method_invocation":
             return _t(f("name"), self.src), [(f("object"), "recv"), (f("arguments"), "args")]
         if ty == "object_creation_expression" and self.family == "java":
@@ -246,7 +278,29 @@ class FileExtractor:
             if n is None:
                 continue
             ty = n.type
-            if ty in ("identifier", "variable_name", "property_identifier", "shorthand_property_identifier"):
+            if ty in ("navigation_suffix", "value_argument_label", "user_type", "type_arguments", "type_annotation",
+                      "nullable_type", "optional_type") and self.family in ("kotlin", "swift"):
+                continue                       # obj.prop 의 prop, 인자 이름표, 타입 이름은 데이터가 아님
+            if ty == "navigation_expression" and self.family in ("kotlin", "swift") and n.children:
+                idn = self._nav_member(n)
+                if n.children[0].type in ("this_expression", "self_expression"):
+                    if idn is not None:
+                        add("this." + _t(idn, self.src), owner)
+                    continue
+                # obj.prop: 대상만 데이터로 본다 (prop 이름은 식별자가 아님)
+                stack.extend((c, owner) for c in n.children if c is not idn)
+                continue
+            if ty == "string_content" and self.family == "kotlin":
+                # "$name" 단순 템플릿은 string_content 로만 파싱됨 → 직접 식별자 추출
+                prev = n.prev_sibling
+                if prev is not None and prev.type == "string_content" and _t(prev, self.src).endswith("$"):
+                    m = re.match(r"[A-Za-z_]\w*", _t(n, self.src))
+                    if m:
+                        add(m.group(0), owner)
+                for m in re.finditer(r"(?<!\\)\$([A-Za-z_]\w*)", _t(n, self.src)):
+                    add(m.group(1), owner)
+                continue
+            if ty in ("identifier", "variable_name", "property_identifier", "shorthand_property_identifier", "simple_identifier"):
                 name = _t(n, self.src).lstrip("$")
                 if ty == "property_identifier" and n.parent is not None and n.parent.type == "member_expression"                         and n.parent.child_by_field_name("property") == n:
                     obj = n.parent.child_by_field_name("object")
@@ -332,6 +386,11 @@ class FileExtractor:
         if rn is not None and rn.type in self._CALL_TYPES:
             call["recv_cid"] = self.cid(rn)
         self.calls.append(call)
+        if name in _COLL_OPS and recv and recv != "new" and re.match(r"^[A-Za-z_$][\w$]*$", recv) and not recv[:1].isupper():
+            if not self._in_dead(node):
+                fn.setdefault("coll_ops", {}).setdefault(recv, []).append(
+                    {"op": name, "line": line, "args": [{k: a.get(k) for k in ("text", "idents", "sources", "literal", "calls")}
+                                                        for a in args][:3]})
         # 값 누적: sb.append(x) / list.add(x) / m.put("k", v) / parts.push(x) → 수신자 변수에 인자가 대입된 것으로 기록
         if name in _MUTATORS and recv and arg_nodes and recv != "new":
             m = re.match(r"^\$?((?:this|self)\.[A-Za-z_]\w*|[A-Za-z_$][\w$]*)", recv)
@@ -348,7 +407,19 @@ class FileExtractor:
         if not self._fn_stack or not var:
             return
         fn = self._fn_stack[-1]
-        info = self.analyze_expr(value) if value is not None else             {"idents": [], "sources": [], "text": "", "calls": [], "free": []}
+        vn0 = self._unwrap(value)
+        # 상수 조건 삼항: (7*18) + num > 200 ? "safe" : param → 살아 있는 쪽만
+        if vn0 is not None and vn0.type in ("ternary_expression", "conditional_expression"):
+            cn = vn0.child_by_field_name("condition")
+            tn = vn0.child_by_field_name("consequence")
+            an = vn0.child_by_field_name("alternative")
+            if vn0.type == "conditional_expression" and self.family == "python" and len(vn0.named_children) == 3:
+                tn, cn, an = vn0.named_children     # a if cond else b
+            if cn is not None and tn is not None and an is not None:
+                d = _ce_decide(_t(cn, self.src), fn.get("lconst") or {})
+                if d is not None:
+                    value = tn if d else an
+        info = self.analyze_expr(value) if value is not None else {"idents": [], "sources": [], "text": "", "calls": [], "free": []}
         entry = {"idents": info["idents"], "sources": info["sources"], "line": line, "text": info["text"][:150],
                  "calls": info["calls"], "free": info["free"]}
         vn = self._unwrap(value)
@@ -363,6 +434,23 @@ class FileExtractor:
             obj = vn.child_by_field_name("value")
             if obj is not None and re.match(r"^[A-Z_]{2,}$", _t(obj, self.src)):
                 entry["guarded"] = True     # COLUMNS[user_key] → 매핑 테이블 값
+        node_for_pos = value if value is not None else None
+        if node_for_pos is not None and self._in_dead(node_for_pos):
+            entry["dead"] = True
+        # 지역 상수: 리터럴로 한 번만 대입된 변수 (두 번째 대입부터는 상수 아님)
+        lc = fn.setdefault("lconst", {})
+        if not entry.get("dead") and var != "<return>":
+            v = _CE_UNKNOWN
+            vv = self._unwrap(value)
+            if vv is not None:
+                v = _ce_lit(vv.type, _t(vv, self.src))
+                if v is _CE_UNKNOWN and not info["idents"] and not info["calls"]:
+                    v = _ce_eval(_t(vv, self.src), lc)
+            if var in fn["assigns"] or v is _CE_UNKNOWN:
+                lc.pop(var, None)
+                lc[var + "#x"] = True
+            elif var + "#x" not in lc:
+                lc[var] = v
         fn["assigns"].setdefault(var, []).append(entry)
         if vtype:
             fn["local_types"][var] = vtype
@@ -422,8 +510,90 @@ class FileExtractor:
         for nm in names:
             fn.setdefault("guards", []).append({"var": nm, "line": node.start_point[0] + 1, "kind": kind, "text": ct[:120]})
 
+    def _in_dead(self, node) -> bool:
+        if not self._fn_stack or node is None:
+            return False
+        dr = self._fn_stack[-1].get("_dead")
+        if not dr:
+            return False
+        b = node.start_byte
+        return any(s0 <= b < e0 for s0, e0 in dr)
+
+    def _mark_dead_branches(self, c) -> None:
+        """if / switch 조건이 상수로 정해지면 실행되지 않는 분기의 바이트 범위를 기록"""
+        if not self._fn_stack or self._in_dead(c):
+            return
+        fn = self._fn_stack[-1]
+        consts = {k: v for k, v in (fn.get("lconst") or {}).items() if not k.endswith("#x")}
+        if not consts:
+            return
+        dead = fn.setdefault("_dead", [])
+        if c.type == "if_statement":
+            cond = c.child_by_field_name("condition")
+            cons = c.child_by_field_name("consequence") or c.child_by_field_name("body")
+            alt = c.child_by_field_name("alternative")
+            if cond is None or cons is None:
+                return
+            d = _ce_decide(_t(cond, self.src), consts)
+            if d is True and alt is not None:
+                dead.append((alt.start_byte, alt.end_byte))
+            elif d is False:
+                dead.append((cons.start_byte, cons.end_byte))
+        elif c.type in ("switch_expression", "switch_statement"):
+            cond = c.child_by_field_name("condition") or c.child_by_field_name("value")
+            body = c.child_by_field_name("body")
+            if cond is None or body is None:
+                return
+            v = _ce_eval(_t(cond, self.src), consts)
+            if v is _CE_UNKNOWN:
+                return
+            groups = [g for g in body.named_children if g.type in ("switch_block_statement_group", "switch_rule", "switch_case",
+                                                                   "switch_default")]
+            if not groups:
+                return
+
+            def labels(g):
+                out, is_def = [], False
+                for ch in g.children:
+                    if ch.type in ("switch_label",):
+                        tx = _t(ch, self.src).strip()
+                        if tx.startswith("default"):
+                            is_def = True
+                        else:
+                            for part in re.split(r"\s*,\s*", re.sub(r"^case\s+", "", tx)):
+                                lv = _ce_lit("", part.strip())
+                                if lv is _CE_UNKNOWN and len(part.strip()) >= 3 and part.strip()[0] == "'":
+                                    lv = part.strip()[1:-1]
+                                out.append(lv)
+                    elif ch.type == "default":
+                        is_def = True
+                if g.type == "switch_default":
+                    is_def = True
+                if g.type == "switch_case":
+                    vn = g.child_by_field_name("value")
+                    if vn is not None:
+                        out.append(_ce_lit(vn.type, _t(vn, self.src)))
+                return out, is_def
+            info = [labels(g) for g in groups]
+            if any(_CE_UNKNOWN in lv for lv, _ in info):
+                return
+            start = next((i for i, (lv, _) in enumerate(info) if v in lv), None)
+            if start is None:
+                start = next((i for i, (_, d) in enumerate(info) if d), None)
+            live = set()
+            if start is not None:
+                for i in range(start, len(groups)):
+                    live.add(i)
+                    if groups[i].type == "switch_rule" or re.search(r"\b(break|return|throw|continue)\b", _t(groups[i], self.src)):
+                        break
+            for i, g in enumerate(groups):
+                if i not in live:
+                    dead.append((g.start_byte, g.end_byte))
+
     def visit_children(self, node: Node, visitor):
         for c in node.children:
+            if c.type in ("if_statement", "switch_expression", "switch_statement"):
+                self._mark_dead_branches(c)
             if c.type == "return_statement" and c.named_children and self._fn_stack and \
                     self._fn_stack[-1].get("kind") != "file":
                 self.add_assign("<return>", c.named_children[0], c.start_point[0] + 1)
@@ -535,6 +705,10 @@ class FileExtractor:
             # 람다 본문은 바깥 함수 소속으로 처리
             self.visit_children(node, self.visit_java)
             return
+        if ty == "array_creation_expression":
+            dims = [d.named_children[0] for d in node.children if d.type == "dimensions_expr" and d.named_children]
+            if dims:
+                self.add_call(node, "new[]", "new", dims, kind="new")
         if ty == "method_reference":
             # this::deleteOne / svc::run / Cls::m → 호출로 기록 (모든 파라미터로 값이 흐른다고 본다)
             kids = [c for c in node.children if c.type not in ("::",)]
@@ -1007,6 +1181,16 @@ class FileExtractor:
                     prop = "location"
                 if prop in ("innerHTML", "outerHTML", "srcdoc", "body", "href", "location"):
                     self.add_call(node, "=" + prop, obj, [right], kind="assign")
+                if left.type == "subscript_expression":
+                    # obj[key] = v / obj[a][b] = v : 키가 외부 값이면 __proto__ 오염 가능
+                    keys, cur = [], left
+                    while cur is not None and cur.type == "subscript_expression":
+                        idx = cur.child_by_field_name("index")
+                        if idx is not None and idx.type not in ("string", "number"):
+                            keys.append(idx)
+                        cur = cur.child_by_field_name("object")
+                    if keys:
+                        self.add_call(node, "=[]", _t(cur, self.src)[:80] if cur is not None else "", keys + [right], kind="assign")
             if lt.startswith("this.") and self._cls_stack:
                 t = self._js_new_type(right)
                 if t:
@@ -1034,6 +1218,9 @@ class FileExtractor:
             kids = node.named_children
             if kids and _t(kids[0], self.src) in ("dangerouslySetInnerHTML", "srcDoc") and len(kids) > 1:
                 self.add_call(node, "=dangerouslySetInnerHTML", "", [kids[1]], kind="assign")
+            elif kids and _t(kids[0], self.src) in ("href", "src", "action", "formAction") and len(kids) > 1 and \
+                    kids[1].type == "jsx_expression":
+                self.add_call(node, "=" + _t(kids[0], self.src), "jsx", [kids[1]], kind="assign")
         if ty in ("arrow_function", "function_expression", "function"):
             # 콜백 등 이름 없는 함수: 별도 함수 노드로 만들어 호출 관계 근거를 남긴다
             parent_call = node.parent.parent if node.parent is not None and node.parent.type == "arguments" else None
@@ -1389,8 +1576,8 @@ class FileExtractor:
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
 
 
-_JAVA_PKG = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.M)
-_JAVA_IMP = re.compile(r"^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;", re.M)
+_JAVA_PKG = re.compile(r"^\s*package\s+([\w.]+)\s*;?\s*$", re.M)
+_JAVA_IMP = re.compile(r"^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*(?:as\s+\w+\s*)?;?\s*$", re.M)
 _JS_IMP = re.compile(r"^\s*import\s+(?:type\s+)?([^'\";]+?)\s+from\s+['\"]([^'\"]+)['\"]", re.M | re.S)
 _JS_REQ = re.compile(r"(?:const|let|var)\s+(\w+|\{[^}]*\})\s*=\s*(?:await\s+)?require\(\s*['\"]([^'\"]+)['\"]\s*\)")
 _PY_FROM = re.compile(r"^[ \t]*from\s+([.\w]+)\s+import\s+(\([^)]*\)|[^\n]+)", re.M)
@@ -1424,7 +1611,7 @@ def scan_imports(family: str, text: str) -> dict:
     """파일의 import 정보: imports{로컬이름: 대상}, package, wildcards, static_imports"""
     imports, wild, static = {}, [], {}
     pkg = ""
-    if family == "java":
+    if family in ("java", "kotlin"):
         m = _JAVA_PKG.search(text)
         pkg = m.group(1) if m else ""
         for m in _JAVA_IMP.finditer(text):
@@ -1512,3 +1699,6 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
         return skip("파싱 실패(중첩 과다)")
     except Exception as e:  # noqa: BLE001 - 파일 하나 실패가 레포 전체를 막지 않게
         return skip(f"파싱 실패({type(e).__name__})")
+
+
+from . import extract_mobile  # noqa: E402,F401  (visit_kotlin / visit_swift 등록)

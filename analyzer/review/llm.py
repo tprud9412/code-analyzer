@@ -15,6 +15,10 @@ git 작업 폴더 밖이라 커밋에 섞일 수 없다. (CPA_SETTINGS 환경변
   LLM_TOOL_MODE  auto / native / json  (모델이 function calling 을 지원하지 않으면 json)
   LLM_ENABLED    true 일 때만 AI 작업 실행 (기본 false: 켜기 전에는 코드가 밖으로 나가지 않음)
   LLM_DISCOVER_STEPS 추가 후보 찾기에서 레포 하나당 도구 호출 최대 횟수 (기본 30)
+  LLM_MODEL_B    두 번째 검증 에이전트가 쓸 모델 (비우면 LLM_MODEL. 다른 모델이면 독립성이 더 높음)
+  LLM_PARALLEL   스페셜리스트/검증 에이전트 동시 실행 수 (기본 3)
+  LLM_CONSENSUS  true 면 검증을 두 에이전트가 독립 수행 후 합의로 판정 (기본 true)
+  LLM_SPECIALIST_STEPS 스페셜리스트 에이전트 하나당 도구 호출 최대 횟수 (기본 20)
 설정이 없으면 AI 검증 기능만 꺼지고 코드 분석은 그대로 동작한다.
 """
 from __future__ import annotations
@@ -50,9 +54,11 @@ def _restrict(p: Path) -> None:
     except OSError:
         pass
 KEYS = ["LLM_ENABLED", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_TIMEOUT", "LLM_MAX_STEPS", "LLM_MAX_TOKENS",
-        "LLM_TEMPERATURE", "LLM_VERIFY_TLS", "LLM_CA_BUNDLE", "LLM_TOOL_MODE", "LLM_DISCOVER_STEPS"]
+        "LLM_TEMPERATURE", "LLM_VERIFY_TLS", "LLM_CA_BUNDLE", "LLM_TOOL_MODE", "LLM_DISCOVER_STEPS",
+        "LLM_MODEL_B", "LLM_PARALLEL", "LLM_CONSENSUS", "LLM_SPECIALIST_STEPS"]
 DEFAULTS = {"LLM_ENABLED": "false", "LLM_DISCOVER_STEPS": "30", "LLM_TIMEOUT": "120", "LLM_MAX_STEPS": "15", "LLM_MAX_TOKENS": "2000", "LLM_TEMPERATURE": "0",
-            "LLM_VERIFY_TLS": "true", "LLM_CA_BUNDLE": "", "LLM_TOOL_MODE": "auto"}
+            "LLM_VERIFY_TLS": "true", "LLM_CA_BUNDLE": "", "LLM_TOOL_MODE": "auto",
+            "LLM_MODEL_B": "", "LLM_PARALLEL": "3", "LLM_CONSENSUS": "true", "LLM_SPECIALIST_STEPS": "20"}
 
 
 def _parse_env(text: str) -> dict:
@@ -125,7 +131,7 @@ class LLMError(Exception):
 
 
 class Client:
-    def __init__(self, s: dict | None = None, require_enabled: bool = True):
+    def __init__(self, s: dict | None = None, require_enabled: bool = True, model: str | None = None):
         self.s = s or load_settings()
         if not configured(self.s):
             raise LLMError("AI 설정이 없습니다 (설정 탭에서 주소와 모델을 입력하세요)")
@@ -134,7 +140,7 @@ class Client:
         base = self.s["LLM_BASE_URL"].strip().rstrip("/")
         self.root = re.sub(r"/v1$", "", base)
         self.base = self.root + "/v1"
-        self.model = self.s["LLM_MODEL"].strip()
+        self.model = (model or self.s["LLM_MODEL"]).strip()
         self.timeout = float(self.s.get("LLM_TIMEOUT") or 120)
         ca = (self.s.get("LLM_CA_BUNDLE") or "").strip()
         self.verify = ca if ca else (str(self.s.get("LLM_VERIFY_TLS", "true")).lower() not in ("false", "0", "no"))

@@ -116,6 +116,29 @@ SESSION_READ_RES = [re.compile(r"getAttribute\(\s*\"([\w.\-]+)\""), re.compile(r
                     re.compile(r"session\(\)->get\(\s*['\"]([\w.\-]+)"), re.compile(r"Session::get\(\s*['\"]([\w.\-]+)"),
                     re.compile(r"session\(\s*['\"]([\w.\-]+)['\"]\s*\)")]
 MAX_REACH = 4
+# 경쟁 조건: 한정 자원 값 (잔액/재고/포인트/쿠폰/사용 횟수 ...)
+COUNTER_RE = re.compile(r"(?i)(balance|stock|quantity|qty|points?|remain\w*|count\b|used\w*|usage|limit\b|coupon\w*|inventory|"
+                        r"seats?|tickets?|amount|credit\w*|money|cash|bonus|reward\w*|votes?|likes?|attempts?|retr(y|ies)|quota|"
+                        r"available|capacity|deposit|withdraw\w*|wallet|mileage|issued|redeemed?|remaining)")
+_CW = (r"(balance|stock|quantity|qty|points?|remain\w*|count|used\w*|usage|limit|coupon\w*|inventory|seats?|tickets?|"
+       r"amount|credit\w*|money|cash|bonus|reward\w*|votes?|likes?|attempts?|quota|available|capacity|deposit|"
+       r"withdraw\w*|wallet|mileage|issued|redeemed?|remaining)")
+# 한정 자원 이름이 산술/비교의 피연산자로 쓰일 때만 (문자열 결합 "a" + b 는 제외: 문자열 리터럴을 지운 뒤 검사)
+ARITH_RE = re.compile(r"(?i)\b\w*" + _CW + r"\w*\b(\(\))?\s*([-+*]=|[-+]\s*[\w(]|[<>]=?\s*[\w(])|"
+                      r"[-+<>]=?\s*\b\w*" + _CW + r"\w*\b|"
+                      r"\.(subtract|add|minus|plus|decrement|increment|decr|incr)\(|set\w*" + _CW + r"\w*\(.*[-+]")
+_STR_LIT = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`[^`]*`")
+LOCK_RE = re.compile(r"(?i)FOR\s+UPDATE|select_for_update|with_for_update|lockForUpdate|sharedLock|@Lock\b|LockModeType|PESSIMISTIC|"
+                     r"@Version|\bsynchronized\b|ReentrantLock|\.lock\(|tryLock|setnx|SETNX|set\(.*\bnx\b|redlock|Redisson|getLock\(|"
+                     r"advisory_lock|GET_LOCK|\bF\(\s*['\"]|\$inc\b|\.increment\(|\.decrement\(|AtomicInteger|AtomicLong|compareAndSet|"
+                     r"ON\s+CONFLICT|Isolation\.SERIALIZABLE|SERIALIZABLE|OptimisticLock|@Retryable|WHERE[^\n]*(>=|>)\s*[:?@]|"
+                     r"mutex|Semaphore|flock\(|fcntl\.|LOCK_EX|Mutex|async-lock|withLock")
+ATOMIC_SQL = re.compile(r"(?i)SET\s+(\w+)\s*=\s*\1\s*[-+]")
+TX_RE = re.compile(r"(?i)@Transactional|transaction\.atomic|@atomic|\batomic\(|beginTransaction|\.transaction\(|DB::transaction|"
+                   r"startTransaction|session\.begin|with\s+\w+\.begin|\$transaction|TransactionTemplate|conn\.commit|commit\(\)")
+EXISTS_RE = re.compile(r"(?i)\b(exists|isFile|is_file|file_exists|existsSync|isfile|isdir|is_dir|access|stat)\s*\(")
+FILE_USE_RE = re.compile(r"(?i)\b(open|fopen|readFile\w*|writeFile\w*|unlink\w*|delete|remove|rename|move|copy|createReadStream|"
+                         r"createWriteStream|FileInputStream|FileOutputStream|transferTo|file_put_contents|file_get_contents)\s*\(")
 
 
 def _key(*parts) -> str:
@@ -280,7 +303,7 @@ class LogicAnalyzer:
             dv = (fn.get("param_defaults") or {}).get(p, "")
             if annos & INJECTED_ANNOS or ptype in NOT_INPUT_TYPES:
                 continue
-            if fn["lang"] != "java" and not (annos & set(INPUT_ANNOS)) and (
+            if fn["lang"] not in ("java", "kotlin") and not (annos & set(INPUT_ANNOS)) and (
                     pn in NOT_INPUT_TYPES or pn in ("req", "res", "request", "response", "ctx", "next", "reply")):
                 continue
             if "Depends(" in dv:
@@ -288,7 +311,7 @@ class LogicAnalyzer:
             hit = [a for a in annos if a in INPUT_ANNOS]
             if hit:
                 add(pn, INPUT_ANNOS[hit[0]], f"@{hit[0]} {ptype} {pn}", typ=ptype, whole=hit[0] in BIND_ANNOS)
-            elif fn["lang"] == "java" and e.get("framework") == "spring" and ptype:
+            elif fn["lang"] in ("java", "kotlin") and e.get("framework") == "spring" and ptype:
                 add(pn, "query/form" if ptype in SIMPLE_TYPES else "form(객체 바인딩)", f"{ptype} {pn} (어노테이션 없음: 요청 파라미터로 바인딩)",
                     typ=ptype, whole=ptype not in SIMPLE_TYPES)
             elif fn["lang"] == "python" and e:
@@ -459,6 +482,7 @@ class LogicAnalyzer:
             cands.append(self._authz_candidate(fid, p))
             cands.extend(self._mass_assign(fid, p))
             cands.extend(self._state(fid, p, profiles))
+            cands.extend(self._race(fid, p))
         cands.extend(self._state_flows(profiles))
         cands = [c for c in cands if c]
         g.entry_profiles = profiles
@@ -585,6 +609,11 @@ class LogicAnalyzer:
         if e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE", "ANY"):
             score += 1
         prio = "P1" if score >= 10 else "P2" if score >= 7 else "P3"
+        baseline = not flags
+        if baseline:
+            # 구체적인 근거가 없는 진입점: DAST 전수 점검용으로 남기되 최하위 우선순위 (오탐성 상위 노출 방지)
+            prio = "P3"
+            flags.append("특이 근거 없음 — 진입점 전수 점검용 기본 인가 확인 대상")
         ev = []
         for d in (p["auth"].get("evidence") or [])[:4]:
             ev.append({**d, "kind": "auth:" + d.get("kind", "")})
@@ -606,7 +635,7 @@ class LogicAnalyzer:
             "title": f"{e.get('method')} {e.get('path')} — 인가 검토",
             "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
             "entry": self._entry_info(fid, p), "flags": flags, "evidence": ev,
-            "facts": {"inputs": p["inputs"], "id_inputs": [i["name"] for i in ids],
+            "facts": {"baseline": baseline, "inputs": p["inputs"], "id_inputs": [i["name"] for i in ids],
                       "role_checks": len(p["role"]), "principal_uses": len(p["principal"]), "owner_compares": len(p["owner_cmp"]),
                       "data_writes": len(writes), "data_reads": len(reads), "state_actions": [a["detail"] for a in p["state_actions"]],
                       "session_reads": sorted({x["key"] for x in p["sess_r"]}), "session_writes": sorted({x["key"] for x in p["sess_w"]}),
@@ -653,7 +682,7 @@ class LogicAnalyzer:
             setter = bool(cls and (any(a["name"] in ("Data", "Setter", "Value") for a in cls["annotations"]) or
                                    cls.get("kind") == "record" or
                                    any(g.funcs.get(m, {}).get("name", "").startswith("set") for m in cls["methods"]) or
-                                   fn["lang"] != "java"))
+                                   fn["lang"] not in ("java", "kotlin")))
             sent = set()
             fe_known = [f for f in fe if not f["dynamic"]]
             for f in fe_known:
@@ -755,6 +784,102 @@ class LogicAnalyzer:
                 "questions": ["이 요청을 앞 단계(인증/결제/승인 등) 없이 바로 보내면 처리되는가?",
                               "호출되는 서비스/DB 쪽에서 상태를 확인하는가? (2단계보다 깊은 곳, 다른 레포 포함)"],
                 "request_template": self._request(fid, p, mode="plain"),
+            })
+        return out
+
+    # ------------------------------------------------------------ 후보: 경쟁 조건 / 트랜잭션 / TOCTOU
+    def _race(self, fid, p) -> list[dict]:
+        g, fn, e = self.g, self.g.funcs[fid], p["entry"]
+        out = []
+        reach = [(rf, d) for rf, d, _ in self.reach(fid) if d <= 3]
+        texts, prot, tx_ev, rmw, toctou, writers = {}, [], [], [], [], set()
+        for rf, d in reach:
+            rfn = g.funcs[rf]
+            if rfn.get("kind") == "mybatis":
+                continue
+            body = self.src.body(rfn)
+            texts[rf] = body
+            annos = " ".join("@" + a["name"] + "(" + " ".join(map(str, a.get("args", []))) + ")" for a in rfn.get("annotations", []))
+            c = self.cls_by_fid.get(rf)
+            cann = " ".join("@" + a["name"] for a in (c["annotations"] if c else []))
+            if TX_RE.search(annos + " " + cann):
+                tx_ev.append(_ev("transaction", f"{self.label(rf)}: {annos or cann}"[:160], rfn["repo"], rfn["file"], rfn["line"]))
+            if re.search(r"(?i)isolation\s*=\s*Isolation\.SERIALIZABLE|@Lock\b", annos):
+                prot.append(_ev("lock", f"{self.label(rf)}: {annos[:120]}", rfn["repo"], rfn["file"], rfn["line"]))
+            for no, line in body:
+                st = line.strip()
+                if not st or st.startswith(("//", "#", "*")):
+                    continue
+                if LOCK_RE.search(st) or ATOMIC_SQL.search(st):
+                    prot.append(_ev("lock", "잠금/원자적 갱신", rfn["repo"], rfn["file"], no, st))
+                st_nostr = _STR_LIT.sub('""', st)
+                if COUNTER_RE.search(st_nostr) and ARITH_RE.search(st_nostr):
+                    rmw.append(_ev("read-modify-write", "한정 자원 값 계산/비교", rfn["repo"], rfn["file"], no, st))
+                if EXISTS_RE.search(st):
+                    toctou.append((rf, no, st))
+            for dc in self.data_calls(rf):
+                if dc["op"] == "write":
+                    writers.add(rf)
+        # @Version 필드가 있는 엔티티를 쓰는지
+        for lst in g.classes.values():
+            for c in lst:
+                if c["repo"] == fn["repo"] and any(a.get("name") == "Version" for v in (c.get("field_annos") or {}).values() for a in v):
+                    if any(c["name"] in " ".join(l for _, l in b) for b in texts.values()):
+                        prot.append(_ev("lock", f"엔티티 {c['name']} @Version (낙관적 잠금)", c["repo"], c["file"], c["line"]))
+        reads = [d for d in p["data"] if d["op"] == "read"]
+        writes = [d for d in p["data"] if d["op"] == "write"]
+        base_score = (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + \
+            (1 if e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE", "ANY") else 0)
+        if rmw and writes and reads and not prot:
+            score = 6 + base_score + (1 if not tx_ev else 0)
+            flags = ["한정 자원 값을 읽고 계산한 뒤 저장 (read-modify-write)",
+                     "잠금/원자적 갱신(FOR UPDATE, @Version, SET x = x - ?, $inc, F(), Redis 락 등)이 보이지 않음"]
+            flags.append("트랜잭션은 있음: 기본 격리 수준에서는 동시 요청 시 갱신 손실 가능" if tx_ev else "트랜잭션도 보이지 않음")
+            out.append({
+                "key": _key("RACE", fn["repo"], fn["file"], self.label(fid), "rmw"),
+                "type": "RACE", "cat": "RACE", "priority": "P1" if score >= 9 else "P2", "score": score,
+                "title": f"{e.get('method')} {e.get('path')} — 동시 요청 시 경쟁 조건 (잔액/재고/횟수 등)",
+                "repo": fn["repo"], "file": rmw[0]["file"], "line": rmw[0]["line"], "fid": fid, "fn": self.label(fid),
+                "entry": self._entry_info(fid, p), "flags": flags,
+                "evidence": rmw[:6] + [{k: v for k, v in d.items() if k not in ("op", "fid", "depth")} for d in (reads[:3] + writes[:3])] + tx_ev[:3],
+                "facts": {"reads": len(reads), "writes": len(writes), "transaction": bool(tx_ev), "locks": 0},
+                "questions": ["같은 요청을 동시에 여러 개 보내면 한도/잔액/재고 검사를 모두 통과하는가? (이중 사용/초과 차감)",
+                              "DB 조건부 갱신(UPDATE ... WHERE balance >= ?)이나 잠금이 다른 계층에 있는가?"],
+                "request_template": self._request(fid, p, mode="plain") + "\n\n# DAST: 위 요청을 동시에 20~50개 전송 (Turbo Intruder / 병렬 클라이언트)",
+            })
+        if len(writers) >= 2 and not tx_ev:
+            score = 4 + base_score
+            out.append({
+                "key": _key("RACE", fn["repo"], fn["file"], self.label(fid), "tx"),
+                "type": "RACE", "cat": "RACE", "priority": "P2" if score >= 6 else "P3", "score": score,
+                "title": f"{e.get('method')} {e.get('path')} — 여러 쓰기가 하나의 트랜잭션으로 묶이지 않음",
+                "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
+                "entry": self._entry_info(fid, p),
+                "flags": [f"쓰기 함수 {len(writers)}개: " + ", ".join(self.label(w) for w in list(writers)[:4]),
+                          "@Transactional / transaction.atomic / DB::transaction 등이 보이지 않음 (부분 실패·중간 상태 노출·동시성 문제)"],
+                "evidence": [{k: v for k, v in d.items() if k not in ("op", "fid", "depth")} for d in writes[:8]],
+                "facts": {"writers": [self.label(w) for w in writers]},
+                "questions": ["중간 단계에서 실패하면 앞 단계 변경이 남는가? (예: 포인트 차감 후 주문 실패)",
+                              "같은 요청을 동시에 보내면 중복 처리되는가?"],
+                "request_template": self._request(fid, p, mode="plain") + "\n\n# DAST: 동시 전송 / 중간 단계 실패 유도 (잘못된 값으로 뒷 단계 실패)",
+            })
+        for rf, no, st in toctou[:3]:
+            body = texts.get(rf, [])
+            m = re.search(r"\(\s*([\w$.]+)", st[EXISTS_RE.search(st).start():]) if EXISTS_RE.search(st) else None
+            var = m.group(1).split(".")[-1] if m else ""
+            use = next(((n2, l2) for n2, l2 in body if n2 > no and FILE_USE_RE.search(l2) and (not var or var in l2)), None)
+            if not use or prot:
+                continue
+            rfn = g.funcs[rf]
+            out.append({
+                "key": _key("RACE", rfn["repo"], rfn["file"], self.label(rf), "toctou", no),
+                "type": "RACE", "cat": "RACE", "priority": "P3", "score": 3 + base_score,
+                "title": f"{e.get('method')} {e.get('path')} — 파일 확인 후 사용 (TOCTOU)",
+                "repo": rfn["repo"], "file": rfn["file"], "line": no, "fid": fid, "fn": self.label(rf),
+                "entry": self._entry_info(fid, p),
+                "flags": ["파일 존재/상태 확인과 실제 사용 사이에 경쟁 구간 (심볼릭 링크 교체 등)"],
+                "evidence": [_ev("check", "확인", rfn["repo"], rfn["file"], no, st), _ev("use", "사용", rfn["repo"], rfn["file"], use[0], use[1].strip())],
+                "facts": {}, "questions": ["확인과 사용 사이에 파일을 바꿔치기할 수 있는가?"], "request_template": "",
             })
         return out
 
@@ -904,6 +1029,7 @@ def _flip(name: str):
 
 def analyze_logic(g) -> list[dict]:
     la = LogicAnalyzer(g)
+    g._logic = la
     cands = la.run()
     cands.sort(key=lambda c: (-c["score"], c["repo"], c["file"], c["line"]))
     cnt = defaultdict(int)

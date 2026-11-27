@@ -136,6 +136,11 @@ class Resolver:
         if not name:
             return []
         g = self.g
+        # 같은 파일에 선언된(내부/중첩) 클래스가 가장 우선 (Java 멤버 클래스는 같은 패키지/임포트 이름을 가린다).
+        # 이걸 먼저 보지 않으면 파일마다 있는 내부 클래스 Test 가 패키지 FQCN 으로 서로 전부 연결된다.
+        same_file = [c for c in self.classes_in_file.get((ctx["repo"], ctx["file"]), []) if c["name"] == name]
+        if same_file:
+            return same_file
         fs = self.file_scope(ctx)
         imps = fs.get("imports", {})
         lang = ctx["lang"]
@@ -145,7 +150,7 @@ class Resolver:
                 hit = self.by_fqcn.get(imp["fqcn"])
                 if hit:
                     return hit
-                if lang == "java":
+                if lang in ("java", "kotlin"):
                     return []        # 외부 라이브러리 타입
             elif imp.get("mod"):
                 for r, f in self.resolve_module(ctx, imp["mod"]):
@@ -160,6 +165,10 @@ class Resolver:
             sep = "\\" if lang == "php" else "."
             hit = self.by_fqcn.get(pkg + sep + name)
             if hit:
+                # 같은 FQCN 이 여러 파일에 있으면(파일마다 내부 클래스) 파일 이름이 클래스 이름인 것만 (최상위 클래스)
+                if len(hit) > 3:
+                    top = [c for c in hit if c["file"].rsplit("/", 1)[-1].split(".")[0] == name]
+                    return top[:3]
                 return hit
         for w in fs.get("wildcards", []):
             hit = self.by_fqcn.get(w + "." + name)
@@ -187,7 +196,7 @@ class Resolver:
     @staticmethod
     def _lang_of(cls: dict) -> str:
         f = cls["file"]
-        return ("java" if f.endswith((".java", ".kt")) else "php" if f.endswith((".php", ".inc", ".phtml"))
+        return ("java" if f.endswith((".java", ".kt", ".kts")) else "php" if f.endswith((".php", ".inc", ".phtml"))
                 else "python" if f.endswith(".py") else "typescript")
 
     def own_class(self, fn: dict) -> list[dict]:
@@ -363,7 +372,7 @@ class Resolver:
 
         # 2. this/self/super
         if recv in ("this", "self", "$this", "super", "parent", "static", "self::class") or \
-                (recv == "" and caller["lang"] == "java"):
+                (recv == "" and caller["lang"] in ("java", "kotlin", "swift")):
             if cls:
                 own = self.own_class(caller)
                 cands = []
@@ -373,7 +382,7 @@ class Resolver:
                         break
                 if cands:
                     return cands, "high", f"같은 클래스({cls}) 또는 상위 클래스의 메서드", "same_class"
-            if recv == "" and caller["lang"] == "java":
+            if recv == "" and caller["lang"] in ("java", "kotlin"):
                 st = self.file_scope(caller).get("static_imports", {}).get(name)
                 if st:
                     tgt = self.methods_of(self.by_fqcn.get(st, []), name)

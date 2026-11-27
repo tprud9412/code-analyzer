@@ -11,9 +11,9 @@ from pathlib import Path
 
 from .logic import SourceCache, _ev, _key, analyze_logic
 
-PRIO_BY_VERDICT = {"CLIENT_SIDE": "P2", "EXTERNAL": "P1", "FRONTEND_CALLED": "P1", "DIRECT_FILE": "P1", "EXPOSURE_UNKNOWN": "P1", "INTERNAL_ENTRY": "P2",
+PRIO_BY_VERDICT = {"CONFIG": "P3", "CLIENT_SIDE": "P2", "EXTERNAL": "P1", "FRONTEND_CALLED": "P1", "DIRECT_FILE": "P1", "EXPOSURE_UNKNOWN": "P1", "INTERNAL_ENTRY": "P2",
                    "NOT_ROUTED": "P2", "LIMIT": "P2", "NO_CALLER": "P3", "SANITIZED": "P3"}
-TYPE_LABEL = {"INJECTION": "주입/위험 함수", "TEMPLATE": "템플릿 출력", "AUTHZ": "인증·인가", "MASS_ASSIGN": "필드 추가 요청",
+TYPE_LABEL = {"RACE": "경쟁 조건 / 트랜잭션", "INJECTION": "주입/위험 함수", "TEMPLATE": "템플릿 출력", "AUTHZ": "인증·인가", "MASS_ASSIGN": "필드 추가 요청",
               "CLIENT_STATE": "클라이언트 상태값", "STATE_SKIP": "단계 우회", "STATE_FLOW": "단계 흐름"}
 QUESTIONS = {
     "INJECTION": ["경로의 각 단계가 실제 호출 관계인가? (특히 confidence medium/low 엣지)",
@@ -73,8 +73,35 @@ def _template_candidates(g) -> list[dict]:
     return out
 
 
+def _attach_requests(g, cands):
+    """주입/템플릿 후보에 진입점 기준 요청 템플릿과 외부 입력 목록을 붙인다 (DAST 가 바로 쓰도록)"""
+    la = getattr(g, "_logic", None)
+    profiles = getattr(g, "entry_profiles", None) or {}
+    if la is None:
+        return
+    for c in cands:
+        if c["type"] != "INJECTION":
+            continue
+        ent = next((st for st in (c["facts"].get("path") or []) if st.get("kind") == "entry"), None)
+        efid = next((st.get("fid") for st in (c["facts"].get("path") or []) if st.get("kind") in ("entry",) and st.get("fid")), None)
+        if efid is None and ent is not None:
+            efid = next((f for f, e in g.entries.items() if f"{e['method']} {e['path']}" == ent.get("label")), None)
+        p = profiles.get(efid)
+        if not p:
+            continue
+        c["entry"] = la._entry_info(efid, p)
+        c["facts"]["inputs"] = p["inputs"]
+        try:
+            c["request_template"] = la._request(efid, p, mode="plain")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def build_candidates(g, findings) -> list[dict]:
-    cands = _injection_candidates(g, findings) + _template_candidates(g) + analyze_logic(g)
+    logic = analyze_logic(g)
+    inj = _injection_candidates(g, findings)
+    _attach_requests(g, inj)
+    cands = inj + _template_candidates(g) + logic
     rank = {"P1": 0, "P2": 1, "P3": 2}
     seen, out = set(), []
     for c in sorted(cands, key=lambda c: (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])):
@@ -125,7 +152,22 @@ def blind_spots(g, findings) -> dict:
             notes.append({"repo": repo, "level": "mid", "msg": f"건너뛴 파일: {r['skipped']}"})
         if r["parsed_files"] and not r["entries"] and g.role(repo) not in ("frontend", "gateway", "proxy", "infra", "library"):
             notes.append({"repo": repo, "level": "low", "msg": "진입점을 못 찾음 (라이브러리이거나 지원 안 되는 프레임워크)"})
-    return {"repos": dict(sorted(per_repo.items())), "notes": notes,
+    try:
+        from .modules import analyze_modules_and_specs
+        ms = analyze_modules_and_specs(g, g.root)
+    except Exception as e:  # noqa: BLE001
+        print(f"[modules] 모듈/OpenAPI 분석 실패: {e}")
+        ms = {"modules": {}, "openapi": {}}
+    for repo, sp in ms["openapi"].items():
+        if sp["spec_only"]:
+            notes.append({"repo": repo, "level": "high", "msg": f"OpenAPI 스펙에는 있는데 코드에서 진입점을 못 찾은 API {len(sp['spec_only'])}개 "
+                          f"(예: {', '.join(o['method'] + ' ' + o['path'] for o in sp['spec_only'][:3])})"})
+        if sp["code_only"]:
+            notes.append({"repo": repo, "level": "low", "msg": f"스펙에 없는(문서화 안 된) 진입점 {len(sp['code_only'])}개"})
+    for repo, mods in ms["modules"].items():
+        if repo in per_repo:
+            per_repo[repo]["modules"] = len(mods)
+    return {"repos": dict(sorted(per_repo.items())), "notes": notes, "modules": ms["modules"], "openapi": ms["openapi"],
             "http_unlinked": g.http_unlinked[:5000], "unmatched_routes": g.unmatched_routes[:2000],
             "unresolved_sample": g.unresolved[:2000],
             "summary": {"repos": len(per_repo), "unsupported_files": sum(sum(r["unsupported"].values()) for r in per_repo.values()),

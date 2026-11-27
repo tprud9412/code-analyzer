@@ -8,17 +8,23 @@ from typing import Iterator
 
 import yaml
 
+# 어디서든 제외 (의존성/도구 폴더)
 SKIP_DIRS = {
-    ".git", "node_modules", "vendor", "target", "build", "dist", "out", ".gradle",
-    ".idea", ".vscode", "__pycache__", ".venv", "venv", ".next", ".nuxt", "coverage",
-    "bin", "obj",
+    ".git", "node_modules", "vendor", ".gradle", ".idea", ".vscode", "__pycache__", ".venv", "venv", ".next", ".nuxt",
+    "bower_components", "jspm_packages", ".terraform", ".tox", ".mypy_cache", ".pytest_cache", "site-packages",
 }
+# 빌드 산출물 이름: 소스 패키지 안(src/main/java/.../build)에서는 제외하지 않는다
+BUILD_DIRS = {"target", "build", "dist", "out", "coverage", "bin", "obj", ".output", "storybook-static"}
+_SRC_MARK = re.compile(r"(^|/)(src/(main|test)/(java|kotlin|resources|webapp)|app/|lib/|pkg/)")
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 
 def walk_files(root: Path) -> Iterator[Path]:
+    root = Path(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        rel = Path(dirpath).relative_to(root).as_posix() if Path(dirpath) != root else ""
+        in_src = bool(_SRC_MARK.search(rel + "/")) if rel else False
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (in_src or d not in BUILD_DIRS)]
         for name in filenames:
             yield Path(dirpath) / name
 

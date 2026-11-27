@@ -49,10 +49,23 @@ FRAMEWORK_SIGNS = [
     ("echo", ["labstack/echo"]),
     ("fiber", ["gofiber/fiber"]),
     ("laravel", ["laravel/framework"]),
+    ("symfony", ["symfony/framework-bundle", "symfony/http-kernel"]),
+    ("codeigniter", ["codeigniter4/framework", "codeigniter/framework"]),
+    ("slim", ["slim/slim"]),
+    ("yii", ["yiisoft/yii2"]),
+    ("servlet", ["javax.servlet", "jakarta.servlet", "<packaging>war</packaging>"]),
+    ("struts", ["struts2-core", "struts-core"]),
+    ("tornado", ["tornado"]),
+    ("aiohttp", ["aiohttp"]),
+    ("sanic", ["sanic"]),
+    ("hapi", ["\"@hapi/hapi\"", "\"hapi\""]),
 ]
 FRONTEND_FW = {"react", "vue", "angular", "next", "nuxt"}
 SERVER_FW = {"spring-boot", "express", "nestjs", "koa", "fastify", "fastapi", "flask", "django",
-             "gin", "echo", "fiber", "laravel"}
+             "gin", "echo", "fiber", "laravel", "symfony", "codeigniter", "slim", "yii", "servlet", "struts",
+             "tornado", "aiohttp", "sanic", "hapi"}
+# 서버 렌더링 프론트(Next/Nuxt)는 API 라우트/SSR 이 있어 서버 역할도 한다
+SSR_FW = {"next", "nuxt"}
 GATEWAY_FW = {"spring-cloud-gateway", "zuul"}
 
 
@@ -108,9 +121,12 @@ def scan_repo(repo: Path, root: Path) -> dict:
             config_files.append(rel)
         elif low in (".env", ".env.production", ".env.prod") or low.startswith(".env."):
             config_files.append(rel)
+        if low == "web.xml" or low == "routes.php" or rel in ("public/index.php", "index.php", "web/index.php", "artisan",
+                                                              "manage.py", "wsgi.py", "asgi.py"):
+            has_main = True
         if f.suffix in (".java", ".kt") and not has_main:
             text = read_text(f) or ""
-            if "@SpringBootApplication" in text:
+            if "@SpringBootApplication" in text or "@WebServlet" in text or "extends HttpServlet" in text:
                 has_main = True
         elif name in ("main.go", "main.py", "app.py", "server.js", "server.ts", "main.ts", "index.js"):
             has_main = True
@@ -142,6 +158,9 @@ def guess_role(frameworks: set, deploy: set, k8s_kinds: Counter, has_main: bool,
     if "nginx" in deploy and not frameworks & SERVER_FW:
         return "proxy"
     if frameworks & FRONTEND_FW and not frameworks & (SERVER_FW - {"express"}):
+        # Next/Nuxt 에 API 라우트(pages/api, app/**/route.ts, server/api)가 있으면 서버 역할
+        if frameworks & SSR_FW and any((repo / d).exists() for d in ("pages/api", "src/pages/api", "server/api", "app/api", "src/app/api")):
+            return "service"
         return "frontend"
     if k8s_kinds and not frameworks and not has_main:
         return "infra"

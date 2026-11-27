@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "14"
+CACHE_VERSION = "21"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -532,6 +532,42 @@ class Graph:
             print(f"[graph] MyBatis/iBatis ${{}} 구문 {len(self.mybatis)}개, 연결 {n}개")
 
     # ------------------------------------------------------------- 진입점
+    _ANDROID_BASES = re.compile(r"^(\w*Activity|\w*Fragment|BroadcastReceiver|\w*Service|ContentProvider|\w*Receiver|"
+                                r"WebViewClient|WebChromeClient|FirebaseMessagingService)$")
+    _ANDROID_METHODS = {"onCreate", "onNewIntent", "onReceive", "onStartCommand", "onHandleIntent", "onBind", "handleIntent",
+                        "query", "insert", "update", "delete", "openFile", "call", "onMessageReceived", "shouldOverrideUrlLoading",
+                        "onActivityResult", "handleDeepLink", "onJsPrompt"}
+    _IOS_METHODS = re.compile(r"^(application|scene|userContentController|webView|handleDeepLink\w*|handleUniversalLink\w*|"
+                              r"handleURL|handleOpenURL|open|onOpenURL|didReceiveRemoteNotification|userNotificationCenter)$")
+    _IOS_PARAMS = {"url", "URLContexts", "userActivity", "options", "message", "navigationAction", "userInfo", "response", "launchOptions"}
+
+    def _mobile_entries(self) -> None:
+        """모바일 앱의 외부 입력 진입점: 다른 앱/웹/푸시가 보낸 Intent·딥링크·URL·WebView 메시지를 받는 메서드"""
+        cls_of = {}
+        for lst in self.classes.values():
+            for c in lst:
+                for m in c["methods"]:
+                    cls_of[m] = c
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fid in self.entries or fn["kind"] == "file":
+                continue
+            c = cls_of.get(fid)
+            if fn["lang"] in ("java", "kotlin") and c and fn["name"] in self._ANDROID_METHODS and \
+                    any(self._ANDROID_BASES.match(b or "") for b in c.get("bases", [])):
+                kind = "INTENT" if fn["name"] not in ("query", "insert", "update", "delete", "openFile", "call") else "PROVIDER"
+                self._add_entry(fid, kind, f"(android) {c['name']}.{fn['name']}", "android", fn["file"], fn["line"],
+                                f"{c['name']} extends {', '.join(c['bases'][:2])} → {fn['name']}()", "medium",
+                                note="다른 앱/딥링크/푸시가 보낸 Intent·데이터를 받는 진입점 (exported 여부는 AndroidManifest 확인)")
+                n += 1
+            elif fn["lang"] == "swift" and self._IOS_METHODS.match(fn["name"]) and set(fn["params"]) & self._IOS_PARAMS:
+                self._add_entry(fid, "DEEPLINK", f"(ios) {(c['name'] + '.') if c else ''}{fn['name']}({', '.join(fn['params'][:3])})",
+                                "ios", fn["file"], fn["line"], f"func {fn['name']}(...)", "medium",
+                                note="URL 스킴/유니버설 링크/WebView 메시지/푸시로 외부 값이 들어오는 진입점")
+                n += 1
+        if n:
+            print(f"[graph] 모바일 외부 입력 진입점 {n}개")
+
     def _add_entry(self, fid: str, method: str, path: str, framework: str, file: str, line: int, code: str,
                    confidence: str = "high", note: str = "") -> None:
         fn = self.funcs[fid]
@@ -692,7 +728,9 @@ class Graph:
             if x.startswith("{") and x.endswith("}") and '"' in x:
                 x = x[1:-1].strip()
             for part in re.split(r'",\s*"', x) if '","' in x.replace(" ", "") else [x]:
-                part = part.strip().strip('"')
+                part = part.strip()
+                if "+" not in part:
+                    part = part.strip('"')
                 if part and not part.startswith("/") and re.match(r"^[A-Za-z_][\w.]*(\s*\+.*)?$", part):
                     part = self._java_const(repo, cls, part if '"' in part or "+" in part else part)
                 elif "+" in part:
@@ -711,7 +749,7 @@ class Graph:
             cannos = {a["name"]: a for a in (c["annotations"] if c else [])}
             mannos = {a["name"]: a for a in fn["annotations"]}
             lang = fn["lang"]
-            if lang == "java":
+            if lang in ("java", "kotlin"):
                 if "FeignClient" in cannos:
                     self._feign_stub(fn, cannos, mannos)
                     continue
@@ -884,7 +922,7 @@ class Graph:
         """인터페이스에 선언된 매핑 → 구현 클래스 메서드 / 상위 클래스의 매핑 → 하위 컨트롤러 prefix 로"""
         for fid, e in list(self.entries.items()):
             fn = self.funcs[fid]
-            if fn["lang"] != "java" or e["framework"] != "spring":
+            if fn["lang"] not in ("java", "kotlin") or e["framework"] != "spring":
                 continue
             c = classes_by_fid.get(fid)
             if not c or not (c["kind"] == "interface" or not fn.get("has_body", True)):
@@ -925,7 +963,8 @@ class Graph:
 
     def _convention_entries(self, classes_by_fid: dict) -> None:
         """파일 위치/이름 규칙으로 정해지는 진입점: Next.js app/route.ts, pages/api, page.tsx(searchParams),
-        서버리스(Lambda) handler, Symfony #[Route], fastify.route({...})"""
+        서버리스(Lambda) handler, Symfony #[Route], fastify.route({...}), 모바일(Android Intent/딥링크, iOS URL/WebView 메시지)"""
+        self._mobile_entries()
         for fid, fn in self.funcs.items():
             if fid in self.entries or fn["kind"] == "file":
                 continue
@@ -995,7 +1034,7 @@ class Graph:
         verbs = {"GET", "POST", "PUT", "DELETE", "PATCH"}
         for c in self.calls:
             fn = self.funcs.get(c["caller"])
-            if not fn or fn["lang"] != "java" or len(c["args"]) < 2:
+            if not fn or fn["lang"] not in ("java", "kotlin") or len(c["args"]) < 2:
                 continue
             path, meth, ref = "", "", ""
             if c["name"] in verbs and c["args"][0]["literal"]:
@@ -1302,6 +1341,8 @@ class Graph:
                 status = "INTERNAL"
             elif e["framework"] == "php-file":
                 status = "DIRECT_FILE"
+            elif e["framework"] in ("android", "ios"):
+                status = "EXTERNAL"     # 모바일: 다른 앱/웹 페이지/푸시가 보낸 값이 그대로 들어옴
             elif fe_callers:
                 status = "FRONTEND_CALLED"
             elif routes_by_target.get(repo):
@@ -1417,7 +1458,65 @@ class Graph:
                                    "detail": detail})
                 break
         self._return_sinks(seen_line)
+        self._extra_sinks(seen_line)
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
+
+    _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\((?:[^()]*\|[^()]*)\)[+*]\s*\$?")
+
+    def _extra_sinks(self, seen_line: set) -> None:
+        """규칙 테이블로 표현하기 어려운 sink:
+        - 직접 만든 재귀 merge/extend 함수 (for-in + target[key] = ..., __proto__ 차단 없음) 호출 → 프로토타입 오염
+        - 중첩 수량자 정규식 리터럴 (catastrophic backtracking) → ReDoS
+        - Jackson @JsonTypeInfo(use = Id.CLASS / MINIMAL_CLASS) → 다형 역직렬화"""
+        merge_fns = {}
+        for fid, fn in self.funcs.items():
+            if fn["lang"] not in ("typescript", "tsx", "javascript") or fn["kind"] == "file":
+                continue
+            asg = fn.get("assigns") or {}
+            keyed = [k for k in asg if re.match(r"^[\w$.]+\[[\w$.]+\]$", k)]
+            if not keyed:
+                continue
+            calls = self._calls_by_caller.get(fid, [])
+            recursive = any(c["name"] == fn["name"] for c in calls)
+            guard = any(re.search(r"__proto__|constructor|prototype|hasOwnProperty|Object\.create\(null\)", a.get("text", ""))
+                        for v in asg.values() for a in v) or any("__proto__" in c["code"] for c in calls)
+            looped = any(re.search(r"(for\s*\(|forEach|Object\.(keys|entries))", c["code"]) for c in calls) or \
+                any(v for v in asg if v not in keyed and not v.startswith("<"))
+            if (recursive or looped) and not guard:
+                merge_fns[(fn["repo"], fn["name"])] = fid
+        for call in self.calls:
+            fn = self.funcs.get(call["caller"])
+            if not fn:
+                continue
+            if (fn["repo"], call["name"]) in merge_fns and merge_fns[(fn["repo"], call["name"])] != fn["id"]:
+                hits = [i for i, a in enumerate(call["args"]) if not a["literal"]]
+                if hits and (fn["id"], call["line"], "PROTO") not in seen_line:
+                    seen_line.add((fn["id"], call["line"], "PROTO"))
+                    self.sinks.append({"fid": fn["id"], "rule": "js-proto-merge", "cat": "PROTO", "sev": "high", "file": fn["file"],
+                                       "line": call["line"], "code": call["code"], "repo": fn["repo"],
+                                       "args": [call["args"][i] for i in hits], "require_source": True,
+                                       "detail": f"{call['name']}() = 재귀 병합 함수 (__proto__/constructor 차단 없음) "
+                                                 f"[{self.funcs[merge_fns[(fn['repo'], call['name'])]]['file']}]"})
+            if call["name"] in ("compile", "RegExp", "matches", "match", "search", "test", "preg_match", "fullmatch") and call["args"]:
+                a0 = call["args"][0]
+                if a0["literal"] and self._NESTED_Q.search(a0["text"]) and (fn["id"], call["line"], "DOS") not in seen_line:
+                    seen_line.add((fn["id"], call["line"], "DOS"))
+                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],
+                                       "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
+                                       "detail": f"중첩 수량자 정규식 {a0['text'][:60]} (입력 길이에 따라 역추적 폭증)"})
+        for lst in self.classes.values():
+            for c in lst:
+                for where, annos in [("클래스", c["annotations"])] + [(f"필드 {k}", v) for k, v in (c.get("field_annos") or {}).items()]:
+                    for a in annos:
+                        txt = " ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, (a.get("kv") or {}).values()))
+                        if a.get("name") == "JsonTypeInfo" and re.search(r"Id\.(CLASS|MINIMAL_CLASS)", txt):
+                            mid = c["methods"][0] if c["methods"] else self.file_scope.get((c["repo"], c["file"]))
+                            if not mid:
+                                continue
+                            self.sinks.append({"fid": mid, "rule": "java-jackson-typeinfo", "cat": "DESER", "sev": "high",
+                                               "file": c["file"], "line": a["line"], "code": f"@JsonTypeInfo({txt.strip()[:80]})",
+                                               "repo": c["repo"], "args": [],
+                                               "detail": f"{c['name']} {where}: 클래스 이름으로 역직렬화 대상 결정 (가젯 체인 위험)"})
 
     _REDIRECT_RET = re.compile(r"""^\s*["']redirect:[^"']*["']\s*\+|^\s*["']forward:[^"']*["']\s*\+""")
     _HTML_RET = re.compile(r"""["'`][^"'`]*<[a-zA-Z/!][^"'`]*["'`]""")
@@ -1433,9 +1532,9 @@ class Graph:
                 if not a.get("idents") and not a.get("sources"):
                     continue
                 cat = rule = ""
-                if fn["lang"] == "java" and self._REDIRECT_RET.match(text):
+                if fn["lang"] in ("java", "kotlin") and self._REDIRECT_RET.match(text):
                     cat, rule, sev = "REDIRECT", "java-return-redirect", "medium"
-                elif fn["lang"] == "java" and re.match(r"""^\s*["'][\w/\-]*/?["']\s*\+\s*\w""", text) and \
+                elif fn["lang"] in ("java", "kotlin") and re.match(r"""^\s*["'][\w/\-]*/?["']\s*\+\s*\w""", text) and \
                         not self._HTML_RET.search(text) and not any(x.get("name") == "ResponseBody" for x in fn["annotations"]):
                     cat, rule, sev = "SSTI", "java-view-name", "medium"
                 elif self._HTML_RET.search(text) and re.search(r"\+|%|\.format\(|\$\{|^[fF][\"']|\{\w+\}", text):

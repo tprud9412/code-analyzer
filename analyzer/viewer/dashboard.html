@@ -247,15 +247,14 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 <header>
   <h1>Code Path Analyzer</h1>
   <form class="gsearch" id="gsearch"><input id="gq" placeholder="함수 · URL · 파일 · 코드 검색 (Enter)"></form>
-  <div class="stats" id="stats"></div>
+  <div class="stats" id="stats" style="display:none"></div>
   <span class="chip" id="mode"></span>
   <button class="btn primary live-only" id="chatBtn" title="지금 보고 있는 것을 기준으로 AI 에게 바로 질문">💬 AI에게 질문</button>
   <button class="btn" id="themeBtn" title="테마 전환">◐</button>
 </header>
 <nav class="tabs" id="tabs">
   <button class="tab" data-v="analyze" id="tab-analyze">분석</button>
-  <button class="tab" data-v="review">검토 대상</button>
-  <button class="tab" data-v="findings">취약점 경로</button>
+  <button class="tab" data-v="review" data-group="review findings">검토 대상</button>
   <button class="tab" data-v="explore">탐색 · 소스</button>
   <button class="tab" data-v="services">서비스 맵</button>
   <button class="tab" data-v="entries" data-group="entries blind coverage unresolved wrappers">진단</button>
@@ -301,7 +300,8 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
         <span class="live-only" style="display:contents">
           <button class="btn primary" id="rverify" disabled title="체크한 후보를 AI 가 코드를 따라가며 판정">AI 검증</button>
           <button class="btn" id="rsink" disabled title="체크한 후보 중 위험 함수/템플릿 지점을 하나씩 다시 점검 (이미 판정한 것도)">AI 재검증</button>
-          <button class="btn" id="rdisc" disabled title="체크한 후보가 있는 레포를 AI 가 둘러보며 코드가 놓친 후보 찾기">추가 후보 찾기</button></span>
+          <button class="btn" id="rdisc" disabled title="체크한 후보가 있는 레포를 AI 가 둘러보며 코드가 놓친 후보 찾기">추가 후보 찾기</button>
+          <button class="btn" id="rpipe" title="오케스트레이터가 모듈별 가설 생성 → 전문 에이전트(인젝션/인증·인가/설정/로직) 병렬 분석 → 두 검증 에이전트 합의로 오탐 제거 → 합산. 체크한 후보가 있으면 그 레포만, 없으면 전체 레포">AI 전체 분석</button></span>
         <button class="btn" id="rclear" disabled>해제</button><span class="aistate small live-only" style="margin-left:auto"></span></div>
       <div class="selbar live-only" style="background:var(--panel)"><span class="small">내보내기 (동적 검증 도구용 · 체크한 것, 없으면 지금 목록 전체)</span>
         <button class="btn" data-export="csv" data-from="review">CSV</button><button class="btn" data-export="json" data-from="review">JSON</button></div>
@@ -331,6 +331,9 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
         <div class="row"><label>모델</label><input class="f" id="s_model" list="s_models" placeholder="LiteLLM 에 등록된 모델 이름" style="flex:1"><datalist id="s_models"></datalist></div>
         <details><summary>고급 설정</summary>
           <div class="row"><label>타임아웃(초)</label><input class="f" id="s_timeout" style="width:90px"><label>최대 단계</label><input class="f" id="s_steps" style="width:70px"><label>최대 토큰</label><input class="f" id="s_tokens" style="width:90px"></div>
+          <div class="row"><label title="두 번째 검증 에이전트(반증 담당) 모델. 비우면 위 모델 사용. 다른 모델이면 독립성이 높아짐">검증 B 모델</label><input class="f" id="s_modelb" style="width:200px" placeholder="(비우면 같은 모델)">
+            <label title="전문/검증 에이전트 동시 실행 수">동시 실행</label><input class="f" id="s_par" style="width:60px">
+            <label title="검증을 두 에이전트가 독립 수행 후 합의로 판정 (오탐 감소, 비용 2배)"><input type="checkbox" id="s_cons"> 이중 검증(합의)</label></div>
           <div class="row"><label>temperature</label><input class="f" id="s_temp" style="width:70px"><label>도구 모드</label><select class="f" id="s_tool" style="width:140px"><option value="auto">auto</option><option value="native">native (function calling)</option><option value="json">json (텍스트)</option></select></div>
           <div class="row"><label>TLS 검증</label><select class="f" id="s_tls" style="width:110px"><option value="true">사용</option><option value="false">끔</option></select><label>CA 파일</label><input class="f" id="s_ca" placeholder="(선택) 사내 CA 인증서 경로" style="flex:1"></div>
         </details>
@@ -367,6 +370,8 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
   <!-- 취약점 -->
   <section class="view" id="v-findings">
     <div class="col">
+      <div class="selbar" style="background:var(--panel)"><button class="btn" id="fback">← 검토 대상</button>
+        <span class="small">위험 지점(sink)에서 외부 입력까지 거꾸로 따라간 경로와 그래프</span></div>
       <div class="filters">
         <input class="f full" id="fq" placeholder="검색: 함수, 파일, 코드, 레포">
         <select class="f" id="fverdict"><option value="">도달 판정 전체</option></select>
@@ -415,6 +420,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
       <div class="graph"><div class="cy" id="cyX"></div>
         <div id="xhome" style="position:absolute;inset:0;overflow:auto;padding:18px 22px;background:var(--bg);z-index:3"></div>
         <div class="gtools">
+          <button class="btn" id="xback" title="이전 화면으로">← 뒤로</button><button class="btn" id="xhomeBtn" title="처음 화면 (API 목록)">처음</button>
           <label>호출자 깊이</label><input type="number" id="xup" value="2" min="0" max="8">
           <label>피호출 깊이</label><input type="number" id="xdown" value="1" min="0" max="8">
           <label>최대</label><input type="number" id="xlim" value="120" min="10" max="600">
@@ -505,7 +511,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const short = p => { const s = String(p||"").split("/"); return s.length > 3 ? "…/" + s.slice(-2).join("/") : p; };
 const toast = (m, ms) => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms || 2600); };
-const VL = {CLIENT_SIDE:"브라우저 코드", EXPOSURE_UNKNOWN:"노출 미확인", UNKNOWN:"노출 미확인", EXTERNAL:"외부 노출 도달",FRONTEND_CALLED:"프론트 호출",DIRECT_FILE:"PHP 직접접근",INTERNAL_ENTRY:"내부 전용",
+const VL = {CONFIG:"설정 점검", CLIENT_SIDE:"브라우저 코드", EXPOSURE_UNKNOWN:"노출 미확인", UNKNOWN:"노출 미확인", EXTERNAL:"외부 노출 도달",FRONTEND_CALLED:"프론트 호출",DIRECT_FILE:"PHP 직접접근",INTERNAL_ENTRY:"내부 전용",
   NOT_ROUTED:"라우트 미포함",NO_CALLER:"끊긴 체인",LIMIT:"탐색 한도",INTERNAL:"내부 전용",SANITIZED:"sanitizer 처리",ROUTE:"라우트 설정"};
 const AL = {REQUIRED:"인증 필요",LIKELY:"인증 추정",PUBLIC:"인증 없음",UNKNOWN:"인증 미확인"};
 const KL = {internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",
@@ -795,6 +801,7 @@ function updateFSel(){
   ["#fsink", "#fverify", "#fclear"].forEach(s => $(s).disabled = !fSelected.size);
   document.querySelectorAll("#flist .item").forEach(x => { const on = fSelected.has(x.dataset.key); x.classList.toggle("sel", on); const cb = x.querySelector(".fck"); if (cb) cb.checked = on; });
 }
+$("#fback").onclick = () => show("review");
 $("#flist").onclick = e => {
   const cb = e.target.closest(".fck");
   if (cb) { cb.checked ? fSelected.add(cb.dataset.key) : fSelected.delete(cb.dataset.key); updateFSel(); return; }
@@ -957,7 +964,15 @@ $("#xres").onclick = e => {
 };
 document.querySelectorAll(".subtab[data-p]").forEach(b => b.onclick = () => subtab(b.dataset.p));
 function subtab(p){ document.querySelectorAll(".subtab[data-p]").forEach(x => x.classList.toggle("on", x.dataset.p === p)); $("#xdetail").style.display = p === "detail" ? "block" : "none"; $("#xsource").style.display = p === "source" ? "flex" : "none"; }
-async function focusNode(id){
+let xHist = [];
+$("#xback").onclick = () => {
+  if (xHist.length) { const prev = xHist.pop(); if (prev === "__home__") { xCenter = null; exploreHome(); } else focusNode(prev, true); }
+  else { xCenter = null; exploreHome(); }
+};
+$("#xhomeBtn").onclick = () => { if (xCenter) xHist.push(xCenter); xCenter = null; exploreHome(); };
+async function focusNode(id, fromBack){
+  if (!fromBack && id !== xCenter) xHist.push(xCenter || "__home__");
+  if (xHist.length > 50) xHist.shift();
   xCenter = id; $("#xhome").style.display = "none";
   await drawNeighborhood(id);
   await nodeDetail(id);
@@ -1081,14 +1096,20 @@ function buildServiceGraph(hot){
 }
 function applyServiceFilter(){
   const q = $("#sq").value.toLowerCase(), r = $("#srole").value, iso = $("#siso").checked, sy = $("#ssys").value;
+  // ':visible' 은 그려지기 전에는 false 라서(크기 0) 그룹이 통째로 숨겨지던 문제 → 데이터로 직접 판단
+  const shown = new Set();
   cyS.batch(() => {
     cyS.nodes().forEach(n => { const d = n.data(); if (d.k === "internet" || d.k === "group") return;
       let ok = (!q || d.id.toLowerCase().includes(q)) && (!r || d.role === r) && (!sy || d.n.system === sy);
-      if (iso && d.n.system === "독립") ok = false; n.style("display", ok ? "element" : "none"); });
-    cyS.nodes().forEach(n => { if (n.data("k") === "group") n.style("display", n.children(":visible").length ? "element" : "none"); });
-    const inet = cyS.getElementById("__internet__"); inet.style("display", inet.connectedEdges().filter(e => e.target().visible()).length ? "element" : "none");
+      if (iso && (d.n.system === "독립" || !d.n.system)) ok = false;
+      n.style("display", ok ? "element" : "none"); if (ok) shown.add(d.id); });
+    cyS.nodes().forEach(n => { if (n.data("k") === "group") { const ok = n.children().some(c => shown.has(c.id())); n.style("display", ok ? "element" : "none"); if (ok) shown.add(n.id()); } });
+    const inet = cyS.getElementById("__internet__");
+    const iok = inet.connectedEdges().some(e => shown.has(e.target().id()));
+    inet.style("display", iok ? "element" : "none"); if (iok) shown.add("__internet__");
   });
-  cyS.elements(":visible").layout({...LR, rankSep:110, nodeSep:14}).run(); cyS.fit(cyS.elements(":visible"), 30);
+  const vis = cyS.nodes().filter(n => shown.has(n.id())); const els = vis.union(vis.edgesWith(vis));
+  els.layout({...LR, rankSep:110, nodeSep:14}).run(); setTimeout(() => { cyS.resize(); cyS.fit(els, 30); }, 30);
 }
 ["#sq", "#srole", "#siso", "#ssys"].forEach(s => $(s).addEventListener("input", () => cyS && applyServiceFilter()));
 $("#sgroup").addEventListener("input", () => cyS && buildServiceGraph());
@@ -1200,7 +1221,7 @@ async function renderUnresolved(){
 }
 
 /* ================================================================ 검토 대상 */
-const TL = {OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
+const TL = {RACE:"경쟁 조건 / 트랜잭션", OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
 const RVL = {CONFIRMED:"취약 확인", LIKELY:"가능성 높음", NEEDS_DYNAMIC:"동적 확인 필요", FALSE_POSITIVE:"오탐", UNSURE:"판단 보류"};
 const EVK = {"auth:":"인증 근거", authz:"권한 검사", principal:"로그인 사용자", owner:"소유자 비교", sibling:"다른 진입점 비교", binding:"요청 바인딩", dto:"DTO", flow:"값 전달",
   "frontend-request":"프론트 요청", input:"입력", condition:"조건", "state-action":"상태 변경", "session-write":"세션 저장", "session-read":"세션 읽기", sink:"SINK", template:"템플릿", ai:"AI 근거"};
@@ -1257,7 +1278,8 @@ async function openCand(key){
   let h = `<div class="ev-head"><span class="badge p-${c.priority}">${c.priority}</span><span class="badge b-cat">${esc(TL[c.type] || c.type)}</span><span class="badge b-cat">${esc(c.cat)}</span>
     ${en.exposure ? `<span class="badge b-${en.exposure}">${VL[en.exposure] || en.exposure}</span>` : ""}${authBadge(en.auth)}${revBadge(c.review)}<span class="score">점수 ${c.score} · key ${c.key} <button class="btn" style="padding:0 6px" data-copy="${c.key}">⧉</button></span></div>`;
   h += `<div class="ev-title">${esc(c.title)}</div>${locLine(c.repo, c.file, c.line)}`;
-  if (c.fid && LIVE) h += `<div class="row"><a class="lnk" data-node="${esc(c.fid)}">탐색 탭에서 호출 그래프 보기 →</a>${c.finding_idx != null ? ` <a class="lnk" data-finding="${c.finding_idx}">경로 보기 →</a>` : ""}</div>`;
+  if (c.finding_idx != null) h += `<div class="row"><button class="btn primary" data-finding="${c.finding_idx}">경로 · 그래프 보기 (외부 → … → 위험 지점)</button>${c.fid && LIVE ? `<a class="lnk" data-node="${esc(c.fid)}">이 함수 주변 호출 관계 →</a>` : ""}</div>`;
+  else if (c.fid && LIVE) h += `<div class="row"><a class="lnk" data-node="${esc(c.fid)}">이 함수 주변 호출 관계 (탐색) →</a></div>`;
   if (en.method) h += `<dl class="kv"><dt>진입점</dt><dd class="mono">${esc(en.method)} ${esc(en.path)} <span class="small">(${esc(en.framework || "")})</span></dd>
     <dt>외부 경로</dt><dd class="mono">${(en.external_paths || []).map(esc).join("<br>") || "-"}</dd><dt>인증 판정</dt><dd>${authBadge(en.auth)} ${esc(en.auth_detail || "")}</dd></dl>`;
   if ((c.flags || []).length) h += `<p class="sec-title">코드가 찾은 사실</p>` + c.flags.map(f => `<div class="flag">${esc(f)}</div>`).join("");
@@ -1366,6 +1388,10 @@ function aiDone(){
   syncNow();
 }
 if (LIVE) {
+  $("#rpipe").onclick = async () => {
+    const repos = [...new Set([...rSelRepo.entries()].filter(([k]) => rSelected.has(k)).map(([, r]) => r))];
+    try { const r = await jpost("/api/review/pipeline", repos.length ? {repos} : {}); toast(`AI 전체 분석 시작: 레포 ${r.repos.length}개`); aiLogOff = 0; $("#aijobLog").textContent = ""; $("#aijob").classList.add("open"); pollAI(); } catch(e) { toast(e.message, 5000); }
+  };
   $("#rdisc").onclick = async () => {
     const repos = [...new Set([...rSelRepo.entries()].filter(([k]) => rSelected.has(k)).map(([, r]) => r))];
     if (!repos.length) { toast("후보를 체크하세요. 체크한 후보가 있는 레포를 둘러봅니다", 4000); return; }
@@ -1580,7 +1606,7 @@ async function renderBlind(){
 /* ================================================================ AI · 검증 관리 */
 let aiInit = false, aiLogOff = 0, aiPollH = null;
 const SET = {LLM_ENABLED:"#s_enabled", LLM_BASE_URL:"#s_url", LLM_API_KEY:"#s_key", LLM_MODEL:"#s_model", LLM_TIMEOUT:"#s_timeout", LLM_MAX_STEPS:"#s_steps", LLM_MAX_TOKENS:"#s_tokens",
-  LLM_TEMPERATURE:"#s_temp", LLM_TOOL_MODE:"#s_tool", LLM_VERIFY_TLS:"#s_tls", LLM_CA_BUNDLE:"#s_ca"};
+  LLM_TEMPERATURE:"#s_temp", LLM_TOOL_MODE:"#s_tool", LLM_VERIFY_TLS:"#s_tls", LLM_CA_BUNDLE:"#s_ca", LLM_MODEL_B:"#s_modelb", LLM_PARALLEL:"#s_par", LLM_CONSENSUS:"#s_cons"};
 const formSettings = () => Object.fromEntries(Object.entries(SET).map(([k, sel]) => [k, $(sel).type === "checkbox" ? ($(sel).checked ? "true" : "false") : $(sel).value.trim()]));
 function savedText(s){
   if (!s.saved_at) return `<span class="ngx">아직 저장 안 됨</span>`;
@@ -1635,7 +1661,7 @@ async function pollAI(watchKey){
   aiLogOff = rv.log_len;
   if (rv.log) { $("#aijobLog").textContent += rv.log; $("#aijobLog").scrollTop = 1e9; }
   if (rv.status === "running") $("#aijob").classList.add("open");
-  const stTxt = `${({discover:"추가 후보 찾기", verify:"검증·정제", sink:"재검증", structure:"구조 분석"})[rv.kind] || ""} ${({running:"실행 중", done:"완료", stopped:"중지됨"})[rv.status] || rv.status} · ${rv.done + rv.failed}/${rv.total}${rv.failed ? ` (실패 ${rv.failed})` : ""}${rv.kind === "discover" ? ` · 새 후보 ${rv.found}개` : rv.kind === "structure" ? ` · 보정 제안 ${rv.found}개` : ""}`;
+  const stTxt = `${({pipeline:"AI 전체 분석", discover:"추가 후보 찾기", verify:"검증·정제", sink:"재검증", structure:"구조 분석"})[rv.kind] || ""} ${({running:"실행 중", done:"완료", stopped:"중지됨"})[rv.status] || rv.status} · ${rv.done + rv.failed}/${rv.total}${rv.failed ? ` (실패 ${rv.failed})` : ""}${rv.kind === "pipeline" ? ` · 확인/가능성/동적확인 ${rv.found}건` : rv.kind === "discover" ? ` · 새 후보 ${rv.found}개` : rv.kind === "structure" ? ` · 보정 제안 ${rv.found}개` : ""}`;
   $("#aijobT").textContent = "AI " + stTxt; $("#aijobStop").style.display = rv.status === "running" ? "" : "none";
   if (watchKey && document.getElementById("aiOneState")) $("#aiOneState").textContent = stTxt;
   if (rv.status === "running") { aiPollH = setTimeout(() => pollAI(watchKey), 1500); return; }

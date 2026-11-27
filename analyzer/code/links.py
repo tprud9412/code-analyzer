@@ -312,7 +312,7 @@ def java_gateway_routes(g) -> None:
         if c["name"] != "uri" or not c["args"] or not c["args"][0]["literal"]:
             continue
         fn = g.funcs.get(c["caller"])
-        if fn is None or fn["lang"] != "java":
+        if fn is None or fn["lang"] not in ("java", "kotlin"):
             continue
         recv = c["recv"]
         if "path(" not in recv and "host(" not in recv:
@@ -380,7 +380,7 @@ def link_events(g) -> None:
         lang = fn["lang"]
         for a in fn["annotations"]:
             nm = a["name"]
-            if lang == "java" and nm in ("KafkaListener", "RabbitListener", "JmsListener", "SqsListener",
+            if lang in ("java", "kotlin") and nm in ("KafkaListener", "RabbitListener", "JmsListener", "SqsListener",
                                          "StreamListener", "KafkaHandler"):
                 vals = []
                 for k in ("topics", "queues", "destination", "value", "topicPattern", "target"):
@@ -391,14 +391,14 @@ def link_events(g) -> None:
                 for v in vals:
                     t = _resolve_cfg(g, fn["repo"], str(v))
                     consumers[f"topic:{t}"].append((fid, fn["file"], a["line"], f"@{nm}({t})"))
-            elif lang == "java" and nm in ("EventListener", "TransactionalEventListener", "Subscribe", "EventHandler"):
+            elif lang in ("java", "kotlin") and nm in ("EventListener", "TransactionalEventListener", "Subscribe", "EventHandler"):
                 t = next(iter(fn["param_types"].values()), "")
                 if t:
                     consumers[f"event:{fn['repo']}:{t}"].append((fid, fn["file"], a["line"], f"@{nm} ({t})"))
             elif lang == "python" and nm in ("task", "shared_task", "periodic_task"):
                 key = a["kv"].get("name") or fn["name"]
                 consumers[f"celery:{fn['repo']}:{key}"].append((fid, fn["file"], a["line"], f"@{a.get('recv', '')}.{nm}"))
-        if fn["lang"] == "java" and fn["name"] == "onApplicationEvent" and fn["param_types"]:
+        if fn["lang"] in ("java", "kotlin") and fn["name"] == "onApplicationEvent" and fn["param_types"]:
             t = next(iter(fn["param_types"].values()))
             consumers[f"event:{fn['repo']}:{t}"].append((fid, fn["file"], fn["line"], f"ApplicationListener<{t}>"))
     inline_at = defaultdict(list)
@@ -446,7 +446,7 @@ def link_events(g) -> None:
         if fn is None or not c["args"]:
             continue
         keys, lang, recv = [], fn["lang"], c["recv"]
-        if lang == "java":
+        if lang in ("java", "kotlin"):
             if c["name"] in ("send", "sendDefault", "sendMessage") and re.search(r"(?i)kafka|producer|template", recv):
                 keys = [f"topic:{_resolve_cfg(g, fn['repo'], t)}" for t in _lits(c["args"][:1])]
             elif c["name"] in ("convertAndSend", "send", "convertSendAndReceive") and re.search(r"(?i)rabbit|amqp|jms|template", recv):

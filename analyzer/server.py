@@ -266,6 +266,44 @@ class State:
         threading.Thread(target=self._run_discover, args=(repos,), daemon=True).start()
         return self.review
 
+    def start_pipeline(self, repos: list[str]) -> dict:
+        repos = [r for r in repos if r in self.g.aliases] if self.g else []
+        self._begin("pipeline", len(repos))
+        threading.Thread(target=self._run_pipeline, args=(repos,), daemon=True).start()
+        return self.review
+
+    def _run_pipeline(self, repos):
+        from .review.pipeline import Pipeline
+        rv = self.review
+        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
+        log(f"[AI 전체 분석] 레포 {len(repos)}개 — 오케스트레이터 → 스페셜리스트(병렬) → 이중 검증(합의) → 합산")
+        try:
+            pl = Pipeline(self, log=log, stop=lambda: self.review_stop)
+        except Exception as e:  # noqa: BLE001
+            log(f"  → 시작 실패: {e}")
+            rv["failed"] = len(repos)
+            self._finish_job(rv)
+            return
+        for r in repos:
+            if self.review_stop:
+                log("[중지됨]")
+                break
+            rv["current"] = r
+            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {r}")
+            try:
+                res = pl.run_repo(r)
+                rv["done"] += 1
+                kept = [x for x in res["saved"] if x["verdict"] in ("CONFIRMED", "LIKELY", "NEEDS_DYNAMIC")]
+                rv["found"] += len(kept)
+                fp = sum(1 for x in res["saved"] if x["verdict"] == "FALSE_POSITIVE")
+                log(f"  → 저장 {len(res['saved'])}건 (취약/가능성/동적확인 {len(kept)}, 합의로 제거된 오탐 {fp}) · 토큰 {res['usage']}")
+                with self.lock:
+                    self._merge_ai_candidates()
+            except Exception as e:  # noqa: BLE001
+                rv["failed"] += 1
+                log(f"  → 실패: {e}")
+        self._finish_job(rv)
+
     def start_structure(self, repos: list[str]) -> dict:
         repos = [r for r in repos if r in self.g.aliases] if self.g else []
         self._begin("structure", len(repos))
@@ -300,7 +338,11 @@ class State:
         from .review.agent import review_candidate
         rv = self.review
         log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
-        log("[" + ("취약 sink 재검증" if mode == "sink" else "후보 검증·정제") + f"] {len(keys)}건")
+        from .review.llm import load_settings
+        from .review.pipeline import dual_verify_candidate
+        consensus_on = str(load_settings().get("LLM_CONSENSUS", "true")).lower() in ("true", "1", "yes", "on")
+        log("[" + ("취약 sink 재검증" if mode == "sink" else "후보 검증·정제") + f"] {len(keys)}건" +
+            (" · 두 에이전트 독립 검증 후 합의" if consensus_on else ""))
         src = SourceCache(self.root)
         for k in keys:
             if self.review_stop:
@@ -310,7 +352,12 @@ class State:
             rv["current"] = c["title"] if c else k
             log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {c['type']} {c['title']}")
             try:
-                rec = review_candidate(self, c, _snippets(src, c), log=log, stop=lambda: self.review_stop, mode=mode)
+                if consensus_on:
+                    rec = dual_verify_candidate(self, c, _snippets(src, c), log=log, stop=lambda: self.review_stop, mode=mode)
+                    cs = rec.get("consensus") or {}
+                    log(f"  (이중 검증 A={cs.get('a')} B={cs.get('b')} {'합의' if cs.get('agree') else '불일치'})")
+                else:
+                    rec = review_candidate(self, c, _snippets(src, c), log=log, stop=lambda: self.review_stop, mode=mode)
                 rv["results"][k] = rec["verdict"]
                 rv["done"] += 1
                 extra = (f" · 우선순위 → {rec['priority']}" if rec.get("priority") else "") + \
@@ -757,6 +804,12 @@ class Handler(BaseHTTPRequestHandler):
                         cand_repos.sort(key=weight)
                     repos = cand_repos[:int(b.get("limit", 5))]
                 st.start_discover(repos)
+                return self._json({"ok": True, "total": st.review["total"], "repos": repos})
+            if u.path == "/api/review/pipeline":
+                if st.g is None:
+                    return self._err("로드된 분석이 없습니다", 409)
+                repos = b.get("repos") or [r for r in sorted(st.g.aliases) if st.g.role(r) not in ("infra", "proxy")]
+                st.start_pipeline(repos)
                 return self._json({"ok": True, "total": st.review["total"], "repos": repos})
             if u.path == "/api/review/stop":
                 st.review_stop = True

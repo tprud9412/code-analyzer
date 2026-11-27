@@ -234,7 +234,7 @@ def _ls(path: str) -> dict:
         if os.name == "nt":
             drives = [f"{d}:\\" for d in string.ascii_uppercase if os.path.exists(f"{d}:\\")]
             return {"path": "", "parent": None, "dirs": [{"name": d, "path": d, "repo": ""} for d in drives]}
-        path = "/"
+        path = str(Path.home())   # macOS/Linux: 홈 폴더부터
     p = Path(path).expanduser()
     if not p.is_dir():
         raise ValueError(f"폴더가 아닙니다: {p}")

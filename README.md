@@ -6,65 +6,76 @@
 
 지원 언어: Java, PHP, Python, TypeScript, JavaScript (Node)
 
-## 빠른 시작
+## 빠른 시작 (macOS)
 
-**준비물**: Python 3.10~3.13, git (인터넷 불필요)
+**준비물**: Python 3.10~3.14, git. 인터넷은 필요 없다.
 
-```powershell
+> macOS 에 기본으로 있는 `/usr/bin/python3` 는 3.9 라 쓸 수 없다. python.org 설치 파일이나 Homebrew Python, 사내 배포 Python 을 쓴다.
+> `install.sh` 가 `python3.13`, `python3.12`, … , `/opt/homebrew/bin/python3` 순서로 알아서 찾는다.
+> Apple Silicon(M1~)과 Intel Mac 모두 지원한다.
+
+```bash
 # 1. 받기 (처음 한 번)
-git clone https://github.com/<계정>/code-analyzer.git
-cd code-analyzer
+git clone https://github.com/<계정>/code-analyzer.git ~/tools/code-analyzer
+cd ~/tools/code-analyzer
 
 # 2. 설치 (오프라인, vendor/wheels 사용)
-.\install.ps1                      # Linux/macOS: sh install.sh
+sh install.sh
+#   Python 을 직접 지정할 때: PYTHON=/opt/homebrew/bin/python3.12 sh install.sh
 
 # 3. 동작 확인 (마지막 줄이 "통과" 면 정상)
-.\.venv\Scripts\python.exe tests\e2e.py
+.venv/bin/python tests/e2e.py
 
 # 4. 대시보드 실행
-.\run.ps1 D:\work\repos            # Linux/macOS: sh run.sh /work/repos
+sh run.sh ~/work/repos
 ```
 
-- `D:\work\repos` 는 **레포 폴더들이 들어 있는 상위 폴더**. 폴더 없이 `.\run.ps1` 만 실행하면 화면의 "분석 실행" 탭에서 고를 수 있다.
-- 실행하면 브라우저가 자동으로 열린다. 안 열리면 콘솔에 찍힌 `http://127.0.0.1:8800/?t=...` 주소를 그대로 연다 (토큰 포함 주소여야 접속됨).
-- 포트 변경: `.\run.ps1 -Port 8900 D:\work\repos` / 지난 결과만 보기: `.\run.ps1 --load <분석 id>`
-- 종료: 콘솔에서 `Ctrl+C`.
-- PowerShell 이 스크립트 실행을 막으면: `powershell -ExecutionPolicy Bypass -File .\install.ps1` (run.ps1 도 동일).
+- `~/work/repos` 는 **레포 폴더들이 들어 있는 상위 폴더**다. 폴더 없이 `sh run.sh` 만 실행하면 화면의 "분석 실행" 탭에서 고를 수 있다 (홈 폴더부터 탐색).
+- 실행하면 기본 브라우저가 열린다. 안 열리면 터미널에 찍힌 `http://127.0.0.1:8800/?t=...` 주소를 그대로 연다. 토큰이 포함된 주소여야 접속된다.
+- 포트 변경: `sh run.sh --port 8900 ~/work/repos`
+- 지난 결과만 보기: `sh run.sh --load <분석 id>`
+- 종료: 터미널에서 `Ctrl+C`.
+- **레포를 `~/Desktop`, `~/Documents`, `~/Downloads` 에 두지 않는다.** macOS 개인정보 보호 때문에 터미널 권한이 없으면 폴더가 비어 보이거나 일부 파일을 못 읽는다. 꼭 거기 둬야 한다면 시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에서 터미널을 허용한다.
+- 레포가 아주 많으면 처음 분석은 오래 걸린다. 두 번째부터는 바뀐 레포만 다시 파싱한다 (`output/cache/`).
 
 **업데이트**
 
-```powershell
+```bash
+cd ~/tools/code-analyzer
 git pull
-.\install.ps1          # requirements 가 바뀐 경우에만 필요, 다시 실행해도 무해
+sh install.sh          # 패키지가 바뀐 경우에만 필요하다. 다시 실행해도 문제없다.
 ```
 
-`git pull` 이 히스토리 충돌로 실패하면 폴더를 지우고 다시 clone 한다 (`output/`, `rules/*.yml` 은 미리 백업).
+`git pull` 이 히스토리 충돌로 실패하면 폴더를 지우고 다시 clone 한다. 그 전에 `output/` 과 `rules/*.yml` 을 백업한다.
 
-**문제가 있을 때 보낼 것**: 콘솔의 `[coverage]` 줄, 해석률 탭의 하위 레포 몇 개와 "자주 놓친 이름", 대시보드 오류 메시지.
+**문제가 있을 때 보낼 것**: 터미널의 `[coverage]` 줄, 해석률 탭에서 해석률이 낮은 레포 몇 개와 "자주 놓친 이름", 대시보드 오류 메시지.
 소스 코드나 report.html 자체는 보내지 않는다.
+
+Windows 에서는 `.\install.ps1` 으로 설치하고 `.\run.ps1 D:\work\repos` 로 실행한다.
 
 ## 설치 (오프라인)
 
-필요한 Python 패키지는 전부 `vendor/wheels/`에 들어 있다 (Windows / Linux x86_64 / macOS arm64, Python 3.10~3.13).
+필요한 Python 패키지는 전부 `vendor/wheels/`에 들어 있다 (macOS arm64·Intel / Linux x86_64 / Windows, Python 3.10~3.14).
 웹 화면도 시각화 라이브러리를 내장하고 있어 외부 리소스를 불러오지 않는다.
 
+```bash
+sh install.sh                                   # macOS / Linux
+.venv/bin/python tests/e2e.py                   # 통합 테스트 (모두 OK 면 정상)
+.venv/bin/python tests/rules_test.py            # 룰 단위 테스트
+```
 ```powershell
 .\install.ps1                                   # Windows
-.\.venv\Scripts\python.exe tests\e2e.py         # 통합 테스트 (모두 OK 면 정상)
-.\.venv\Scripts\python.exe tests\rules_test.py  # 룰 단위 테스트
-```
-```bash
-sh install.sh                                   # Linux / macOS
-.venv/bin/python tests/e2e.py
+.\.venv\Scripts\python.exe tests\e2e.py
 ```
 
 ## 사용법
 
 ### 1) 웹 대시보드 (권장)
 
-```powershell
-.\.venv\Scripts\python.exe cli.py serve                 # 브라우저가 열림 → "분석 실행" 탭에서 폴더 지정
-.\.venv\Scripts\python.exe cli.py serve D:\work\repos   # 시작하면서 바로 분석
+```bash
+sh run.sh                     # 브라우저가 열림 → "분석 실행" 탭에서 폴더 지정
+sh run.sh ~/work/repos        # 시작하면서 바로 분석
+# 같은 동작: .venv/bin/python cli.py serve ~/work/repos
 ```
 
 - `127.0.0.1` 에만 바인딩되고, 콘솔에 출력되는 토큰 URL 로 접속해야 한다 (다른 PC/다른 사이트에서 접근 불가).
@@ -85,10 +96,10 @@ sh install.sh                                   # Linux / macOS
 ### 2) 명령행
 
 ```bash
-python cli.py analyze D:\work\repos            # → output/report.html (오프라인 단일 파일, 대시보드와 같은 화면)
-python cli.py analyze D:\work\repos --only "order|user"
-python cli.py trace --root D:\work\repos grp/order/src/main/java/x/OrderDao.java:42
-python cli.py fetch --gitlab https://gitlab.example.com --group my-group   # GITLAB_TOKEN 환경변수 필요
+.venv/bin/python cli.py analyze ~/work/repos            # → output/report.html (오프라인 단일 파일, 대시보드와 같은 화면)
+.venv/bin/python cli.py analyze ~/work/repos --only "order|user"
+.venv/bin/python cli.py trace --root ~/work/repos grp/order/src/main/java/x/OrderDao.java:42
+.venv/bin/python cli.py fetch --gitlab https://gitlab.example.com --group my-group   # GITLAB_TOKEN 환경변수 필요
 ```
 
 레포 인식: `.git` 이 있거나 빌드 파일(pom.xml, package.json, composer.json, requirements.txt …)이 있는 폴더,

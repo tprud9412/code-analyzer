@@ -218,7 +218,11 @@ class Workspace:
         if fn is None or name.startswith("_") or name == "call":
             return {"error": f"없는 도구: {name}"}
         try:
-            return fn(**{k: v for k, v in (args or {}).items() if k in fn.__code__.co_varnames})
+            import inspect
+            params = inspect.signature(fn).parameters
+            if any(p.kind == p.VAR_KEYWORD for p in params.values()):
+                return fn(**(args or {}))
+            return fn(**{k: v for k, v in (args or {}).items() if k in params})
         except Exception as e:  # noqa: BLE001
             return {"error": f"{type(e).__name__}: {e}"}
 

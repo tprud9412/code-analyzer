@@ -26,7 +26,15 @@ CHAT_SYSTEM = """너는 소스코드 보안 분석을 돕는 조수다. 사용�
 - API(진입점)를 설명할 때는 메서드·경로, 외부 노출 여부와 게이트웨이 경로, 인증, 받는 입력, 내부에서 어디까지 가는지(서비스 → DB 등)를 정리해라.
 - 취약점을 설명할 때는 어떤 입력이 어떤 경로로 위험 지점에 가는지, 막는 장치가 있는지, 확인하려면 어떤 요청을 보내면 되는지 알려줘라.
 - 검토 후보를 가리킬 때는 후보 key 를 함께 적어라 (예: [key:ab12cd34ef56]).
-- 한국어로 간결하게. 표나 목록을 써도 된다."""
+- 한국어로 간결하게. 표나 목록을 써도 된다.
+
+결과는 대화로만 끝내지 말고 데이터로 남겨라 (화면 목록에 바로 반영된다):
+- 사용자가 '검증해봐/확인해봐/맞는지 봐' 처럼 판단을 요청하면, 확인한 뒤 해당 후보마다 record_verdict 로 판정을 저장해라.
+  (후보 key 를 모르면 search_candidates 로 먼저 찾는다. 위험 함수 지점을 점검했다면 sink_check 도 채운다)
+- 사용자가 '찾아봐/더 있는지 봐' 처럼 탐색을 요청해서 새 위험 지점을 찾으면, 이미 있는 후보인지 search_candidates 로 확인하고
+  없는 것만 add_candidate 로 추가해라.
+- 호출 관계가 빠지거나 틀렸거나, 서비스 이름이 어느 레포인지 알아냈으면 propose_correction 으로 보정 제안을 남겨라.
+- 단순 설명 질문에는 저장하지 않는다. 저장했으면 답에 무엇을 저장했는지 짧게 적어라."""
 
 CHAT_TOOLS = [t for t in DISCOVER_TOOLS if t["name"] not in ("report_candidate", "finish")] + [
     {"name": "search_candidates", "description": "검토 후보(취약 후보) 검색. text 는 경로/함수/파일/레포/근거 일부, type 은 INJECTION/AUTHZ/MASS_ASSIGN/TEMPLATE/STATE_SKIP 등.",
@@ -35,10 +43,81 @@ CHAT_TOOLS = [t for t in DISCOVER_TOOLS if t["name"] not in ("report_candidate",
      "parameters": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
     {"name": "repo_overview", "description": "레포 요약: 역할, 진입점 수, 다른 레포와의 연결, AI 구조 분석 메모.",
      "parameters": {"type": "object", "properties": {"repo": {"type": "string"}}, "required": ["repo"]}},
+    {"name": "record_verdict", "description": "후보 하나에 대한 판정을 저장 (검증 결과로 목록에 반영).",
+     "parameters": {"type": "object", "properties": {
+         "key": {"type": "string"}, "verdict": {"type": "string", "enum": list(store.VERDICTS)},
+         "confidence": {"type": "string", "enum": ["high", "medium", "low"]}, "reason": {"type": "string"},
+         "evidence": {"type": "array", "items": {"type": "object", "properties": {
+             "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}},
+         "test_request": {"type": "string"}, "priority": {"type": "string", "enum": ["P1", "P2", "P3"]},
+         "sink_check": {"type": "object", "properties": {"sink": {"type": "string"}, "tainted_arg": {"type": "string"},
+                                                         "path": {"type": "string"}, "sanitizer": {"type": "string"},
+                                                         "reachability": {"type": "string"}}}},
+         "required": ["key", "verdict", "reason"]}},
+    {"name": "add_candidate", "description": "새로 찾은 취약 후보를 검토 대상에 추가 (이미 있는지 search_candidates 로 먼저 확인).",
+     "parameters": {"type": "object", "properties": {
+         "type": {"type": "string", "enum": sorted(store.AI_TYPES)}, "cat": {"type": "string"},
+         "priority": {"type": "string", "enum": ["P1", "P2", "P3"]}, "title": {"type": "string"},
+         "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "fid": {"type": "string"},
+         "reason": {"type": "string"}, "request_template": {"type": "string"},
+         "evidence": {"type": "array", "items": {"type": "object", "properties": {
+             "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}}},
+         "required": ["type", "title", "repo", "file", "line", "reason"]}},
+    {"name": "propose_correction", "description": "호출 관계/레포 연결/서비스 이름 보정 제안 (사람이 승인하면 재분석 때 반영).",
+     "parameters": {"type": "object", "properties": {
+         "op": {"type": "string", "enum": ["add_edge", "remove_edge", "add_entry", "add_link", "alias"]},
+         "src": {"type": "string"}, "dst": {"type": "string"}, "fid": {"type": "string"}, "method": {"type": "string"},
+         "path": {"type": "string"}, "src_repo": {"type": "string"}, "dst_repo": {"type": "string"}, "kind": {"type": "string"},
+         "etype": {"type": "string", "enum": ["call", "http", "event"]}, "name": {"type": "string"}, "repo": {"type": "string"},
+         "reason": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}},
+         "required": ["op", "reason"]}},
 ]
+VERDICT_LABEL = store.VERDICTS
 
 
 class ChatWorkspace(Workspace):
+    def __init__(self, state, on_data=None, model=""):
+        super().__init__(state)
+        self.on_data = on_data or (lambda ev: None)
+        self.by = f"chat:{model}" if model else "chat"
+
+    # ---------------------------------------------------------- 데이터로 남기기
+    def record_verdict(self, key, verdict, reason="", confidence="", evidence=None, test_request="", priority="", sink_check=None):
+        c = self.st.cand_by_key.get(key)
+        if not c:
+            return {"error": "없는 후보 key (search_candidates 로 확인)"}
+        rec = store.add_verdict(key, verdict, reason, "chat", self.by, confidence, evidence,
+                                {"test_request": (test_request or "")[:4000], "priority": (priority or "").upper()[:2],
+                                 "sink_check": sink_check if isinstance(sink_check, dict) else None,
+                                 "mode": "sink" if sink_check else "verify", "type": c["type"], "title": c["title"]})
+        self.on_data({"kind": "data", "op": "verdict", "key": key, "text": f"판정 저장: {c['title']} → {VERDICT_LABEL.get(rec['verdict'], rec['verdict'])}"})
+        return {"ok": True, "saved": rec["verdict"]}
+
+    def add_candidate(self, **a):
+        existing = {(x["repo"], x["file"], x["title"]) for x in self.st.candidates}
+        if (a.get("repo"), a.get("file"), a.get("title")) in existing:
+            return {"ok": False, "error": "이미 있는 후보"}
+        if a.get("repo") not in self.g.aliases:
+            return {"ok": False, "error": f"없는 레포: {a.get('repo')}"}
+        try:
+            rec = store.add_ai_candidate(a, by=self.by)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        with self.st.lock:
+            self.st._merge_ai_candidates()
+        self.on_data({"kind": "data", "op": "candidate", "key": rec["key"], "text": f"후보 추가: [{rec['priority']}] {rec['title']} ({rec['repo']}/{rec['file']}:{rec['line']})"})
+        return {"ok": True, "key": rec["key"]}
+
+    def propose_correction(self, **a):
+        try:
+            rec = store.add_correction(a, by=self.by, from_key="chat", status="proposed")
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        what = (f"{rec['name']} → {rec['repo']}" if rec["op"] == "alias" else f"{rec['src_repo']} → {rec['dst_repo']}" if rec["op"] == "add_link"
+                else f"{rec.get('src') or rec.get('fid')} → {rec.get('dst') or rec.get('path')}")
+        self.on_data({"kind": "data", "op": "correction", "text": f"보정 제안 저장 ({rec['op']}): {what} — 설정 탭/서비스 맵에서 승인"})
+        return {"ok": True, "id": rec["id"]}
+
     def search_candidates(self, text="", type="", repo=""):  # noqa: A002
         q = (text or "").lower()
         out = []
@@ -176,7 +255,7 @@ class ChatManager:
     def _run(self, state, conv: Conversation):
         try:
             cl = Client()
-            ws = ChatWorkspace(state)
+            ws = ChatWorkspace(state, on_data=lambda ev: conv.events.append({**ev, "at": time.time()}), model=cl.model)
             native = cl.tool_mode in ("auto", "native")
             spec = [{"type": "function", "function": t} for t in CHAT_TOOLS]
             max_steps = max(int(cl.s.get("LLM_MAX_STEPS") or 15), 8)

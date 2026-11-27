@@ -500,6 +500,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(_ls(q.get("path", "")))
         if path == "/api/settings":
             return self._json(LLM.masked())
+        if path == "/api/version":     # 판정/후보/보정이 바뀌었는지 (대시보드 실시간 동기화)
+            return self._json({"v": RV.VERSION, "run_id": st.run_id, "candidates": len(st.candidates)})
         if path == "/api/review/status":
             rv = st.review
             off = int(q.get("log_offset", 0))

@@ -85,8 +85,22 @@ class Mock(BaseHTTPRequestHandler):
                     return reply({"role": "assistant", "content": None, "tool_calls": [{"id": "q0", "type": "function", "function": {
                         "name": "search_candidates", "arguments": json.dumps({"text": "OrderRepository"})}}]})
                 return reply({"role": "assistant", "content": json.dumps({"tool": "search_candidates", "args": {"text": "OrderRepository"}})})
-            found = [m["content"] for m in msgs if m["role"] == "tool" or m["content"].startswith("[search_candidates")][-1]
+            found = [m["content"] for m in msgs if m["role"] == "tool" or m["content"].startswith("[search_candidates")][0]
             key = json.loads(found.split("\n", 1)[-1] if found.startswith("[") else found)["candidates"][0]["key"]
+            question = [m["content"] for m in msgs if m["role"] == "user"][-1]
+
+            def tool(name, args):
+                if tools:
+                    return reply({"role": "assistant", "content": None, "tool_calls": [{"id": f"q{tools_used}", "type": "function",
+                                                                                        "function": {"name": name, "arguments": json.dumps(args)}}]})
+                return reply({"role": "assistant", "content": json.dumps({"tool": name, "args": args})})
+            if tools_used == 1 and "검증해봐" in question:
+                return tool("record_verdict", {"key": key, "verdict": "CONFIRMED", "confidence": "high", "reason": "채팅에서 확인",
+                                               "sink_check": {"sink": "문자열 연결 SQL"}})
+            if tools_used == 1 and "찾아봐" in question:
+                return tool("add_candidate", {"type": "INJECTION", "cat": "SQLI", "priority": "P2", "title": "채팅: 리포트 쿼리 문자열 연결",
+                                              "repo": "grp/order-service", "file": "src/main/java/com/ex/order/ReportController.java",
+                                              "line": 1, "reason": "채팅에서 발견"})
             return reply({"role": "assistant", "content": f"GET /orders/public/search 입니다. 위치 grp/order-service/src/main/java/com/ex/order/OrderRepository.java:9 [key:{key}]"})
         packet = msgs[1]["content"]
         used = sum(1 for m in msgs if m["role"] == "tool" or (m["role"] == "user" and m["content"].startswith("[")))
@@ -236,6 +250,25 @@ def main() -> int:
                 break
             _t.sleep(0.05)
         check(conv2.id == conv.id and len([m for m in conv.msgs if m["role"] == "user"]) == 2, "채팅: 같은 대화에서 이어서 질문")
+        from analyzer.review import store as _st
+        v0 = _st.VERSION
+        conv4 = CHATS.send(st, None, "이거 검증해봐", {"candidate": cand["key"], "label": "x"})
+        for _ in range(100):
+            if not conv4.running:
+                break
+            _t.sleep(0.05)
+        saved = next((e.get("key") for e in conv4.events if e["kind"] == "data"), None)
+        cur = (RV.verdicts().get(saved) or {}).get("current") or {}
+        check(cur["verdict"] == "CONFIRMED" and cur["source"] == "chat" and any(e["kind"] == "data" for e in conv4.events)
+              and _st.VERSION > v0, "채팅 '검증해봐' → 판정이 데이터로 저장되고 변경 번호 증가 (화면 동기화)")
+        conv5 = CHATS.send(st, None, "비슷한 거 더 찾아봐", {})
+        for _ in range(100):
+            if not conv5.running:
+                break
+            _t.sleep(0.05)
+        added = [c for c in st.candidates if c.get("origin") == "ai" and c["title"] == "채팅: 리포트 쿼리 문자열 연결"]
+        check(len(added) == 1 and any(e["kind"] == "data" and e.get("key") == added[0]["key"] for e in conv5.events),
+              "채팅 '찾아봐' → 새 후보가 검토 대상에 바로 추가")
         conv3 = CHATS.send(st, None, "둘 관계?", {"items": [
             {"candidate": cand["key"], "label": "후보"},
             {"file": ["grp/order-service", "src/main/java/com/ex/order/OrderRepository.java", 9], "label": "코드"}]})
@@ -252,11 +285,11 @@ def main() -> int:
         res = discover_repo(st, "grp/legacy-web", log=lambda m: None)
         check(len(res["found"]) == 1 and res["steps"] >= 2, f"추가 후보 찾기: 새 후보 {len(res['found'])}개 (도구 {res['steps']}회)")
         st._merge_ai_candidates()
-        ai = [c for c in st.candidates if c.get("origin") == "ai"]
+        ai = [c for c in st.candidates if c.get("origin") == "ai" and c["title"] == "AI: 스크립틀릿 출력"]
         check(len(ai) == 1 and ai[0]["key"] in st.cand_by_key, "AI 후보가 검토 대상 목록에 합쳐짐 (출처 ai)")
         again = discover_repo(st, "grp/legacy-web", log=lambda m: None)
         st._merge_ai_candidates()
-        check(len([c for c in st.candidates if c.get("origin") == "ai"]) == 1, "같은 후보 재보고 시 중복 생성 안 함")
+        check(len([c for c in st.candidates if c.get("origin") == "ai" and c["title"] == "AI: 스크립틀릿 출력"]) == 1, "같은 후보 재보고 시 중복 생성 안 함")
 
         # ---- 구조 분석 (레포 관계 / 연결 보정)
         from analyzer.review.structure import structure_repo

@@ -112,8 +112,7 @@ pre.snip{background:var(--code-bg);border:1px solid var(--line);border-radius:8p
 #chatBtn.dragover{outline:2px dashed #fff;outline-offset:2px}
 .item[draggable="true"]{cursor:grab}
 .item[draggable="true"]:active{cursor:grabbing}
-#chat .sugg{display:flex;gap:4px;flex-wrap:wrap}
-#chat .sugg button{font-size:11.5px;padding:2px 8px;border-radius:999px}
+#chat .m.data{background:var(--green-soft);color:var(--text);font-size:12px;padding:6px 10px}
 #chat textarea{width:100%;resize:vertical;min-height:58px;max-height:40vh;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
 body.chat-open #aijob{right:calc(var(--chatw,460px) + 16px)}
 body.chat-open .toast{left:calc((100vw - var(--chatw,460px)) / 2)}
@@ -472,10 +471,9 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 <div class="toast" id="toast"></div>
 <aside id="chat"><div class="drag" id="chatDrag" title="끌어서 너비 조절"></div>
   <div class="hd"><b>AI에게 질문</b><span class="aistate small"></span><button class="btn" id="chatNew" title="새 대화">새 대화</button><button class="btn" id="chatMax" title="전체 화면 / 원래 크기">⤢</button><button class="btn" id="chatX" title="닫기 (Esc)">✕</button></div>
-  <div class="msgs" id="chatMsgs"><div class="empty small">보고 있는 항목을 기준으로 물어보세요.<br><br>예) "이 API 가 뭔지 설명해줘" · "이 취약점 외부에서 실제로 닿아?" · "이 레포에서 파일 업로드 처리하는 곳 찾아봐" · "이 함수 누가 불러?"</div></div>
+  <div class="msgs" id="chatMsgs"><div class="empty small">목록의 항목을 여기로 끌어다 놓고 질문하세요.<br>"검증해봐"라고 하면 판정이, "찾아봐"라고 하면 새 후보가 검토 대상에 바로 저장됩니다.</div></div>
   <div class="foot">
     <div class="ctxchip" id="chatCtx"></div>
-    <div class="sugg" id="chatSugg"></div>
     <textarea id="chatIn" placeholder="질문 입력 (Enter 보내기, Shift+Enter 줄바꿈) · 목록의 항목을 이 창으로 끌어다 놓으면 첨부됩니다"></textarea>
     <div class="row" style="margin:0"><button class="btn primary" id="chatSend">보내기</button><button class="btn" id="chatStop" style="display:none">중지</button><span class="small" id="chatState"></span></div>
   </div>
@@ -1193,7 +1191,7 @@ const RVL = {CONFIRMED:"취약 확인", LIKELY:"가능성 높음", NEEDS_DYNAMIC
 const EVK = {"auth:":"인증 근거", authz:"권한 검사", principal:"로그인 사용자", owner:"소유자 비교", sibling:"다른 진입점 비교", binding:"요청 바인딩", dto:"DTO", flow:"값 전달",
   "frontend-request":"프론트 요청", input:"입력", condition:"조건", "state-action":"상태 변경", "session-write":"세션 저장", "session-read":"세션 읽기", sink:"SINK", template:"템플릿", ai:"AI 근거"};
 const evLabel = k => { k = k || ""; if (k.startsWith("auth:")) return "인증 근거 · " + k.slice(5); if (k.startsWith("path:")) return "경로 · " + (KL[k.slice(5)] || k.slice(5)); if (k.startsWith("data-")) return "데이터 " + (k === "data-write" ? "변경" : "조회"); return EVK[k] || k; };
-const revBadge = r => r ? `<span class="badge r-${r.verdict}" title="${esc(r.source || "")}">${RVL[r.verdict] || r.verdict}${r.source === "llm" ? " · AI" : r.source === "import" ? " · 가져옴" : ""}</span>` : "";
+const revBadge = r => r ? `<span class="badge r-${r.verdict}" title="${esc(r.source || "")}">${RVL[r.verdict] || r.verdict}${r.source === "llm" ? " · AI" : r.source === "chat" ? " · 채팅" : r.source === "import" ? " · 가져옴" : ""}</span>` : "";
 let reviewInit = false, curC = null, rItems = [];
 const rSelected = new Map();   // key -> type (필터를 바꿔도 선택 유지)
 const rSelRepo = new Map();    // key -> repo
@@ -1350,7 +1348,8 @@ function aiDone(){
   if (findingsInit) loadList(false);
   if (curC) openCand(curC.key);
   if (curF && curF.cand_key && (!aiWatch || aiWatch === curF.cand_key)) openFinding(curF._idx);
-  reloadServices();
+  if (curView === "services") reloadServices();
+  syncNow();
 }
 if (LIVE) {
   $("#rdisc").onclick = async () => {
@@ -1404,22 +1403,13 @@ function dropZone(el, onDrop){
 }
 dropZone($("#chat"), a => { attach(a); $("#chatIn").focus(); });
 dropZone($("#chatBtn"), a => { openChat(); attach(a); });
-const SUGG = {
-  candidate:["이 API 가 뭔지 설명해줘", "외부에서 실제로 닿는지 확인해줘", "확인용 요청을 만들어줘", "같은 패턴이 다른 곳에도 있는지 찾아줘"],
-  fid:["이 함수가 하는 일 설명해줘", "이 함수 누가 불러?", "여기서 위험한 처리 있어?"],
-  file:["이 코드 설명해줘", "이 코드에 외부 입력이 들어와?"],
-  repo:["이 레포 역할과 연결된 레포 정리해줘", "이 레포에서 인증 처리하는 곳 찾아줘", "파일 업로드 처리하는 곳 찾아줘"],
-  multi:["첨부한 것들 관계를 설명해줘", "이 중 실제 위험한 것부터 정리해줘"],
-  none:["외부에 노출된 API 중 인증 없는 것 정리해줘", "SQL 을 문자열로 만드는 곳 찾아줘", "관리자 기능 API 목록 알려줘"],
-};
+
 function renderChatCtx(){
   const cur = currentItem();
   let h = chatAtt.map((a, i) => `<span class="att" title="${esc(a.label)}"><span>📎 ${esc(a.label)}</span><button data-detach="${i}" title="빼기">✕</button></span>`).join("");
   if (!chatAtt.length) h += `<span>첨부 없음 — 목록 항목을 끌어다 놓거나</span>`;
   if (cur && !chatAtt.some(x => attKey(x) === attKey(cur))) h += `<button class="btn" style="padding:0 8px" id="chatAttachCur" title="${esc(cur.label)}">📎 지금 보는 것 첨부</button>`;
   $("#chatCtx").innerHTML = h;
-  const kind = chatAtt.length > 1 ? "multi" : !chatAtt.length ? "none" : chatAtt[0].candidate ? "candidate" : chatAtt[0].fid ? "fid" : chatAtt[0].repo ? "repo" : "file";
-  $("#chatSugg").innerHTML = SUGG[kind].map(t => `<button class="btn" data-sugg="${esc(t)}">${esc(t)}</button>`).join("");
   $("#chatCtx").querySelectorAll("[data-detach]").forEach(b => b.onclick = () => { chatAtt.splice(+b.dataset.detach, 1); renderChatCtx(); });
   const ac = document.getElementById("chatAttachCur"); if (ac) ac.onclick = () => attach(cur);
 }
@@ -1436,7 +1426,6 @@ $("#chatNew").onclick = () => { chatConv = null; chatSince = 0; $("#chatMsgs").i
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#chat").classList.contains("open") && !$("#aijob").classList.contains("max")) { if ($("#chat").classList.contains("max")) $("#chatMax").click(); else closeChat(); } });
 document.addEventListener("click", e => {
   const q = e.target.closest("[data-ask]"); if (q) { openChat(); attach(currentItem()); return; }
-  const sg = e.target.closest("[data-sugg]"); if (sg) { $("#chatIn").value = sg.dataset.sugg; sendChat(); }
 });
 (() => {   // 패널 너비 끌어서 조절
   let dragging = false;
@@ -1469,6 +1458,7 @@ function addChatEvents(evs){
     if (ev.kind === "user") d.innerHTML = (ev.context ? `<span class="ctx">기준: ${esc(ev.context)}</span>` : "") + esc(ev.text);
     else if (ev.kind === "tool") d.textContent = "🔎 " + ev.text;
     else if (ev.kind === "answer") d.innerHTML = fmtAnswer(ev.text);
+    else if (ev.kind === "data") d.innerHTML = "💾 " + esc(ev.text) + (ev.key ? ` <a class="lnk" data-cand="${esc(ev.key)}">보기 →</a>` : "");
     else d.textContent = "⚠ " + ev.text;
     box.appendChild(d);
   });
@@ -1485,11 +1475,36 @@ async function sendChat(){
 async function pollChat(){
   clearTimeout(chatPollH);
   let r; try { r = await jget("/api/chat", {conv:chatConv, since:chatSince}); } catch(e) { return; }
-  if (r.events.length) { addChatEvents(r.events); chatSince += r.events.length; }
+  if (r.events.length) { addChatEvents(r.events); chatSince += r.events.length; if (r.events.some(e => e.kind === "data")) syncNow(true); }
   $("#chatState").textContent = r.running ? "코드를 확인하며 답을 만드는 중…" : "";
   $("#chatStop").style.display = r.running ? "" : "none"; $("#chatSend").disabled = r.running;
   if (r.running) chatPollH = setTimeout(pollChat, 1000);
 }
+
+/* ================================================================ 실시간 동기화 */
+// 판정/후보/보정이 어디서든(채팅, AI 작업, 가져오기, 직접 판정) 바뀌면 열려 있는 화면을 갱신한다
+let dataVer = null, syncBusy = false;
+async function syncNow(force){
+  if (!LIVE) return;
+  if (syncBusy) { if (force) setTimeout(() => syncNow(true), 500); return; }
+  syncBusy = true;
+  try {
+    const r = await jget("/api/version");
+    if (force || (dataVer !== null && r.v !== dataVer)) {
+      const keep = ["#rdetail", "#rside", "#evF", "#rlist", "#flist", "#evS"].map(sel => [sel, $(sel) ? $(sel).scrollTop : 0]);
+      if (reviewInit) await loadCands(false);
+      if (findingsInit) await loadList(false);
+      if (curView === "review" && curC) await openCand(curC.key);
+      if (curView === "findings" && curF) await openFinding(curF._idx);
+      if (curView === "services") await reloadServices();
+      if (curView === "ai") loadCorrections();
+      if (curView === "explore" && !xCenter) exploreHome();
+      keep.forEach(([sel, t]) => { if ($(sel)) $(sel).scrollTop = t; });
+    }
+    dataVer = r.v;
+  } catch(e) {} finally { syncBusy = false; }
+}
+if (LIVE) { setInterval(() => syncNow(), 4000); setTimeout(() => syncNow(), 300); }
 
 /* ================================================================ 내보내기 */
 document.addEventListener("click", async e => {

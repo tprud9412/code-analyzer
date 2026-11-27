@@ -19,6 +19,7 @@ OPS = {"add_edge", "remove_edge", "add_entry", "add_link", "alias"}
 EDGE_TYPES = {"call", "http", "event"}
 _lock = threading.Lock()
 REVIEW_DIR: Path | None = None
+VERSION = 0          # 판정/후보/보정/메모가 바뀔 때마다 증가 → 대시보드가 보고 새로고침
 
 
 def set_dir(p: Path) -> None:
@@ -35,8 +36,11 @@ def _append(name: str, rec: dict) -> None:
     f = _file(name)
     if f is None:
         raise RuntimeError("검증 저장소 위치가 설정되지 않았습니다")
+    global VERSION
     with _lock, open(f, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if name != "chats.jsonl":
+            VERSION += 1
 
 
 def _read(name: str) -> list[dict]:

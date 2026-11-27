@@ -6,6 +6,43 @@
 
 지원 언어: Java, PHP, Python, TypeScript, JavaScript (Node)
 
+## 빠른 시작
+
+**준비물**: Python 3.10~3.13, git (인터넷 불필요)
+
+```powershell
+# 1. 받기 (처음 한 번)
+git clone https://github.com/<계정>/code-analyzer.git
+cd code-analyzer
+
+# 2. 설치 (오프라인, vendor/wheels 사용)
+.\install.ps1                      # Linux/macOS: sh install.sh
+
+# 3. 동작 확인 (마지막 줄이 "통과" 면 정상)
+.\.venv\Scripts\python.exe tests\e2e.py
+
+# 4. 대시보드 실행
+.\run.ps1 D:\work\repos            # Linux/macOS: sh run.sh /work/repos
+```
+
+- `D:\work\repos` 는 **레포 폴더들이 들어 있는 상위 폴더**. 폴더 없이 `.\run.ps1` 만 실행하면 화면의 "분석 실행" 탭에서 고를 수 있다.
+- 실행하면 브라우저가 자동으로 열린다. 안 열리면 콘솔에 찍힌 `http://127.0.0.1:8800/?t=...` 주소를 그대로 연다 (토큰 포함 주소여야 접속됨).
+- 포트 변경: `.\run.ps1 -Port 8900 D:\work\repos` / 지난 결과만 보기: `.\run.ps1 --load <분석 id>`
+- 종료: 콘솔에서 `Ctrl+C`.
+- PowerShell 이 스크립트 실행을 막으면: `powershell -ExecutionPolicy Bypass -File .\install.ps1` (run.ps1 도 동일).
+
+**업데이트**
+
+```powershell
+git pull
+.\install.ps1          # requirements 가 바뀐 경우에만 필요, 다시 실행해도 무해
+```
+
+`git pull` 이 히스토리 충돌로 실패하면 폴더를 지우고 다시 clone 한다 (`output/`, `rules/*.yml` 은 미리 백업).
+
+**문제가 있을 때 보낼 것**: 콘솔의 `[coverage]` 줄, 해석률 탭의 하위 레포 몇 개와 "자주 놓친 이름", 대시보드 오류 메시지.
+소스 코드나 report.html 자체는 보내지 않는다.
+
 ## 설치 (오프라인)
 
 필요한 Python 패키지는 전부 `vendor/wheels/`에 들어 있다 (Windows / Linux x86_64 / macOS arm64, Python 3.10~3.13).

@@ -7,4 +7,4 @@ $PY -c "import sys; assert sys.version_info >= (3,10), 'Python 3.10 이상 필�
 [ -d .venv ] || $PY -m venv .venv
 .venv/bin/python -m pip install --no-index --find-links vendor/wheels -r requirements.txt
 .venv/bin/python cli.py --help >/dev/null
-echo "설치 완료. 실행: .venv/bin/python cli.py analyze --root ./repos --out ./output"
+echo "설치 완료. 실행: sh run.sh  (또는 sh run.sh /work/repos)"

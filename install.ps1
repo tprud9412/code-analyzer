@@ -6,4 +6,4 @@ $py = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } else { "python"
 if (-not (Test-Path .venv)) { & $py -m venv .venv }
 & .\.venv\Scripts\python.exe -m pip install --no-index --find-links vendor\wheels -r requirements.txt
 & .\.venv\Scripts\python.exe cli.py --help | Out-Null
-Write-Host "설치 완료. 실행: .\.venv\Scripts\python.exe cli.py analyze --root .\repos --out .\output"
+Write-Host "설치 완료. 실행: .\run.ps1  (또는 .\run.ps1 D:\work\repos)"

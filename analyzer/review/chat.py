@@ -239,33 +239,32 @@ class ChatManager:
         self.lock = threading.Lock()
         self._loaded_from = None
 
-    def _dir(self):
-        return (store.REVIEW_DIR / "chats") if store.REVIEW_DIR else None
+    def _db(self):
+        from .. import db as DBM
+        return DBM.get() if store.REVIEW_DIR else None
 
     def _load(self):
-        d = self._dir()
-        if d is None or self._loaded_from == d:
+        d = self._db()
+        if d is None or self._loaded_from is d:
             return
         self._loaded_from = d
-        if not d.exists():
-            return
-        for f in sorted(d.glob("*.json"), key=lambda x: x.stat().st_mtime)[-self.MAX:]:
+        for data in d.load_chats(self.MAX):
             try:
-                data = json.loads(f.read_text(encoding="utf-8"))
+                if data["id"] in self.convs:
+                    continue
                 c = Conversation(data["id"])
                 c.msgs, c.events = data.get("msgs", []), data.get("events", [])
                 c.created, c.updated = data.get("created", time.time()), data.get("updated", time.time())
                 self.convs[c.id] = c
-            except (ValueError, KeyError, OSError):
+            except (KeyError, TypeError):
                 continue
 
     def save(self, c: Conversation):
-        d = self._dir()
+        d = self._db()
         if d is None or not c.events:
             return
-        d.mkdir(parents=True, exist_ok=True)
-        (d / f"{c.id}.json").write_text(json.dumps({"id": c.id, "created": c.created, "updated": c.updated,
-                                                    "msgs": c.msgs, "events": c.events}, ensure_ascii=False), encoding="utf-8")
+        d.save_chat(c.id, c.created, c.updated, c.title, {"id": c.id, "created": c.created, "updated": c.updated,
+                                                           "msgs": c.msgs, "events": c.events})
 
     def list(self) -> list[dict]:
         with self.lock:
@@ -283,9 +282,9 @@ class ChatManager:
             c = self.convs.pop(cid, None)
             if c:
                 c.stop = True
-            d = self._dir()
-            if d is not None and (d / f"{cid}.json").exists():
-                (d / f"{cid}.json").unlink()
+            d = self._db()
+            if d is not None:
+                d.delete_chat(cid)
 
     def get(self, cid: str | None) -> Conversation:
         with self.lock:

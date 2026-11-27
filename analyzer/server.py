@@ -142,6 +142,7 @@ class State:
         print("[report] 정적 리포트(report.html) 생성 중...")
         build_report(g, findings, run_dir, root, inventory)
         self.run_dir, self.only = run_dir, only
+        self._save_run_db(run_id, run_dir, g, findings)
         self._activate(run_id, root, g, findings)
         print(f"\n[완료] 분석 '{run_id}' 이(가) 대시보드에 로드됨")
 
@@ -161,8 +162,21 @@ class State:
             cpath.write_text(json.dumps(g.candidates, ensure_ascii=False, indent=1), encoding="utf-8")
         g.blind_info = blind_spots(g, findings)
         self.run_dir, self.only = run_dir, meta.get("only")
+        from . import db as DBM
+        if DBM.get() and not any(r["id"] == run_id for r in DBM.get().runs()):
+            self._save_run_db(run_id, run_dir, g, findings)
         self._activate(run_id, root, g, findings)
         print(f"\n[완료] '{run_id}' 로드됨")
+
+    def _save_run_db(self, run_id, run_dir, g, findings):
+        from . import db as DBM
+        d = DBM.get()
+        if d is None:
+            return
+        meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8")) if (run_dir / "run.json").exists() else {}
+        stats = json.loads((run_dir / "summary.json").read_text(encoding="utf-8")) if (run_dir / "summary.json").exists() else {}
+        d.save_run(run_id, meta, stats, findings, getattr(g, "candidates", None) or [])
+        print(f"[db] 분석 '{run_id}' 저장 → {d.path}")
 
     def _activate(self, run_id, root, g: Graph, findings):
         from .code import coverage as cov_mod
@@ -500,6 +514,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(_ls(q.get("path", "")))
         if path == "/api/settings":
             return self._json(LLM.masked())
+        if path == "/api/db":
+            from . import db as DBM
+            d = DBM.get()
+            return self._json({"path": str(d.path) if d else None, "counts": d.counts() if d else {}})
         if path == "/api/version":     # 판정/후보/보정이 바뀌었는지 (대시보드 실시간 동기화)
             return self._json({"v": RV.VERSION, "run_id": st.run_id, "candidates": len(st.candidates)})
         if path == "/api/review/status":

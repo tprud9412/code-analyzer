@@ -23,40 +23,38 @@ VERSION = 0          # 판정/후보/보정/메모가 바뀔 때마다 증가 �
 
 
 def set_dir(p: Path) -> None:
+    """검증 기록 위치. 실제 저장은 그 상위 폴더의 analyzer.db (SQLite) 에 한다.
+    예전 버전의 review/*.jsonl, review/chats/*.json 이 있으면 처음 한 번 DB 로 옮긴다."""
     global REVIEW_DIR
+    from .. import db as DBM
     REVIEW_DIR = Path(p)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    d = DBM.open_db(REVIEW_DIR.parent / "analyzer.db")
+    n = d.migrate_files(REVIEW_DIR)
+    if n:
+        print(f"[db] 예전 검증 기록 {n}건을 {d.path} 로 옮김")
 
 
-def _file(name: str) -> Path | None:
-    return (REVIEW_DIR / name) if REVIEW_DIR else None
+def _db():
+    from .. import db as DBM
+    d = DBM.get()
+    if d is None:
+        raise RuntimeError("검증 저장소 위치가 설정되지 않았습니다")
+    return d
 
 
 def _append(name: str, rec: dict) -> None:
-    f = _file(name)
-    if f is None:
-        raise RuntimeError("검증 저장소 위치가 설정되지 않았습니다")
     global VERSION
-    with _lock, open(f, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        if name != "chats.jsonl":
+    _db().append(name, rec)
+    if name != "chats.jsonl":
+        with _lock:
             VERSION += 1
 
 
 def _read(name: str) -> list[dict]:
-    f = _file(name)
-    if f is None or not f.exists():
+    if REVIEW_DIR is None:
         return []
-    out = []
-    with open(f, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if line:
-                try:
-                    out.append(json.loads(line))
-                except ValueError:
-                    continue
-    return out
+    return _db().read(name)
 
 
 # ----------------------------------------------------------------------------- 판정

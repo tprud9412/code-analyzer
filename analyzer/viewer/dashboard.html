@@ -334,11 +334,16 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
           <div class="row"><label>temperature</label><input class="f" id="s_temp" style="width:70px"><label>도구 모드</label><select class="f" id="s_tool" style="width:140px"><option value="auto">auto</option><option value="native">native (function calling)</option><option value="json">json (텍스트)</option></select></div>
           <div class="row"><label>TLS 검증</label><select class="f" id="s_tls" style="width:110px"><option value="true">사용</option><option value="false">끔</option></select><label>CA 파일</label><input class="f" id="s_ca" placeholder="(선택) 사내 CA 인증서 경로" style="flex:1"></div>
         </details>
-        <div class="row"><button class="btn primary" id="s_save">저장</button><button class="btn" id="s_test">연결 확인</button></div>
+        <div class="row"><button class="btn primary" id="s_save">저장</button><button class="btn" id="s_test">연결 확인</button><span class="small" id="s_saved"></span></div>
         <div id="s_result"></div>
       </div>
     </div>
     <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+      <div class="card"><h3>저장소 (SQLite)</h3>
+        <div class="small">분석 회차, 검토 후보, 취약점, 판정 이력, 보정, AI 후보, 레포 메모, 대화가 모두 한 파일에 저장됩니다.
+          다른 도구는 이 파일의 <span class="mono">v_latest_candidates</span>(최근 회차 후보 + 현재 판정) 뷰를 읽으면 됩니다. API 키는 여기 저장되지 않습니다.</div>
+        <div class="mono small" id="dbpath" style="margin:6px 0;word-break:break-all"></div><div class="kgrid" id="dbcounts"></div>
+      </div>
       <div class="card"><h3>다른 AI 로 검증하기 (내보내기 / 가져오기)</h3>
         <div class="small">분석할 때마다 <span class="mono" id="aidir">output/runs/&lt;id&gt;/ai/</span> 에 AI 용 데이터가 만들어집니다. 사용법은 <b>AI_GUIDE.md</b> 참고.</div>
         <div class="row" id="ailinks"></div>
@@ -1577,17 +1582,27 @@ let aiInit = false, aiLogOff = 0, aiPollH = null;
 const SET = {LLM_ENABLED:"#s_enabled", LLM_BASE_URL:"#s_url", LLM_API_KEY:"#s_key", LLM_MODEL:"#s_model", LLM_TIMEOUT:"#s_timeout", LLM_MAX_STEPS:"#s_steps", LLM_MAX_TOKENS:"#s_tokens",
   LLM_TEMPERATURE:"#s_temp", LLM_TOOL_MODE:"#s_tool", LLM_VERIFY_TLS:"#s_tls", LLM_CA_BUNDLE:"#s_ca"};
 const formSettings = () => Object.fromEntries(Object.entries(SET).map(([k, sel]) => [k, $(sel).type === "checkbox" ? ($(sel).checked ? "true" : "false") : $(sel).value.trim()]));
+function savedText(s){
+  if (!s.saved_at) return `<span class="ngx">아직 저장 안 됨</span>`;
+  return `<span class="okx">✓ 저장됨</span> ${new Date(s.saved_at * 1000).toLocaleString()} · 키 ${s.has_key ? "있음" : "없음"}`;
+}
 function aiStateText(s){ return !s.configured ? `<span class="ngx">미설정 (코드 분석만)</span>` : s.enabled ? `<span class="okx">AI 사용 중</span>` : `<span class="ngx">설정됨 · AI 꺼짐 (코드 분석만)</span>`; }
 async function initAI(){
   if (!LIVE) return;
   try { const s = await jget("/api/settings"); Object.entries(SET).forEach(([k, sel]) => { if (k === "LLM_API_KEY") { $(sel).value = ""; $(sel).placeholder = s[k] ? "저장됨: " + s[k] + " (바꿀 때만 입력)" : "sk-..."; } else if ($(sel).type === "checkbox") $(sel).checked = String(s[k]).toLowerCase() === "true"; else $(sel).value = s[k] ?? ""; });
-    $("#envfile").textContent = s.env_file; $("#s_state").innerHTML = aiStateText(s); } catch(e) { toast(e.message); }
+    $("#envfile").textContent = s.env_file; $("#s_state").innerHTML = aiStateText(s); $("#s_saved").innerHTML = savedText(s);
+    if (s.has_key) $("#s_key").placeholder = "●●●● 저장됨 (" + s.LLM_API_KEY + ") — 바꿀 때만 입력"; } catch(e) { toast(e.message); }
+  jget("/api/db").then(d => { $("#dbpath").textContent = d.path || "(분석을 불러오면 만들어집니다)";
+    const L = {runs:"분석 회차", candidates:"후보(전 회차)", findings:"취약점 경로", verdicts:"판정 기록", corrections:"보정", ai_candidates:"AI 후보", repo_notes:"레포 메모", chats:"대화"};
+    $("#dbcounts").innerHTML = Object.entries(d.counts || {}).map(([k, v]) => `<div class="card"><div class="small">${L[k] || k}</div><div class="v">${v.toLocaleString()}</div></div>`).join(""); }).catch(() => {});
   try { const st = await jget("/api/status"); if (st.run_id) { const base = "/runs/" + encodeURIComponent(st.run_id) + "/";
     $("#aidir").textContent = (st.out || "output") + "/runs/" + st.run_id + "/ai/";
     $("#ailinks").innerHTML = ["ai/AI_GUIDE.md", "ai/candidates.jsonl", "ai/entries.jsonl", "ai/edges.jsonl", "ai/functions.jsonl", "ai/unresolved.jsonl", "ai/blindspots.json", "candidates.csv"].map(f => `<a class="lnk" href="${base + f}">${f.replace("ai/", "")}</a>`).join(" · "); } } catch(e) {}
   loadCorrections();
   if (aiInit) return; aiInit = true;
-  $("#s_save").onclick = async () => { try { const s = await jpost("/api/settings", formSettings()); $("#s_key").value = ""; $("#s_key").placeholder = s.LLM_API_KEY ? "저장됨: " + s.LLM_API_KEY : "sk-..."; $("#s_state").innerHTML = aiStateText(s); toast("저장했습니다"); } catch(e) { toast(e.message, 4000); } };
+  $("#s_save").onclick = async () => { try { const s = await jpost("/api/settings", formSettings()); $("#s_key").value = ""; $("#s_key").placeholder = s.has_key ? "●●●● 저장됨 (" + s.LLM_API_KEY + ") — 바꿀 때만 입력" : "sk-..."; $("#s_state").innerHTML = aiStateText(s); $("#s_saved").innerHTML = savedText(s); toast("저장했습니다"); } catch(e) { toast(e.message, 4000); } };
+  Object.values(SET).forEach(sel => $(sel).addEventListener("input", () => { $("#s_saved").innerHTML = `<span class="ngx">● 바뀐 내용이 아직 저장되지 않았습니다 — 저장을 누르세요</span>`; }));
+  $("#s_enabled").addEventListener("change", () => { $("#s_saved").innerHTML = `<span class="ngx">● 바뀐 내용이 아직 저장되지 않았습니다 — 저장을 누르세요</span>`; });
   $("#s_test").onclick = async () => {
     $("#s_result").innerHTML = `<div class="small">확인 중… (최대 수십 초)</div>`;
     let r; try { r = await jpost("/api/settings/test", formSettings()); } catch(e) { $("#s_result").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }

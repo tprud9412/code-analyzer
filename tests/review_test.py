@@ -345,6 +345,19 @@ def main() -> int:
         r = RV.import_jsonl(json.dumps({"key": other["key"], "verdict": "false positive", "reason": "내 AI"}) + "\nnot json\n")
         check(r["imported"] == 1 and len(r["errors"]) == 1 and RV.verdicts()[other["key"]]["current"]["verdict"] == "FALSE_POSITIVE",
               "verdicts.jsonl 가져오기 (판정 별칭 정규화, 잘못된 줄 보고)")
+        # ---- SQLite 저장소
+        from analyzer import db as DBM
+        d = DBM.get()
+        cnt = d.counts()
+        check(d.path.name == "analyzer.db" and cnt["runs"] >= 2 and cnt["candidates"] > 0 and cnt["verdicts"] > 0
+              and cnt["corrections"] > 0 and cnt["chats"] > 0, f"SQLite: 분석 회차·후보·판정·보정·대화가 analyzer.db 에 저장 ({cnt})")
+        import sqlite3
+        con = sqlite3.connect(str(d.path))
+        row = con.execute("SELECT key, review_verdict FROM v_latest_candidates WHERE review_verdict IS NOT NULL LIMIT 1").fetchone()
+        nviews = con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='view'").fetchone()[0]
+        con.close()
+        check(row is not None and nviews >= 5, "SQLite: 다른 도구가 뷰(v_latest_candidates 등)로 후보+판정을 바로 읽을 수 있음")
+        DBM.close_db()
     srv.shutdown()
     print("\n통과" if not fails else f"\n실패 {fails}건")
     return 1 if fails else 0

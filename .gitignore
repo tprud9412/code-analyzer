@@ -22,3 +22,6 @@ venv/
 settings.env
 *.pem
 *.key
+*.db
+*.db-wal
+*.db-shm

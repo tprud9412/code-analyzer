@@ -106,7 +106,8 @@ def masked(s: dict | None = None) -> dict:
     key = s.get("LLM_API_KEY", "")
     return {**{k: s.get(k, "") for k in KEYS if k != "LLM_API_KEY"},
             "LLM_API_KEY": (key[:3] + "*" * 8 + key[-4:]) if len(key) > 10 else ("*" * len(key) if key else ""),
-            "configured": configured(s), "enabled": enabled(s), "env_file": str(ENV_FILE)}
+            "configured": configured(s), "enabled": enabled(s), "env_file": str(ENV_FILE), "has_key": bool(key),
+            "saved_at": ENV_FILE.stat().st_mtime if ENV_FILE.exists() else None}
 
 
 def configured(s: dict | None = None) -> bool:

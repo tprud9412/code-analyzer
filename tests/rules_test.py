@@ -116,6 +116,13 @@ def main() -> int:
         fails += not ok
         print(f"{'OK  ' if ok else 'FAIL'} [{lang:10}] sanitizer {'차단' if blocked else '미차단'} 기대 → "
               f"{'차단' if is_blocked else '미차단(' + ','.join(ids) + ')'}: {code}")
+    # 패치 과정의 \b → 백스페이스, \x00 → NUL 깨짐 감시
+    from pathlib import Path
+    for f in sorted((Path(__file__).resolve().parent.parent / "analyzer").rglob("*.py")):
+        bad = [c for c in ("\x08", "\x00") if c in f.read_text(encoding="utf-8")]
+        if bad:
+            print(f"FAIL 제어 문자 {bad!r}: {f}")
+            fails += 1
     print("\n통과" if not fails else f"\n실패 {fails}건")
     return 1 if fails else 0
 

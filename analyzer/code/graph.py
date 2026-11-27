@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "44"
+CACHE_VERSION = "56"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -177,7 +177,7 @@ def find_mybatis(repo_dir: Path, rel_repo: str) -> list[dict]:
 # 파서가 없는 소스 확장자: 사각지대 리포트에 개수로 남긴다
 UNSUPPORTED_SRC = {".kt", ".kts", ".groovy", ".gradle", ".scala", ".go", ".cs", ".vb", ".rb", ".rs", ".c", ".cc",
                    ".cpp", ".h", ".hpp", ".swift", ".m", ".dart", ".lua", ".pl", ".pm", ".sh", ".bash", ".ps1",
-                   ".jsp", ".jspx", ".jspf", ".asp", ".aspx", ".cfm", ".erl", ".ex", ".exs", ".clj", ".fs", ".r"}
+                   ".asp", ".aspx", ".cfm", ".erl", ".ex", ".exs", ".clj", ".fs", ".r"}
 
 
 def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
@@ -760,10 +760,31 @@ class Graph:
             for c in lst:
                 for m in c["methods"]:
                     classes_by_fid[m] = c
+        # 메타 어노테이션: @interface X 에 @RestController/@RequestMapping 등이 붙어 있으면 X 도 같은 뜻
+        meta = {}
+        for lst in self.classes.values():
+            for c in lst:
+                if c.get("kind") == "annotation":
+                    base = [a["name"] for a in c["annotations"] if a["name"] in JAVA_MAPPING or
+                            a["name"] in ("RestController", "Controller")]
+                    if base:
+                        meta[c["name"]] = base
+
+        def _expand(annos):
+            d = {a["name"]: a for a in annos}
+            for nm in list(d):
+                for b in meta.get(nm, []):
+                    if b not in d:
+                        a = d[nm]
+                        kv = dict(a.get("kv") or {})
+                        if "method" not in kv and kv.get("requestMethod"):
+                            kv["method"] = kv["requestMethod"]
+                        d[b] = {**a, "name": b, "kv": kv}
+            return d
         for fid, fn in self.funcs.items():
             c = classes_by_fid.get(fid)
-            cannos = {a["name"]: a for a in (c["annotations"] if c else [])}
-            mannos = {a["name"]: a for a in fn["annotations"]}
+            cannos = _expand(c["annotations"] if c else [])
+            mannos = _expand(fn["annotations"])
             lang = fn["lang"]
             if lang in ("java", "kotlin"):
                 if "FeignClient" in cannos:
@@ -833,6 +854,12 @@ class Graph:
                                         "medium", "규칙 기반 라우팅 (/컨트롤러/메서드), routes.php 재정의 확인 필요")
                 if fn["kind"] == "file" and fid not in self.entries:
                     self._php_file_entry(fid, fn)
+            if lang == "java" and fn["name"] == "_jspService" and fn["file"].lower().endswith((".jsp", ".jspx")):
+                low = fn["file"].lower()
+                if "/web-inf/" not in low:
+                    path = "/" + re.sub(r"^(.*?/)?(src/main/webapp|webapp|WebContent|web|public)/", "", fn["file"])
+                    self._add_entry(fid, "ANY", path, "jsp-file", fn["file"], 1, "(JSP 페이지)", "medium",
+                                    "웹 루트의 JSP 는 URL 로 직접 접근 가능")
         # 호출로 등록된 라우트 (Express, Laravel, Django)
         for r in self.repo_routes:
             fids = []
@@ -1164,7 +1191,7 @@ class Graph:
                 target_repos |= self.alias_to_repo.get(v, set())
         cands = []
         for fid, e in self.entries.items():
-            if e["repo"] == exclude_repo or e["framework"] in ("php-file", "message"):
+            if e["repo"] == exclude_repo or e["framework"] in ("php-file", "jsp-file", "message"):
                 continue
             es = _path_segments(e["path"])
             if not es or len(es) > len(segs):
@@ -1359,7 +1386,7 @@ class Graph:
                 status = "EXTERNAL"
             elif e["framework"] == "message":
                 status = "INTERNAL"
-            elif e["framework"] == "php-file":
+            elif e["framework"] in ("php-file", "jsp-file"):
                 status = "DIRECT_FILE"
             elif e["framework"] in ("android", "ios"):
                 status = "EXTERNAL"     # 모바일: 다른 앱/웹 페이지/푸시가 보낸 값이 그대로 들어옴
@@ -1429,6 +1456,15 @@ class Graph:
     def find_sinks(self) -> None:
         seen_line: set = set()
         file_code: dict = {}
+        # PHP define("ALGO", "aes-128-cbc") 상수 → 값 문맥에 풀어 넣기
+        self._php_defines = {}
+        _defs_file, _defs_vals = defaultdict(dict), defaultdict(set)
+        for c in self.calls:
+            if c["name"] == "define" and len(c["args"]) >= 2 and c["args"][1].get("literal"):
+                df = self.funcs.get(c["caller"], {})
+                k = c["args"][0].get("text", "").strip("'\" ")
+                _defs_file[(df.get("repo"), df.get("file"))][k] = c["args"][1].get("text", "")
+                _defs_vals[(df.get("repo"), k)].add(c["args"][1].get("text", ""))
         for call in self.calls:
             fn = self.funcs.get(call["caller"])
             if fn is None:
@@ -1442,6 +1478,25 @@ class Graph:
             c2 = {**call, "name": name} if name != call["name"] else call
             # 값 문맥: 인자/수신자 변수에 대입된 식 (설정형 규칙이 algorithm 변수 등의 실제 값을 볼 수 있게)
             ctxv = [(a["name"] + "=" if a.get("name") else "") + a.get("text", "")[:300] for a in call["args"][:8]]
+            if fn["lang"] == "php":
+                for x in call["args"][:6]:
+                    k = x.get("text", "").strip()
+                    v = _defs_file.get((fn["repo"], fn["file"]), {}).get(k)
+                    if v is None and len(_defs_vals.get((fn["repo"], k), ())) == 1:
+                        v = next(iter(_defs_vals[(fn["repo"], k)]))
+                    if v is not None:
+                        ctxv.append(v)
+            cidx = fn.get("_ctxidx")
+            if cidx is None:                       # 변수 이름(앞부분) → 대입 텍스트 (x, x["k"], x.f 모두 x 로)
+                cidx = defaultdict(list)
+                for k, lst in fn["assigns"].items():
+                    b = re.split(r"[\[.]", k, 1)[0]
+                    if len(cidx[b]) < 8:
+                        cidx[b].extend(x.get("text", "") for x in lst[:3])
+                fn["_ctxidx"] = cidx
+            for a in call["args"][:4]:
+                for i in (a.get("idents") or [])[:4]:
+                    ctxv += cidx.get(re.split(r"[\[.]", i, 1)[0], [])[:8]
             for a in call["args"][:3] + ([{"text": call["recv"]}] if call.get("recv") else []):
                 t = (a.get("text") or "").strip()
                 if re.match(r"^[A-Za-z_$][\w$]*$", t):
@@ -1499,9 +1554,15 @@ class Graph:
                                    "detail": detail, "ctl": call.get("ctl"),
                                    **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})
                 # 같은 호출이 다른 유형에도 해당하면 계속 (예: move_uploaded_file → PATH + UPLOAD)
+        for _f in self.funcs.values():
+            _f.pop("_ctxidx", None)
         self._return_sinks(seen_line)
         self._extra_sinks(seen_line)
         self._php_html_accum_sinks(seen_line)
+        self._html_build_sinks(seen_line)
+        self._config_decl_sinks()
+        self._stored_xss_sinks()
+        self._const_token_sinks()
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
 
     _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\((?:[^()]*\|[^()]*)\)[+*]\s*\$?")
@@ -1531,7 +1592,7 @@ class Graph:
             fn = self.funcs.get(call["caller"])
             if not fn:
                 continue
-            if (fn["repo"], call["name"]) in merge_fns and merge_fns[(fn["repo"], call["name"])] != fn["id"]:
+            if fn["lang"] in ("typescript", "tsx", "javascript") and (fn["repo"], call["name"]) in merge_fns and                     merge_fns[(fn["repo"], call["name"])] != fn["id"]:
                 hits = [i for i, a in enumerate(call["args"]) if not a["literal"]]
                 if hits and (fn["id"], call["line"], "PROTO") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "PROTO"))
@@ -1540,6 +1601,14 @@ class Graph:
                                        "args": [call["args"][i] for i in hits], "require_source": True,
                                        "detail": f"{call['name']}() = 재귀 병합 함수 (__proto__/constructor 차단 없음) "
                                                  f"[{self.funcs[merge_fns[(fn['repo'], call['name'])]]['file']}]"})
+            if call["name"] in ("test", "exec", "match", "search", "fullmatch", "matches") and call.get("recv") and \
+                    re.match(r"^\w+$", call["recv"]) and call["args"] and not call["args"][0]["literal"]:
+                rv = [x.get("text", "") for x in (fn.get("assigns") or {}).get(call["recv"], [])[:2]]
+                if rv and self._NESTED_Q.search(rv[0]) and (fn["id"], call["line"], "DOS") not in seen_line:
+                    seen_line.add((fn["id"], call["line"], "DOS"))
+                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],
+                                       "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
+                                       "detail": f"중첩 수량자 정규식 {call['recv']} = {rv[0][:60]} (입력 길이에 따라 역추적 폭증)"})
             if call["name"] in ("compile", "RegExp", "matches", "match", "search", "test", "preg_match", "fullmatch") and call["args"]:
                 a0 = call["args"][0]
                 if a0["literal"] and self._NESTED_Q.search(a0["text"]) and (fn["id"], call["line"], "DOS") not in seen_line:
@@ -1696,7 +1765,7 @@ class Graph:
                         continue
                     for a in lst[:20]:
                         fn["assigns"].setdefault(var, []).append({**a, "line": min(a.get("line", 1), c["line"] - 1) or 1,
-                                                                   "acc": True, "from_include": other})
+                                                                   "acc": True, "from_include": other, "orig_line": a.get("line")})
                 n += 1
         if n:
             print(f"[graph] PHP include 로 이어지는 파일 {n}건의 변수를 포함한 파일에 연결")
@@ -1724,7 +1793,233 @@ class Graph:
         except re.error:
             return None
 
+    _SQL_WRITE = re.compile(r"(?i)\b(?:INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE)\s+[`\"\[]?(\w+)[`\"\]]?")
+    _SQL_READ = re.compile(r"(?i)\bSELECT\b[\s\S]{0,300}?\bFROM\s+[`\"\[]?(\w+)")
+    _HTML_ESC = re.compile(r"(?i)htmlspecialchars|htmlentities|escape|encodeFor|sanitiz|strip_tags|bleach|DOMPurify|xss\(|h\(|e\(")
+    _OUT_CALLS = {"echo", "print", "printf", "send", "write", "end", "render", "html", "append", "innerHTML", "=innerHTML",
+                  "println", "print_r", "jsonify"}
+
+    def _stored_xss_sinks(self) -> None:
+        """저장형 XSS: 외부 값이 INSERT/UPDATE 되는 테이블 → 다른 곳에서 SELECT 한 값을 이스케이프 없이 HTML 출력"""
+        written: dict[str, list] = defaultdict(list)
+        _setup_file = re.compile(r"(?i)(^|/)(setup|install|installer|migrat\w*|seed\w*|fixtures?|schema|init_?db|dbms|database/seeders|"
+                                 r"db/migrate)(/|\.|_|$)")
+        for fid, fn in self.funcs.items():
+            if _setup_file.search(fn["file"]):
+                continue                      # 설치/마이그레이션/시드 스크립트의 저장은 사용자 요청 저장이 아님
+            asg = fn.get("assigns") or {}
+            # 함수 안에서 외부 입력이 닿는 변수 (요청 값 / 진입점 파라미터에서 출발, 대입을 따라 전파)
+            def _user_src(a):
+                if not a.get("sources") or a.get("from_include"):
+                    return False
+                t = re.sub(r"""\$_SERVER\[\s*['"](SCRIPT_NAME|SCRIPT_FILENAME|SERVER_NAME|SERVER_ADDR|SERVER_PORT|DOCUMENT_ROOT|"""
+                           r"""REQUEST_TIME\w*|SERVER_SOFTWARE|GATEWAY_INTERFACE|SERVER_PROTOCOL|HTTPS)['"]\s*\]""", "", a.get("text", ""))
+                return bool(re.search(r"\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\b", t)) or not re.search(r"\$_SERVER", a.get("text", ""))
+            tainted = {v for v, lst in asg.items() for a in lst if _user_src(a)}
+            if fid in self.entries:
+                tainted |= set(fn.get("params") or [])
+            _hashed = re.compile(r"(?i)\b(md5|sha1|sha256|sha512|hash|hash_hmac|password_hash|crypt|bcrypt|intval|floatval|"
+                                 r"htmlspecialchars|htmlentities|escape|parseInt|Number|int|float)\s*\(|\(int\)")
+            for _ in range(6):
+                grow = {v for v, lst in asg.items() if v not in tainted for a in lst
+                        if not a.get("from_include") and set(a.get("idents") or []) & tainted and not _hashed.search(a.get("text", ""))}
+                if not grow:
+                    break
+                tainted |= grow
+            for v, lst in asg.items():
+                if v in tainted and lst and _hashed.search(max(lst, key=lambda a: a.get("line", 0)).get("text", "")):
+                    tainted.discard(v)
+            if not tainted:
+                continue
+            texts = [(a.get("line", 0), a.get("text", ""), set(a.get("idents") or []), bool(a.get("sources")))
+                     for lst in asg.values() for a in lst if not a.get("from_include")]
+            texts += [(c["line"], " ".join(x.get("text", "") for x in c["args"][:3]),
+                       {i for x in c["args"][:3] for i in (x.get("idents") or [])}, any(x.get("sources") for x in c["args"][:3]))
+                      for c in self._calls_by_caller.get(fid, [])]
+            for line, t, ids, has_src in texts:
+                m = self._SQL_WRITE.search(t)
+                if m and not (has_src or ids & tainted) and re.search(r"\?\s*[,)]|:\w+\s*[,)]|%s|\$\d", t):
+                    has_src = True                  # VALUES (?, ?) / :name 바인딩: 같은 함수의 외부 값이 들어감
+                if m and (has_src or ids & tainted):
+                    written[m.group(1).lower()].append({"repo": fn["repo"], "file": fn["file"], "line": line, "code": t[:160], "fid": fid,
+                                                        "cols": self._write_cols(t, ids & tainted)})
+        if not written:
+            return
+        n = 0
+        for fid, fn in self.funcs.items():
+            asg = fn.get("assigns") or {}
+            rvars, tables = set(), set()
+            for v, lst in asg.items():
+                for a in lst:
+                    m = self._SQL_READ.search(a.get("text", ""))
+                    if not m or m.group(1).lower() not in written:
+                        continue
+                    rc = self._read_cols(a.get("text", ""))
+                    # 외부 값이 저장된 컬럼을 실제로 읽는 경우만 (password 저장 ↔ first_name 출력 은 제외)
+                    # 저장 컬럼을 모르면(컬럼 목록 없는 INSERT) 조회도 SELECT * 일 때만 연결 (설치 스크립트 오탐 방지)
+                    if any((w["cols"] is None and rc is None) or (w["cols"] and (rc is None or w["cols"] & rc))
+                           for w in written[m.group(1).lower()]):
+                        rvars.add(v)
+                        tables.add(m.group(1).lower())
+            if not rvars:
+                continue
+            # 조회 결과에서 파생된 변수 (result → row → name ...), 이스케이프를 거친 대입은 제외
+            derived, changed = set(rvars), True
+            for c in self._calls_by_caller.get(fid, []):        # mysqli_query($c, $query) 처럼 쿼리 변수를 인자로 받는 호출 결과
+                pass
+            while changed:
+                changed = False
+                for v, lst in asg.items():
+                    if v in derived:
+                        continue
+                    for a in lst:
+                        ids = set(a.get("idents") or [])
+                        if ids & derived and not self._HTML_ESC.search(a.get("text", "")):
+                            derived.add(v)
+                            changed = True
+                            break
+            # SELECT * 로 읽었으면 실제로 꺼내 쓰는 컬럼($row["avatar"], row.name)으로 판단
+            wcols = {c for t in tables for w in written[t] for c in (w["cols"] or [])}
+            keys = set()
+            for v in derived:
+                for a in asg.get(v, []):
+                    for rv, k1, k2 in re.findall(r"""\$?(\w+)\s*(?:\[\s*['"](\w+)['"]\s*\]|(?:->|\.)(\w+)\b)""", a.get("text", "")):
+                        if rv in derived and (k1 or k2):
+                            keys.add((k1 or k2).lower())
+            if keys and wcols and not (keys & wcols) and not any(w["cols"] is None for t in tables for w in written[t]):
+                continue
+            outs = []
+            for v, lst in asg.items():          # HTML 문자열 누적 / 반환
+                for a in lst:
+                    if (set(a.get("idents") or []) & derived) and re.search(r"<\s*[a-zA-Z/]", a.get("text", "")) and \
+                            not self._HTML_ESC.search(a.get("text", "")):
+                        outs.append((a["line"], a.get("text", "")))
+            for c in self._calls_by_caller.get(fid, []):
+                if c["name"] in self._OUT_CALLS and any(set(x.get("idents") or []) & derived for x in c["args"]) and \
+                        not self._HTML_ESC.search(c["code"]):
+                    outs.append((c["line"], c["code"]))
+            for line, code in outs[:3]:
+                src = [{**w, "cols": sorted(w["cols"]) if w.get("cols") else None} for t in tables for w in written[t]
+                       if w.get("cols")][:3] or [{**w, "cols": None} for t in tables for w in written[t]][:3]
+                self.sinks.append({"fid": fid, "rule": "stored-xss", "cat": "XSS", "sev": "high", "file": fn["file"], "line": line,
+                                   "code": code[:200], "repo": fn["repo"], "args": [],
+                                   "stored_from": src, "stored_tables": sorted(tables),
+                                   "detail": f"저장형 XSS: 테이블 {', '.join(sorted(tables))} 에 저장된 외부 값이 이스케이프 없이 출력 "
+                                             f"(저장 위치: {', '.join(w['file'] + ':' + str(w['line']) for w in src)})"})
+                n += 1
+        if n:
+            print(f"[graph] 저장형 XSS 후보 {n}개 (저장 테이블 {len(written)}개)")
+
+    @staticmethod
+    def _write_cols(t: str, tainted: set):
+        """INSERT INTO t (a, b) VALUES (...) → 외부 값이 들어간 컬럼 / UPDATE t SET a = '$x' → {a}. 모르면 None(전체)"""
+        m = re.search(r"(?is)INTO\s+[`\"\[]?\w+[`\"\]]?\s*\(([^)]*)\)\s*VALUES\s*\((.*)\)", t)
+        if m:
+            cols = [c.strip(" `\"[]").lower() for c in m.group(1).split(",")]
+            vals = [v for v in re.split(r",(?![^(]*\))", m.group(2))]
+            out = {c for c, v in zip(cols, vals) if re.search(r"\$\w|\?|:\w|%s|\$\{|\+", v) and
+                   (not tainted or any(x in v for x in tainted) or "?" in v or "%s" in v)}
+            return out or set(cols)
+        m = re.search(r"(?is)\bSET\s+(.*?)(\bWHERE\b|$)", t)
+        if m:
+            out = set()
+            for part in re.split(r",(?![^(]*\))", m.group(1)):
+                k, _, v = part.partition("=")
+                if re.search(r"\$\w|\?|:\w|%s|\$\{|\+", v):
+                    out.add(k.strip(" `\"[]").split(".")[-1].lower())
+            return out or None
+        return None
+
+    @staticmethod
+    def _read_cols(t: str):
+        m = re.search(r"(?is)\bSELECT\s+(.*?)\s+FROM\b", t)
+        if not m:
+            return None
+        items = [c.strip() for c in re.split(r",(?![^(]*\))", m.group(1))]
+        if any(re.fullmatch(r"(\w+\.)?\*", c) for c in items):
+            return None                                  # SELECT * / t.* (COUNT(*) 는 해당 안 됨)
+        return {c.split(" ")[-1].split(".")[-1].strip(" `\"[]()").lower() for c in items}
+
+    _PY_SETTINGS = [
+        (re.compile(r"^DEBUG$"), re.compile(r"^True$"), "DEBUG = True (오류 페이지에 내부 정보 노출)"),
+        (re.compile(r"^(SECRET_KEY|JWT_SECRET(_KEY)?|SECRET)$"), re.compile(r"^[ubrf]*['\"][^'\"]{6,}['\"]$"),
+         "비밀 키 하드코딩 (세션/서명 위조 가능)"),
+        (re.compile(r"^PASSWORD_HASHERS$"), re.compile(r"(?i)MD5|SHA1|UnsaltedMD5|Crypt"), "약한 비밀번호 해시 (MD5/SHA1)"),
+        (re.compile(r"^(SESSION_COOKIE_HTTPONLY|SESSION_COOKIE_SECURE|CSRF_COOKIE_SECURE|SECURE_SSL_REDIRECT)$"),
+         re.compile(r"^False$"), "쿠키/전송 보안 설정 끔"),
+        (re.compile(r"^ALLOWED_HOSTS$"), re.compile(r"['\"]\*['\"]"), "ALLOWED_HOSTS 전체 허용"),
+        (re.compile(r"^SESSION_SERIALIZER$"), re.compile(r"Pickle"), "Pickle 세션 직렬화 (역직렬화 위험)"),
+    ]
+
+    def _config_decl_sinks(self) -> None:
+        """설정 선언: Django/Flask settings 모듈 상수, @csrf_exempt 데코레이터"""
+        for fid, fn in self.funcs.items():
+            if fn["lang"] != "python":
+                continue
+            low = fn["file"].lower()
+            if fn.get("kind") == "file" and re.search(r"(^|/)(settings|config|conf|base|production|prod)[\w]*\.py$", low) \
+                    and "/tests/" not in low:
+                for k, lst in (fn.get("assigns") or {}).items():
+                    for kr, vr, desc in self._PY_SETTINGS:
+                        if kr.match(k) and lst and vr.search(lst[0].get("text", "").strip()):
+                            a = lst[0]
+                            self.sinks.append({"fid": fid, "rule": "py-settings", "cat": "CONFIG", "sev": "medium", "file": fn["file"],
+                                               "line": a["line"], "code": f"{k} = {a.get('text', '')[:120]}", "repo": fn["repo"],
+                                               "args": [], "detail": desc})
+                            break
+            for d in fn.get("annotations") or []:
+                if d["name"] in ("csrf_exempt", "csrf.exempt", "exempt"):
+                    self.sinks.append({"fid": fid, "rule": "py-csrf-exempt", "cat": "CONFIG", "sev": "low", "file": fn["file"],
+                                       "line": d.get("line", fn["line"]), "code": "@" + d["name"], "repo": fn["repo"], "args": [],
+                                       "detail": f"{fn['name']}: CSRF 보호 제외"})
+
+    def _const_token_sinks(self) -> None:
+        """서버가 요청 값을 클라이언트에서도 계산 가능한 고정 토큰(md5('x') 등)과 비교 → 브라우저 로직만으로 우회"""
+        for fid, fn in self.funcs.items():
+            for ck in fn.get("const_token_checks") or []:
+                v = ck["var"]
+                tainted = any(a.get("sources") for a in (fn.get("assigns") or {}).get(v, [])) or v in (fn.get("params") or [])
+                if not tainted:
+                    continue
+                self.sinks.append({"fid": fid, "rule": "client-token-check", "cat": "AUTH", "sev": "medium", "file": fn["file"],
+                                   "line": ck["line"], "code": ck["text"], "repo": fn["repo"], "args": [],
+                                   "detail": "요청 값을 고정 토큰(상수의 해시/인코딩)과 비교: 브라우저 스크립트로 같은 값을 계산해 우회 가능"})
+
     _HTML_ACC_VAR = re.compile(r"^\$?(html|out|output|body|content|page|markup|result|response|str|text|msg|message)$", re.I)
+
+    _HTML_OUT_CALL = {"output", "body", "write", "print", "println", "send", "render", "ok", "entity", "setContent", "html", "feedback",
+                      "end", "respond", "response", "setBody", "status", "make_response", "Response", "HttpResponse", "jsonify"}
+
+    def _html_build_sinks(self, seen_line: set) -> None:
+        """Java/JS/Python/Kotlin: StringBuilder/문자열에 '<tag' + 외부 값을 쌓아 응답으로 내보냄 → XSS"""
+        for fid, fn in self.funcs.items():
+            if fn["lang"] == "php":
+                continue
+            asg = fn.get("assigns") or {}
+            built = {}
+            for v, lst in asg.items():
+                for a in lst:
+                    t = a.get("text", "")
+                    if re.search(r"<\s*[a-zA-Z/][^<>]{0,40}>?", t) and (a.get("idents") or a.get("sources")) and \
+                            not re.search(r"(?i)escape|encode|sanitiz|htmlspecialchars|textContent", t):
+                        built.setdefault(v, a)
+            if not built:
+                continue
+            outv = set()
+            for c in self._calls_by_caller.get(fid, []):
+                if c["name"] in self._HTML_OUT_CALL:
+                    for x in c["args"]:
+                        outv |= {re.split(r"[\[.(]", i, 1)[0] for i in (x.get("idents") or [])}
+            for a in asg.get("<return>", []):
+                outv |= {re.split(r"[\[.(]", i, 1)[0] for i in (a.get("idents") or [])}
+            for v, a in built.items():
+                if v not in outv or (fid, a["line"], "XSS") in seen_line:
+                    continue
+                seen_line.add((fid, a["line"], "XSS"))
+                self.sinks.append({"fid": fid, "rule": "html-build-response", "cat": "XSS", "sev": "medium", "file": fn["file"],
+                                   "line": a["line"], "code": a.get("text", "")[:200], "repo": fn["repo"],
+                                   "args": [{**a, "literal": False}], "require_source": True,
+                                   "detail": f"HTML 문자열 {v} 에 값을 이어 붙여 응답으로 출력"})
 
     def _php_html_accum_sinks(self, seen_line: set) -> None:
         """PHP: $html .= '<pre>' . $_GET['x'] 처럼 HTML 문자열을 모아 프레임워크가 출력하는 구조 → XSS"""

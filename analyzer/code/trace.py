@@ -16,9 +16,9 @@ from . import sinks as S
 from .graph import Graph
 
 CONF_RANK = {"high": 3, "medium": 2, "low": 1}
-VERDICT_RANK = {"CONFIG": 3, "CLIENT_SIDE": 5, "EXTERNAL": 7, "FRONTEND_CALLED": 6, "DIRECT_FILE": 5, "EXPOSURE_UNKNOWN": 5, "INTERNAL_ENTRY": 4, "NOT_ROUTED": 4,
+VERDICT_RANK = {"STORED": 6, "CONFIG": 3, "CLIENT_SIDE": 5, "EXTERNAL": 7, "FRONTEND_CALLED": 6, "DIRECT_FILE": 5, "EXPOSURE_UNKNOWN": 5, "INTERNAL_ENTRY": 4, "NOT_ROUTED": 4,
                 "NO_CALLER": 2, "SANITIZED": 1, "LIMIT": 0}
-VERDICT_WEIGHT = {"CONFIG": 0.9, "CLIENT_SIDE": 2.0, "EXTERNAL": 3.0, "FRONTEND_CALLED": 2.6, "DIRECT_FILE": 2.4, "EXPOSURE_UNKNOWN": 2.2, "INTERNAL_ENTRY": 1.5,
+VERDICT_WEIGHT = {"STORED": 2.4, "CONFIG": 0.9, "CLIENT_SIDE": 2.0, "EXTERNAL": 3.0, "FRONTEND_CALLED": 2.6, "DIRECT_FILE": 2.4, "EXPOSURE_UNKNOWN": 2.2, "INTERNAL_ENTRY": 1.5,
                   "NOT_ROUTED": 1.4, "NO_CALLER": 0.8, "SANITIZED": 0.3, "LIMIT": 0.8}
 VERDICT_LABEL = {
     "EXTERNAL": "외부 노출 경로로 도달",
@@ -29,6 +29,7 @@ VERDICT_LABEL = {
     "EXPOSURE_UNKNOWN": "진입점까지 도달 (라우팅 설정이 없어 외부 노출 여부 미확인)",
     "CLIENT_SIDE": "브라우저 코드 (사용자 입력이 그대로 화면/이동에 사용)",
     "CONFIG": "보안 설정 점검 대상 (값 추적 없음)",
+    "STORED": "저장형 (외부 값 저장 → 다른 곳에서 출력)",
     "NO_CALLER": "호출자 없음 (끊긴 체인)",
     "SANITIZED": "모든 경로가 sanitizer 를 거침",
     "LIMIT": "탐색 한도 도달",
@@ -825,7 +826,25 @@ class Tracer:
 
     def trace_sink(self, sink: dict) -> dict | None:
         fn = self.g.funcs[sink["fid"]]
-        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new",
+        if sink.get("rule") == "stored-xss":
+            steps = [{"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
+                      "code": sink["code"], "confidence": "medium", "label": f"[XSS 저장형] {self._fn_label(sink['fid'])}",
+                      "detail": sink["detail"]}]
+            for w in sink.get("stored_from") or []:
+                steps.append({"kind": "store", "fid": w.get("fid"), "repo": w["repo"], "file": w["file"], "line": w["line"],
+                              "code": w["code"], "confidence": "medium", "label": "외부 값 저장 (INSERT/UPDATE)",
+                              "detail": "이 저장 지점의 외부 입력이 출력 지점까지 이어짐"})
+            ent = next((self._entry_terminal(w["fid"]) for w in sink.get("stored_from") or [] if w.get("fid") in self.g.entries), None)
+            verdict = ent[0] if ent else "STORED"
+            if ent:
+                steps += ent[1]
+            return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:stored-xss", "sink": sink, "category": "저장형 XSS",
+                    "score": round(S.SEV_WEIGHT["high"] * VERDICT_WEIGHT.get(verdict, 2.0), 2), "verdict": verdict,
+                    "verdict_label": VERDICT_LABEL.get(verdict, verdict), "confidence": "medium", "source_confirmed": bool(ent),
+                    "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
+                    "paths": [{"verdict": verdict, "confidence": "medium", "source": bool(ent), "steps": steps}], "path_count": 1,
+                    "pruned": [], "pruned_count": 0, "states": 0, "fn_label": self._fn_label(sink["fid"]), "lang": fn["lang"]}
+        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" or sink.get("rule") == "client-token-check" or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new",
                                                                         "java-rmi-invoker", "java-jackson-typing")) and \
                 S.CATEGORIES.get(sink["cat"]):
             step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],

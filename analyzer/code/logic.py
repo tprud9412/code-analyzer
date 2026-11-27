@@ -134,7 +134,7 @@ LOCK_RE = re.compile(r"(?i)FOR\s+UPDATE|select_for_update|with_for_update|lockFo
                      r"ON\s+CONFLICT|Isolation\.SERIALIZABLE|SERIALIZABLE|OptimisticLock|@Retryable|WHERE[^\n]*(>=|>)\s*[:?@]|"
                      r"mutex|Semaphore|flock\(|fcntl\.|LOCK_EX|Mutex|async-lock|withLock")
 ATOMIC_SQL = re.compile(r"(?i)SET\s+(\w+)\s*=\s*\1\s*[-+]")
-TX_RE = re.compile(r"(?i)@Transactional|transaction\.atomic|@atomic|\batomic\(|beginTransaction|\.transaction\(|DB::transaction|"
+TX_RE = re.compile(r"(?i)setAutoCommit\(\s*false\s*\)|@Transactional|transaction\.atomic|@atomic|\batomic\(|beginTransaction|\.transaction\(|DB::transaction|"
                    r"startTransaction|session\.begin|with\s+\w+\.begin|\$transaction|TransactionTemplate|conn\.commit|commit\(\)")
 EXISTS_RE = re.compile(r"(?i)\b(exists|isFile|is_file|file_exists|existsSync|isfile|isdir|is_dir|access|stat)\s*\(")
 FILE_USE_RE = re.compile(r"(?i)\b(open|fopen|readFile\w*|writeFile\w*|unlink\w*|delete|remove|rename|move|copy|createReadStream|"
@@ -275,7 +275,9 @@ class LogicAnalyzer:
             tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["dst"] in g.funcs}
             dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds
             sqltxt = " ".join(a.get("text", "") for a in c["args"][:2])
-            if nm in ("query", "execute", "exec", "raw", "executeQuery", "executeUpdate", "update", "run", "all", "get",
+            if not c["args"] and c.get("recv") and re.match(r"^\w+$", c["recv"] or ""):
+                sqltxt = " ".join(x.get("text", "") for x in (g.funcs.get(fid, {}).get("assigns") or {}).get(c["recv"], [])[:2])
+            if nm in ("query", "execute", "exec", "raw", "executeQuery", "executeUpdate", "executeLargeUpdate", "update", "run", "all", "get",
                       "fetchone", "fetchall", "prepare", "statement", "select", "insert", "delete") and \
                     re.search(r"(?i)\b(UPDATE\s+\w+\s+SET|INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|REPLACE\s+INTO)\b", sqltxt):
                 out.append({"op": "write", "call": c, "idx": idx})
@@ -822,6 +824,8 @@ class LogicAnalyzer:
                 st = line.strip()
                 if not st or st.startswith(("//", "#", "*")):
                     continue
+                if TX_RE.search(st) and not tx_ev:
+                    tx_ev.append(_ev("transaction", st[:120], rfn["repo"], rfn["file"], no, st))
                 if LOCK_RE.search(st) or ATOMIC_SQL.search(st):
                     prot.append(_ev("lock", "잠금/원자적 갱신", rfn["repo"], rfn["file"], no, st))
                 st_nostr = _STR_LIT.sub('""', st)

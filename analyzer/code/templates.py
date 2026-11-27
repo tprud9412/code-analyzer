@@ -36,9 +36,23 @@ TEMPLATE_EXT = {".component.ts", ".jsp", ".jspx", ".jspf", ".tag", ".html", ".ht
                 ".blade.php", ".ejs", ".hbs", ".handlebars", ".mustache", ".ftl", ".ftlh", ".vm", ".j2", ".jinja",
                 ".jinja2", ".njk", ".erb", ".tpl", ".pug", ".jade", ".cshtml", ".xhtml", ".thtml"}
 # 빌드/설정/모바일 파일: 아래 전용 규칙만 적용 (템플릿 공통 규칙 제외)
-CONFIG_EXT = {"makefile", ".mk", ".gradle", ".kts", ".sh", ".bash", ".properties", ".plist", ".xml", ".swift", ".kt"}
+CONFIG_EXT = {"makefile", ".mk", ".gradle", ".kts", ".sh", ".bash", ".properties", ".plist", ".xml", ".swift", ".kt", ".java"}
 TEMPLATE_EXT |= CONFIG_EXT
+_CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\.|www\.w3\.org|xml\.|ns\.|java\.sun|xmlpull|purl\.org)"
 TEMPLATE_RULES = [
+    ({".kt", ".java", ".swift"}, "XSS", "embedded-html-dom-sink",
+     re.compile(r"[\"][^\"]*(document\.write\s*\(|\.innerHTML\s*=|\.outerHTML\s*=)"),
+     "앱/서버 코드 문자열에 담긴 HTML 의 DOM sink (WebView/응답으로 로드 시 DOM XSS)"),
+    ({".swift", ".kt", ".java", ".m"}, "CONFIG", "credential-plist",
+     re.compile(r"(?i)[\"'][^\"']*(credential|password|secret|token)s?\.plist[\"']"), "자격증명을 평문 plist 파일로 저장/사용"),
+    ({".kt", ".swift"}, "CONFIG", "cleartext-http-const",
+     re.compile(r"(?i)\b\w*(url|host|endpoint|server|base|api)\w*\s*(:\s*\w+\??\s*)?=\s*" + _CLEAR), "평문 HTTP 주소 상수 (TLS 없이 전송)"),
+    ({".java"}, "CONFIG", "cleartext-http-const",
+     re.compile(r"(?i)\b(static\s+final\s+String|String)\s+\w*(url|host|endpoint|server|base|api)\w*\s*=\s*" + _CLEAR),
+     "평문 HTTP 주소 상수 (TLS 없이 전송)"),
+    ({".html", ".htm", ".njk", ".swig", ".ejs", ".hbs", ".twig", ".j2", ".jinja", ".jinja2"}, "XSS", "markdown-raw-output",
+     re.compile(r"\{\{\s*(marked|markdown|md|markdownify)\s*\(|\|\s*(markdown|marked)\b(?!.*\|\s*(e|escape)\b)"),
+     "마크다운을 HTML 로 변환해 그대로 출력 (raw HTML/스크립트 통과)"),
     ({".jsp", ".jspx", ".jspf", ".tag"}, "XSS", "jsp-expr-request", re.compile(r"<%=\s*[^%]*request\.getParameter"),
      "JSP 표현식으로 요청 파라미터 직접 출력"),
     ({".jsp", ".jspx", ".jspf", ".tag"}, "XSS", "jsp-el-param", re.compile(r"^(?!.*(c:out|escapeXml\()).*\$\{\s*(param|header|cookie)[.\[]"),
@@ -55,6 +69,23 @@ TEMPLATE_RULES = [
     ({".twig", ".j2", ".jinja", ".jinja2", ".njk", ".html", ".htm"}, "XSS", "jinja-safe",
      re.compile(r"\|\s*(safe|raw)\b|autoescape\s+(false|off)|\{%\s*autoescape\s+false"), "Jinja/Twig |safe, |raw, autoescape off"),
     ({".vue", ".html", ".htm"}, "XSS", "vue-v-html", re.compile(r"\bv-html\s*="), "Vue v-html"),
+    ({".jsp", ".jspx", ".jspf", ".tag"}, "SSRF", "jstl-import-param",
+     re.compile(r"<c:import\b[^>]*\burl\s*=\s*['\"]\$\{\s*(param|header|cookie)"), "JSTL c:import 의 URL 을 요청 값으로 결정 (SSRF/원격 XSLT)"),
+    ({".jsp", ".jspx", ".jspf", ".tag"}, "CODE", "jstl-xslt",
+     re.compile(r"<x:transform\b[^>]*\bxslt\s*=\s*['\"]\$\{"), "JSTL x:transform 스타일시트를 변수로 지정 (요청 값이면 XSLT 인젝션)"),
+    # ---- 브라우저 스크립트 (페이지 안 <script>, .js): 클라이언트 측 보안 로직 / DOM XSS
+    ({".php", ".phtml", ".html", ".htm", ".jsp", ".twig", ".blade.php", ".ejs", ".hbs", ".vue", ".erb", ".cshtml"}, "AUTH", "client-side-token",
+     re.compile(r"(getElementById|querySelector)\(\s*['\"][#.]?(token|csrf|signature|sig|hash|otp|code)['\"]\s*\)\.value\s*=|"
+                r"\b(token|signature|hash|otp)\s*=\s*(md5|sha1|sha256|SHA256|hex_sha256|btoa|rot13|CryptoJS\.\w+)\s*\("),
+     "브라우저 스크립트가 보안 토큰을 직접 계산 (서버가 이 값을 신뢰하면 클라이언트 조작으로 우회)"),
+    ({".php", ".phtml", ".jsp", ".twig", ".blade.php", ".ejs", ".erb"}, "XSS", "inline-dom-xss",
+     re.compile(r"(document\.write(ln)?\s*\(|\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML\s*\(|\beval\s*\(|"
+                r"\$\([^)]*\)\.html\s*\().{0,200}(location\.(href|hash|search)|document\.(URL|documentURI|referrer|cookie)|"
+                r"window\.name|decodeURI(Component)?\s*\(\s*(location|document))"),
+     "페이지 안 스크립트의 DOM XSS (URL/해시/referrer 값을 HTML/스크립트로 사용)"),
+    ({".php", ".phtml", ".jsp", ".twig", ".blade.php", ".ejs", ".erb", ".html", ".htm"}, "XSS", "inline-dom-xss-var",
+     re.compile(r"(?:var|let|const)\s+(\w+)\s*=\s*.{0,80}(location\.(href|hash|search)|document\.(URL|documentURI|referrer))"),
+     "페이지 안 스크립트가 URL 값을 변수에 담음 (같은 스크립트에서 document.write/innerHTML 사용 여부 확인)"),
     # ---- 빌드/배포 스크립트 (Makefile, Gradle/Kotlin 스크립트, 쉘)
     ({"makefile", ".mk", ".gradle", ".kts", ".sh", ".bash"}, "CONFIG", "build-curl-pipe-sh",
      re.compile(r"(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh\b"), "원격 스크립트를 내려받아 바로 실행 (공급망 위험)"),

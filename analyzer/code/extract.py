@@ -61,7 +61,7 @@ SOURCE_PATTERNS = {
     "java": re.compile(r"\.(getParameter|getParameterValues|getParameterMap|getHeader|getHeaders|getQueryString|"
                        r"getInputStream|getReader|getCookies|getRequestURI|getPathInfo|getPart|getParts|"
                        r"getOriginalFilename|getStringExtra|getIntExtra|getBooleanExtra|getBundleExtra|getParcelableExtra|"
-                       r"getSerializableExtra|getStringArrayExtra|getQueryParameter|getQueryParameters|getDataString|"
+                       r"getSerializableExtra|getStringArrayExtra|getQueryParameter|getQueryParameters|getDataString|getText|"
                        r"getPrimaryClip)\s*\(|\b(intent|getIntent\(\))\.(extras|data|dataString)\b|"
                        r"\b(request|req|serverRequest|sr)\.(queryParam|queryParams|pathVariable|pathVariables|bodyToMono|"
                        r"bodyToFlux|formData|multipartData|headers)\s*\("),
@@ -84,7 +84,8 @@ SOURCE_PATTERNS = {
                      r"\$route\.(query|params)|useSearchParams\(|useParams\(|route\.snapshot|queryParamMap|"
                      r"window\.name|\bmsg\.payload\b|\b(req|request)\.(file|files)\b|\bfile\.(buffer|originalname|path)\b"),
 }
-SOURCE_PATTERNS["kotlin"] = SOURCE_PATTERNS["java"]     # 같은 JVM API (Spring/Servlet/Android)
+SOURCE_PATTERNS["kotlin"] = re.compile(SOURCE_PATTERNS["java"].pattern +      # 같은 JVM API + Kotlin 속성 접근
+                                       r"|\b\w*(EditText|Edit|Input|Field)\.text\b|\b(et|edt|input)[A-Z]\w*\.text\b")
 # 수신자 자체가 위험한 값인 호출 (Path(x).read_text(), zipfile.ZipFile(upload).extractall())
 _RECV_SINK_NAMES = {"exists", "is_file", "is_dir", "stat", "glob", "rglob", "mkdir", "resolve", "lstat", "samefile", "chmod",
                     "symlink_to", "format", "format_map", "read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink", "rmdir", "touch",
@@ -129,7 +130,45 @@ def _walk_type(n, ty: str):
         st.extend(x.children)
 
 
+JSP_EXT = {".jsp", ".jspx", ".jspf", ".tag"}
+_JSP_TAG = re.compile(r"<%(--.*?--|@.*?|!.*?|=.*?|.*?)%>", re.S)
+_JSP_HEADER = ("public class _jsp { public void _jspService(HttpServletRequest request, HttpServletResponse response, "
+               "JspWriter out, HttpSession session, ServletContext application, PageContext pageContext, Object page) "
+               "throws Exception {")
+
+
+def jsp_to_java(src: bytes) -> bytes:
+    """JSP 를 Java 로 변환 (HTML 은 공백으로 바꿔 줄 번호 유지). <%= e %> → out.print(e); <% code %> → code"""
+    t = src.decode("utf-8", errors="replace")
+    out, imports, pos = [], [], 0
+
+    def blank(x):
+        return re.sub(r"[^\n]", " ", x)
+    for m in _JSP_TAG.finditer(t):
+        out.append(blank(t[pos:m.start()]))
+        body = m.group(1)
+        if body.startswith("--"):
+            out.append(blank(m.group(0)))
+        elif body.startswith("@"):
+            for imp in re.findall(r"import\s*=\s*[\"']([^\"']+)[\"']", body):
+                imports += [x.strip() for x in imp.split(",") if x.strip()]
+            out.append(blank(m.group(0)))
+        elif body.startswith("!"):
+            out.append("  " + body[1:] + "  ")
+        elif body.startswith("="):
+            out.append("  out.print(" + body[1:] + ");")
+        else:
+            out.append("  " + body + "  ")
+        pos = m.end()
+    out.append(blank(t[pos:]))
+    lines = "".join(out).split("\n")
+    lines[0] = "".join(f"import {x};" for x in imports) + _JSP_HEADER + lines[0]
+    return ("\n".join(lines) + "\n}}\n").encode("utf-8")
+
+
 def lang_of(path: Path) -> str | None:
+    if path.suffix.lower() in JSP_EXT:
+        return "java"
     lang = EXT_TO_LANG.get(path.suffix.lower())
     if lang == "javascript" and path.name.endswith(".min.js"):
         return None
@@ -583,12 +622,19 @@ class FileExtractor:
         if cond is None or body is None:
             return
         ct, bt = _t(cond, self.src), _t(body, self.src)[:400]
+        ct_names = re.sub(r"""(['"])(?:\\.|(?!\1).)*\1""", '""', ct)      # 문자열 안의 단어는 변수 아님 ('file' not in request.files)
+        # 고정 토큰 비교: if ($token == md5(str_rot13("success"))) / token === sha256('x') → 클라이언트에서 계산 가능
+        mt = re.search(r"""(\$?[A-Za-z_][\w.\[\]'"]*)\s*(?:===?|!==?|\.equals\()\s*((?:md5|sha1|sha256|hash|hash_hmac|crypt|base64_encode|"""
+                       r"""str_rot13|strrev|btoa|hashlib\.\w+|DigestUtils\.\w+)\s*\((?:[^$()]|\((?:[^$()]|\([^$()]*\))*\))*\))""", ct)
+        if mt and re.search(r"""['"]""", mt.group(2)) and not re.search(r"\$\w|\b(req|request|params)\b", mt.group(2)):
+            self._fn_stack[-1].setdefault("const_token_checks", []).append(
+                {"var": mt.group(1).lstrip("$").split("[")[0].split(".")[0], "line": node.start_point[0] + 1, "text": ct[:200]})
         # 검증을 통과해야 들어가는 분기: if (is_numeric($o[0]) && ...) { 여기서만 사용 } → 분기 안에서 검증된 값
         if not re.search(r"^\s*\(?\s*!|\bnot\b", ct) and re.search(r"(?i)\b(is_numeric|ctype_digit|ctype_alnum|ctype_alpha|filter_var|preg_match|in_array|isdigit|isnumeric|"
                      r"isalnum|fullmatch|matches|isValid\w*|validate\w*|Number\.isInteger|isInteger|is_int|isUUID|isEmail)\s*\(", ct) \
                 and not re.search(r"\|\|", ct) and body is not None:
             fn = self._fn_stack[-1]
-            for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct):
+            for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct_names):
                 nm = m.group(1)
                 if nm in ("is_numeric", "ctype_digit", "ctype_alnum", "ctype_alpha", "filter_var", "preg_match", "in_array",
                           "isdigit", "isnumeric", "isalnum", "fullmatch", "matches", "and", "or", "not", "true", "false",
@@ -620,7 +666,7 @@ class FileExtractor:
         kind = "any" if quote_literal else \
             "path" if re.search(r"(?i)startsWith|startswith|realpath|normalize|commonpath|is_relative_to", ct) else "any"
         names = set()
-        for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct):
+        for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct_names):
             nm = m.group(1)
             if nm in ("not", "in", "and", "or", "is", "true", "false", "null", "none", "undefined", "typeof", "new", "this",
                       "self", "return", "instanceof", "isset", "empty"):
@@ -793,7 +839,8 @@ class FileExtractor:
 
     def visit_java(self, node: Node):
         ty = node.type
-        if ty in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration"):
+        if ty in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration",
+                  "annotation_type_declaration"):
             name = _t(node.child_by_field_name("name"), self.src)
             mods = next((c for c in node.children if c.type == "modifiers"), None)
             sup = node.child_by_field_name("superclass")
@@ -808,8 +855,8 @@ class FileExtractor:
                         for tt in (tnode.named_children if tnode.type == "type_list" else [tnode]):
                             bases.append(self._simple_type(_t(tt, self.src)))
             cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
-                   "kind": ty.split("_")[0], "bases": bases, "fields": {}, "field_annos": {},
-                   "annotations": self._java_annotations(mods), "methods": []}
+                   "kind": "annotation" if ty == "annotation_type_declaration" else ty.split("_")[0], "bases": bases,
+                   "fields": {}, "field_annos": {}, "annotations": self._java_annotations(mods), "methods": []}
             self.classes.append(cls)
             self._cls_stack.append(cls)
             body = node.child_by_field_name("body")
@@ -1889,6 +1936,10 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
         if r is None:
             return None
         src, lang = r
+    if path.suffix.lower() in JSP_EXT:
+        if b"<%" not in src:
+            return None                    # 스크립틀릿 없는 JSP 는 템플릿 규칙만
+        src = jsp_to_java(src)
     ex = FileExtractor(repo, rel, lang, src)
     try:
         return ex.run()

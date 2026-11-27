@@ -510,7 +510,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const short = p => { const s = String(p||"").split("/"); return s.length > 3 ? "…/" + s.slice(-2).join("/") : p; };
 const toast = (m, ms) => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms || 2600); };
-const VL = {CONFIG:"설정 점검", CLIENT_SIDE:"브라우저 코드", EXPOSURE_UNKNOWN:"노출 미확인", UNKNOWN:"노출 미확인", EXTERNAL:"외부 노출 도달",FRONTEND_CALLED:"프론트 호출",DIRECT_FILE:"PHP 직접접근",INTERNAL_ENTRY:"내부 전용",
+const VL = {STORED:"저장형", CONFIG:"설정 점검", CLIENT_SIDE:"브라우저 코드", EXPOSURE_UNKNOWN:"노출 미확인", UNKNOWN:"노출 미확인", EXTERNAL:"외부 노출 도달",FRONTEND_CALLED:"프론트 호출",DIRECT_FILE:"PHP 직접접근",INTERNAL_ENTRY:"내부 전용",
   NOT_ROUTED:"라우트 미포함",NO_CALLER:"끊긴 체인",LIMIT:"탐색 한도",INTERNAL:"내부 전용",SANITIZED:"sanitizer 처리",ROUTE:"라우트 설정"};
 const AL = {REQUIRED:"인증 필요",LIKELY:"인증 추정",PUBLIC:"인증 없음",UNKNOWN:"인증 미확인"};
 const KL = {internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",

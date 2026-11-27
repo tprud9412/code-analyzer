@@ -145,11 +145,35 @@ rule("java-redirect", "REDIRECT", "medium", "java", ["sendRedirect"])
 rule("java-redirect-mav", "REDIRECT", "medium", "java", ["ModelAndView", "RedirectView"], recv="new", kind="new",
      code=r"(?i)redirect|RedirectView")
 rule("java-location", "REDIRECT", "medium", "java", ["setHeader", "addHeader"], args=[1], code=r"(?i)[\"']Location[\"']")
+rule("java-location-map", "REDIRECT", "medium", "java", ["add", "put", "set", "setLocation"], recv=r"(?i)location",
+     args="all", require_source=True)
+rule("java-location-hdr", "REDIRECT", "medium", "java", ["add", "set", "header"], args=[1], code=r"HttpHeaders\.LOCATION",
+     require_source=True)
+rule("java-entity-body-xss", "XSS", "medium", "java", ["ResponseEntity"], recv="new", kind="new", args=[0], require_source=True,
+     noctx=r"(?i)GenericVulnerabilityResponseBean|Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString")
+rule("java-entity-ok-xss", "XSS", "medium", "java", ["ok", "body"], recv=r"^ResponseEntity$|^ResponseEntity\.(ok|status)\(.*\)$",
+     args=[0], require_source=True, noctx=r"(?i)Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString")
+rule("java-weak-host-check", "REDIRECT", "medium", "java", ["endsWith", "contains", "indexOf"],
+     code=r"(?i)(host|domain|url|uri|origin|referer)\w*(\(\))?\s*\.\s*(endsWith|contains|indexOf)\(\s*\"[a-z0-9-]+\.[a-z]{2,}\"",
+     always=True)
+rule("java-jaxb-xxe", "XXE", "high", "java", ["unmarshal"], recv=r"(?i)unmarshaller", args=[0], require_source=True)
+rule("java-cookie-flags", "CONFIG", "low", "java", ["build"], code=r"^(?!.*httpOnly\(\s*true)(?!.*secure\(\s*true)ResponseCookie\.from",
+     always=True)
+rule("java-jwt-none-branch", "AUTH", "high", "java", ["equals", "equalsIgnoreCase", "contentEquals"],
+     ctx=r"(?i)NONE_ALGORITHM|[\"']none[\"']", code=r"(?i)alg|none", always=True)
+rule("java-encoding-as-crypto", "CONFIG", "medium", "java", ["encodeBase64", "encodeBase64String", "encodeToString", "encode",
+                                                             "caesarCipher", "caesar", "rot13", "xorEncrypt", "xor"],
+     recv=r"(?i)base64|encoder|EncodingUtils|EncryptionUtils|CryptoUtils|^$", code=r"(?i)password|passwd|pwd|secret|caesar|rot13|xor",
+     always=True)
 rule("java-location-entity", "REDIRECT", "medium", "java", ["location"], recv=r"(?i)found|status|ResponseEntity|header|^r$|\)$")
 rule("java-header", "HEADER", "low", "java", ["setHeader", "addHeader"], args=[1], nocode=r"(?i)[\"']Location[\"']")
 rule("java-writer-xss", "XSS", "medium", "java", ["write", "print", "println", "append", "format", "printf"],
      recv=r"getWriter\(\)|^(out|writer|pw|printWriter|resWriter)$", args="all", require_source=True)
+rule("java-ldap-unboundid", "LDAP", "high", "java", ["search", "searchForEntry", "searchForObject", "asyncSearch"],
+     recv=r"(?i)conn$|connection$|pool$|^LDAP(Connection|Interface|ConnectionPool)$", args="all", require_source=True)
 rule("java-ldap", "LDAP", "high", "java", ["search"], recv=r"(?i)(ctx|ldap|dircontext|template)", args=[0, 1])
+rule("java-ldap-filter", "LDAP", "high", "java", ["create", "createEqualityFilter", "createSubstringFilter"], recv=r"^Filter$",
+     args=[0], concat=True, require_source=True)
 
 # ========================================================================= PHP
 rule("php-mysqli", "SQLI", "critical", "php", ["mysqli_query", "mysqli_multi_query", "mysqli_real_query",
@@ -216,7 +240,7 @@ rule("php-symfony-response", "XSS", "medium", "php", ["Response"], recv="new", k
 # ====================================================================== Python
 rule("py-execute", "SQLI", "critical", "python", ["execute", "executemany", "executescript", "exec_driver_sql",
                                                   "mogrify"],
-     recv=r"(?i)(cur|cursor|conn|connection|db|session|engine|con|c|database|cr)$|cursor\(\)|connection|"
+     recv=r"(?i)(cur|curs|crsr|cursor|conn|connection|db|session|engine|con|c|database|cr)$|cursor\(\)|connection|"
           r"get_connection\(|^(Session|Connection|Cursor|Engine|AsyncSession)$")
 rule("py-asyncpg", "SQLI", "critical", "python", ["fetch", "fetchrow", "fetchval", "fetch_all", "fetch_one",
                                                   "fetch_val", "execute_query", "execute_sql", "execute_many"],
@@ -260,6 +284,7 @@ rule("py-pandas-pickle", "DESER", "high", "python", ["read_pickle"], recv=r"^(pd
 rule("py-np-load", "DESER", "high", "python", ["load"], recv=r"^(np|numpy)$", code=r"allow_pickle\s*=\s*True")
 rule("py-lxml", "XXE", "high", "python", ["fromstring", "parse", "XML"], recv=r"(?i)^lxml", nocode=r"resolve_entities\s*=\s*False")
 rule("py-xml-entities", "XXE", "high", "python", ["fromstring", "parse", "XML", "XMLParser"], code=r"resolve_entities\s*=\s*True|load_dtd\s*=\s*True")
+rule("py-imagemath", "CODE", "critical", "python", ["eval", "unsafe_eval", "lambda_eval"], recv=r"^ImageMath$")
 rule("py-weak-random", "CONFIG", "low", "python", ["random", "randint", "randrange", "choice", "choices", "shuffle", "sample",
                                                      "uniform", "getrandbits", "normalvariate", "gauss", "triangular", "betavariate",
                                                      "expovariate", "gammavariate", "lognormvariate", "vonmisesvariate", "paretovariate",
@@ -385,7 +410,7 @@ rule("js-docwrite", "XSS", "medium", "js", ["write", "writeln"], recv=r"^documen
 rule("android-sql", "SQLI", "critical", "java", ["rawQuery", "execSQL", "compileStatement"], recv=r"(?i)db|database|sqlite|writable|readable|\)$",
      concat=True)
 rule("android-provider-sql", "SQLI", "high", "java", ["query", "update", "delete"], recv=r"(?i)contentResolver|resolver|qb|builder|db$",
-     args=[2], concat=True)
+     args=[2])
 rule("android-webview-url", "REDIRECT", "medium", "java", ["loadUrl", "postUrl"], recv=r"(?i)web|view|wv", require_source=True)
 rule("android-webview-html", "XSS", "high", "java", ["loadData", "loadDataWithBaseURL", "evaluateJavascript"], recv=r"(?i)web|view|wv",
      args="all")
@@ -402,6 +427,27 @@ rule("android-log-secret", "CONFIG", "low", "java", ["d", "i", "v", "w", "e"], r
      always=True)
 rule("android-trust-all", "CONFIG", "high", "java", ["onReceivedSslError"], code=r"proceed\(", always=True)
 rule("android-handler-proceed", "CONFIG", "high", "java", ["proceed"], recv=r"(?i)handler", always=True)
+
+rule("android-prefs-secret", "CONFIG", "medium", "java", ["putString", "putStringSet"], recv=r"(?i)edit|pref|shared|spedit",
+     code=r"(?i)pass|pwd|pin|token|secret|card|cred|user|account", always=True)
+rule("android-webview-dom-xss", "XSS", "medium", "java", ["loadData", "loadDataWithBaseURL"],
+     ctx=r"document\.write\s*\(|\.innerHTML\s*=|\beval\s*\(|location\.(hash|search)", always=True)
+rule("android-dynamic-code", "CODE", "high", "java", ["DexClassLoader", "PathClassLoader", "InMemoryDexClassLoader", "createPackageContext"],
+     kind=None, ctx=r"(?i)sdcard|getExternal|Environment\.|CONTEXT_IGNORE_SECURITY|\.apk|\.dex|\.jar", always=True)
+rule("android-client-compare", "CONFIG", "low", "java", ["equals", "equalsIgnoreCase", "contentEquals"],
+     code=r"(\.text|getText\(\))\.toString\(\)(\.trim\(\))?\.equals", always=True)
+rule("android-temp-external", "CONFIG", "low", "java", ["createTempFile", "getExternalStorageDirectory", "getExternalStoragePublicDirectory",
+                                                        "getExternalFilesDir", "getExternalCacheDir"], always=True)
+rule("android-sql-secret", "CONFIG", "low", "java", ["execSQL", "insert", "rawQuery"], code=r"(?i)password|passwd|pwd|credit_?card|pin\b",
+     always=True)
+rule("java-hardcoded-compare", "CONFIG", "medium", "java", ["equals", "equalsIgnoreCase", "contentEquals"],
+     code=r"(?i)\(\s*\"[^\"]{4,}\"\s*\)", ctx=r"(?i)getText|key|secret|pass|pin|token|admin|user|code", always=True)
+rule("java-hardcoded-cred", "CONFIG", "medium", "java", ["setText", "append", "println", "print", "put", "setProperty", "addHeader",
+                                                         "setRequestProperty", "header"],
+     ctx=r"(?i)(api[ _-]?key|password|passwd|secret|token|client[ _-]?secret)\s*[:=]\s*\S{4,}", always=True)
+rule("java-cleartext-http", "CONFIG", "medium", "java", kind=None, names=["HttpPost", "HttpGet", "HttpPut", "HttpDelete", "URL", "HttpRequest", "url",
+                                                         "loadUrl", "openConnection", "get", "post"],
+     ctx=r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0)", always=True)
 
 # ============================================================ Swift (iOS / Vapor)
 rule("swift-sqlite", "SQLI", "critical", "swift", ["sqlite3_exec", "sqlite3_prepare_v2", "sqlite3_prepare", "sqlite3_prepare_v3"], recv="",
@@ -426,22 +472,32 @@ rule("swift-unarchive", "DESER", "high", "swift", ["unarchiveObject", "unarchive
 rule("swift-jscontext", "CODE", "critical", "swift", ["evaluateScript"], args=[0])
 rule("swift-nspredicate", "SQLI", "high", "swift", ["NSPredicate"], recv="new", kind="new", code=r"format:\s*\"[^\"]*\\\(|format:\s*\w",
      require_source=True, args="all")
-rule("swift-defaults-secret", "CONFIG", "low", "swift", ["set"], recv=r"UserDefaults|standard|defaults", code=r"(?i)token|password|secret|session|jwt",
-     always=True)
+rule("swift-defaults-secret", "CONFIG", "low", "swift", ["set", "setValue"], recv=r"UserDefaults|standard|defaults",
+     ctx=r"(?i)token|password|secret|session|jwt|pin|\.text\b", always=True)
+rule("swift-plaintext-store", "CONFIG", "low", "swift", ["write", "setValue", "add", "save"],
+     ctx=r"(?i)password|passwd|\bpin|pin(no|code)|token|secret|card_?(no|num)|cardnumber|cvv|ssn", recv=r"(?i)realm|context|data|dict|plist|managedContext|db|\)$", always=True)
+rule("swift-cleartext-http", "CONFIG", "medium", "swift", ["URL", "NSURL", "URLRequest"], kind=None,
+     ctx=r"[\"']http://(?!localhost|127\.0\.0\.1)", always=True)
 rule("swift-keychain-always", "CONFIG", "medium", "swift", ["SecItemAdd", "SecItemUpdate"], recv="", code=r"kSecAttrAccessibleAlways", always=True)
 rule("swift-weak-hash", "CONFIG", "low", "swift", ["CC_MD5", "CC_SHA1", "md5", "sha1"], recv="", always=True)
 rule("swift-weak-cipher", "CONFIG", "medium", "swift", ["CCCrypt", "CCCryptorCreate"], recv="", code=r"kCCAlgorithmDES|kCCAlgorithm3DES|kCCOptionECBMode|kCCAlgorithmRC4",
      always=True)
 rule("swift-trust-all", "CONFIG", "high", "swift", ["completionHandler"], recv="",
      code=r"\.useCredential\s*,\s*URLCredential\(\s*trust:", always=True)
-rule("swift-log-secret", "CONFIG", "low", "swift", ["print", "NSLog", "debugPrint", "os_log"], recv="", code=r"(?i)password|token|secret", always=True)
+rule("swift-log-secret", "CONFIG", "low", "swift", ["print", "NSLog", "debugPrint", "os_log"], recv=None, kind=None,
+     ctx=r"(?i)password|passwd|token|secret|\bpin|pin(no|code)|cred|cvv|\bcc_?no|card_?(no|num)|cardnumber",
+     always=True)
 rule("swift-redirect", "REDIRECT", "medium", "swift", ["redirect"], recv=r"(?i)req|request|response|Response", require_source=True)
 
 # ============================================================ SSTI: 언어 · 템플릿 엔진별 (ssti_rules.py)
 from .ssti_rules import register as _register_ssti  # noqa: E402
 _register_ssti(rule)
 # 템플릿 자동 이스케이프 끄기 / 안전 표시 (XSS)
-rule("py-jinja-autoescape-off", "CONFIG", "medium", "python", ["Environment"], ctx=r"autoescape\s*=\s*False", always=True)
+rule("py-jinja-autoescape-off", "CONFIG", "medium", "python", ["Environment", "setup", "Jinja2Templates", "create_jinja_environment"],
+     ctx=r"autoescape\s*=\s*False", always=True)
+rule("py-cookie-httponly-off", "CONFIG", "low", "python", ["RedisStorage", "EncryptedCookieStorage", "SimpleCookieStorage",
+                                                          "MemcachedStorage", "SessionMiddleware", "set_cookie", "Session"],
+     ctx=r"(?i)httponly\s*=\s*False|secure\s*=\s*False|samesite\s*=\s*None\b", always=True)
 rule("py-mark-safe", "XSS", "medium", "python", ["mark_safe", "Markup", "SafeString"], require_source=True)
 rule("java-th-utext-ctx", "XSS", "low", "java", ["setVariable"], recv=r"(?i)context|ctx", code=r"(?i)html|raw", require_source=True)
 rule("php-twig-autoescape-off", "CONFIG", "medium", "php", ["Environment", "Twig_Environment"], recv="new", kind="new",
@@ -461,13 +517,18 @@ rule("php-weak-session-id", "CONFIG", "medium", "php", ["setcookie", "setrawcook
      ctx=r"(?m)^\s*time\(\)\s*;?$|\+\+|^\s*\$_SESSION\[[^\]]*\]\s*;?$|^\s*(rand|mt_rand|uniqid)\(\)\s*;?$|md5\(\s*\$_SESSION\[|md5\(\s*\$\w*(id|count|last)",
      always=True)
 rule("php-weak-crypto", "CONFIG", "medium", "php", ["openssl_encrypt", "openssl_decrypt", "mcrypt_encrypt", "mcrypt_decrypt"], recv="",
-     ctx=r"(?i)ecb|des|rc4|bf-|blowfish", always=True)
+     ctx=r"(?i)ecb|\bdes\b|des-|rc4|bf-|blowfish|-cbc\b", nocode=r"(?i)hash_hmac", always=True)
 rule("php-xor-crypto", "CONFIG", "low", "php", ["base64_encode", "base64_decode"], recv="", ctx=r"\^|xor", always=True)
 # ============================================================ NoSQL 연산자 주입: 쿼리 객체에 요청 값이 그대로 (타입 변환 없음)
 rule("js-nosql-operator", "NOSQLI", "high", "js", ["find", "findOne", "update", "updateOne", "updateMany", "deleteOne", "deleteMany",
                                                     "remove", "count", "countDocuments", "findOneAndUpdate", "findOneAndDelete", "replaceOne"],
      args=[0], ctx=r"\{\s*[\w$'\"]+\s*:\s*(req|request|ctx\.request)\.(body|query|params)\.[\w$]+\s*[,}]", require_source=True)
 # ============================================================ vm 샌드박스: 상수 코드가 컨텍스트의 외부 데이터를 eval
+rule("js-template-autoescape-off", "CONFIG", "medium", "js", ["setDefaults", "configure", "compile", "Environment", "renderFile",
+                                                                "compileFile", "registerHelper"],
+     ctx=r"autoescape\s*:\s*false|noEscape\s*:\s*true", always=True)
+rule("js-marked-unsanitized", "CONFIG", "low", "js", ["setOptions", "use"], recv=r"^marked$", ctx=r"sanitize\s*:\s*false", always=True)
+rule("js-mathjs", "CODE", "critical", "js", ["eval", "evaluate", "compile", "parse"], recv=r"(?i)^math(js)?$|^m$")
 rule("js-vm-yaml", "DESER", "high", "js", ["runInContext", "runInNewContext", "runInThisContext"], args="all",
      code=r"(?i)yaml\.load|unserialize|deserialize|JSON\.parse\(\s*\w+\s*\)")
 rule("js-vm-context", "CODE", "critical", "js", ["runInContext", "runInNewContext", "runInThisContext", "compileFunction"], args="all",

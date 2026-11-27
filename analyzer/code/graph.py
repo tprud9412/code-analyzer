@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "21"
+CACHE_VERSION = "22"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1420,6 +1420,14 @@ class Graph:
                 continue
             name = self._canon_name(call, fn)
             c2 = {**call, "name": name} if name != call["name"] else call
+            # 값 문맥: 인자/수신자 변수에 대입된 식 (설정형 규칙이 algorithm 변수 등의 실제 값을 볼 수 있게)
+            ctxv = [a.get("text", "") for a in call["args"][:4] if a.get("literal")]   # 여러 줄 호출의 리터럴 인자
+            for a in call["args"][:3] + ([{"text": call["recv"]}] if call.get("recv") else []):
+                t = (a.get("text") or "").strip()
+                if re.match(r"^[A-Za-z_$][\w$]*$", t):
+                    ctxv += [x.get("text", "") for x in (fn["assigns"].get(t) or [])[:4]]
+            if ctxv:
+                c2 = {**c2, "_ctx": " ".join(ctxv)[:600]}
             for r in S.match_rules(c2, fn["lang"], self._recv_alts(call, fn)):
                 if client_file and r["cat"] in S.CLIENT_SIDE_IGNORE:
                     continue

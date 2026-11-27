@@ -1155,6 +1155,8 @@ def _dast_detail(st, c: dict, cur: dict) -> dict:
         "payload_class": _PAYLOAD_CLASS.get(c.get("cat", ""), c.get("cat", "")),
         "auth_required": (en.get("auth") or "") not in ("PUBLIC", ""),
         "request_template": c.get("request_template") or cur.get("test_request") or "",
+        "key_conditions": cur.get("key_conditions") or [],
+        "payload_hint": cur.get("payload_hint") or "",
         "oracle": {"SQLI": "에러 메시지/응답 길이·시간 차이", "CMDI": "시간 지연/OOB DNS", "SSRF": "OOB 콜백/내부 응답",
                    "XSS": "응답에 페이로드 그대로 반사", "PATH": "/etc/passwd 등 파일 내용", "REDIRECT": "Location 헤더가 외부 도메인",
                    "AUTHZ": "다른 계정/권한 없는 토큰으로도 200", "IDOR": "남의 리소스가 반환", "RACE": "한도 초과 처리/중복 처리",

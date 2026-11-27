@@ -19,6 +19,8 @@ git 작업 폴더 밖이라 커밋에 섞일 수 없다. (CPA_SETTINGS 환경변
   LLM_PARALLEL   스페셜리스트/검증 에이전트 동시 실행 수 (기본 3)
   LLM_CONSENSUS  true 면 검증을 두 에이전트가 독립 수행 후 합의로 판정 (기본 true)
   LLM_SPECIALIST_STEPS 스페셜리스트 에이전트 하나당 도구 호출 최대 횟수 (기본 20)
+  LLM_CACHE      true 면 같은 요청(모델+메시지+도구)의 응답을 ~/.code-analyzer/llm_cache 에 저장해 재사용 (재실행 시 토큰 0)
+  LLM_BUDGET_TOKENS AI 작업 1회당 최대 토큰 (0 = 제한 없음). 넘으면 남은 작업을 멈춘다
 설정이 없으면 AI 검증 기능만 꺼지고 코드 분석은 그대로 동작한다.
 """
 from __future__ import annotations
@@ -55,10 +57,11 @@ def _restrict(p: Path) -> None:
         pass
 KEYS = ["LLM_ENABLED", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_TIMEOUT", "LLM_MAX_STEPS", "LLM_MAX_TOKENS",
         "LLM_TEMPERATURE", "LLM_VERIFY_TLS", "LLM_CA_BUNDLE", "LLM_TOOL_MODE", "LLM_DISCOVER_STEPS",
-        "LLM_MODEL_B", "LLM_PARALLEL", "LLM_CONSENSUS", "LLM_SPECIALIST_STEPS"]
+        "LLM_MODEL_B", "LLM_PARALLEL", "LLM_CONSENSUS", "LLM_SPECIALIST_STEPS", "LLM_CACHE", "LLM_BUDGET_TOKENS"]
 DEFAULTS = {"LLM_ENABLED": "false", "LLM_DISCOVER_STEPS": "30", "LLM_TIMEOUT": "120", "LLM_MAX_STEPS": "15", "LLM_MAX_TOKENS": "2000", "LLM_TEMPERATURE": "0",
             "LLM_VERIFY_TLS": "true", "LLM_CA_BUNDLE": "", "LLM_TOOL_MODE": "auto",
-            "LLM_MODEL_B": "", "LLM_PARALLEL": "3", "LLM_CONSENSUS": "true", "LLM_SPECIALIST_STEPS": "20"}
+            "LLM_MODEL_B": "", "LLM_PARALLEL": "3", "LLM_CONSENSUS": "true", "LLM_SPECIALIST_STEPS": "20",
+            "LLM_CACHE": "true", "LLM_BUDGET_TOKENS": "0"}
 
 
 def _parse_env(text: str) -> dict:
@@ -175,7 +178,27 @@ class Client:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
+        cache_on = str(self.s.get("LLM_CACHE", "true")).lower() in ("true", "1", "yes", "on")
+        ck = None
+        if cache_on:
+            import hashlib
+            ck = hashlib.sha256(json.dumps({"u": self.base, **body}, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+            cp = ENV_FILE.parent / "llm_cache" / ck[:2] / (ck + ".json")
+            if cp.exists():
+                try:
+                    data = json.loads(cp.read_text(encoding="utf-8"))
+                    msg = data["choices"][0]["message"]
+                    return {"message": msg, "usage": {}, "finish": data["choices"][0].get("finish_reason"), "cached": True}
+                except (ValueError, KeyError, IndexError, OSError):
+                    pass
         data = self._post("/chat/completions", body)
+        if ck:
+            try:
+                cp.parent.mkdir(parents=True, exist_ok=True)
+                cp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                _restrict(cp)
+            except OSError:
+                pass
         try:
             msg = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:

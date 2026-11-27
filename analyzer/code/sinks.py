@@ -40,6 +40,7 @@ CATEGORIES = {
     "PROTO": "Prototype Pollution",
     "HEADER": "응답 헤더 인젝션",
     "AUTH": "인증 우회 위험 (JWT/세션/쿠키)",
+    "TRUST": "신뢰 경계 위반 (외부 값을 세션 등 신뢰 영역에 저장)",
     "DOS": "서비스 거부 (ReDoS / 무제한 할당·반복·대기)",
     "CONFIG": "보안 설정 점검 (CSRF/CORS/TLS/암호화/디버그)",
     "CUSTOM": "수동 지정 위치",
@@ -464,11 +465,25 @@ rule("java-trust-all", "CONFIG", "high", "java", ["setHostnameVerifier", "setDef
      code=r"(?i)NoopHostnameVerifier|ALLOW_ALL|->\s*true|return\s+true", always=True)
 rule("java-trust-mgr", "CONFIG", "high", "java", ["init"], recv=r"(?i)sslcontext|ctx|sc$", code=r"(?i)trustall|TrustAll|X509TrustManager",
      always=True)
-rule("java-weak-hash", "CONFIG", "low", "java", ["getInstance"], recv=r"^(MessageDigest|Cipher|KeyGenerator)$",
-     code=r"(?i)[\"'](MD5|MD2|SHA-?1|DES|DESede|RC4|AES/ECB[^\"']*|AES)[\"']", always=True)
-rule("java-weak-random", "CONFIG", "low", "java", ["Random"], recv="new", kind="new", code=r"(?i)token|password|secret|otp|nonce|salt|key",
-     always=True)
-rule("java-cookie-flags", "CONFIG", "low", "java", ["Cookie"], recv="new", kind="new", always=True, unless_file=r"setHttpOnly\(\s*true")
+# 값 문맥(ctx): 호출 줄 + 인자 변수에 대입된 값 (algorithm = props.getProperty("hashAlg1", "MD5"))
+rule("java-weak-hash", "CONFIG", "low", "java", ["getInstance"], recv=r"(^|\.)MessageDigest$",
+     ctx=r"(?i)[\"'](MD5|MD2|MD4|SHA-?1|SHA)[\"']|hashAlg1",
+     noctx=r"hashAlg2|^(?![\s\S]*hashAlg1)[\s\S]*(SHA-?(224|256|384|512)|SHA3)", always=True)
+rule("java-weak-cipher", "CONFIG", "medium", "java", ["getInstance"], recv=r"(^|\.)Cipher$",
+     ctx=r"(?i)[\"'](DES|DESede|TripleDES|RC2|RC4|ARCFOUR|Blowfish)\b|/ECB/|[\"']AES[\"']|CBC/PKCS5Padding|cryptoAlg1",
+     noctx=r"(?i)cryptoAlg2|^(?![\s\S]*cryptoAlg1)[\s\S]*(GCM|CCM)", always=True)
+rule("java-weak-cipher-keygen", "CONFIG", "medium", "java", ["getInstance"], recv=r"(^|\.)(KeyGenerator|SecretKeyFactory)$",
+     ctx=r"(?i)[\"'](DES|DESede|TripleDES|RC2|RC4|ARCFOUR|Blowfish)[\"'/]", always=True)
+rule("java-weak-random", "CONFIG", "low", "java", ["Random", "random", "nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean",
+                                                   "nextBytes", "nextGaussian"],
+     recv=r"^(new|Math|java\.lang\.Math|ThreadLocalRandom\.current\(\)|.*\.Random\(\)|new java\.util\.Random\(\))$",
+     nocode=r"SecureRandom", always=True)
+rule("java-weak-random-var", "CONFIG", "low", "java", ["nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean", "nextBytes",
+                                                       "nextGaussian"], ctx=r"new\s+(java\.util\.)?Random\(", noctx=r"SecureRandom", always=True)
+rule("java-cookie-insecure", "CONFIG", "low", "java", ["setSecure"], code=r"\(\s*false\s*\)", always=True)
+rule("java-cookie-nosecure", "CONFIG", "low", "java", ["addCookie"], always=True, unless_file=r"setSecure\(\s*true\s*\)")
+rule("java-trust-boundary", "TRUST", "medium", "java", ["setAttribute", "putValue"], recv=r"(?i)session|getSession\(\)", args="all",
+     require_source=True)
 rule("java-hardcoded-secret", "CONFIG", "medium", "java", ["setPassword", "setSecret", "signWith", "hmacSha256", "HMAC256",
                                                            "setSigningKey"], code=r"\(\s*\"[^\"]{4,}\"", always=True)
 rule("py-debug", "CONFIG", "medium", "python", ["run"], recv=r"(?i)^(app|application|flask_app)$", code=r"debug\s*=\s*True", always=True)
@@ -671,6 +686,11 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
         if r.get("code") and not _rx(r["code"]).search(call["code"]):
             continue
         if r.get("nocode") and _rx(r["nocode"]).search(call["code"]):
+            continue
+        ctx = call["code"] + " " + (call.get("_ctx") or "")
+        if r.get("ctx") and not _rx(r["ctx"]).search(ctx):
+            continue
+        if r.get("noctx") and _rx(r["noctx"]).search(ctx):
             continue
         out.append(r)
     return out

@@ -104,6 +104,14 @@ from .consteval import UNKNOWN as _CE_UNKNOWN, decide as _ce_decide, evaluate as
 # 컬렉션 순서 연산 (list 인덱스 / map 키 정밀 추적용)
 _COLL_OPS = {"add", "addLast", "addFirst", "push", "put", "remove", "clear", "set", "append", "insert", "pop", "offer",
              "poll", "unshift", "shift", "addAll", "putAll", "extend", "putIfAbsent", "removeFirst", "removeLast"}
+# 제어 영역: 이 노드의 자식들은 서로 다른 실행 영역 (if 의 then/else, switch case, try/catch, 반복 본문 ...)
+_CONTROL = {"if_statement", "else_clause", "elif_clause", "switch_expression", "switch_statement", "switch_block",
+            "switch_block_statement_group", "switch_rule", "switch_case", "switch_default", "switch_body", "case_clause",
+            "for_statement", "enhanced_for_statement", "for_in_statement", "for_of_statement", "foreach_statement",
+            "while_statement", "do_statement", "try_statement", "catch_clause", "except_clause", "finally_clause",
+            "lambda_expression", "arrow_function", "function_expression", "lambda", "conditional_expression",
+            "ternary_expression", "if_expression", "when_expression", "when_entry", "guard_statement", "match_statement",
+            "case_block", "try_expression", "catch_block", "with_statement", "colon_block", "else_if_clause"}
 _MUTATORS = {"append", "add", "addAll", "push", "unshift", "put", "putAll", "extend", "insert", "update", "setdefault",
              "appendLine", "concat_", "addElement", "offer", "addLast", "addFirst", "push_back", "write", "writelines"}
 
@@ -156,6 +164,7 @@ class FileExtractor:
         self._fn_stack: list[dict] = []
         self._cls_stack: list[dict] = []
         self._pending_decorators: list[dict] = []
+        self._ctl: list[int] = []
 
     # ------------------------------------------------------------------ util
     def code_line(self, line: int) -> str:
@@ -174,7 +183,7 @@ class FileExtractor:
             "line": line, "end_line": node.end_point[0] + 1, "params": params, "kind": kind,
             "annotations": annotations or [], "param_types": param_types or {},
             "param_annos": param_annos or [[] for _ in params],
-            "assigns": {}, "local_types": {}, "has_body": True,
+            "assigns": {}, "local_types": {}, "has_body": True, "_ctl0": len(self._ctl),
         }
         ret = self._ret_type(node)
         if ret:
@@ -399,8 +408,12 @@ class FileExtractor:
                 if root.startswith("self."):
                     root = "this." + root[5:]
                 if not root[:1].isupper() and root not in ("os", "sys", "console", "document", "window", "logger", "log"):
-                    for a in arg_nodes:
-                        self.add_assign(root, a, line)
+                    self._acc_assign = True
+                    try:
+                        for a in arg_nodes:
+                            self.add_assign(root, a, line)
+                    finally:
+                        self._acc_assign = False
         return call
 
     def add_assign(self, var: str, value: Node | None, line: int, vtype: str = "") -> None:
@@ -437,6 +450,16 @@ class FileExtractor:
         node_for_pos = value if value is not None else None
         if node_for_pos is not None and self._in_dead(node_for_pos):
             entry["dead"] = True
+        ctl = self._ctl[fn.get("_ctl0", 0):]
+        if ctl:
+            entry["ctl"] = ctl[-12:]
+        # 복합 대입(+=, .=, ||= ...) 은 이전 값을 유지하는 누적
+        if value is not None and value.prev_sibling is not None and value.prev_sibling.type not in ("=", ":=") and \
+                _t(value.prev_sibling, self.src).strip() not in ("=", ":=", "") and \
+                re.fullmatch(r"[-+*/%.|&^?<>]+=|\?\?=", _t(value.prev_sibling, self.src).strip() or "x"):
+            entry["acc"] = True
+        if getattr(self, "_acc_assign", False):
+            entry["acc"] = True
         # 지역 상수: 리터럴로 한 번만 대입된 변수 (두 번째 대입부터는 상수 아님)
         lc = fn.setdefault("lconst", {})
         if not entry.get("dead") and var != "<return>":
@@ -444,7 +467,7 @@ class FileExtractor:
             vv = self._unwrap(value)
             if vv is not None:
                 v = _ce_lit(vv.type, _t(vv, self.src))
-                if v is _CE_UNKNOWN and not info["idents"] and not info["calls"]:
+                if v is _CE_UNKNOWN:
                     v = _ce_eval(_t(vv, self.src), lc)
             if var in fn["assigns"] or v is _CE_UNKNOWN:
                 lc.pop(var, None)
@@ -591,7 +614,19 @@ class FileExtractor:
                     dead.append((g.start_byte, g.end_byte))
 
     def visit_children(self, node: Node, visitor):
+        is_ctl = node.type in _CONTROL
         for c in node.children:
+            if is_ctl:
+                self._ctl.append(c.start_byte)
+                try:
+                    self._visit_child(c, visitor)
+                finally:
+                    self._ctl.pop()
+            else:
+                self._visit_child(c, visitor)
+
+    def _visit_child(self, c: Node, visitor):
+        if True:
             if c.type in ("if_statement", "switch_expression", "switch_statement"):
                 self._mark_dead_branches(c)
             if c.type == "return_statement" and c.named_children and self._fn_stack and \

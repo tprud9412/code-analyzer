@@ -70,6 +70,8 @@ COMMON_RULES = """
 - 기존 후보를 확인한 것이면 candidate_key 를 꼭 적는다.
 - 외부 노출 여부(EXTERNAL/INTERNAL)와 인증 필요 여부를 함께 판단해 적는다.
 - DAST 에서 바로 재현할 수 있게 request_template(메서드, URL, 파라미터, 페이로드 예)을 적는다.
+- key_conditions 에 진입점 → 위험 지점 사이 함수 경계마다 통과해야 하는 조건을 적는다
+  (예: "type=admin 이어야 exportReport 분기", "파일 이름에 .csv 포함", "로그인 세션 필요"). DAST 가 이 조건을 맞춰 요청한다.
 - 도구 호출 한도가 있으니 가장 의심되는 것부터 보고, 끝나면 finish 를 호출한다. 한국어로 쓴다.
 """ + FRAMEWORK_HINTS
 
@@ -88,7 +90,10 @@ SPECIALIST_TOOLS = [t for t in TOOLS if t["name"] != "submit_verdict"] + [
          "reason": {"type": "string"},
          "evidence": {"type": "array", "items": {"type": "object", "properties": {
              "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}},
-         "request_template": {"type": "string"}},
+         "request_template": {"type": "string"},
+         "key_conditions": {"type": "array", "items": {"type": "string"},
+                            "description": "외부 입력이 위험 지점까지 가려면 만족해야 하는 조건 (함수 간 단계마다: 파라미터 값/헤더/상태/분기 조건)"},
+         "payload_hint": {"type": "string", "description": "DAST 용 페이로드 종류와 예 (sentinel 값 포함)"}},
          "required": ["cat", "title", "repo", "file", "line", "reason"]}},
     {"name": "finish", "description": "이 가설 분석을 마친다.",
      "parameters": {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}},
@@ -273,11 +278,18 @@ class Pipeline:
         self.lock = threading.Lock()
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
         self.run_id = time.strftime("pl-%Y%m%d-%H%M%S")
+        self.budget = int(self.s.get("LLM_BUDGET_TOKENS") or 0)
+        self.over_budget = False
+        _stop = self.stop
+        self.stop = lambda: _stop() or self.over_budget
 
     def _add_usage(self, u):
         with self.lock:
             for k in self.usage:
                 self.usage[k] += int((u or {}).get(k) or 0)
+            if self.budget and sum(self.usage.values()) > self.budget and not self.over_budget:
+                self.over_budget = True
+                self.log(f"[예산] 토큰 {sum(self.usage.values()):,} > 한도 {self.budget:,} → 남은 작업 중지 (LLM_BUDGET_TOKENS)")
 
     # 1) 오케스트레이터
     def orchestrate(self, repo: str, mod: dict, mods: list[dict]) -> tuple[list[dict], str]:
@@ -476,6 +488,8 @@ class Pipeline:
                                   "consensus": {"agree": cs["agree"], "a": cs["a"], "b": cs["b"],
                                                 "a_model": a.get("model"), "b_model": b.get("model")},
                                   "test_request": (f.get("request_template") or a.get("test_request") or b.get("test_request") or "")[:4000],
+                                  "key_conditions": [str(x)[:300] for x in (f.get("key_conditions") or [])][:12],
+                                  "payload_hint": (f.get("payload_hint") or "")[:1000],
                                   "merged_from": r.get("merged_from", [])[:10], "type": (c or {}).get("type", "AI"),
                                   "title": f.get("title") or (c or {}).get("title", "")})
 

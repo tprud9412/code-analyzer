@@ -164,11 +164,13 @@ def _java_pkg_token(fn: dict, name: str) -> bool:
     rx_any = re.compile(r"(?<![\w$])" + re.escape(name) + r"\b")
     rx_pkg = re.compile(r"(?:[a-z_]\w*\.)*(?<![\w$])" + re.escape(name) + r"(?:\.[a-z_]\w*)*\.[A-Z]")
     rx_mid = re.compile(r"[a-z_]\w*\." + re.escape(name) + r"\.")
+    # 줄바꿈으로 끊긴 완전한 이름 (org.owasp ↵ .benchmark.Utils): 패키지 루트 뒤에 오는 소문자 조각
+    rx_root = re.compile(r"(?<![\w$.])(?:" + "|".join(sorted(_JAVA_PKG_ROOTS)) + r")\.(?:[a-z_]\w*\.)*" + re.escape(name) + r"\b")
     for t in texts:
         for m in rx_any.finditer(t):
             seen += 1
             seg = t[max(0, m.start() - 60):m.end() + 60]
-            if rx_pkg.search(seg) or rx_mid.search(seg):
+            if rx_pkg.search(seg) or rx_mid.search(seg) or rx_root.search(seg):
                 pkg += 1
     r = seen > 0 and pkg == seen
     _PKG_CACHE[k] = r
@@ -198,18 +200,81 @@ def _const_return(repo: str, name: str, cat: str) -> bool:
     return ok
 
 
+_RET_FLOW: dict = {}
+
+
+def _ret_flow(fid: str, cat: str):
+    """반환값 요약: (반환에 흘러드는 파라미터 번호 집합, 외부입력/필드/미확인 포함 여부) / 계산 불가면 None"""
+    k = (fid, cat)
+    if k in _RET_FLOW:
+        return _RET_FLOW[k]
+    _RET_FLOW[k] = None            # 재귀 방지 (계산 중엔 모름)
+    f = _G.funcs.get(fid) if _G is not None else None
+    ret = (f or {}).get("assigns", {}).get("<return>")
+    if not f or not ret or f.get("kind") in ("mybatis", "procedure", "file"):
+        return None
+    ids, srcs = [], []
+    for a in ret:
+        if a.get("dead"):
+            continue
+        i, s_, _ = S.effective(a, f["lang"], cat)
+        ids += i
+        srcs += s_
+    cl = closure(f, ids, srcs, cat, _depth=2)
+    r = (frozenset(cl["params"]), bool(cl["sources"] or cl["fields"] or cl["unknown"]))
+    _RET_FLOW[k] = r
+    return r
+
+
+def _callee_of(fn: dict, line: int, name: str):
+    """이 줄의 name 호출이 정적으로 연결된 대상 함수(1개일 때만)와 호출 기록"""
+    if _G is None:
+        return None, None
+    hits = []
+    for e in _G.fwd.get(fn["id"], []):
+        if e.get("type") != "call" or e.get("line") != line:
+            continue
+        ci = e.get("call_idx")
+        c = _G.calls[ci] if isinstance(ci, int) and 0 <= ci < len(_G.calls) else None
+        if c is not None and c.get("name") == name:
+            hits.append((e["dst"], c))
+    dsts = {h[0] for h in hits}
+    if len(dsts) == 1:
+        return hits[0]
+    return None, None
+
+
 def _const_call_idents(fn: dict, a: dict, ids: list, cat: str) -> list:
     """대입식 안의 호출 중 상수만 돌려주는 함수 호출(getTheValue() → return "bar")의 수신자/인자 식별자는 제외."""
     calls = a.get("calls") or []
     if not calls or fn["lang"] not in ("java", "kotlin", "swift", "python", "php", "javascript", "typescript", "tsx"):
         return ids
     drop = set()
+    keep = set()
     rest = a.get("text", "")
     for c in calls:
-        if c.get("name") and _const_return(fn["repo"], c["name"], cat):
+        if not c.get("name"):
+            continue
+        callee, rec = _callee_of(fn, a.get("line", 0), c["name"])
+        rf = _ret_flow(callee, cat) if callee else None
+        if rf is not None and not rf[1] and rec is not None:
+            # 반환값이 특정 파라미터에서만 온다 → 그 인자 식별자만 남기고 나머지(수신자, 다른 인자)는 버림
+            cf = _G.funcs.get(callee, {})
+            off = 1 if cf.get("lang") == "python" and (cf.get("params") or [""])[0] in ("self", "cls") else 0
+            for i in rf[0]:
+                j = i - off
+                if 0 <= j < len(rec.get("args") or []):
+                    keep.update(rec["args"][j].get("idents") or [])
+                    if rec["args"][j].get("sources"):
+                        keep.add("__src__")
             drop.update(c.get("idents") or [])
             drop.add("()" + c["name"])
             rest = rest.replace(c.get("text", "") or "\x00", " ")
+        elif _const_return(fn["repo"], c["name"], cat):
+            drop.update(c.get("idents") or [])
+            drop.add("()" + c["name"])
+            rest = rest.replace(c.get("text", "") or "\x00", " ")
+    drop -= keep
     if not drop:
         return ids
     return [i for i in ids if i not in drop or re.search(r"(?<![\w.])" + re.escape(i.split(".")[0]) + r"\b", rest)]
@@ -300,20 +365,43 @@ def _has(cl) -> bool:
     return bool(cl["params"] or cl["sources"] or cl["fields"] or cl["unknown"])
 
 
-def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0) -> dict:
+def _dominating(asg: list, use_line):
+    """사용 위치(use_line) 기준으로 살아 있는 대입만: 사용 이후 대입 제외, 반드시 실행되는 이후 재대입이 덮어쓴 이전 대입 제외"""
+    if not asg:
+        return asg
+    # 사용 위치의 값은 그 줄 '이전' 대입에서 온다 (x = f(x) 의 오른쪽 x 는 이전 값)
+    cand = [a for a in asg if use_line is None or a.get("line", 0) < use_line] or asg
+    real = [a for a in cand if not a.get("acc") and not a.get("dead")]
+    out = []
+    for e in cand:
+        ec = e.get("ctl") or []
+        killed = False
+        for L in real:
+            if L is e or L.get("line", 0) <= e.get("line", 0):
+                continue
+            lc = L.get("ctl") or []
+            if len(lc) <= len(ec) and ec[:len(lc)] == lc:      # L 이 e 와 같은(또는 바깥) 영역에서 나중에 실행 → e 를 덮어씀
+                killed = True
+                break
+        if not killed:
+            out.append(e)
+    return out or cand
+
+
+def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0, use_line: int | None = None) -> dict:
     """함수 안에서 식별자들이 어디서 왔는지 (파라미터/외부입력/필드/미확인) 대입식을 따라 계산.
     sanitizer 를 거친 대입은 따라가지 않고 sanitized 에 근거를 남긴다."""
     res = _empty()
     res["sources"].update(sources)
-    seen, work = set(), list(idents)
+    seen, work = set(), [(i, use_line) for i in idents]
     while work:
-        v = work.pop()
-        if v in seen:
+        v, uline = work.pop()
+        if (v, uline) in seen:
             continue
         if len(seen) > 1500:
             res["unknown"].add("(추적 한도 초과)")
             break
-        seen.add(v)
+        seen.add((v, uline))
         if v.startswith("()"):
             # 도우미 함수 호출 결과: 같은 레포의 그 함수가 외부 입력을 돌려주면 외부 입력으로 본다
             name = v[2:]
@@ -336,6 +424,8 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
             continue
         asg0 = fn["assigns"].get(v) or fn["assigns"].get(base)
         asg = [a for a in asg0 if not a.get("dead")] if asg0 else asg0
+        if asg and not v.startswith("this."):
+            asg = _dominating(asg, uline)
         if asg0 and not asg:
             res["sanitized"].append({"var": v, "line": asg0[0]["line"], "text": asg0[0]["text"], "names": ["실행되지 않는 분기 (상수 조건)"]})
             continue
@@ -361,7 +451,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                     if san:
                         res["sanitized"].append({"var": v, "line": a["line"], "text": pa["text"], "names": [x["name"] for x in san]})
                     res["sources"].update(srcs)
-                    work.extend(ids)
+                    work.extend((i, a["line"]) for i in ids)
                     continue
                 ids, srcs, san = S.effective(a, fn["lang"], cat)
                 ids = _const_call_idents(fn, a, ids, cat)
@@ -370,7 +460,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                                              "names": [s["name"] for s in san]})
                 res["via"].append({"var": v, "line": a["line"], "text": a["text"]})
                 res["sources"].update(srcs)
-                work.extend(ids)
+                work.extend((i, a["line"]) for i in ids)
             pi = _param_index(fn, base)
             all_san = all(S.effective(a, fn["lang"], cat)[2] for a in asg)
             if pi is not None and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi]):
@@ -417,7 +507,7 @@ def _args_closure(fn: dict, args: list[dict], cat: str, line: int) -> dict:
         ids += i
         srcs += s
         sans += san
-    cl = closure(fn, ids, srcs, cat)
+    cl = closure(fn, ids, srcs, cat, use_line=line)
     for s in sans:
         cl["sanitized"].append({"var": "(인자)", "line": line, "text": s["text"], "names": [s["name"]]})
     return cl
@@ -427,6 +517,7 @@ class Tracer:
     def __init__(self, g: Graph):
         global _G
         _CONST_RET.clear()
+        _RET_FLOW.clear()
         _PKG_CACHE.clear()
         self.g = g
         _G = g
@@ -492,7 +583,7 @@ class Tracer:
             cl["params"] = set(params)
             cl["sources"] = set(sources)
         else:
-            cl = closure(fn, idents, sources, cat)
+            cl = closure(fn, idents, sources, cat, use_line=first_step.get("line"))
         cl["sanitized"] = (pre_sanitized or []) + cl["sanitized"]
         terminals, pruned = [], []
         if not _has(cl):
@@ -651,7 +742,7 @@ class Tracer:
 
     def trace_sink(self, sink: dict) -> dict | None:
         fn = self.g.funcs[sink["fid"]]
-        if (sink["cat"] in ("CONFIG", "AUTH") or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new",
+        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new",
                                                                         "java-rmi-invoker", "java-jackson-typing")) and \
                 S.CATEGORIES.get(sink["cat"]):
             step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],

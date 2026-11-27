@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "34"
+CACHE_VERSION = "39"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1465,14 +1465,15 @@ class Graph:
                 if r.get("engine"):
                     detail += f" · {r['engine']} ({ {'source': '템플릿 문자열', 'name': '템플릿 이름', 'options': '렌더 옵션'}.get(r.get('pattern'), '') })" \
                               f" · 확인: {r.get('probe', '')}"
+                cat2 = r["cat"]
                 if r["cat"] == "SSRF" and args and all(self._FIXED_HOST.match(a.get("text", "")) for a in args):
-                    sev = "low"
-                    detail += " · 호스트 고정 (경로만 조작 가능)"
-                k = (fn["id"], call["line"], r["cat"])
+                    sev, cat2 = "low", "REQ_PATH"
+                    detail += " · 호스트 고정 (경로/쿼리만 조작 가능: 내부 API 경로 조작)"
+                k = (fn["id"], call["line"], cat2)
                 if k in seen_line:
                     break
                 seen_line.add(k)
-                self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": r["cat"], "sev": sev,
+                self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": cat2, "sev": sev,
                                    "file": fn["file"], "line": call["line"], "code": call["code"],
                                    "repo": fn["repo"], "args": args, "require_source": bool(r.get("require_source")),
                                    "detail": detail, **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})

@@ -41,6 +41,7 @@ CATEGORIES = {
     "HEADER": "응답 헤더 인젝션",
     "AUTH": "인증 우회 위험 (JWT/세션/쿠키)",
     "TRUST": "신뢰 경계 위반 (외부 값을 세션 등 신뢰 영역에 저장)",
+    "REQ_PATH": "서버측 요청 경로 조작 (호스트 고정, 내부 API 경로/쿼리 조작)",
     "DOS": "서비스 거부 (ReDoS / 무제한 할당·반복·대기)",
     "CONFIG": "보안 설정 점검 (CSRF/CORS/TLS/암호화/디버그)",
     "CUSTOM": "수동 지정 위치",
@@ -540,6 +541,8 @@ rule("js-storage-token", "CONFIG", "low", "js", ["setItem"], recv=r"(?i)localSto
      always=True)
 rule("js-bypass-trust", "XSS", "medium", "js", ["bypassSecurityTrustHtml", "bypassSecurityTrustUrl", "bypassSecurityTrustResourceUrl",
                                                  "bypassSecurityTrustScript", "bypassSecurityTrustStyle"])
+rule("js-jsx-href-url", "XSS", "low", "js", ["=href", "=formAction"], recv=r"^jsx$", kind="assign",
+     code=r"(?i)\b(website|homepage|home_?page|url|link|profile_?url|redirect\w*|return_?url|next|callback\w*|external\w*)\b")
 rule("js-jsx-href", "XSS", "low", "js", ["=href", "=src", "=action", "=formAction"], recv=r"^jsx$", kind="assign", require_source=True)
 rule("php-phpinfo", "CONFIG", "low", "php", ["phpinfo"], recv="", always=True)
 rule("php-display-errors", "CONFIG", "low", "php", ["ini_set"], recv="", code=r"display_errors['\"]\s*,\s*['\"]?(1|on|true)", always=True)

@@ -178,6 +178,7 @@ class FileExtractor:
         self._cls_stack: list[dict] = []
         self._pending_decorators: list[dict] = []
         self._ctl: list[int] = []
+        self._state_setters: dict[str, str] = {}
 
     # ------------------------------------------------------------------ util
     def code_line(self, line: int) -> str:
@@ -322,6 +323,12 @@ class FileExtractor:
                 for m in re.finditer(r"(?<!\\)\$([A-Za-z_]\w*)", _t(n, self.src)):
                     add(m.group(1), owner)
                 continue
+            if ty == "member_expression" and self.family == "js":
+                _o = n.child_by_field_name("object")
+                _p = n.child_by_field_name("property")
+                if _o is not None and _p is not None and _o.type == "identifier" and _p.type == "property_identifier":
+                    add(_t(_o, self.src) + "." + _t(_p, self.src), owner)
+                    continue
             if ty in ("identifier", "variable_name", "property_identifier", "shorthand_property_identifier", "simple_identifier"):
                 name = _t(n, self.src).lstrip("$")
                 if ty == "property_identifier" and n.parent is not None and n.parent.type == "member_expression"                         and n.parent.child_by_field_name("property") == n:
@@ -356,7 +363,10 @@ class FileExtractor:
                 if obj is not None and _t(obj, self.src) == "self" and attr is not None:
                     add("this." + _t(attr, self.src), owner)
                     continue
-                if obj is not None:                 # helpers.utils.DIR → helpers 만 (utils/DIR 는 속성 이름)
+                if obj is not None and obj.type == "identifier" and attr is not None:
+                    add(_t(obj, self.src) + "." + _t(attr, self.src), owner)   # dto.age (필드 검증 판단), 모듈이면 추적에서 제외
+                    continue
+                if obj is not None:                 # a.b.c → 대상만
                     stack.append((obj, owner))
                     continue
             cname, parts = self._call_name(n)
@@ -437,6 +447,16 @@ class FileExtractor:
         if rn is not None and rn.type in self._CALL_TYPES:
             call["recv_cid"] = self.cid(rn)
         self.calls.append(call)
+        if not recv and name in self._state_setters and arg_nodes:
+            _sv, _sf = self._state_setters[name]          # React state setter: 컴포넌트 함수의 state 변수에 대입
+            if _sf is not None:
+                self._fn_stack.append(_sf)
+                self._acc_assign = True
+                try:
+                    self.add_assign(_sv, arg_nodes[0], line)
+                finally:
+                    self._acc_assign = False
+                    self._fn_stack.pop()
         if name in _COLL_OPS and recv and recv != "new" and re.match(r"^[A-Za-z_$][\w$]*$", recv) and not recv[:1].isupper():
             if not self._in_dead(node):
                 fn.setdefault("coll_ops", {}).setdefault(recv, []).append(
@@ -1285,6 +1305,11 @@ class FileExtractor:
                     m = re.search(r"prefix\s*:\s*['\"`]([^'\"`]*)['\"`]", vt)
                     self._mount(kind="decl", var=_t(name_node, self.src), prefix=m.group(1) if m else "",
                                 line=node.start_point[0] + 1, ctor=vt.split("(")[0][:30])
+            if name_node is not None and name_node.type == "array_pattern" and val is not None and \
+                    re.match(r"^(React\.)?(useState|useReducer|useRecoilState|useAtom|signal|ref|reactive)\b", _t(val, self.src)):
+                nms = [_t(x, self.src) for x in name_node.named_children if x.type in ("identifier", "shorthand_property_identifier_pattern")]
+                if len(nms) >= 2:                 # const [user, setUser] = useState(x) → setUser(v) 는 user = v
+                    self._state_setters[nms[1]] = (nms[0], self._fn_stack[-1] if self._fn_stack else None)
             if name_node is not None and name_node.type in ("object_pattern", "array_pattern"):
                 for nm in self._js_pattern_names(name_node):
                     self.add_assign(nm, val, node.start_point[0] + 1)

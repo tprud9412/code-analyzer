@@ -269,6 +269,12 @@ def _const_call_idents(fn: dict, a: dict, ids: list, cat: str) -> list:
     for c in calls:
         if not c.get("name"):
             continue
+        gm = re.match(r"^(get|is)([A-Z]\w*)$", c["name"])
+        if gm and re.match(r"^[A-Za-z_]\w*$", c.get("recv") or "") and \
+                _safe_field(fn, c["recv"], gm.group(2)[:1].lower() + gm.group(2)[1:]):
+            drop.update(c.get("idents") or [])        # dto.getAge() 인데 age 에 @Min/@Pattern 등 검증이 있음
+            rest = rest.replace(c.get("text", "") or "\x00", " ")
+            continue
         callee, rec = _callee_of(fn, a.get("line", 0), c["name"])
         rf = _ret_flow(callee, cat) if callee else None
         if rf is not None and not rf[1] and rec is not None:
@@ -703,6 +709,9 @@ class Tracer:
                 path = path + [tsteps[0]]
             else:
                 callers = g.rev.get(fid, [])
+            if mode == "taint" and cur.get("kind") == "anon" and (self._LOCAL_LIST.search(cur.get("name", "")) or
+                                                                 self._local_list_callback(cur)):
+                continue                         # fs.readdirSync(__dirname).forEach(f => ...) : 로컬 파일 목록 (외부 값 아님)
             if not callers:
                 if fid not in g.entries:
                     terminals.append({"verdict": "NO_CALLER", "steps": path + [{
@@ -848,6 +857,20 @@ class Tracer:
         return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:{sink['rule']}", "sink": sink,
                 "category": S.CATEGORIES.get(sink["cat"], sink["cat"]), "score": round(score, 2), **res,
                 "fn_label": self._fn_label(sink["fid"]), "lang": fn["lang"]}
+
+    _LOCAL_LIST = re.compile(r"(readdirSync|readdir|listdir|scandir|globSync|glob\.sync|readdirSync\w*|walkSync|iterdir|os\.walk)\(\s*"
+                             r"(__dirname|__file__|path\.(join|resolve)\(\s*__dirname[^)]*\)|os\.path\.dirname\(__file__\)|['\"][^'\"]*['\"])")
+
+    def _local_list_callback(self, anon: dict) -> bool:
+        """익명 콜백이 넘겨진 호출의 수신자가 로컬 디렉터리 목록인지 (같은 파일, 콜백 시작 줄 근처의 반복 호출)"""
+        for c in self.g.calls:
+            caller = self.g.funcs.get(c["caller"])
+            if not caller or caller["file"] != anon["file"] or caller["repo"] != anon["repo"]:
+                continue
+            if c["name"] in ("forEach", "map", "filter", "reduce", "some", "every", "flatMap", "find", "each") and \
+                    c["line"] <= anon["line"] <= c["line"] + 2 and self._LOCAL_LIST.search(c.get("recv") or c.get("code") or ""):
+                return True
+        return False
 
     def trace_location(self, repo: str, file: str, line: int) -> dict | None:
         """사용자가 지정한 위치(repo/file:line)를 sink로 보고 추적."""

@@ -842,7 +842,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(str(e), 400)
         return self._err("not found", 404)
 
-    def _export(self, b: dict):
+    def _export(self, b: dict):  # noqa: C901
         """검토 대상 내보내기: keys 가 있으면 그것만, 없으면 현재 필터 전체. format = csv | json"""
         import csv as _csv
         st = self.state
@@ -873,13 +873,33 @@ class Handler(BaseHTTPRequestHandler):
                 "review_verdict": cur.get("verdict", ""), "review_confidence": cur.get("confidence", ""),
                 "review_reason": cur.get("reason", ""), "review_by": cur.get("by", ""),
                 "review_test_request": cur.get("test_request", ""), "review_sink_check": cur.get("sink_check") or "",
+                **_dast_detail(st, c, cur),
             })
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        if b.get("format") == "sarif":
+            from .code.sarif import build_sarif
+            sel = {c["key"] for c in cs}
+            fidx = {c["finding_idx"] for c in cs if c.get("finding_idx") is not None}
+            fs = [f for i, f in enumerate(st.findings) if i in fidx]
+            # finding_idx 를 새 목록 기준으로 다시 매김
+            remap = {i: n for n, i in enumerate(sorted(fidx))}
+            cs2 = [{**c, "finding_idx": remap.get(c.get("finding_idx"))} if c.get("finding_idx") is not None else c
+                   for c in st.candidates if c["key"] in sel]
+            doc = build_sarif(fs, cs2, vds, root=str(st.root or ""))
+            data = json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8")
+            return self._send(200, data, "application/sarif+json; charset=utf-8",
+                              {"Content-Disposition": f'attachment; filename="results-{stamp}.sarif"'})
         if b.get("format") == "csv":
             buf = io.StringIO()
             cols = ["key", "type", "category", "origin", "title", "repo", "file", "line", "function", "method", "path",
                     "external_paths", "exposure", "auth", "inputs", "extra_fields", "sensitive_fields", "flags",
-                    "request_template", "review_verdict", "review_confidence", "review_reason", "review_test_request"]
+                    "request_template", "payload_class", "oracle", "sink_code", "path_text",
+                    "review_verdict", "review_confidence", "review_reason", "review_test_request"]
+            for r in rows:
+                r["payload_class"] = r["dast"].get("payload_class", "")
+                r["oracle"] = r["dast"].get("oracle", "")
+                r["sink_code"] = (r.get("sink") or {}).get("code", "")
+                r["path_text"] = " → ".join(f"{x['label'] or x['kind']}@{x['file']}:{x['line']}" for x in r["taint_path"] if x.get("file"))
             w = _csv.writer(buf)
             w.writerow(cols)
             for r in rows:
@@ -1093,6 +1113,47 @@ class Handler(BaseHTTPRequestHandler):
                                            "code": f"[{c['status']}] {c.get('kind')}", "reason": c.get("reason")}]})
         return {"nodes": nodes, "edges": edges, "systems": g.systems, "unmatched": g.unmatched_routes[:2000],
                 "repo_corrections": repo_corr[:2000]}
+
+
+_PAYLOAD_CLASS = {"SQLI": "sqli (boolean/time/error)", "NOSQLI": "nosqli ($ne/$gt/$where)", "CMDI": "os-command (;|&&`$())",
+                  "PATH": "path-traversal (../, 인코딩)", "LFI": "file-include", "SSRF": "ssrf (내부 IP/메타데이터/DNS 리바인딩)",
+                  "XSS": "xss (반사/저장)", "SSTI": "ssti ({{7*7}} 등)", "XXE": "xxe (외부 엔티티)", "DESER": "deserialization gadget",
+                  "CODE": "code-injection", "LDAP": "ldap-injection", "XPATH": "xpath-injection", "PROTO": "prototype-pollution (__proto__)",
+                  "REDIRECT": "open-redirect", "HEADER": "crlf/header-injection", "AUTHZ": "authz (다른 사용자/역할로 재요청)",
+                  "IDOR": "idor (식별자 변경)", "MASS_ASSIGN": "mass-assignment (추가 필드)", "RACE": "race (동시 요청)",
+                  "DOS": "dos (큰 값/긴 입력)", "STATE_SKIP": "workflow-skip (단계 건너뛰기)"}
+
+
+def _dast_detail(st, c: dict, cur: dict) -> dict:
+    """DAST 연동용 상세: 경로(외부 입력 → … → 위험 지점), 진입점, 입력 파라미터, 페이로드 종류, 확인 기준"""
+    out = {"taint_path": [], "source": None, "sink": None, "dast": {}}
+    fi = c.get("finding_idx")
+    f = st.findings[fi] if fi is not None and 0 <= fi < len(st.findings) else None
+    en = c.get("entry") or {}
+    if f:
+        steps = (f.get("paths") or [{}])[0].get("steps", [])
+        out["taint_path"] = [{"kind": x.get("kind"), "label": x.get("label"), "repo": x.get("repo"), "file": x.get("file"),
+                              "line": x.get("line"), "code": (x.get("code") or "")[:300], "flow": x.get("flow", ""),
+                              "detail": (x.get("detail") or "")[:300]} for x in reversed(steps)]
+        s = f["sink"]
+        out["sink"] = {"category": s["cat"], "rule": s.get("rule"), "severity": s.get("sev"), "repo": s["repo"], "file": s["file"],
+                       "line": s["line"], "code": s.get("code", "")[:300], "verdict": f["verdict"],
+                       "source_confirmed": bool(f.get("source_confirmed"))}
+        flow = (steps[0].get("flow") if steps else "") or ""
+        out["source"] = {"flow": flow[:500]}
+    inputs = (c.get("facts") or {}).get("inputs") or []
+    out["dast"] = {
+        "method": en.get("method", ""), "path": en.get("path", ""), "external_paths": en.get("external_paths", []),
+        "params": [{"name": i.get("name"), "in": i.get("where"), "type": i.get("type", "")} for i in inputs][:30],
+        "payload_class": _PAYLOAD_CLASS.get(c.get("cat", ""), c.get("cat", "")),
+        "auth_required": (en.get("auth") or "") not in ("PUBLIC", ""),
+        "request_template": c.get("request_template") or cur.get("test_request") or "",
+        "oracle": {"SQLI": "에러 메시지/응답 길이·시간 차이", "CMDI": "시간 지연/OOB DNS", "SSRF": "OOB 콜백/내부 응답",
+                   "XSS": "응답에 페이로드 그대로 반사", "PATH": "/etc/passwd 등 파일 내용", "REDIRECT": "Location 헤더가 외부 도메인",
+                   "AUTHZ": "다른 계정/권한 없는 토큰으로도 200", "IDOR": "남의 리소스가 반환", "RACE": "한도 초과 처리/중복 처리",
+                   "MASS_ASSIGN": "추가 필드가 저장됨"}.get(c.get("cat", ""), "응답 차이 확인"),
+    }
+    return out
 
 
 class LocalServer(ThreadingHTTPServer):

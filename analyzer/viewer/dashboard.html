@@ -246,7 +246,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 <body>
 <header>
   <h1>Code Path Analyzer</h1>
-  <form class="gsearch" id="gsearch"><input id="gq" placeholder="함수 · URL · 파일 · 코드 검색 (Enter)"></form>
+  <form class="gsearch" id="gsearch"><input id="gq" placeholder="검토 대상 검색: URL · 함수 · 파일 · 레포 (Enter)"></form>
   <div class="stats" id="stats" style="display:none"></div>
   <span class="chip" id="mode"></span>
   <button class="btn primary live-only" id="chatBtn" title="지금 보고 있는 것을 기준으로 AI 에게 바로 질문">💬 AI에게 질문</button>
@@ -254,8 +254,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 </header>
 <nav class="tabs" id="tabs">
   <button class="tab" data-v="analyze" id="tab-analyze">분석</button>
-  <button class="tab" data-v="review" data-group="review findings">검토 대상</button>
-  <button class="tab" data-v="explore">탐색 · 소스</button>
+  <button class="tab" data-v="review" data-group="review findings explore">검토 대상</button>
   <button class="tab" data-v="services">서비스 맵</button>
   <button class="tab" data-v="entries" data-group="entries blind coverage unresolved wrappers">진단</button>
   <button class="tab" data-v="ai" id="tab-ai">설정</button>
@@ -304,7 +303,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
           <button class="btn" id="rpipe" title="오케스트레이터가 모듈별 가설 생성 → 전문 에이전트(인젝션/인증·인가/설정/로직) 병렬 분석 → 두 검증 에이전트 합의로 오탐 제거 → 합산. 체크한 후보가 있으면 그 레포만, 없으면 전체 레포">AI 전체 분석</button></span>
         <button class="btn" id="rclear" disabled>해제</button><span class="aistate small live-only" style="margin-left:auto"></span></div>
       <div class="selbar live-only" style="background:var(--panel)"><span class="small">내보내기 (동적 검증 도구용 · 체크한 것, 없으면 지금 목록 전체)</span>
-        <button class="btn" data-export="csv" data-from="review">CSV</button><button class="btn" data-export="json" data-from="review">JSON</button></div>
+        <button class="btn" data-export="csv" data-from="review">CSV</button><button class="btn" data-export="json" data-from="review">JSON</button><button class="btn" data-export="sarif" data-from="review" title="SARIF 2.1.0 (경로 codeFlows, 심각도, 노출/인증/AI 합의/DAST 요청 포함)">SARIF</button></div>
       <div class="list" id="rlist"></div>
     </div>
     <div class="col center"><div class="evidence" id="rdetail"><div class="empty">왼쪽에서 후보를 선택하세요.<br><br>코드는 <b>놓치지 않도록 넓게</b> 후보를 모았습니다.<br>우선순위는 정렬용이고, 판정은 AI/사람이 근거를 따라가며 내립니다.</div></div></div>
@@ -370,7 +369,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
   <!-- 취약점 -->
   <section class="view" id="v-findings">
     <div class="col">
-      <div class="selbar" style="background:var(--panel)"><button class="btn" id="fback">← 검토 대상</button>
+      <div class="selbar" style="background:var(--panel)"><button class="btn primary" id="fback">← 뒤로</button>
         <span class="small">위험 지점(sink)에서 외부 입력까지 거꾸로 따라간 경로와 그래프</span></div>
       <div class="filters">
         <input class="f full" id="fq" placeholder="검색: 함수, 파일, 코드, 레포">
@@ -409,7 +408,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 
   <!-- 탐색 -->
   <section class="view" id="v-explore">
-    <div class="col">
+    <div class="col" style="display:none">
       <div class="filters">
         <input class="f full" id="xq" placeholder="함수 · URL · 파일 · 코드 (2글자 이상)">
         <select class="f full" id="xtype"><option value="all">전체</option><option value="function">함수/메서드</option><option value="route">라우트(URL)</option><option value="file">파일</option><option value="code">코드 문자열</option></select>
@@ -420,7 +419,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
       <div class="graph"><div class="cy" id="cyX"></div>
         <div id="xhome" style="position:absolute;inset:0;overflow:auto;padding:18px 22px;background:var(--bg);z-index:3"></div>
         <div class="gtools">
-          <button class="btn" id="xback" title="이전 화면으로">← 뒤로</button><button class="btn" id="xhomeBtn" title="처음 화면 (API 목록)">처음</button>
+          <button class="btn primary" id="xback" title="이전 화면으로 (검토 대상 / 경로 보기)">← 뒤로</button>
           <label>호출자 깊이</label><input type="number" id="xup" value="2" min="0" max="8">
           <label>피호출 깊이</label><input type="number" id="xdown" value="1" min="0" max="8">
           <label>최대</label><input type="number" id="xlim" value="120" min="10" max="600">
@@ -624,8 +623,13 @@ try{ const t = localStorage.getItem("cpa-theme"); if (t) document.documentElemen
 $("#mode").textContent = LIVE ? "로컬 대시보드 (127.0.0.1)" : "정적 리포트";
 if (!LIVE) { $("#tab-analyze").hidden = true; $("#tab-ai").hidden = true; document.querySelectorAll(".live-only").forEach(x => x.style.display = "none"); }
 
-let curView = null;
-function show(v){
+let curView = null, viewHist = [];
+function goBack(){
+  const prev = viewHist.pop();
+  show(prev || "review", true);
+}
+function show(v, isBack){
+  if (!isBack && curView && curView !== v) { viewHist.push(curView); if (viewHist.length > 30) viewHist.shift(); }
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v || (x.dataset.group || "").split(" ").includes(v)));
   const sub = ["entries", "blind", "coverage", "unresolved", "wrappers"].includes(v);
   $("#subnav").style.display = sub ? "flex" : "none"; document.body.classList.toggle("has-sub", sub);
@@ -639,7 +643,7 @@ function show(v){
   setTimeout(() => [cyF, cyS, cyX].forEach(c => c && c.resize()), 40);
 }
 document.querySelectorAll(".tab, .stab").forEach(b => b.onclick = () => show(b.dataset.v));
-$("#gsearch").onsubmit = e => { e.preventDefault(); $("#xq").value = $("#gq").value; show("explore"); doSearch(); };
+$("#gsearch").onsubmit = e => { e.preventDefault(); show("review"); $("#rq").value = $("#gq").value; $("#rq").dispatchEvent(new Event("input")); };
 
 function renderStats(st){
   if (!st || !st.functions) { $("#stats").innerHTML = `<span class="chip">로드된 분석 없음</span>`; return; }
@@ -702,9 +706,9 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-copy]");
   if (b) { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy); const o = b.textContent; b.textContent = "✓"; setTimeout(() => b.textContent = o, 900); return; }
   const o = e.target.closest("[data-open]");
-  if (o) { const [r, f, l] = JSON.parse(o.dataset.open); show("explore"); openSource(r, f, l); return; }
+  if (o) { const [r, f, l] = JSON.parse(o.dataset.open); xHist = []; show("explore"); openSource(r, f, l); return; }
   const x = e.target.closest("[data-node]");
-  if (x) { show("explore"); focusNode(x.dataset.node); return; }
+  if (x) { const wasExplore = curView === "explore"; if (!wasExplore) { xHist = []; show("explore"); } focusNode(x.dataset.node, !wasExplore); return; }
   const fi = e.target.closest("[data-finding]");
   if (fi) { show("findings"); openFinding(+fi.dataset.finding); }
 });
@@ -801,7 +805,7 @@ function updateFSel(){
   ["#fsink", "#fverify", "#fclear"].forEach(s => $(s).disabled = !fSelected.size);
   document.querySelectorAll("#flist .item").forEach(x => { const on = fSelected.has(x.dataset.key); x.classList.toggle("sel", on); const cb = x.querySelector(".fck"); if (cb) cb.checked = on; });
 }
-$("#fback").onclick = () => show("review");
+$("#fback").onclick = () => goBack();
 $("#flist").onclick = e => {
   const cb = e.target.closest(".fck");
   if (cb) { cb.checked ? fSelected.add(cb.dataset.key) : fSelected.delete(cb.dataset.key); updateFSel(); return; }
@@ -966,12 +970,13 @@ document.querySelectorAll(".subtab[data-p]").forEach(b => b.onclick = () => subt
 function subtab(p){ document.querySelectorAll(".subtab[data-p]").forEach(x => x.classList.toggle("on", x.dataset.p === p)); $("#xdetail").style.display = p === "detail" ? "block" : "none"; $("#xsource").style.display = p === "source" ? "flex" : "none"; }
 let xHist = [];
 $("#xback").onclick = () => {
-  if (xHist.length) { const prev = xHist.pop(); if (prev === "__home__") { xCenter = null; exploreHome(); } else focusNode(prev, true); }
-  else { xCenter = null; exploreHome(); }
+  // 그래프 안에서 노드를 옮겨 다녔으면 그 이전 노드로, 아니면 이전 화면(검토 대상/경로 보기)으로
+  const prev = xHist.pop();
+  if (prev && prev !== "__home__") focusNode(prev, true); else { xHist = []; goBack(); }
 };
-$("#xhomeBtn").onclick = () => { if (xCenter) xHist.push(xCenter); xCenter = null; exploreHome(); };
 async function focusNode(id, fromBack){
-  if (!fromBack && id !== xCenter) xHist.push(xCenter || "__home__");
+  if (!fromBack && id !== xCenter && curView === "explore" && xCenter) xHist.push(xCenter);
+  if (!fromBack && curView !== "explore") xHist = [];
   if (xHist.length > 50) xHist.shift();
   xCenter = id; $("#xhome").style.display = "none";
   await drawNeighborhood(id);
@@ -1053,8 +1058,7 @@ async function openSource(repo, file, line){
 }
 $("#xreload").onclick = () => xCenter && drawNeighborhood(xCenter);
 function initExplore(){
-  if (!$("#xq").value.trim() && !$("#xres .item")) exploreDefaultList();
-  if (!xCenter) exploreHome();
+  $("#xhome").style.display = "none";
 }
 $("#fitX").onclick = () => cyX && cyX.fit(undefined, 30);
 

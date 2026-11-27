@@ -178,6 +178,12 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     cands = build_candidates(g, findings)
     blind = blind_spots(g, findings)
     (out_dir / "candidates.json").write_text(json.dumps(cands, ensure_ascii=False, indent=1), encoding="utf-8")
+    try:
+        from .sarif import write_sarif
+        n_sarif = write_sarif(out_dir / "results.sarif", findings, cands, root=str(root))
+        print(f"[sarif] SARIF 2.1.0 → {out_dir / 'results.sarif'} (결과 {n_sarif:,}건)")
+    except Exception as e:  # noqa: BLE001
+        print(f"[sarif] 생성 실패: {e}")
     (out_dir / "blindspots.json").write_text(json.dumps(blind, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     with open(out_dir / "candidates.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)

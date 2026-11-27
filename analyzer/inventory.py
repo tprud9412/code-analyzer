@@ -128,7 +128,7 @@ def scan_repo(repo: Path, root: Path) -> dict:
             text = read_text(f) or ""
             if "@SpringBootApplication" in text or "@WebServlet" in text or "extends HttpServlet" in text:
                 has_main = True
-        elif name in ("main.go", "main.py", "app.py", "server.js", "server.ts", "main.ts", "index.js"):
+        elif name in ("main.go", "main.py", "app.py", "server.js", "server.ts", "main.ts", "index.js", "app.ts", "server.mjs") and                 "frontend" not in rel and "client" not in rel.split("/")[0:1]:
             has_main = True
 
     if k8s_kinds:
@@ -157,7 +157,8 @@ def guess_role(frameworks: set, deploy: set, k8s_kinds: Counter, has_main: bool,
         return "gateway"
     if "nginx" in deploy and not frameworks & SERVER_FW:
         return "proxy"
-    if frameworks & FRONTEND_FW and not frameworks & (SERVER_FW - {"express"}):
+    if frameworks & FRONTEND_FW and not frameworks & (SERVER_FW - {"express"}) and             not ("express" in frameworks and (has_main or any((repo / d).exists() for d in ("server.ts", "server.js", "app.js",
+                                                                                           "routes", "src/routes", "api", "src/server")))):
         # Next/Nuxt 에 API 라우트(pages/api, app/**/route.ts, server/api)가 있으면 서버 역할
         if frameworks & SSR_FW and any((repo / d).exists() for d in ("pages/api", "src/pages/api", "server/api", "app/api", "src/app/api")):
             return "service"

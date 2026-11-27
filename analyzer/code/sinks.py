@@ -42,6 +42,7 @@ CATEGORIES = {
     "AUTH": "인증 우회 위험 (JWT/세션/쿠키)",
     "TRUST": "신뢰 경계 위반 (외부 값을 세션 등 신뢰 영역에 저장)",
     "REQ_PATH": "서버측 요청 경로 조작 (호스트 고정, 내부 API 경로/쿼리 조작)",
+    "UPLOAD": "무제한 파일 업로드 (사용자가 정한 파일 이름/확장자로 저장)",
     "DOS": "서비스 거부 (ReDoS / 무제한 할당·반복·대기)",
     "CONFIG": "보안 설정 점검 (CSRF/CORS/TLS/암호화/디버그)",
     "CUSTOM": "수동 지정 위치",
@@ -446,6 +447,38 @@ rule("java-th-utext-ctx", "XSS", "low", "java", ["setVariable"], recv=r"(?i)cont
 rule("php-twig-autoescape-off", "CONFIG", "medium", "php", ["Environment", "Twig_Environment"], recv="new", kind="new",
      ctx=r"['\"]autoescape['\"]\s*=>\s*false", always=True)
 
+# ============================================================ 파일 업로드 (사용자가 보낸 파일 이름/확장자 그대로 저장)
+rule("php-upload", "UPLOAD", "high", "php", ["move_uploaded_file", "copy", "rename"], recv="", args=[1],
+     ctx=r"\[\s*['\"]name['\"]\s*\]|getClientOriginalName|getClientOriginalExtension")
+rule("java-upload", "UPLOAD", "high", "java", ["transferTo", "copy", "write", "save", "store"], args="all",
+     ctx=r"getOriginalFilename|getSubmittedFileName|getName\(\)", require_source=True)
+rule("js-upload", "UPLOAD", "high", "js", ["mv", "rename", "renameSync", "writeFile", "writeFileSync", "createWriteStream", "copyFile"],
+     args="all", ctx=r"originalname|originalFilename|\.name\b|filename", require_source=True)
+rule("py-upload", "UPLOAD", "high", "python", ["save"], recv=r"(?i)file|upload|^f$|attachment|image|img", args="all",
+     ctx=r"\.filename|secure_filename\s*\(\s*\w+\.filename", require_source=True)
+# ============================================================ 약한 세션 ID / 토큰 (예측 가능한 값)
+rule("php-weak-session-id", "CONFIG", "medium", "php", ["setcookie", "setrawcookie"], recv="",
+     ctx=r"(?m)^\s*time\(\)\s*;?$|\+\+|^\s*\$_SESSION\[[^\]]*\]\s*;?$|^\s*(rand|mt_rand|uniqid)\(\)\s*;?$|md5\(\s*\$_SESSION\[|md5\(\s*\$\w*(id|count|last)",
+     always=True)
+rule("php-weak-crypto", "CONFIG", "medium", "php", ["openssl_encrypt", "openssl_decrypt", "mcrypt_encrypt", "mcrypt_decrypt"], recv="",
+     ctx=r"(?i)ecb|des|rc4|bf-|blowfish", always=True)
+rule("php-xor-crypto", "CONFIG", "low", "php", ["base64_encode", "base64_decode"], recv="", ctx=r"\^|xor", always=True)
+# ============================================================ NoSQL 연산자 주입: 쿼리 객체에 요청 값이 그대로 (타입 변환 없음)
+rule("js-nosql-operator", "NOSQLI", "high", "js", ["find", "findOne", "update", "updateOne", "updateMany", "deleteOne", "deleteMany",
+                                                    "remove", "count", "countDocuments", "findOneAndUpdate", "findOneAndDelete", "replaceOne"],
+     args=[0], ctx=r"\{\s*[\w$'\"]+\s*:\s*(req|request|ctx\.request)\.(body|query|params)\.[\w$]+\s*[,}]", require_source=True)
+# ============================================================ vm 샌드박스: 상수 코드가 컨텍스트의 외부 데이터를 eval
+rule("js-vm-yaml", "DESER", "high", "js", ["runInContext", "runInNewContext", "runInThisContext"], args="all",
+     code=r"(?i)yaml\.load|unserialize|deserialize|JSON\.parse\(\s*\w+\s*\)")
+rule("js-vm-context", "CODE", "critical", "js", ["runInContext", "runInNewContext", "runInThisContext", "compileFunction"], args="all",
+     code=r"(?i)eval|Function|safeEval|notevil|static-eval")
+# ============================================================ XXE: libxmljs noent / 외부 엔티티
+rule("js-xml-wasm", "XXE", "high", "js", ["fromString", "parseXml", "parse"], recv=r"(?i)XmlDocument|libxml",
+     if_file=r"XML_PARSE_NOENT|XML_PARSE_DTDLOAD|noent\s*:\s*true")
+rule("js-vm-xml", "XXE", "high", "js", ["runInContext", "runInNewContext"], args="all",
+     code=r"(?i)XmlDocument\.fromString|parseXml|DOMParser", if_file=r"XML_PARSE_NOENT|XML_PARSE_DTDLOAD|noent\s*:\s*true")
+rule("js-libxml-noent", "XXE", "high", "js", ["parseXml", "parseXmlString", "parseXmlAsync", "parseHtml"], recv=r"(?i)libxml",
+     ctx=r"noent\s*:\s*true|replaceEntities\s*:\s*true")
 # ============================================================ 서비스 거부 (외부 값이 크기/반복/대기/정규식을 정함)
 rule("java-dos-array", "DOS", "medium", "java", ["new[]"], recv="new", kind="new", args="all", require_source=True)
 rule("java-dos-sleep", "DOS", "low", "java", ["sleep"], recv=r"^(Thread|TimeUnit\.\w+)$", require_source=True)
@@ -829,7 +862,14 @@ def custom_sanitizer(call: dict, cat: str) -> dict | None:
     return None
 
 
+DISABLED_SANITIZERS: set = set()      # 추적기가 문맥상 무효라고 판단한 sanitizer (임시)
+ESCAPE_ONLY = {"mysqli_real_escape_string", "real_escape_string", "mysql_real_escape_string", "mysql_escape_string", "addslashes",
+               "escape_string", "escapeString", "pg_escape_string", "sqlite_escape_string", "escape", "escapeSql", "esc_sql"}
+
+
 def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
+    if call.get("name") in DISABLED_SANITIZERS:
+        return None
     fam = family(lang)
     for s in SANITIZERS:
         if s["fam"] not in (fam, "*") or call["name"] not in s["names"] or cat not in s["cats"]:

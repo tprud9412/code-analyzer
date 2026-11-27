@@ -46,7 +46,7 @@ ENGINES = [
     # ------------------------------------------------------------------ Node / TS
     ("EJS", "js", "source", ["render", "compile"], r"(?i)^ejs$", "call", [0], None, "critical", "<%= 7*7 %>, <%= process.mainModule.require('child_process').execSync('id') %>"),
     ("EJS/Express", "js", "options", ["render"], r"(?i)^(res|response|reply|ctx)$", "call", [1],
-     r"render\([^,]+,\s*(\{\s*\.\.\.\s*)?(req|request|ctx\.request)\.(query|body|params)\b", "critical",
+     r"(req|request|ctx\.request)\.(query|body|params)(?![\w.$\[])", "critical",
      "?settings[view options][outputFunctionName]=x;process.mainModule.require('child_process').execSync('id');s"),
     ("Express", "js", "name", ["render"], r"(?i)^(res|response|reply)$", "call", [0], None, "medium", "다른 뷰 이름(../ 포함)"),
     ("Pug/Jade", "js", "source", ["render", "compile", "compileClient"], r"(?i)^(pug|jade)$", "call", [0], None, "critical", "#{7*7}, #{function(){return global.process.mainModule.require('child_process').execSync('id')}()}"),
@@ -85,7 +85,9 @@ def register(rule_fn) -> None:
     for i, (eng, fam, pat, names, recv, kind, args, code, sev, probe) in enumerate(ENGINES):
         rid = f"ssti-{fam}-{eng.lower().replace('/', '-').replace(' ', '-').replace('.', '')}-{pat}-{i}"
         kw = {"engine": eng, "pattern": pat, "probe": probe}
-        if code:
+        if code and pat == "options":
+            kw["ctx"] = code                  # 여러 줄 호출: 인자 전체 문맥에서 확인
+        elif code:
             kw["code"] = code
         if pat in ("name", "options"):
             kw["require_source"] = True       # 이름/옵션 패턴은 외부 값이 확인될 때만

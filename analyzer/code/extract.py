@@ -82,7 +82,7 @@ SOURCE_PATTERNS = {
                      r"\bevent\.(body|queryStringParameters|pathParameters|headers|multiValueQueryStringParameters)\b|"
                      r"\brequest\.(json|formData|text)\(\)|searchParams\.get\(|nextUrl\.searchParams|"
                      r"\$route\.(query|params)|useSearchParams\(|useParams\(|route\.snapshot|queryParamMap|"
-                     r"window\.name|\bmsg\.payload\b"),
+                     r"window\.name|\bmsg\.payload\b|\b(req|request)\.(file|files)\b|\bfile\.(buffer|originalname|path)\b"),
 }
 SOURCE_PATTERNS["kotlin"] = SOURCE_PATTERNS["java"]     # 같은 JVM API (Spring/Servlet/Android)
 # 수신자 자체가 위험한 값인 호출 (Path(x).read_text(), zipfile.ZipFile(upload).extractall())
@@ -439,6 +439,9 @@ class FileExtractor:
                     a["name"] = n
         call = {"caller": fn["id"], "name": name, "recv": recv[:2000], "args": args, "line": line,
                 "code": self.code_line(line), "kind": kind, "cid": self.cid(node)}
+        _cc = self._ctl[fn.get("_ctl0", 0):]
+        if _cc:
+            call["ctl"] = _cc[-12:]
         # 체인 호출: 수신자가 다른 호출의 결과인 경우 그 호출을 가리킨다 (a.getB().doC())
         _, parts = self._call_name(node)
         rn = self._unwrap(next((c for c, k in parts if k == "recv" and c is not None), None))
@@ -580,6 +583,19 @@ class FileExtractor:
         if cond is None or body is None:
             return
         ct, bt = _t(cond, self.src), _t(body, self.src)[:400]
+        # 검증을 통과해야 들어가는 분기: if (is_numeric($o[0]) && ...) { 여기서만 사용 } → 분기 안에서 검증된 값
+        if not re.search(r"^\s*\(?\s*!|\bnot\b", ct) and re.search(r"(?i)\b(is_numeric|ctype_digit|ctype_alnum|ctype_alpha|filter_var|preg_match|in_array|isdigit|isnumeric|"
+                     r"isalnum|fullmatch|matches|isValid\w*|validate\w*|Number\.isInteger|isInteger|is_int|isUUID|isEmail)\s*\(", ct) \
+                and not re.search(r"\|\|", ct) and body is not None:
+            fn = self._fn_stack[-1]
+            for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct):
+                nm = m.group(1)
+                if nm in ("is_numeric", "ctype_digit", "ctype_alnum", "ctype_alpha", "filter_var", "preg_match", "in_array",
+                          "isdigit", "isnumeric", "isalnum", "fullmatch", "matches", "and", "or", "not", "true", "false",
+                          "null", "sizeof", "count", "len", "strlen", "is_int", "this", "self"):
+                    continue
+                fn.setdefault("guards", []).append({"var": nm, "line": node.start_point[0] + 1, "kind": "any",
+                                                    "text": ct[:120], "scope": [body.start_point[0] + 1, body.end_point[0] + 1]})
         if len(ct) <= 300 and self._GUARD_EXIT.search(bt):
             mq = re.search(r"""^\(?\s*(['"])(\\'|'|\\"|"|<|>|;|&|\|)\1\s+in\s+([A-Za-z_]\w*)\s*\)?$""", ct.strip())
             if mq:                              # if "'" in x: return (따옴표/메타문자 차단) → 문자열 문맥 주입 검증
@@ -1503,17 +1519,26 @@ class FileExtractor:
             parts = _t(last, self.src).split(".")
             handler_ref = parts[-1]
             handler_qual = parts[-2] if len(parts) >= 2 else ""
-        elif last is not None and last.type == "call_expression":
-            # wrap(ctrl.m) / ctrl.m.bind(ctrl) / asyncHandler(ctrl.m)
+        factory = False
+        if last is not None and last.type == "call_expression":
+            # wrap(ctrl.m) / ctrl.m.bind(ctrl) / asyncHandler(ctrl.m) / login() / asyncHandler(searchProducts()) / search.query(x)
             lt = _t(last, self.src)
             m = re.match(r"^([\w$.]+)\.bind\(", lt) or re.search(r"\(\s*([\w$]+(?:\.[\w$]+)+)\s*\)\s*$", lt)
-            if m:
+            mf = re.search(r"(?:^|\()\s*([\w$]+(?:\.[\w$]+)*)\s*\([^()]*\)\s*\)*\s*$", lt)
+            if m and not lt.rstrip(")").rstrip().endswith("("):
                 parts = m.group(1).split(".")
                 handler_ref, handler_qual = parts[-1], (parts[-2] if len(parts) >= 2 else "")
+            elif mf:
+                # 핸들러 팩토리: 호출 결과(반환된 함수)가 실제 핸들러
+                parts = mf.group(1).split(".")
+                if parts[-1] not in ("asyncHandler", "wrap", "catchAsync", "use", "Router", "json", "urlencoded", "static",
+                                     "require", "bind", "next"):
+                    handler_ref, handler_qual = parts[-1], (parts[-2] if len(parts) >= 2 else "")
+                    factory = True
         middlewares = [_t(a, self.src)[:60] for a in arg_nodes[1:-1] if a is not None]
         self.routes.append({"framework": "fastify" if "fastify" in recv.lower() else "express", "method": call["name"].upper(),
                             "path": path, "handler_ref": handler_ref, "handler_id": handler_id, "handler_cls": "",
-                            "handler_qual": handler_qual, "middlewares": middlewares, "recv": recv,
+                            "handler_qual": handler_qual, "middlewares": middlewares, "recv": recv, "factory": factory,
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
 
     # =================================================================== PHP

@@ -90,8 +90,9 @@ _DERIVE_RX = re.compile(r"(?i)\b(urlparse|urlsplit|urlparse\w*|URL|URI|parse|Pat
                         r"basename|unquote\w*|create|of|valueOf|toURI|getHost|netloc)\s*\(")
 
 
-def _guarded(fn: dict, var: str, cat: str):
-    guards = fn.get("guards") or []
+def _guarded(fn: dict, var: str, cat: str, use_line=None):
+    guards = [g for g in (fn.get("guards") or []) if not g.get("scope") or
+              (use_line is not None and g["scope"][0] <= use_line <= g["scope"][1])]
     for gd in guards:
         if gd["var"] == var and (gd["kind"] == "any" or cat in ("PATH", "LFI")):
             return gd
@@ -415,7 +416,7 @@ def _has(cl) -> bool:
     return bool(cl["params"] or cl["sources"] or cl["fields"] or cl["unknown"])
 
 
-def _dominating(asg: list, use_line):
+def _dominating(asg: list, use_line, use_ctl=None):
     """사용 위치(use_line) 기준으로 살아 있는 대입만: 사용 이후 대입 제외, 반드시 실행되는 이후 재대입이 덮어쓴 이전 대입 제외"""
     if not asg:
         return asg
@@ -432,6 +433,10 @@ def _dominating(asg: list, use_line):
             lc = L.get("ctl") or []
             if len(lc) <= len(ec) and ec[:len(lc)] == lc:      # L 이 e 와 같은(또는 바깥) 영역에서 나중에 실행 → e 를 덮어씀
                 killed = True
+                break
+            if use_ctl is not None and use_line is not None and L.get("line", 0) < use_line and \
+                    len(lc) <= len(use_ctl) and list(use_ctl[:len(lc)]) == list(lc):
+                killed = True                                   # L 이 사용 위치로 가는 모든 경로에 있음 (같은 블록/바깥 블록에서 먼저)
                 break
         if not killed:
             out.append(e)
@@ -452,14 +457,15 @@ def _static_route_src(fn: dict, src: str) -> bool:
     return all(p and not re.search(r"[{<*:]|\(", p) for p in paths)
 
 
-def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0, use_line: int | None = None) -> dict:
+def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0, use_line: int | None = None,
+            use_ctl=None) -> dict:
     """함수 안에서 식별자들이 어디서 왔는지 (파라미터/외부입력/필드/미확인) 대입식을 따라 계산.
     sanitizer 를 거친 대입은 따라가지 않고 sanitized 에 근거를 남긴다."""
     res = _empty()
     res["sources"].update(sources)
-    seen, work = set(), [(i, use_line) for i in idents]
+    seen, work = set(), [(i, use_line, tuple(use_ctl) if use_ctl else None) for i in idents]
     while work:
-        v, uline = work.pop()
+        v, uline, uctl = work.pop()
         if (v, uline) in seen:
             continue
         if len(seen) > 1500:
@@ -479,7 +485,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                         res["unknown"].add(f"{name}() 반환값")
             continue
         base = v.split(".")[0].split("[")[0] if not v.startswith("this.") else v
-        gd = _guarded(fn, base, cat)
+        gd = _guarded(fn, base, cat, uline)
         if gd:
             res["sanitized"].append({"var": v, "line": gd["line"], "text": gd["text"], "names": ["조건 검사"]})
             continue
@@ -489,7 +495,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
         asg0 = fn["assigns"].get(v) or fn["assigns"].get(base)
         asg = [a for a in asg0 if not a.get("dead")] if asg0 else asg0
         if asg and not v.startswith("this."):
-            asg = _dominating(asg, uline)
+            asg = _dominating(asg, uline, uctl)
         if asg0 and not asg:
             res["sanitized"].append({"var": v, "line": asg0[0]["line"], "text": asg0[0]["text"], "names": ["실행되지 않는 분기 (상수 조건)"]})
             continue
@@ -515,7 +521,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                     if san:
                         res["sanitized"].append({"var": v, "line": a["line"], "text": pa["text"], "names": [x["name"] for x in san]})
                     res["sources"].update(srcs)
-                    work.extend((i, a["line"]) for i in ids)
+                    work.extend((i, a["line"], tuple(a.get("ctl") or ())) for i in ids)
                     continue
                 ids, srcs, san = S.effective(a, fn["lang"], cat)
                 ids = _const_call_idents(fn, a, ids, cat)
@@ -532,7 +538,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                                              "names": [s["name"] for s in san]})
                 res["via"].append({"var": v, "line": a["line"], "text": a["text"]})
                 res["sources"].update(srcs)
-                work.extend((i, a["line"]) for i in ids)
+                work.extend((i, a["line"], tuple(a.get("ctl") or ())) for i in ids)
             pi = _param_index(fn, base)
             all_san = all(S.effective(a, fn["lang"], cat)[2] for a in asg)
             if pi is not None and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi], cat):
@@ -657,7 +663,7 @@ class Tracer:
             cl["params"] = set(params)
             cl["sources"] = set(sources)
         else:
-            cl = closure(fn, idents, sources, cat, use_line=first_step.get("line"))
+            cl = closure(fn, idents, sources, cat, use_line=first_step.get("line"), use_ctl=first_step.get("ctl"))
         cl["sanitized"] = (pre_sanitized or []) + cl["sanitized"]
         terminals, pruned = [], []
         if not _has(cl):
@@ -834,7 +840,7 @@ class Tracer:
                     "lang": fn["lang"]}
         first = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
                  "code": sink["code"], "confidence": "high", "label": f"[{sink['cat']}] {self._fn_label(sink['fid'])}",
-                 "detail": sink["detail"]}
+                 "detail": sink["detail"], "ctl": sink.get("ctl")}
         cat = sink["cat"]
         if sink.get("taint_params") is not None:
             tp = set(sink["taint_params"]) or set(range(len(fn["params"])))
@@ -846,6 +852,8 @@ class Tracer:
                 ids, srcs, sans = ids + i, srcs + s, sans + san
             pre = [{"var": "(sink 인자)", "line": sink["line"], "text": x["text"], "names": [x["name"]]} for x in sans]
             res = self.trace(sink["fid"], first, ids, srcs, cat, pre_sanitized=pre)
+        if res is not None and res["verdict"] == "SANITIZED" and cat == "SQLI" and sink.get("taint_params") is None:
+            res = self._unquoted_escape_retry(sink, fn, first, res) or res
         if res is None:
             return None
         if res["verdict"] in ("NO_CALLER", "LIMIT") and self.g.role(sink["repo"]) == "frontend" and \
@@ -857,6 +865,39 @@ class Tracer:
         return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:{sink['rule']}", "sink": sink,
                 "category": S.CATEGORIES.get(sink["cat"], sink["cat"]), "score": round(score, 2), **res,
                 "fn_label": self._fn_label(sink["fid"]), "lang": fn["lang"]}
+
+    def _unquoted_escape_retry(self, sink, fn, first, res):
+        """escape 계열(따옴표 안에서만 안전)로만 막혔는데 쿼리에서 따옴표 없이 쓰였으면(= $id, IN ($ids)) escape 무효로 다시 추적"""
+        names = {n.split(" ")[0] for st in (res.get("paths") or [{}])[0].get("steps", []) if st.get("kind") == "sanitizer"
+                 for n in re.findall(r"[\w]+", st.get("label", ""))}
+        esc = names & S.ESCAPE_ONLY
+        if not esc:
+            return None
+        texts = [a.get("text", "") for a in sink["args"]]
+        for a in sink["args"]:
+            t = (a.get("text") or "").strip()
+            if re.match(r"^\$?[A-Za-z_]\w*$", t):
+                texts += [x.get("text", "") for x in (fn.get("assigns") or {}).get(t.lstrip("$"), []) + (fn.get("assigns") or {}).get(t, [])]
+        unq = any(re.search(r"(=|<|>|\bIN\s*\(|\bLIMIT|\bOFFSET|\bBY)\s*[\"']?\s*\.?\s*\{?\$\w+(?![\w'\"])", t, re.I) and
+                  not re.search(r"(=|\bIN\s*\()\s*'\s*\{?\$\w+", t, re.I) for t in texts)
+        if not unq:
+            return None
+        S.DISABLED_SANITIZERS.update(esc)
+        try:
+            ids, srcs, sans = [], [], []
+            for a in sink["args"]:
+                i, s_, san = S.effective(a, fn["lang"], "SQLI")
+                ids, srcs, sans = ids + i, srcs + s_, sans + san
+            r2 = self.trace(sink["fid"], first, ids, srcs, "SQLI")
+        finally:
+            S.DISABLED_SANITIZERS.difference_update(esc)
+        if r2 and r2["verdict"] != "SANITIZED":
+            for p in r2.get("paths", [])[:1]:
+                if p.get("steps"):
+                    p["steps"][0]["detail"] = (p["steps"][0].get("detail", "") +
+                                               f" · {'/'.join(sorted(esc))} 는 따옴표 안에서만 안전한데 쿼리에서 따옴표 없이 사용 (숫자 문맥 우회)")
+            return r2
+        return None
 
     _LOCAL_LIST = re.compile(r"(readdirSync|readdir|listdir|scandir|globSync|glob\.sync|readdirSync\w*|walkSync|iterdir|os\.walk)\(\s*"
                              r"(__dirname|__file__|path\.(join|resolve)\(\s*__dirname[^)]*\)|os\.path\.dirname\(__file__\)|['\"][^'\"]*['\"])")

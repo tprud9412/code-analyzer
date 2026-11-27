@@ -160,7 +160,7 @@ def analyze_modules_and_specs(g, root: Path) -> dict:
         # 코드 진입점과 비교: 같은 레포 우선, 없으면 전체 (게이트웨이 레포에 스펙을 모아두는 경우)
         idx = defaultdict(list)
         for fid, e in all_entries:
-            for p in [e["path"]] + list(e.get("alt_paths") or []):
+            for p in [e["path"]] + [x[1] if isinstance(x, (list, tuple)) else x for x in (e.get("alt_paths") or [])]:
                 idx[_norm_path(p)].append((fid, e))
         matched, spec_only = [], []
         seen_fids = set()

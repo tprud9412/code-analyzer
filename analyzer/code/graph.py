@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "39"
+CACHE_VERSION = "44"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -568,6 +568,22 @@ class Graph:
         if n:
             print(f"[graph] 모바일 외부 입력 진입점 {n}개")
 
+    def _factory_returned(self, fid: str) -> str | None:
+        """핸들러 팩토리(function login() { return (req, res) => {...} })가 반환하는 함수"""
+        fn = self.funcs.get(fid)
+        if not fn:
+            return None
+        rets = (fn.get("assigns") or {}).get("<return>", [])
+        inner = [f for f in self.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f["id"] != fid
+                 and fn["line"] <= f["line"] <= fn.get("end_line", fn["line"]) and f["kind"] != "file"]
+        for a in rets:
+            t = a.get("text", "").strip()
+            hit = [f for f in inner if f["line"] == a["line"]] if re.match(r"^(async\s+)?(\(|function\b|[\w$]+\s*=>)", t) else                 [f for f in inner if f["name"] == t]
+            if hit:
+                return hit[0]["id"]
+        req = [f for f in inner if any(p in ("req", "request", "ctx", "context") for p in f.get("params", [])[:2])]
+        return req[0]["id"] if req else None
+
     def _add_entry(self, fid: str, method: str, path: str, framework: str, file: str, line: int, code: str,
                    confidence: str = "high", note: str = "") -> None:
         fn = self.funcs[fid]
@@ -846,6 +862,8 @@ class Graph:
                 r["middlewares"] = list(r.get("middlewares") or []) + mws_extra
             if r.get("handler_id"):
                 fids = [r["handler_id"]]
+            elif r.get("factory") and r.get("handler_ref"):
+                fids = []
             elif r.get("handler_cls"):
                 fids = self.methods.get((r["repo"], r["handler_cls"], r["handler_ref"]), []) or \
                        self.methods_any_repo.get((r["handler_cls"], r["handler_ref"]), [])
@@ -863,6 +881,8 @@ class Graph:
                     fids = fids or self.methods.get((r["repo"], r["handler_qual"], r["handler_ref"]), [])
                 fids = fids or self.by_name.get((r["repo"], r["handler_ref"]), [])
                 conf = "high" if same else ("medium" if len(fids) == 1 else "low")
+            if r.get("factory"):
+                fids = [self._factory_returned(f) or f for f in fids]
             for fid in fids[:4]:
                 if fid in self.funcs:
                     mw = r.get("middlewares") or []
@@ -1421,13 +1441,13 @@ class Graph:
             name = self._canon_name(call, fn)
             c2 = {**call, "name": name} if name != call["name"] else call
             # 값 문맥: 인자/수신자 변수에 대입된 식 (설정형 규칙이 algorithm 변수 등의 실제 값을 볼 수 있게)
-            ctxv = [(a["name"] + "=" if a.get("name") else "") + a.get("text", "") for a in call["args"][:8] if a.get("literal")]
+            ctxv = [(a["name"] + "=" if a.get("name") else "") + a.get("text", "")[:300] for a in call["args"][:8]]
             for a in call["args"][:3] + ([{"text": call["recv"]}] if call.get("recv") else []):
                 t = (a.get("text") or "").strip()
                 if re.match(r"^[A-Za-z_$][\w$]*$", t):
-                    ctxv += [x.get("text", "") for x in (fn["assigns"].get(t) or [])[:4]]
+                    ctxv += [x.get("text", "") for x in (fn["assigns"].get(t) or fn["assigns"].get(t.lstrip("$")) or [])[:4]]
             if ctxv:
-                c2 = {**c2, "_ctx": " ".join(ctxv)[:600]}
+                c2 = {**c2, "_ctx": "\n".join(ctxv)[:900]}
             for r in S.match_rules(c2, fn["lang"], self._recv_alts(call, fn)):
                 if client_file and r["cat"] in S.CLIENT_SIDE_IGNORE:
                     continue
@@ -1476,10 +1496,12 @@ class Graph:
                 self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": cat2, "sev": sev,
                                    "file": fn["file"], "line": call["line"], "code": call["code"],
                                    "repo": fn["repo"], "args": args, "require_source": bool(r.get("require_source")),
-                                   "detail": detail, **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})
-                break
+                                   "detail": detail, "ctl": call.get("ctl"),
+                                   **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})
+                # 같은 호출이 다른 유형에도 해당하면 계속 (예: move_uploaded_file → PATH + UPLOAD)
         self._return_sinks(seen_line)
         self._extra_sinks(seen_line)
+        self._php_html_accum_sinks(seen_line)
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
 
     _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\((?:[^()]*\|[^()]*)\)[+*]\s*\$?")
@@ -1646,10 +1668,88 @@ class Graph:
                                    "code": scode, "repo": fn["repo"], "args": [arg], "require_source": cat == "XSS",
                                    "detail": f"반환값 {text[:80]}"})
 
+    def _php_include_inline(self) -> None:
+        """PHP: include/require 한 파일의 최상위 대입을 포함한 쪽 파일 최상위로 합친다
+        (DVWA 처럼 source/low.php 에서 $file = $_GET[..] 하고 index.php 에서 include($file) 하는 구조).
+        경로에 변수가 있으면({$level}.php) 같은 폴더의 해당 패턴 파일 전부를 합친다."""
+        tops = {(f["repo"], f["file"]): f for f in self.funcs.values() if f["kind"] == "file" and f["lang"] == "php"}
+        files_by_repo = defaultdict(list)
+        for (r, f) in tops:
+            files_by_repo[r].append(f)
+        n = 0
+        for c in self.calls:
+            if c["name"] not in ("include", "require", "include_once", "require_once") or not c["args"]:
+                continue
+            fn = self.funcs.get(c["caller"])
+            if not fn or fn["lang"] != "php" or fn["kind"] != "file":
+                continue
+            t = c["args"][0].get("text", "")
+            rx = self._php_include_rx(t)
+            if rx is None:
+                continue
+            for other in files_by_repo.get(fn["repo"], []):
+                if other == fn["file"] or not rx.search(other):
+                    continue
+                src = tops[(fn["repo"], other)]
+                for var, lst in (src.get("assigns") or {}).items():
+                    if var.startswith("<"):
+                        continue
+                    for a in lst[:20]:
+                        fn["assigns"].setdefault(var, []).append({**a, "line": min(a.get("line", 1), c["line"] - 1) or 1,
+                                                                   "acc": True, "from_include": other})
+                n += 1
+        if n:
+            print(f"[graph] PHP include 로 이어지는 파일 {n}건의 변수를 포함한 파일에 연결")
+
+    @staticmethod
+    def _php_include_rx(t: str):
+        """include 인자 식 → 파일 경로 정규식. "dir/" . $lv . ".php" / "dir/{$f}" / CONST . "x.php" """
+        toks = re.split(r"\s*\.\s*(?=(?:[^'\"]*['\"][^'\"]*['\"])*[^'\"]*$)", t.strip().strip("()"))
+        pieces, seen_lit = [], False
+        for tk in toks:
+            m = re.match(r"""^['"](.*)['"]$""", tk.strip(), re.S)
+            if m:
+                body = m.group(1)
+                parts = re.split(r"\{?\$\w+(?:\[[^\]]*\])?\}?", body)
+                pieces.append("[^/]*".join(re.escape(x) for x in parts))
+                seen_lit = True
+            elif seen_lit:
+                pieces.append("[^/]*")
+        pat = "".join(pieces).lstrip("./").replace(r"\.\/", "")
+        if not seen_lit or not re.search(r"\\\.php|\[\^/\]\*$", pat) and not pat.endswith("php"):
+            return None
+        pat = re.sub(r"^(\\\.)+/?", "", pat)
+        try:
+            return re.compile(r"(^|/)" + pat.lstrip("/") + "$")
+        except re.error:
+            return None
+
+    _HTML_ACC_VAR = re.compile(r"^\$?(html|out|output|body|content|page|markup|result|response|str|text|msg|message)$", re.I)
+
+    def _php_html_accum_sinks(self, seen_line: set) -> None:
+        """PHP: $html .= '<pre>' . $_GET['x'] 처럼 HTML 문자열을 모아 프레임워크가 출력하는 구조 → XSS"""
+        for fid, fn in self.funcs.items():
+            if fn["lang"] != "php":
+                continue
+            for var, lst in (fn.get("assigns") or {}).items():
+                if not self._HTML_ACC_VAR.match(var):
+                    continue
+                for a in lst:
+                    t = a.get("text", "")
+                    if a.get("from_include") or not re.search(r"<\s*[a-zA-Z/]", t) or not (a.get("idents") or a.get("sources")):
+                        continue
+                    if (fid, a["line"], "XSS") in seen_line:
+                        continue
+                    seen_line.add((fid, a["line"], "XSS"))
+                    self.sinks.append({"fid": fid, "rule": "php-html-accum", "cat": "XSS", "sev": "medium", "file": fn["file"],
+                                       "line": a["line"], "code": t[:200], "repo": fn["repo"], "args": [{**a, "literal": False}],
+                                       "require_source": True, "detail": f"HTML 문자열 {var} 에 값을 이어 붙임 (나중에 그대로 출력)"})
+
     def build(self) -> "Graph":
         self._calls_by_caller = defaultdict(list)
         for c in self.calls:
             self._calls_by_caller[c["caller"]].append(c)
+        self._php_include_inline()
         self.build_call_edges()
         from ..review import store as RV
         RV.apply_corrections(self)

@@ -877,6 +877,32 @@ class LogicAnalyzer:
                               "같은 요청을 동시에 보내면 중복 처리되는가?"],
                 "request_template": self._request(fid, p, mode="plain") + "\n\n# DAST: 동시 전송 / 중간 단계 실패 유도 (잘못된 값으로 뒷 단계 실패)",
             })
+        cta = []
+        for rf, body in texts.items():
+            rfn = g.funcs[rf]
+            for no, line in body:
+                if re.search(r"if\s*\(?\s*(!|not\s+)?\s*[\w$.\[\]'\"]+\.(includes|has|contains|exists|containsKey|indexOf|some|find)\(|"
+                             r"if\s*\(?\s*(!|not\s+)\s*(await\s+)?[\w$.]*(exists|findOne|find_one|count|isPresent|first)\w*\(|"
+                             r"if\s*\(?.*\b(count|length|size)\w*\(?\)?\s*(===?|==|<)\s*0", line):
+                    cta.append((rf, no, line.strip()))
+        cta_prot = [x for x in prot if not re.search(r"\$inc|increment|decrement|Atomic|SET\s+\w+\s*=\s*\w+\s*[-+]",
+                                                     str(x.get("code", "")) + str(x.get("detail", "")), re.I)]
+        if cta and (writes or any(re.search(r"\.(update|save|insert|create|push|set)\w*\(", l) for b in texts.values() for _n, l in b)) \
+                and not cta_prot and not tx_ev:
+            rf, no, line = cta[0]
+            rfn = g.funcs[rf]
+            out.append({
+                "key": _key("RACE", rfn["repo"], rfn["file"], self.label(rf), "cta", no),
+                "type": "RACE", "cat": "RACE", "priority": "P2", "score": 5 + base_score,
+                "title": f"{e.get('method')} {e.get('path')} — 확인 후 쓰기 (check-then-act): 동시 요청 시 중복 처리",
+                "repo": rfn["repo"], "file": rfn["file"], "line": no, "fid": fid, "fn": self.label(rf),
+                "entry": self._entry_info(fid, p),
+                "flags": ["중복/존재 여부를 확인한 뒤 쓰는데, 확인과 쓰기 사이에 잠금·유니크 제약·원자적 갱신이 보이지 않음"],
+                "evidence": [_ev("check", "확인", rfn["repo"], rfn["file"], no, line)] +
+                            [{k: v for k, v in d.items() if k not in ("op", "fid", "depth")} for d in writes[:3]],
+                "facts": {}, "questions": ["같은 요청을 동시에 보내면 확인을 모두 통과해 중복 처리(중복 좋아요/쿠폰/가입)되는가?"],
+                "request_template": self._request(fid, p, mode="plain") + "\n\n# DAST: 동시에 20개 이상 전송",
+            })
         for rf, no, st in toctou[:3]:
             body = texts.get(rf, [])
             m = re.search(r"\(\s*([\w$.]+)", st[EXISTS_RE.search(st).start():]) if EXISTS_RE.search(st) else None

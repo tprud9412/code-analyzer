@@ -48,6 +48,88 @@ def _param_index(fn: dict, name: str) -> int | None:
     return None
 
 
+# 값 자체가 숫자/날짜/UUID 로 바인딩되는 파라미터 타입 (문자열 조작이 불가능 → 주입 경로 아님)
+SAFE_PARAM_TYPES = {"int", "long", "short", "byte", "double", "float", "boolean", "char", "Integer", "Long", "Short", "Byte",
+                    "Double", "Float", "Boolean", "BigDecimal", "BigInteger", "Number", "UUID", "LocalDate", "LocalDateTime",
+                    "LocalTime", "Instant", "ZonedDateTime", "OffsetDateTime", "Date", "Timestamp", "Duration", "Year",
+                    "YearMonth", "bool", "Decimal", "datetime", "date", "PositiveInt", "NonNegativeInt", "conint",
+                    "StrictInt", "StrictBool", "UUID4", "UUID1"}
+# 데이터가 아닌 이름 (모듈/전역 객체): '출처 미확인' 으로 보지 않는다
+NON_DATA = {"os", "sys", "path", "json", "re", "math", "time", "datetime", "logging", "logger", "log", "shutil", "subprocess",
+            "Math", "JSON", "console", "process", "window", "document", "Object", "Array", "String", "Number", "Promise",
+            "__dirname", "__filename", "module", "exports", "require", "settings", "config", "app", "np", "pd", "fs",
+            "util", "crypto", "Buffer", "global", "globalThis"}
+_G = None   # Tracer 가 지정 (도우미 함수 반환값 추적용)
+
+
+SAFE_PARAM_ANNOS = {"ParseIntPipe", "ParseFloatPipe", "ParseBoolPipe", "ParseUUIDPipe", "ParseEnumPipe", "Min", "Max",
+                    "Positive", "PositiveOrZero", "Negative", "Digits", "Pattern", "Email", "IsInt", "IsNumber", "IsUUID",
+                    "IsIn", "IsEnum", "IsBoolean", "IsDate", "IsDateString", "IsPositive", "IsMongoId", "Matches",
+                    "IsNumberString", "IsAlphanumeric", "IsAlpha", "IsEmail", "IsISO8601", "Range", "DecimalMin",
+                    "DecimalMax", "AssertTrue", "AssertFalse", "Future", "Past", "URL"}
+
+
+def _safe_field(fn: dict, pname: str, field: str) -> bool:
+    """dto.age 의 age 필드에 @IsInt/@Min/@Pattern 같은 값 제한 검증이 붙어 있는지"""
+    if _G is None:
+        return False
+    t = (fn.get("param_types") or {}).get(pname) or (fn.get("local_types") or {}).get(pname)
+    if not t:
+        return False
+    c = _G._class(fn["repo"], re.sub(r"<.*", "", str(t)).split(".")[-1])
+    if not c:
+        return False
+    ann = {a.get("name") for a in (c.get("field_annos") or {}).get(field, [])}
+    return bool(ann & SAFE_PARAM_ANNOS) or (c.get("fields") or {}).get(field, "") in SAFE_PARAM_TYPES
+
+
+def _guarded(fn: dict, var: str, cat: str):
+    for gd in fn.get("guards") or []:
+        if gd["var"] == var and (gd["kind"] == "any" or cat in ("PATH", "LFI")):
+            return gd
+    return None
+
+
+def _is_const(fn: dict, name: str) -> bool:
+    """클래스 상수 (static final String baseQuery = "...") 이면 True"""
+    if _G is None or not fn.get("cls"):
+        return False
+    for c in _G._class_chain(fn["repo"], fn["cls"]):
+        if name in (c.get("consts") or {}):
+            return True
+    return False
+
+
+def _safe_param(fn: dict, name: str) -> bool:
+    try:
+        i = fn["params"].index(name)
+        if set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else []) & SAFE_PARAM_ANNOS:
+            return True
+    except ValueError:
+        pass
+    t = (fn.get("param_types") or {}).get(name, "")
+    t = re.sub(r"^(Optional|Annotated|Mono|List)\[|\]$", "", str(t)).split("[")[0].split("<")[0].strip()
+    return t in SAFE_PARAM_TYPES
+
+
+def _return_sources(fid: str, cat: str, depth: int = 0) -> tuple[set, bool]:
+    """함수의 반환값이 외부 입력에서 오는지 (sources, 데이터 있음 여부)"""
+    g = _G
+    f = g.funcs.get(fid) if g else None
+    if not f or depth > 2:
+        return set(), False
+    ret = f.get("assigns", {}).get("<return>")
+    if not ret:
+        return set(), False
+    ids, srcs = [], []
+    for a in ret:
+        i, s_, _ = S.effective(a, f["lang"], cat)
+        ids += i
+        srcs += s_
+    cl = closure(f, ids, srcs, cat, _depth=depth + 1)
+    return set(cl["sources"]), bool(cl["sources"] or cl["fields"] or cl["unknown"] or cl["params"])
+
+
 def _empty():
     return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": []}
 
@@ -56,7 +138,7 @@ def _has(cl) -> bool:
     return bool(cl["params"] or cl["sources"] or cl["fields"] or cl["unknown"])
 
 
-def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "") -> dict:
+def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0) -> dict:
     """함수 안에서 식별자들이 어디서 왔는지 (파라미터/외부입력/필드/미확인) 대입식을 따라 계산.
     sanitizer 를 거친 대입은 따라가지 않고 sanitized 에 근거를 남긴다."""
     res = _empty()
@@ -64,13 +146,42 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "") -> d
     seen, work = set(), list(idents)
     while work:
         v = work.pop()
-        if v in seen or len(seen) > 300:
+        if v in seen:
             continue
+        if len(seen) > 1500:
+            res["unknown"].add("(추적 한도 초과)")
+            break
         seen.add(v)
+        if v.startswith("()"):
+            # 도우미 함수 호출 결과: 같은 레포의 그 함수가 외부 입력을 돌려주면 외부 입력으로 본다
+            name = v[2:]
+            if _G is not None and _depth < 2:
+                cands = _G.by_name.get((fn["repo"], name), [])[:4]
+                for cf in cands:
+                    srcs, has = _return_sources(cf, cat, _depth)
+                    if srcs:
+                        res["sources"].update(f"{name}() 반환값 ← {x}" for x in list(srcs)[:2])
+                    elif has:
+                        res["unknown"].add(f"{name}() 반환값")
+            continue
         base = v.split(".")[0].split("[")[0] if not v.startswith("this.") else v
+        gd = _guarded(fn, base, cat)
+        if gd:
+            res["sanitized"].append({"var": v, "line": gd["line"], "text": gd["text"], "names": ["조건 검사"]})
+            continue
+        if "." in v and not v.startswith("this.") and _safe_field(fn, base, v.split(".")[1].split("(")[0]):
+            res["sanitized"].append({"var": v, "line": fn["line"], "text": v, "names": ["필드 검증"]})
+            continue
         asg = fn["assigns"].get(v) or fn["assigns"].get(base)
+        if asg and all(a.get("guarded") for a in asg):
+            res["sanitized"].append({"var": v, "line": asg[0]["line"], "text": asg[0]["text"], "names": ["허용 목록"]})
+            continue
         if asg:
-            for a in asg:
+            # 마지막 대입이 sanitizer 를 거친 재대입이면 (p = basename(p)) 그 이전 값은 덮어쓴 것으로 본다
+            last = max(asg, key=lambda a: a["line"])
+            ids_l, srcs_l, san_l = S.effective(last, fn["lang"], cat)
+            only_last = bool(san_l) and len(asg) > 1
+            for a in ([last] if only_last else asg):
                 ids, srcs, san = S.effective(a, fn["lang"], cat)
                 if san:
                     res["sanitized"].append({"var": v, "line": a["line"], "text": a["text"],
@@ -79,14 +190,21 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "") -> d
                 res["sources"].update(srcs)
                 work.extend(ids)
             pi = _param_index(fn, base)
-            if pi is not None:
+            all_san = all(S.effective(a, fn["lang"], cat)[2] for a in asg)
+            if pi is not None and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi]):
                 res["params"].add(pi)
             continue
         pi = _param_index(fn, base)
         if pi is not None:
-            res["params"].add(pi)
+            if _safe_param(fn, fn["params"][pi]):
+                res["sanitized"].append({"var": v, "line": fn["line"], "text": f"{fn['params'][pi]}: "
+                                         f"{(fn.get('param_types') or {}).get(fn['params'][pi])}", "names": ["타입 변환"]})
+            else:
+                res["params"].add(pi)
         elif v.startswith("this."):
             res["fields"].add(v)
+        elif base in NON_DATA or base.startswith("__") or _is_const(fn, base):
+            continue
         elif not (base[:1].isupper()):
             res["unknown"].add(v)
     return res
@@ -125,7 +243,9 @@ def _args_closure(fn: dict, args: list[dict], cat: str, line: int) -> dict:
 
 class Tracer:
     def __init__(self, g: Graph):
+        global _G
         self.g = g
+        _G = g
 
     def _fn_label(self, fid: str) -> str:
         fn = self.g.funcs.get(fid)
@@ -193,8 +313,7 @@ class Tracer:
                     {"kind": "sanitizer", "repo": fn["repo"], "file": fn["file"], "line": s0["line"],
                      "code": s0["text"], "label": "sanitizer " + "/".join(s0["names"]), "confidence": "high",
                      "detail": f"'{s0['var']}' 값이 {'/'.join(s0['names'])} 를 거침 ({cat} 기준 안전 처리)"}]}], [], 1)
-            if fn["kind"] != "file":
-                return None
+            return None
         first_step = {**first_step, "flow": _flow_text(fn, cl)}
         q = deque()
 
@@ -244,7 +363,22 @@ class Tracer:
                                   "끊긴 연결, 또는 아직 지원하지 않는 프레임워크의 진입점일 수 있음"}],
                                       "confidence": conf, "source": src_hit})
                 continue
-            for e in callers[:60]:
+            if len(callers) > 60:
+                def _prio(e):
+                    if e["src"] in g.entries or e["type"] in ("http", "event"):
+                        return 0
+                    c = g.calls[e["call_idx"]] if "call_idx" in e else None
+                    if c is None or any(not a["literal"] for a in c["args"]):
+                        return 1
+                    return 2
+                callers = sorted(callers, key=_prio)
+                if len(callers) > 400:
+                    terminals.append({"verdict": "LIMIT", "confidence": _min_conf(conf, "low"), "source": src_hit,
+                                      "steps": path + [{"kind": "stop", "label": f"호출자 {len(callers)}개 중 400개만 확인",
+                                                        "repo": cur["repo"], "file": cur["file"], "line": cur["line"],
+                                                        "detail": "호출하는 곳이 너무 많아 일부만 추적함 (외부 값을 넘기는 호출부 우선)"}]})
+                    callers = callers[:400]
+            for e in callers:
                 caller = g.funcs.get(e["src"])
                 if caller is None:
                     continue
@@ -397,6 +531,8 @@ def trace_all(g: Graph) -> list[dict]:
     out = []
     for i, s in enumerate(g.sinks):
         r = t.trace_sink(s)
+        if r and s.get("require_source") and not r.get("source_confirmed"):
+            r = None     # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지)
         if r:
             out.append(r)
         if (i + 1) % 500 == 0:

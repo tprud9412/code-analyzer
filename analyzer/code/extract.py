@@ -39,18 +39,44 @@ _PARSERS: dict[str, Parser] = {}
 # 외부 입력(source) 패턴: 표현식 텍스트에 대해 검사
 SOURCE_PATTERNS = {
     "java": re.compile(r"\.(getParameter|getParameterValues|getParameterMap|getHeader|getHeaders|getQueryString|"
-                       r"getInputStream|getReader|getCookies|getRequestURI|getPathInfo|getPart|getParts)\s*\("),
+                       r"getInputStream|getReader|getCookies|getRequestURI|getPathInfo|getPart|getParts|"
+                       r"getOriginalFilename)\s*\(|"
+                       r"\b(request|req|serverRequest|sr)\.(queryParam|queryParams|pathVariable|pathVariables|bodyToMono|"
+                       r"bodyToFlux|formData|multipartData|headers)\s*\("),
     "php": re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\b|php://input|\$request->(input|get|query|post|all|"
-                      r"file|cookie|header|json|getContent)\s*\(|\$this->input->(get|post|cookie|get_post|server)\s*\(|"
-                      r"\bRequest::(input|get|query|all)\s*\(|\binput\s*\("),
+                      r"file|cookie|header|json|getContent|string|integer|boolean|validated|safe)\s*\(|"
+                      r"\$this->input->(get|post|cookie|get_post|post_get|server)\s*\(|"
+                      r"\bRequest::(input|get|query|all)\s*\(|\binput\s*\(|\brequest\(\s*['\"]|\brequest\(\)->|"
+                      r"->request->(getGet|getPost|getVar|getJSON|getRawInput|getPostGet|getGetPost|getFile|getCookie)\s*\(|"
+                      r"->(query|request|files|cookies|headers|attributes)->(get|all)\s*\(|\$request->getContent\("),
     "python": re.compile(r"\brequest\.(args|form|values|json|data|files|cookies|headers|GET|POST|body|"
-                         r"query_params|path_params|get_json|COOKIES|META|FILES)\b|\binput\s*\("),
+                         r"query_params|path_params|get_json|COOKIES|META|FILES|view_args|full_path|path|url|referrer|"
+                         r"environ|get_data|stream|query_string|match_info|rel_url)\b|\binput\s*\(|"
+                         r"\bself\.(kwargs|request\.(GET|POST|data|query_params|FILES))\b"),
     "js": re.compile(r"\b(req|request|ctx\.request|ctx)\.(query|body|params|headers|cookies|files|file|url|"
-                     r"originalUrl|path|get)\b|location\.(search|hash|href)|document\.(URL|cookie|referrer)|"
-                     r"window\.location|URLSearchParams|process\.argv"),
+                     r"originalUrl|path|get|param|hostname|ip)\b|location\.(search|hash|href|pathname)|"
+                     r"document\.(URL|cookie|referrer|documentURI)|window\.location|URLSearchParams|process\.argv|"
+                     r"\bevent\.(body|queryStringParameters|pathParameters|headers|multiValueQueryStringParameters)\b|"
+                     r"\brequest\.(json|formData|text)\(\)|searchParams\.get\(|nextUrl\.searchParams|"
+                     r"\$route\.(query|params)|useSearchParams\(|useParams\(|route\.snapshot|queryParamMap|"
+                     r"window\.name|\bmsg\.payload\b"),
 }
+# 수신자 자체가 위험한 값인 호출 (Path(x).read_text(), zipfile.ZipFile(upload).extractall())
+_RECV_SINK_NAMES = {"read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink", "rmdir", "touch",
+                    "iterdir", "rename", "replace", "extractall", "extract"}
 
 TEXT_LIMIT = 300
+# 인자가 없어도 상수(또는 외부 입력과 무관)를 돌려주는 흔한 호출
+_CONST_CALLS = {"currentTimeMillis", "nanoTime", "now", "randomUUID", "uuid4", "uuid1", "time", "today", "Date", "getTime",
+                "toString", "length", "size", "count", "len", "str", "int", "dict", "list", "set", "tuple", "object",
+                "emptyList", "emptyMap", "newArrayList", "newHashMap", "ArrayList", "HashMap", "StringBuilder",
+                "getClass", "getSimpleName", "hashCode", "trim", "toLowerCase", "toUpperCase", "lower", "upper",
+                "strip", "isEmpty", "build", "builder", "create", "getInstance", "getLogger", "Logger", "logger",
+                "random", "Math", "Object", "Array", "Map", "Set", "Promise", "Symbol", "require", "getcwd", "cwd",
+                "datetime", "date", "uuid", "UUID", "gettempdir", "mkdtemp", "tempfile", "getpid"}
+# 값을 '쌓는' 호출: 수신자 변수에 인자가 더해지는 것으로 본다 (sb.append(x), list.add(x), m.put(k, v), arr.push(x))
+_MUTATORS = {"append", "add", "addAll", "push", "unshift", "put", "putAll", "extend", "insert", "update", "setdefault",
+             "appendLine", "concat_", "addElement", "offer", "addLast", "addFirst", "push_back", "write", "writelines"}
 
 
 def lang_of(path: Path) -> str | None:
@@ -267,6 +293,14 @@ class FileExtractor:
         idents, free = clean(idents), clean(free)
         for c in calls:
             c["idents"] = clean(c["idents"])
+        # 식별자 없는 호출 결과(get_name(), this.helper(), request('x'))는 상수가 아니다.
+        # '()이름' 가상 식별자로 남겨서 추적기가 그 함수의 반환값을 따라가게 한다.
+        for c in calls:
+            if not c["idents"] and c["name"] and not c["name"].startswith("cast:") and \
+                    c["name"] not in _CONST_CALLS and not re.match(r"^[A-Z][A-Za-z0-9]*$", c["recv"] or "x"):
+                pseudo = "()" + c["name"]
+                idents.append(pseudo)
+                c["idents"] = [pseudo]
         calls = [c for c in calls if c["idents"] or self._source_re.search(c["text"])][:16]
         sources = [m.group(0) for m in self._source_re.finditer(text)]
         return {"text": text[:TEXT_LIMIT], "idents": idents, "literal": not idents and not sources,
@@ -283,14 +317,26 @@ class FileExtractor:
             for a, n in zip(args, arg_names):
                 if n:
                     a["name"] = n
-        call = {"caller": fn["id"], "name": name, "recv": recv[:240], "args": args, "line": line,
+        call = {"caller": fn["id"], "name": name, "recv": recv[:2000], "args": args, "line": line,
                 "code": self.code_line(line), "kind": kind, "cid": self.cid(node)}
         # 체인 호출: 수신자가 다른 호출의 결과인 경우 그 호출을 가리킨다 (a.getB().doC())
         _, parts = self._call_name(node)
         rn = self._unwrap(next((c for c, k in parts if k == "recv" and c is not None), None))
+        if name in _RECV_SINK_NAMES and rn is not None and recv:
+            call["recv_arg"] = self.analyze_expr(rn)
         if rn is not None and rn.type in self._CALL_TYPES:
             call["recv_cid"] = self.cid(rn)
         self.calls.append(call)
+        # 값 누적: sb.append(x) / list.add(x) / m.put("k", v) / parts.push(x) → 수신자 변수에 인자가 대입된 것으로 기록
+        if name in _MUTATORS and recv and arg_nodes and recv != "new":
+            m = re.match(r"^\$?((?:this|self)\.[A-Za-z_]\w*|[A-Za-z_$][\w$]*)", recv)
+            if m:
+                root = m.group(1)
+                if root.startswith("self."):
+                    root = "this." + root[5:]
+                if not root[:1].isupper() and root not in ("os", "sys", "console", "document", "window", "logger", "log"):
+                    for a in arg_nodes:
+                        self.add_assign(root, a, line)
         return call
 
     def add_assign(self, var: str, value: Node | None, line: int, vtype: str = "") -> None:
@@ -303,6 +349,15 @@ class FileExtractor:
         vn = self._unwrap(value)
         if vn is not None and vn.type in self._CALL_TYPES:
             entry["from_cid"] = self.cid(vn)   # x = repo.find(id) → x 의 타입은 find 의 반환 타입
+        if vn is not None and vn.type in ("ternary_expression", "conditional_expression"):
+            cond = vn.child_by_field_name("condition") or (vn.named_children[1] if vn.type == "conditional_expression"
+                                                             and len(vn.named_children) > 1 else None)
+            if cond is not None and self._GUARD_FN.search(_t(cond, self.src)):
+                entry["guarded"] = True     # allowlist 삼항: 허용 목록에 있을 때만 그 값
+        if vn is not None and vn.type == "subscript" and self.family == "python":
+            obj = vn.child_by_field_name("value")
+            if obj is not None and re.match(r"^[A-Z_]{2,}$", _t(obj, self.src)):
+                entry["guarded"] = True     # COLUMNS[user_key] → 매핑 테이블 값
         fn["assigns"].setdefault(var, []).append(entry)
         if vtype:
             fn["local_types"][var] = vtype
@@ -322,8 +377,49 @@ class FileExtractor:
             c["package"] = top.get("package", "")
         return {"functions": self.functions, "calls": self.calls, "classes": self.classes, "routes": self.routes}
 
+    _GUARD_FN = re.compile(r"(?i)\b(contains|containsKey|includes|has|matches|test|fullmatch|match|startsWith|startswith|"
+                           r"in_array|array_key_exists|preg_match|isValid\w*|isInteger|isNumeric|is_numeric|ctype_\w+|"
+                           r"isdigit|isalnum|isalpha|isnumeric|isUUID|isNaN|isFinite|isSafeInteger|validate\w*|"
+                           r"is_valid\w*|allowed\w*|whitelist\w*|allowlist\w*|Pattern\.matches|isMatch)\b|\bnot\s+in\b|"
+                           r"\bin\s+\(|\bin\s+[A-Z_]{2,}|\bin\s+\{|\bin\s+\[")
+    _GUARD_EXIT = re.compile(r"\b(throw|return|raise|abort|exit|die|continue|break|reject)\b|res\.status\(|response\.status|"
+                             r"next\(\s*\w|sendError|BadRequest|Forbidden|HttpException|ResponseStatusException|"
+                             r"IllegalArgument|ValidationError|Http404|PermissionDenied")
+
+    def _record_guard(self, node: Node) -> None:
+        """if (!ALLOWED.contains(x)) throw ... / if x not in ALLOWED: abort() / if (!p.startsWith(base)) return
+        → x 는 이 줄 이후 검증된 값으로 본다 (fn['guards'])"""
+        if not self._fn_stack:
+            return
+        cond = node.child_by_field_name("condition")
+        body = node.child_by_field_name("consequence") or node.child_by_field_name("body")
+        if cond is None or body is None:
+            return
+        ct, bt = _t(cond, self.src), _t(body, self.src)[:400]
+        if len(ct) > 300 or not self._GUARD_FN.search(ct) or not self._GUARD_EXIT.search(bt):
+            return
+        negative = bool(re.search(r"^\s*\(?\s*!|\bnot\b|===?\s*(false|-1)|<\s*0|!==?\s*true|==\s*0\b", ct))
+        if not negative:
+            return
+        kind = "path" if re.search(r"(?i)startsWith|startswith|realpath|normalize|commonpath|is_relative_to", ct) else "any"
+        names = set()
+        for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct):
+            nm = m.group(1)
+            if nm in ("not", "in", "and", "or", "is", "true", "false", "null", "none", "undefined", "typeof", "new", "this",
+                      "self", "return", "instanceof", "isset", "empty"):
+                continue
+            names.add(nm)
+        fn = self._fn_stack[-1]
+        for nm in names:
+            fn.setdefault("guards", []).append({"var": nm, "line": node.start_point[0] + 1, "kind": kind, "text": ct[:120]})
+
     def visit_children(self, node: Node, visitor):
         for c in node.children:
+            if c.type == "return_statement" and c.named_children and self._fn_stack and \
+                    self._fn_stack[-1].get("kind") != "file":
+                self.add_assign("<return>", c.named_children[0], c.start_point[0] + 1)
+            if c.type == "if_statement":
+                self._record_guard(c)
             visitor(c)
 
     # ================================================================== JAVA
@@ -384,7 +480,7 @@ class FileExtractor:
                 self.visit_children(body, self.visit_java)
             self._cls_stack.pop()
             return
-        if ty == "field_declaration" and self._cls_stack:
+        if ty in ("field_declaration", "constant_declaration") and self._cls_stack:
             ftype = self._simple_type(_t(node.child_by_field_name("type"), self.src))
             mods = next((c for c in node.children if c.type == "modifiers"), None)
             annos = self._java_annotations(mods)
@@ -394,6 +490,11 @@ class FileExtractor:
                     self._cls_stack[-1]["fields"][fname] = ftype
                     if annos:
                         self._cls_stack[-1]["field_annos"][fname] = annos
+                    val = d.child_by_field_name("value")
+                    if val is not None and val.type in ("string_literal", "binary_expression", "identifier",
+                                                        "field_access") and ftype in ("String", ""):
+                        # 경로 상수 등 (static final String BASE = "/api"; PATH = BASE + "/x")
+                        self._cls_stack[-1].setdefault("consts", {})[fname] = _t(val, self.src)[:300]
             return
         if ty in ("method_declaration", "constructor_declaration"):
             name = _t(node.child_by_field_name("name"), self.src)
@@ -425,6 +526,14 @@ class FileExtractor:
             # 람다 본문은 바깥 함수 소속으로 처리
             self.visit_children(node, self.visit_java)
             return
+        if ty == "method_reference":
+            # this::deleteOne / svc::run / Cls::m → 호출로 기록 (모든 파라미터로 값이 흐른다고 본다)
+            kids = [c for c in node.children if c.type not in ("::",)]
+            if len(kids) >= 2 and self._fn_stack:
+                call = self.add_call(node, _t(kids[-1], self.src), _t(kids[0], self.src), [])
+                if call is not None:
+                    call["mref"] = True
+            return
         if ty == "local_variable_declaration":
             vtype = self._simple_type(_t(node.child_by_field_name("type"), self.src))
             for d in node.children:
@@ -454,6 +563,21 @@ class FileExtractor:
             tname = self._simple_type(_t(node.child_by_field_name("type"), self.src))
             args = node.child_by_field_name("arguments")
             self.add_call(node, tname, "new", list(args.named_children) if args is not None else [], kind="new")
+            body = next((c for c in node.children if c.type == "class_body"), None)
+            if body is not None:
+                # 익명 클래스(new Runnable(){ run(){...} }) 본문은 감싸는 함수 소속으로 본다
+                for c in node.children:
+                    if c is body:
+                        for m in body.named_children:
+                            if m.type == "method_declaration":
+                                b = m.child_by_field_name("body")
+                                if b is not None:
+                                    self.visit_children(b, self.visit_java)
+                            else:
+                                self.visit_java(m)
+                    else:
+                        self.visit_java(c)
+                return
         self.visit_children(node, self.visit_java)
 
     # ================================================================ PYTHON
@@ -578,6 +702,15 @@ class FileExtractor:
         if ty == "for_statement":
             self.add_assign(_t(node.child_by_field_name("left"), self.src), node.child_by_field_name("right"),
                             node.start_point[0] + 1)
+        if ty == "as_pattern" and node.parent is not None and node.parent.type == "with_item":
+            alias = node.child_by_field_name("alias")
+            val = node.named_children[0] if node.named_children else None
+            if alias is not None and val is not None:
+                vtype = ""
+                if val.type == "call":
+                    cand = _t(val.child_by_field_name("function"), self.src).split(".")[-1]
+                    vtype = cand if cand[:1].isupper() else ""
+                self.add_assign(_t(alias, self.src).strip(), val, node.start_point[0] + 1, vtype)
         if ty == "call":
             fnode = node.child_by_field_name("function")
             al = node.child_by_field_name("arguments")
@@ -635,7 +768,9 @@ class FileExtractor:
             annos = []
             for c in p.children:
                 if c.type == "decorator":
-                    annos.append(_t(c, self.src).lstrip("@").split("(")[0])
+                    dt = _t(c, self.src)
+                    annos.append(dt.lstrip("@").split("(")[0])
+                    annos.extend(re.findall(r"\b(Parse(?:Int|Float|Bool|UUID|Enum|Array)Pipe)\b", dt))
             pannos.append(annos)
         return params, ptypes, pannos
 
@@ -719,6 +854,9 @@ class FileExtractor:
                         else:
                             if tnode is not None:
                                 cls["fields"][fname] = _t(tnode, self.src).lstrip(":").strip().split("<")[0]
+                            fd = pending + [self._js_decorator(x) for x in c.children if x.type == "decorator"]
+                            if fd:
+                                cls["field_annos"][fname] = fd
                             if val is not None:
                                 self.visit_js(val)
                         pending = []
@@ -740,9 +878,24 @@ class FileExtractor:
                 self._js_function(val, _t(name_node, self.src), "function")
                 self._cls_stack = saved
                 return
-            self.add_assign(_t(name_node, self.src), val, node.start_point[0] + 1, self._js_new_type(val))
+            if name_node is not None and name_node.type in ("object_pattern", "array_pattern"):
+                for nm in self._js_pattern_names(name_node):
+                    self.add_assign(nm, val, node.start_point[0] + 1)
+            else:
+                self.add_assign(_t(name_node, self.src), val, node.start_point[0] + 1, self._js_new_type(val))
             self.visit_children(node, self.visit_js)
             return
+        if ty == "augmented_assignment_expression":
+            left = node.child_by_field_name("left")
+            self.add_assign(_t(left, self.src), node.child_by_field_name("right"), node.start_point[0] + 1)
+        if ty == "for_in_statement":
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            if left is not None and right is not None:
+                names = self._js_pattern_names(left) if left.type in ("object_pattern", "array_pattern") else \
+                    [_t(left, self.src).replace("const ", "").replace("let ", "").replace("var ", "").strip()]
+                for nm in names:
+                    self.add_assign(nm, right, node.start_point[0] + 1)
         if ty == "assignment_expression":
             left = node.child_by_field_name("left")
             right = node.child_by_field_name("right")
@@ -752,11 +905,28 @@ class FileExtractor:
                 self._js_function(right, lt.split(".")[-1], "function")
                 self._cls_stack = saved
                 return
-            self.add_assign(lt, right, node.start_point[0] + 1, self._js_new_type(right))
+            if left is not None and left.type in ("object_pattern", "array_pattern"):
+                for nm in self._js_pattern_names(left):
+                    self.add_assign(nm, right, node.start_point[0] + 1)
+            else:
+                self.add_assign(lt, right, node.start_point[0] + 1, self._js_new_type(right))
+            if left is not None and right is not None:
+                prop, obj = "", ""
+                if left.type == "member_expression":
+                    prop = _t(left.child_by_field_name("property"), self.src)
+                    obj = _t(left.child_by_field_name("object"), self.src)
+                elif left.type == "identifier" and lt == "location":
+                    prop = "location"
+                if prop in ("innerHTML", "outerHTML", "srcdoc", "body", "href", "location"):
+                    self.add_call(node, "=" + prop, obj, [right], kind="assign")
             if lt.startswith("this.") and self._cls_stack:
                 t = self._js_new_type(right)
                 if t:
                     self._cls_stack[-1]["fields"][lt[5:]] = t
+        if ty == "jsx_attribute":
+            kids = node.named_children
+            if kids and _t(kids[0], self.src) in ("dangerouslySetInnerHTML", "srcDoc") and len(kids) > 1:
+                self.add_call(node, "=dangerouslySetInnerHTML", "", [kids[1]], kind="assign")
         if ty in ("arrow_function", "function_expression", "function"):
             # 콜백 등 이름 없는 함수: 별도 함수 노드로 만들어 호출 관계 근거를 남긴다
             parent_call = node.parent.parent if node.parent is not None and node.parent.type == "arguments" else None
@@ -799,6 +969,25 @@ class FileExtractor:
             self._js_route_call(call, arg_nodes, anon_ids)
             return
         self.visit_children(node, self.visit_js)
+
+    def _js_pattern_names(self, pat: Node) -> list[str]:
+        """{ a, b: c, ...rest } / [x, y] 패턴이 묶는 변수 이름들"""
+        out, stack = [], [pat]
+        while stack:
+            n = stack.pop()
+            if n.type in ("shorthand_property_identifier_pattern", "identifier"):
+                out.append(_t(n, self.src))
+            elif n.type == "pair_pattern":
+                v = n.child_by_field_name("value")
+                if v is not None:
+                    stack.append(v)
+            elif n.type == "assignment_pattern":
+                v = n.child_by_field_name("left")
+                if v is not None:
+                    stack.append(v)
+            elif n.type in ("object_pattern", "array_pattern", "rest_pattern", "object_assignment_pattern"):
+                stack.extend(n.named_children)
+        return out
 
     def _js_new_type(self, val: Node | None) -> str:
         if val is not None and val.type == "new_expression":
@@ -982,6 +1171,9 @@ class FileExtractor:
             self.add_call(node, ty.split("_")[0], "", [kid] if kid is not None else [], kind="include")
         if ty == "shell_command_expression":
             self.add_call(node, "`backtick`", "", [node], kind="shell")
+        if ty == "expression_statement" and node.prev_sibling is not None and node.prev_sibling.type == "php_tag" \
+                and _t(node.prev_sibling, self.src).strip() == "<?=":
+            self.add_call(node, "echo", "", list(node.named_children), kind="output")
         if ty in ("echo_statement", "print_intrinsic"):
             self.add_call(node, "echo", "", list(node.named_children), kind="output")
         self.visit_children(node, self.visit_php)

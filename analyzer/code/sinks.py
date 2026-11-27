@@ -33,6 +33,12 @@ CATEGORIES = {
     "REDIRECT": "Open Redirect",
     "XSS": "XSS (직접 출력)",
     "SSTI": "템플릿 인젝션",
+    "XXE": "XML 외부 엔티티 (XXE)",
+    "XPATH": "XPath Injection",
+    "LDAP": "LDAP Injection",
+    "JNDI": "JNDI Injection",
+    "PROTO": "Prototype Pollution",
+    "HEADER": "응답 헤더 인젝션",
     "CUSTOM": "수동 지정 위치",
 }
 
@@ -50,21 +56,29 @@ def rule(id, cat, sev, fam, names=(), recv=None, kind="call", args=(0,), **kw):
 # ======================================================================== Java
 rule("java-jdbc", "SQLI", "critical", "java",
      ["executeQuery", "execute", "executeUpdate", "executeLargeUpdate", "addBatch", "prepareStatement", "prepareCall"],
-     recv=r"(?i)^(this\.)?(\w*stmt|\w*statement|conn|connection|ps|pst|st|con|db|\w*Conn)$|"
-          r"getConnection\(\)|createStatement\(\)")
+     recv=r"(?i)^(this\.)?(\w*stmt|\w*statement|conn|connection|ps|pst|st|con|db|\w*Conn|s|stm|\w*Connection)$|"
+          r"getConnection\(\)|createStatement\(\)|^(Statement|PreparedStatement|CallableStatement|Connection)$")
+rule("java-jdbc-any", "SQLI", "critical", "java", ["executeQuery", "executeUpdate", "executeLargeUpdate", "prepareStatement",
+                                                   "prepareCall", "addBatch"])
 rule("java-jdbctemplate", "SQLI", "critical", "java",
      ["query", "queryForList", "queryForObject", "queryForMap", "queryForRowSet", "queryForStream", "update",
-      "batchUpdate", "execute"], recv=r"(?i)jdbc|template")
+      "batchUpdate", "execute"], recv=r"(?i)jdbc|template|^jt$|^(JdbcTemplate|NamedParameterJdbcTemplate|JdbcOperations)$")
 rule("java-jdbcclient", "SQLI", "critical", "java", ["sql"], recv=r"(?i)jdbcclient|client")
 rule("java-jpa", "SQLI", "critical", "java", ["createQuery", "createNativeQuery", "createSQLQuery",
-                                              "createNamedQuery_dynamic"])
+                                              "createNamedQuery_dynamic"],
+     skip_types={"CriteriaQuery", "CriteriaUpdate", "CriteriaDelete", "TypedQuery"})
+rule("java-mybatis-plus", "SQLI", "high", "java", ["apply", "last", "inSql", "notInSql", "having", "exists", "notExists",
+                                                   "orderBySql"],
+     recv=r"(?i)wrapper|^(qw|uw|w|lqw|query|queryWrapper)$|Wrappers\.|\)$", concat=True)
 rule("java-hibernate", "SQLI", "critical", "java", ["sqlRestriction", "sqlGroupProjection", "sqlProjection"])
 rule("java-jooq", "SQLI", "critical", "java", ["field", "condition", "table", "fetch", "execute", "resultQuery",
                                                "query", "sql", "fetchOne", "fetchMany"],
      recv=r"(?i)^(DSL|dsl|ctx|create|jooq|context|dslContext)$", concat=True)
 rule("java-querydsl", "SQLI", "high", "java", ["stringTemplate", "booleanTemplate", "numberTemplate", "template",
                                                "dateTemplate"], recv=r"^Expressions$", concat=True)
-rule("java-runtime-exec", "CMDI", "critical", "java", ["exec"], recv=r"(?i)runtime|getRuntime\(\)", args="all")
+rule("java-runtime-exec", "CMDI", "critical", "java", ["exec"], recv=r"(?i)runtime|getRuntime\(\)|^rt$|^Runtime$", args="all")
+rule("java-commons-exec", "CMDI", "critical", "java", ["parse"], recv=r"^CommandLine$", args="all")
+rule("java-commons-exec-new", "CMDI", "critical", "java", ["CommandLine"], recv="new", kind="new", args="all")
 rule("java-processbuilder", "CMDI", "critical", "java", ["ProcessBuilder"], recv="new", kind="new", args="all")
 rule("java-pb-command", "CMDI", "critical", "java", ["command"], recv=r"(?i)(pb|builder|process)", args="all")
 rule("java-url", "SSRF", "high", "java", ["URL"], recv="new", kind="new")
@@ -73,7 +87,41 @@ rule("java-resttemplate", "SSRF", "high", "java",
       "patchForObject", "headForHeaders", "postForLocation"], recv=r"(?i)rest|template")
 rule("java-webclient", "SSRF", "high", "java", ["uri"], recv=r"(?i)webclient|client|\.(get|post|put|delete|patch)\(\)")
 rule("java-httpclient", "SSRF", "high", "java", ["HttpGet", "HttpPost", "HttpPut", "HttpDelete"], recv="new", kind="new")
-rule("java-uri-create", "SSRF", "medium", "java", ["create"], recv=r"^URI$")
+rule("java-uri-create", "SSRF", "medium", "java", ["create"], recv=r"^URI$", nocode=r"\.location\(|Location")
+rule("java-okhttp", "SSRF", "high", "java", ["url"], recv=r"(?i)builder|Request\.Builder|new Request")
+rule("java-jsoup", "SSRF", "high", "java", ["connect"], recv=r"^Jsoup$")
+rule("java-webclient-create", "SSRF", "high", "java", ["create"], recv=r"^WebClient$")
+rule("java-resource", "PATH", "high", "java", ["FileSystemResource", "UrlResource", "PathResource", "FileUrlResource"],
+     recv="new", kind="new", args="all")
+rule("java-resourceloader", "PATH", "high", "java", ["getResource"], recv=r"(?i)resourceloader|loader|context|^ctx$")
+rule("java-dispatcher", "REDIRECT", "medium", "java", ["getRequestDispatcher"])
+rule("java-jndi", "JNDI", "critical", "java", ["lookup"], recv=r"(?i)context|ctx|jndi|InitialContext|initial")
+rule("java-xpath", "XPATH", "high", "java", ["evaluate", "compile", "selectNodes", "selectSingleNode"],
+     recv=r"(?i)xpath|xp$|document|doc$", concat=True)
+rule("java-groovy", "CODE", "critical", "java", ["evaluate", "parse", "run"], recv=r"(?i)groovyshell|shell|^Eval$|groovy")
+rule("java-groovy-eval", "CODE", "critical", "java", ["me", "x", "xy", "xyz"], recv=r"^Eval$")
+rule("java-mvel", "CODE", "critical", "java", ["eval", "compileExpression", "executeExpression"], recv=r"^MVEL$")
+rule("java-el", "CODE", "critical", "java", ["createValueExpression", "createMethodExpression", "createExpression",
+                                             "createScript"], recv=r"(?i)factory|jexl|engine|expression")
+rule("java-velocity", "SSTI", "critical", "java", ["evaluate", "mergeTemplate"], recv=r"(?i)velocity|engine|ve$")
+rule("java-freemarker", "SSTI", "critical", "java", ["Template"], recv="new", kind="new", args=[1, 2],
+     code=r"StringReader")
+rule("java-ser-utils", "DESER", "critical", "java", ["deserialize"], recv=r"(?i)SerializationUtils|serializer|SerialUtil")
+rule("java-kryo", "DESER", "high", "java", ["readObject", "readClassAndObject"], recv=r"(?i)kryo|hessian|input|^in$")
+rule("java-jackson-typing", "DESER", "high", "java", ["enableDefaultTyping", "activateDefaultTyping",
+                                                      "enableDefaultTypingAsProperty"], always=True)
+rule("java-xxe-dom", "XXE", "high", "java", ["parse"], recv=r"(?i)documentbuilder|builder|^db$|docbuilder|saxparser|parser|"
+                                                          r"^sp$|xmlreader|reader",
+     unless_file=r"disallow-doctype-decl|FEATURE_SECURE_PROCESSING|ACCESS_EXTERNAL_DTD|external-general-entities|"
+                 r"setExpandEntityReferences\(false\)|SUPPORT_DTD|XMLConstants")
+rule("java-xxe-stax", "XXE", "high", "java", ["createXMLStreamReader", "createXMLEventReader"],
+     unless_file=r"SUPPORT_DTD|IS_SUPPORTING_EXTERNAL_ENTITIES|ACCESS_EXTERNAL")
+rule("java-xxe-jaxb", "XXE", "medium", "java", ["unmarshal"], recv=r"(?i)unmarshaller|^u$|um$",
+     unless_file=r"SUPPORT_DTD|IS_SUPPORTING_EXTERNAL_ENTITIES|disallow-doctype-decl")
+rule("java-xxe-dom4j", "XXE", "high", "java", ["read"], recv=r"(?i)saxreader|^reader$",
+     unless_file=r"disallow-doctype-decl|external-general-entities")
+rule("java-xxe-transform", "XXE", "medium", "java", ["newTransformer", "transform"], recv=r"(?i)transformer|factory|^tf$",
+     unless_file=r"ACCESS_EXTERNAL|FEATURE_SECURE_PROCESSING")
 rule("java-file", "PATH", "high", "java",
      ["File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter", "RandomAccessFile", "PrintWriter"],
      recv="new", kind="new", args="all")
@@ -91,7 +139,14 @@ rule("java-reflect", "REFLECT", "medium", "java", ["forName", "loadClass"], recv
 rule("java-reflect-method", "REFLECT", "medium", "java", ["getMethod", "getDeclaredMethod", "getField",
                                                            "getDeclaredField"])
 rule("java-redirect", "REDIRECT", "medium", "java", ["sendRedirect"])
-rule("java-ldap", "SQLI", "high", "java", ["search"], recv=r"(?i)(ctx|ldap|dircontext|template)", args=[0, 1])
+rule("java-redirect-mav", "REDIRECT", "medium", "java", ["ModelAndView", "RedirectView"], recv="new", kind="new",
+     code=r"(?i)redirect|RedirectView")
+rule("java-location", "REDIRECT", "medium", "java", ["setHeader", "addHeader"], args=[1], code=r"(?i)[\"']Location[\"']")
+rule("java-location-entity", "REDIRECT", "medium", "java", ["location"], recv=r"(?i)found|status|ResponseEntity|header|^r$|\)$")
+rule("java-header", "HEADER", "low", "java", ["setHeader", "addHeader"], args=[1], nocode=r"(?i)[\"']Location[\"']")
+rule("java-writer-xss", "XSS", "medium", "java", ["write", "print", "println", "append", "format", "printf"],
+     recv=r"getWriter\(\)|^(out|writer|pw|printWriter|resWriter)$", args="all", require_source=True)
+rule("java-ldap", "LDAP", "high", "java", ["search"], recv=r"(?i)(ctx|ldap|dircontext|template)", args=[0, 1])
 
 # ========================================================================= PHP
 rule("php-mysqli", "SQLI", "critical", "php", ["mysqli_query", "mysqli_multi_query", "mysqli_real_query",
@@ -99,12 +154,15 @@ rule("php-mysqli", "SQLI", "critical", "php", ["mysqli_query", "mysqli_multi_que
      args=[1])
 rule("php-mysql", "SQLI", "critical", "php", ["mysql_query", "mysql_db_query", "pg_query", "pg_send_query",
                                                "sqlite_query", "mssql_query"], recv="", args="all")
+rule("php-exec", "CMDI", "critical", "php", ["exec", "system", "shell_exec", "passthru", "popen", "proc_open",
+                                              "pcntl_exec"], recv="")
 rule("php-db-method", "SQLI", "critical", "php", ["query", "exec", "prepare", "multi_query", "real_query",
                                                    "simple_query", "rawQuery", "unprepared", "statement",
                                                    "executeQuery", "executeStatement", "executeUpdate",
                                                    "fetchAll", "fetchAssociative", "fetchAllAssociative",
                                                    "fetchOne", "fetchColumn", "createCommand", "findBySql",
-                                                   "createNativeQuery", "createQuery"])
+                                                   "createNativeQuery", "createQuery"],
+     recv=r"(?i)^(?!.*(xpath|dom|xml))\S")
 rule("php-wpdb", "SQLI", "critical", "php", ["get_results", "get_row", "get_var", "get_col"], recv=r"(?i)wpdb")
 rule("php-laravel-raw", "SQLI", "critical", "php", ["raw", "whereRaw", "orWhereRaw", "selectRaw", "orderByRaw",
                                                      "havingRaw", "groupByRaw", "fromRaw"])
@@ -115,19 +173,29 @@ rule("php-qb-concat", "SQLI", "high", "php", ["where", "andWhere", "orWhere", "h
                                                "where_in", "join"], concat=True)
 rule("php-orderby-input", "SQLI", "medium", "php", ["orderBy", "order_by", "orderByDesc", "sortBy"],
      args="all", direct_source_only=True)
-rule("php-exec", "CMDI", "critical", "php", ["exec", "system", "shell_exec", "passthru", "popen", "proc_open",
-                                              "pcntl_exec"], recv="")
 rule("php-backtick", "CMDI", "critical", "php", ["`backtick`"], kind="shell", args="all")
-rule("php-eval", "CODE", "critical", "php", ["eval", "assert", "create_function"], recv="")
+rule("php-eval", "CODE", "critical", "php", ["eval", "assert"], recv="")
+rule("php-create-function", "CODE", "critical", "php", ["create_function"], recv="", args="all")
+rule("php-var-func", "CODE", "high", "php", name_re=r"^\$\w+$", recv="", args="all")
 rule("php-callback", "CODE", "high", "php", ["call_user_func", "call_user_func_array"], recv="")
-rule("php-preg-e", "CODE", "high", "php", ["preg_replace"], recv="", code=r"/[a-z]*e[a-z]*['\"]\s*,")
+rule("php-preg-e", "CODE", "high", "php", ["preg_replace"], recv="", args=[1, 2], code=r"/[a-z]*e[a-z]*['\"]\s*,")
+rule("php-xxe", "XXE", "high", "php", ["simplexml_load_string", "loadXML", "load", "simplexml_load_file"],
+     args=[0], code=r"LIBXML_NOENT|LIBXML_DTDLOAD")
+rule("php-ldap", "LDAP", "high", "php", ["ldap_search", "ldap_list", "ldap_read"], recv="", args=[2])
+rule("php-xpath", "XPATH", "high", "php", ["query", "evaluate", "xpath"], recv=r"(?i)xpath|dom|xml|\)$", concat=True)
+rule("php-laravel-download", "PATH", "high", "php", ["download", "file", "streamDownload"], recv=r"response\(\)|Response")
+rule("php-storage", "PATH", "medium", "php", ["get", "download", "delete", "put", "readStream", "path"],
+     recv=r"^Storage$|Storage::disk")
+rule("php-symfony-file", "PATH", "high", "php", ["BinaryFileResponse"], recv="new", kind="new")
+rule("php-symfony-process", "CMDI", "critical", "php", ["fromShellCommandline"], recv=r"Process")
+rule("php-symfony-process-new", "CMDI", "high", "php", ["Process"], recv="new", kind="new", args="all")
 rule("php-dyn-new", "REFLECT", "medium", "php", name_re=r"^\$", recv="new", kind="new", args="all",
      always=True)
 rule("php-include", "LFI", "critical", "php", ["include", "require"], kind="include")
 rule("php-file", "PATH", "high", "php", ["file_get_contents", "fopen", "readfile", "file", "unlink",
                                           "file_put_contents", "copy", "rename", "opendir", "scandir",
                                           "highlight_file", "show_source", "parse_ini_file", "fpassthru", "rmdir",
-                                          "mkdir", "simplexml_load_file"], recv="")
+                                          "mkdir", "simplexml_load_file"], recv="", nocode=r"php://input")
 rule("php-upload", "PATH", "high", "php", ["move_uploaded_file"], recv="", args=[1])
 rule("php-curl", "SSRF", "high", "php", ["curl_init"], recv="")
 rule("php-curlopt", "SSRF", "high", "php", ["curl_setopt"], recv="", args=[2], code=r"CURLOPT_URL")
@@ -135,20 +203,24 @@ rule("php-fsock", "SSRF", "high", "php", ["fsockopen", "pfsockopen", "get_header
 rule("php-guzzle", "SSRF", "high", "php", ["get", "post", "put", "delete", "patch", "request", "getAsync",
                                             "postAsync", "requestAsync"], recv=r"(?i)(client|guzzle|http)",
      args=[0, 1])
-rule("php-unserialize", "DESER", "critical", "php", ["unserialize"], recv="")
+rule("php-unserialize", "DESER", "critical", "php", ["unserialize"], recv="", nocode=r"allowed_classes['\"]?\s*=>\s*false")
 rule("php-header-location", "REDIRECT", "medium", "php", ["header"], recv="", code=r"(?i)location")
 rule("php-redirect", "REDIRECT", "medium", "php", ["redirect", "away"], args="all")
-rule("php-echo", "XSS", "medium", "php", ["echo"], kind="output", args="all", direct_source_only=True)
+rule("php-echo", "XSS", "medium", "php", ["echo", "print"], kind="output", args="all", require_source=True)
+rule("php-printf", "XSS", "medium", "php", ["printf", "vprintf", "print_r"], recv="", args="all", require_source=True)
+rule("php-symfony-response", "XSS", "medium", "php", ["Response"], recv="new", kind="new", require_source=True)
 
 # ====================================================================== Python
 rule("py-execute", "SQLI", "critical", "python", ["execute", "executemany", "executescript", "exec_driver_sql",
                                                   "mogrify"],
-     recv=r"(?i)(cur|cursor|conn|connection|db|session|engine|con|c|database)$|cursor\(\)|connection")
+     recv=r"(?i)(cur|cursor|conn|connection|db|session|engine|con|c|database|cr)$|cursor\(\)|connection|"
+          r"get_connection\(|^(Session|Connection|Cursor|Engine|AsyncSession)$")
 rule("py-asyncpg", "SQLI", "critical", "python", ["fetch", "fetchrow", "fetchval", "fetch_all", "fetch_one",
                                                   "fetch_val", "execute_query", "execute_sql", "execute_many"],
      recv=r"(?i)(conn|connection|pool|db|database|client|session)$")
-rule("py-django-raw", "SQLI", "critical", "python", ["raw", "extra"], recv=r"(?i)objects|manager|queryset|\)$",
-     args="all")
+rule("py-django-raw", "SQLI", "critical", "python", ["raw"], recv=r"(?i)objects|manager|queryset|\)$", args=[0])
+rule("py-django-extra", "SQLI", "critical", "python", ["extra"], recv=r"(?i)objects|manager|queryset|\)$", args=[],
+     kw=["where", "select", "tables", "order_by"])
 rule("py-django-rawsql", "SQLI", "critical", "python", ["RawSQL"], args=[0])
 rule("py-sqlalchemy-text", "SQLI", "high", "python", ["text", "literal_column", "TextClause"],
      recv=r"^(sqlalchemy|sa|sql|)$")
@@ -166,7 +238,10 @@ rule("py-mongo-input", "NOSQLI", "medium", "python", ["find", "find_one", "find_
 rule("py-os-system", "CMDI", "critical", "python", ["system", "popen", "popen2", "popen3", "spawnl", "execl",
                                                      "execv", "execvp"], recv=r"^os$")
 rule("py-subprocess", "CMDI", "critical", "python", ["call", "run", "Popen", "check_output", "check_call",
-                                                      "getoutput", "getstatusoutput"], recv=r"^(subprocess|sp)$")
+                                                      "getoutput", "getstatusoutput"], recv=r"^(subprocess|sp)$", py_shell=True)
+rule("py-asyncio-shell", "CMDI", "critical", "python", ["create_subprocess_shell"], recv=r"^(asyncio|)$")
+rule("py-asyncio-exec", "CMDI", "high", "python", ["create_subprocess_exec"], recv=r"^(asyncio|)$", args="all",
+     py_shell=True)
 rule("py-eval", "CODE", "critical", "python", ["eval", "exec", "compile"], recv="")
 rule("py-reflect", "REFLECT", "medium", "python", ["getattr", "__import__", "import_module"],
      recv=r"^(|importlib)$", args="all")
@@ -175,17 +250,37 @@ rule("py-pickle", "DESER", "critical", "python", ["loads", "load", "Unpickler"],
 rule("py-jsonpickle", "DESER", "critical", "python", ["decode"], recv=r"^jsonpickle$")
 rule("py-yaml", "DESER", "high", "python", ["load", "load_all", "unsafe_load"], recv=r"^yaml$",
      nocode=r"SafeLoader|safe_load|CSafeLoader")
+rule("py-torch", "DESER", "high", "python", ["load"], recv=r"^(torch|joblib)$", nocode=r"weights_only\s*=\s*True")
+rule("py-pandas-pickle", "DESER", "high", "python", ["read_pickle"], recv=r"^(pd|pandas)$")
+rule("py-np-load", "DESER", "high", "python", ["load"], recv=r"^(np|numpy)$", code=r"allow_pickle\s*=\s*True")
+rule("py-lxml", "XXE", "high", "python", ["fromstring", "parse", "XML"], recv=r"(?i)^lxml", nocode=r"resolve_entities\s*=\s*False")
+rule("py-xml-entities", "XXE", "high", "python", ["fromstring", "parse", "XML", "XMLParser"], code=r"resolve_entities\s*=\s*True|load_dtd\s*=\s*True")
+rule("py-xpath", "XPATH", "high", "python", ["xpath", "find", "findall", "iterfind"], recv=r"(?i)tree|doc|root|etree|\)$",
+     concat=True)
+rule("py-archive", "PATH", "high", "python", ["extractall", "extract"], recv=r"(?i)zip|tar|^z$|^t$|archive|^zf$|^tf$|\)$",
+     args=[], recv_arg=True)
+rule("py-pathlib", "PATH", "high", "python", ["read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink",
+                                              "rmdir", "touch", "iterdir", "rename", "replace"],
+     recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True)
+rule("py-aiofiles", "PATH", "high", "python", ["open"], recv=r"^(aiofiles|io|codecs)$")
+rule("py-filestorage", "PATH", "high", "python", ["save"], recv=r"(?i)(file|upload|^f$|storage|attachment|image|img)\w*$")
+rule("py-markup", "XSS", "medium", "python", ["Markup", "mark_safe", "SafeString"], recv=r"^(|markupsafe|flask|django\.utils\.safestring|jinja2)$")
+rule("py-html-response", "XSS", "medium", "python", ["HttpResponse", "HTMLResponse", "make_response", "Response"],
+     args=[0], require_source=True, concat=True)
 rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "patch", "head", "options"],
-     recv=r"(?i)^(requests|httpx|session|s|client|http|aiohttp|self\.session|self\.client)$")
+     recv=r"(?i)(^|\.)_?(requests|httpx|sess|session|s|client|http|aiohttp|ac|aclient|async_client|http_client|"
+          r"urllib3|pool|pool_manager)$|^(Session|Client|AsyncClient|PoolManager|ClientSession)$")
 rule("py-requests-req", "SSRF", "high", "python", ["request"], recv=r"(?i)(requests|httpx|session|client|http)",
      args=[1])
 rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$")
 rule("py-open", "PATH", "high", "python", ["open"], recv="")
 rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "copy", "copyfile", "move", "listdir",
                                                 "rename"], recv=r"^(os|shutil)$")
-rule("py-send-file", "PATH", "high", "python", ["send_file", "send_from_directory", "FileResponse"], args="all")
+rule("py-send-file", "PATH", "high", "python", ["send_file", "FileResponse"], args=[0])
+rule("py-send-from-dir", "PATH", "medium", "python", ["send_from_directory"], args=[0])
 rule("py-redirect", "REDIRECT", "medium", "python", ["redirect", "HttpResponseRedirect", "RedirectResponse"])
-rule("py-ssti", "SSTI", "critical", "python", ["render_template_string", "Template", "from_string"])
+rule("py-ssti", "SSTI", "critical", "python", ["render_template_string", "Template", "from_string"],
+     recv=r"^(?!string$|string\.)")
 
 # ===================================================================== JS / TS
 _JS_DB = (r"(?i)(db|pool|conn|connection|client|knex|sequelize|mysql|pg|repo|repository|manager|queryRunner|"
@@ -207,35 +302,69 @@ rule("js-mongo-where", "NOSQLI", "high", "js", ["find", "findOne", "aggregate", 
      code=r"\$where")
 rule("js-mongo-input", "NOSQLI", "medium", "js", ["find", "findOne", "findOneAndUpdate", "findOneAndDelete",
                                                   "aggregate", "updateOne", "updateMany", "deleteOne", "deleteMany",
-                                                  "countDocuments", "findById"], args="all", direct_source_only=True)
+                                                  "countDocuments", "findById", "where"],
+     recv=r"(?i)^[A-Z]\w*$|model|collection|coll$|db\.|repo|^this\.\w*(model|repo)", args=[0])
+rule("js-spawn-shell", "CMDI", "critical", "js", ["spawn", "spawnSync", "execFile", "execFileSync"],
+     recv=r"(?i)^(|child_?process|cp|childProcess|child|proc)$",
+     code=r"shell\s*:\s*true|['\"](sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh|/bin/sh|/bin/bash)['\"]", args="all")
 rule("js-child-process", "CMDI", "critical", "js", ["exec", "execSync", "spawn", "spawnSync", "execFile",
                                                      "execFileSync", "fork"],
-     recv=r"(?i)^(|child_?process|cp|childProcess|shell|require\(['\"]child_process['\"]\))$")
+     recv=r"(?i)^(|child_?process|cp|childProcess|shell|child|proc|require\(['\"]child_process['\"]\))$")
 rule("js-eval", "CODE", "critical", "js", ["eval"], recv="")
+rule("js-timer-string", "CODE", "high", "js", ["setTimeout", "setInterval", "setImmediate"], recv=r"^(|window|global)$",
+     concat=True)
+rule("js-vm-script", "CODE", "critical", "js", ["Script"], recv="new", kind="new")
+rule("js-ssti", "SSTI", "critical", "js", ["render", "compile", "renderString", "template", "renderFile"],
+     recv=r"(?i)^(ejs|pug|jade|handlebars|hbs|nunjucks|_|lodash|dot|doT|mustache|Mustache|eta|liquid|twig|swig)$")
+rule("js-proto", "PROTO", "medium", "js", ["merge", "mergeWith", "defaultsDeep", "set", "setWith", "zipObjectDeep",
+                                           "extend", "deepmerge", "deepMerge"],
+     recv=r"^(_|lodash|\$|jQuery|hoek|Hoek|deepmerge|merge|)$", args="all", require_source=True)
+rule("js-regexp", "CODE", "low", "js", ["RegExp"], recv="new", kind="new", require_source=True)
+rule("js-res-send", "XSS", "medium", "js", ["send", "write", "end"], recv=r"(?i)^(res|response|reply|resp)$", args=[0],
+     require_source=True)
+rule("js-assign-html", "XSS", "medium", "js", ["=innerHTML", "=outerHTML", "=dangerouslySetInnerHTML", "=srcdoc"],
+     kind="assign")
+rule("js-insert-html", "XSS", "medium", "js", ["insertAdjacentHTML"], args=[1])
+rule("js-ctx-body", "XSS", "medium", "js", ["=body"], recv=r"^(ctx|this|context)$", kind="assign", concat=True)
+rule("js-location-assign", "REDIRECT", "medium", "js", ["=href", "=location"], recv=r"(?i)location|window|document|^$",
+     kind="assign")
+rule("js-location-call", "REDIRECT", "medium", "js", ["assign", "replace"], recv=r"(?i)^(window\.)?location$")
+rule("js-window-open", "REDIRECT", "low", "js", ["open"], recv=r"^window$", require_source=True)
+rule("js-next-redirect", "REDIRECT", "medium", "js", ["redirect", "permanentRedirect"], recv=r"^(NextResponse|)$")
 rule("js-function", "CODE", "critical", "js", ["Function"], recv="new", kind="new", args="all")
 rule("js-vm", "CODE", "critical", "js", ["runInNewContext", "runInThisContext", "runInContext", "compileFunction"],
      recv=r"^vm$")
 rule("js-require", "REFLECT", "medium", "js", ["require", "import"], recv="")
 rule("js-axios", "SSRF", "high", "js", ["get", "post", "put", "delete", "patch", "head", "request", "options"],
-     recv=r"(?i)(axios|http|https|httpService|client|api|request|got|superagent|needle|instance)$")
+     recv=r"(?i)(axios|http|https|httpService|client|api|request|got|superagent|needle|instance|undici|fetch)\w*$|"
+          r"^(api|http|svc|client)[A-Z0-9_]\w*$")
 rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="")
+rule("js-fs2", "PATH", "high", "js", ["copyFile", "copyFileSync", "rename", "renameSync", "link", "symlink", "cp", "cpSync"],
+     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1])
 rule("js-fs", "PATH", "high", "js", ["readFile", "readFileSync", "createReadStream", "writeFile", "writeFileSync",
                                       "createWriteStream", "appendFile", "appendFileSync", "unlink", "unlinkSync",
-                                      "readdir", "readdirSync", "rm", "rmSync", "copyFile", "rename", "access",
-                                      "stat", "open"],
-     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises)$", args=[0, 1])
+                                      "readdir", "readdirSync", "rm", "rmSync", "access", "stat", "open", "openSync",
+                                      "readJson", "readJSON", "outputFile", "remove", "rmdir", "rmdirSync", "existsSync"],
+     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0])
 rule("js-sendfile", "PATH", "high", "js", ["sendFile", "download", "attachment"], recv=r"(?i)^(res|response|reply|ctx)$",
-     args="all")
-rule("js-unserialize", "DESER", "critical", "js", ["unserialize", "deserialize"], recv=r"(?i)serial")
+     args=[0], nocode=r"root\s*:")
+rule("js-unserialize", "DESER", "critical", "js", ["unserialize", "deserialize"], recv=r"(?i)serial|^$")
 rule("js-redirect", "REDIRECT", "medium", "js", ["redirect"], recv=r"(?i)^(res|response|reply|ctx|router)$",
      args="all")
 rule("js-docwrite", "XSS", "medium", "js", ["write", "writeln"], recv=r"^document$")
 
 # 서비스 간 HTTP 호출로 연결할 때 사용할 룰 id (SSRF sink 와 공유)
 HTTP_CLIENT_RULES = {"java-resttemplate", "java-webclient", "java-httpclient", "java-url", "php-curl", "php-curlopt",
-                     "php-guzzle", "py-requests", "py-requests-req", "py-urlopen", "js-axios", "js-fetch"}
+                     "php-guzzle", "py-requests", "py-requests-req", "py-urlopen", "js-axios", "js-fetch", "java-okhttp"}
+# 모듈 이름 정규화 (import 별칭 → 규칙의 수신자 이름)
+MODULE_CANON = {"fs/promises": "fs", "node:fs": "fs", "node:fs/promises": "fs", "fs-extra": "fse", "graceful-fs": "fs",
+                "node:child_process": "child_process", "child_process": "child_process", "node:vm": "vm",
+                "node-serialize": "serialize", "serialize-javascript": "serialize", "node-fetch": "fetch",
+                "undici": "undici", "axios": "axios", "got": "got", "lodash": "_", "lodash.merge": "_", "node:http": "http",
+                "node:https": "https", "xml.etree.ElementTree": "ElementTree", "xml.etree.cElementTree": "ElementTree",
+                "lxml.etree": "lxml.etree", "lxml": "lxml"}
 # 프론트엔드 레포에서는 서버측 위험이 아닌 카테고리 제외
-CLIENT_SIDE_IGNORE = {"SSRF", "SQLI", "NOSQLI", "CMDI", "PATH", "DESER", "LFI", "REFLECT"}
+CLIENT_SIDE_IGNORE = {"SSRF", "SQLI", "NOSQLI", "CMDI", "PATH", "DESER", "LFI", "REFLECT", "XXE", "JNDI", "LDAP", "XPATH"}
 SEV_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 
 _CONCAT = {
@@ -262,8 +391,8 @@ sanitizer("java-esapi-sql", "java", ["encodeForSQL"], {"SQLI"})
 sanitizer("java-esapi-os", "java", ["encodeForOS"], {"CMDI"})
 sanitizer("java-html", "java", ["encodeForHTML", "encodeForHTMLAttribute", "escapeHtml4", "escapeHtml", "htmlEscape",
                                 "forHtml", "forHtmlContent", "forHtmlAttribute", "escapeXml"], {"XSS"})
-sanitizer("java-filename", "java", ["getName", "getFileName", "getBaseName"], {"PATH", "LFI"},
-          recv=r"(?i)filenameutils|file|path|\)$")
+sanitizer("java-filename", "java", ["getName", "getBaseName"], {"PATH", "LFI"}, recv=r"^FilenameUtils$")
+sanitizer("java-path-filename", "java", ["getFileName"], {"PATH", "LFI"}, recv=r"(?i)Paths\.get\(|Path\.of\(|path$")
 sanitizer("php-num", "php", ["intval", "floatval", "boolval", "abs", "cast:int", "cast:integer", "cast:float",
                              "cast:double", "cast:bool", "cast:boolean", "settype"], NUMERIC)
 sanitizer("php-filter-int", "php", ["filter_var", "filter_input"], NUMERIC,
@@ -272,11 +401,16 @@ sanitizer("php-sql-escape", "php", ["mysqli_real_escape_string", "mysql_real_esc
                                     "pg_escape_literal", "sqlite_escape_string", "quote", "escape", "escape_str",
                                     "real_escape_string", "esc_sql"], {"SQLI"})
 sanitizer("php-shell", "php", ["escapeshellarg", "escapeshellcmd"], {"CMDI"})
+sanitizer("php-wpdb-prepare", "php", ["prepare"], {"SQLI"}, recv=r"(?i)wpdb")
 sanitizer("php-html", "php", ["htmlspecialchars", "htmlentities", "strip_tags", "esc_html", "esc_attr", "e",
                               "xss_clean", "html_escape"], {"XSS"})
 sanitizer("php-basename", "php", ["basename"], {"PATH", "LFI"})
 sanitizer("py-num", "python", ["int", "float", "bool", "UUID", "Decimal"], NUMERIC, recv=r"^(|uuid|decimal)$")
 sanitizer("py-shell", "python", ["quote"], {"CMDI"}, recv=r"^(shlex|pipes)$")
+sanitizer("py-sqla-builder", "python", ["select", "insert", "update", "delete", "where", "filter", "filter_by", "values",
+                                        "order_by", "group_by", "join", "outerjoin", "having", "limit", "offset", "returning",
+                                        "bindparams"], {"SQLI"}, recv=r"^(|sa|sqlalchemy|.*\)|stmt|query|q)$")
+sanitizer("py-psycopg-ident", "python", ["Identifier", "Literal", "Placeholder"], {"SQLI"}, recv=r"^(sql|psycopg2\.sql)$")
 sanitizer("py-html", "python", ["escape", "clean", "conditional_escape", "strip_tags"], {"XSS"},
           recv=r"^(html|markupsafe|bleach|django\.utils\.html|cgi|)$")
 sanitizer("py-basename", "python", ["basename", "secure_filename"], {"PATH", "LFI"}, recv=r"(?i)^(os\.path|path|werkzeug.*|)$")
@@ -288,6 +422,8 @@ sanitizer("js-sql-escape", "js", ["escape", "escapeId", "format"], {"SQLI"},
           recv=r"(?i)^(mysql|connection|conn|pool|db|SqlString|sqlstring|pgFormat)$")
 sanitizer("js-shell", "js", ["quote"], {"CMDI"}, recv=r"(?i)shell|shellQuote|^$")
 sanitizer("js-basename", "js", ["basename"], {"PATH", "LFI"}, recv=r"^(path|)$")
+sanitizer("js-nest-pipe", "js", ["ParseIntPipe", "ParseFloatPipe", "ParseBoolPipe", "ParseUUIDPipe", "ParseEnumPipe"],
+          NUMERIC)
 
 # ================================================================== 인증 키워드
 AUTH_WORDS += [r"auth(?!or)", r"login", r"logon", r"signin", r"sso", r"jwt", r"oauth", r"token(check|valid|filter|"
@@ -344,7 +480,17 @@ def family(lang: str) -> str:
     return "js" if lang in ("typescript", "tsx", "javascript") else lang
 
 
-def match_rules(call: dict, lang: str) -> list[dict]:
+def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> list[dict]:
+    """recv_alts: 수신자의 다른 이름들 (변수 타입, import 된 모듈, FQN 축약). 하나라도 맞으면 매칭."""
+    if recv_alts:
+        seen, out = set(), []
+        for rv in [call["recv"]] + [x for x in recv_alts if x and x != call["recv"]]:
+            for r in match_rules({**call, "recv": rv}, lang):
+                if r["id"] not in seen:
+                    seen.add(r["id"])
+                    out.append(r)
+        order = {r["id"]: i for i, r in enumerate(_R)}
+        return sorted(out, key=lambda r: order.get(r["id"], 0))
     fam = family(lang)
     out = []
     for r in _R:
@@ -373,22 +519,64 @@ def match_rules(call: dict, lang: str) -> list[dict]:
     return out
 
 
-def sink_args(call: dict, r: dict, lang: str = "") -> list[int]:
-    """룰이 검사하는 인자 중 외부 값이 들어갈 수 있는 인자의 인덱스."""
+_FN_LITERAL = re.compile(r"^\s*(async\s+)?(function\b|\([^()]*\)\s*(:\s*[\w<>\[\]]+\s*)?=>|[\w$]+\s*=>)")
+_PY_SQLA = re.compile(r"^(select|insert|update|delete|union_all|union|sa\.\w+|sql\.SQL|sql\.Composed|session\.query|"
+                      r"\w+\.query)\(")
+
+
+def _concat_via_assign(fn: dict | None, a: dict, cre) -> bool:
+    """인자가 변수 하나이고, 그 변수에 대입된 값이 문자열 조립이면 True (cond = "a='" + x + "'"; where(cond))"""
+    if not fn or not cre:
+        return False
+    t = a.get("text", "").strip()
+    if not re.match(r"^[\w$.]+$", t):
+        return False
+    for asg in (fn.get("assigns", {}).get(t) or [])[:6]:
+        if cre.search(asg.get("text", "")) and asg.get("idents"):
+            return True
+    return False
+
+
+def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> list[int]:
+    """룰이 검사하는 인자 중 외부 값이 들어갈 수 있는 인자의 인덱스. -2 = 수신자 자체 (Path(x).read_text())"""
     if r.get("always"):
         return [0] if call["args"] else [-1]
-    idxs = range(len(call["args"])) if r["args"] == "all" else [i for i in r["args"] if i < len(call["args"])]
+    fam = family(lang)
+    args = call["args"]
+    if r.get("py_shell"):
+        shell = any(a.get("name") == "shell" and a.get("text", "").strip() == "True" for a in args)
+        first = args[0]["text"].lstrip() if args else ""
+        if not shell and first.startswith(("[", "(")) and not re.search(r"['\"](sh|bash|cmd|powershell|-c)['\"]", first):
+            return []      # 리스트 인자 + shell=False: 셸 해석 없음
+    idxs = range(len(args)) if r["args"] == "all" else [i for i in r["args"] if i < len(args)]
     hits = []
-    cre = _CONCAT.get(family(lang))
+    cre = _CONCAT.get(fam)
     for i in idxs:
-        a = call["args"][i]
+        a = args[i]
+        if a.get("name") and r.get("kw") is not None:
+            continue
+        if fam == "js" and _FN_LITERAL.match(a.get("text", "")):
+            continue       # 콜백 함수 인자
+        if r["cat"] == "SQLI" and fam == "js" and re.match(r"^\s*\{[^}]*\b(values|replacements|bind|params)\s*:", a.get("text", "")):
+            continue       # pg {text, values} / sequelize replacements
+        if r["cat"] == "SQLI" and fam == "python" and _PY_SQLA.match(a.get("text", "").strip()):
+            continue       # SQLAlchemy Core 표현식 / psycopg sql 조합
+        if r.get("skip_types") and fn is not None:
+            t = a.get("text", "").strip()
+            if (fn.get("local_types") or {}).get(t) in r["skip_types"] or (fn.get("param_types") or {}).get(t) in r["skip_types"]:
+                continue
         if r.get("direct_source_only"):
             if a["sources"]:
                 hits.append(i)
         elif not a["literal"]:
-            if r.get("concat") and cre is not None and not cre.search(a["text"]):
+            if r.get("concat") and cre is not None and not cre.search(a["text"]) and not _concat_via_assign(fn, a, cre):
                 continue
             hits.append(i)
+    for i, a in enumerate(args):
+        if r.get("kw") and a.get("name") in r["kw"] and not a["literal"]:
+            hits.append(i)
+    if r.get("recv_arg") and call.get("recv_arg") and not call["recv_arg"].get("literal", True):
+        hits.append(-2)
     return hits
 
 
@@ -413,13 +601,19 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
     keep = list(expr.get("free", []))
     hit = []
     text = expr.get("text", "")
+    san_texts = []
     for c in calls:
         s = is_sanitizer(c, lang, cat)
         if s:
             hit.append({"name": c["name"], "rule": s["id"], "text": c["text"], "idents": c["idents"]})
+            san_texts.append(c["text"])
             text = text.replace(c["text"], "")
-        else:
-            keep.extend(c["idents"])
+    for c in calls:
+        if any(c["text"] == st for st in san_texts):
+            continue
+        if any(c["text"] in st and len(c["text"]) < len(st) for st in san_texts):
+            continue   # sanitizer 안쪽 호출 (parseInt(req.getParameter("id")) 의 getParameter)
+        keep.extend(c["idents"])
     keep = [i for i in dict.fromkeys(keep)]
     sources = [s for s in expr.get("sources", []) if s in text] if hit else list(expr.get("sources", []))
     return keep, sources, hit

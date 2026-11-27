@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "7"
+CACHE_VERSION = "9"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -465,7 +465,8 @@ class Graph:
                 if t == call["caller"]:
                     continue
                 self._add_edge(call["caller"], t, "call", call_idx=idx, file=caller["file"], line=call["line"],
-                               code=call["code"], confidence=conf, reason=reason, repo=caller["repo"], how=how)
+                               code=call["code"], confidence=conf, reason=reason, repo=caller["repo"], how=how,
+                               **({"all_params": True} if call.get("mref") else {}))
         print(f"[graph] 호출 엣지 {len(self.edges):,} / 모호해서 연결 안 한 호출 {len(self.unresolved):,}")
 
     # ------------------------------------------------------------- MyBatis
@@ -920,16 +921,80 @@ class Graph:
         print(f"[graph] 진입점 노출 판정 {dict(cnt)}")
 
     # ------------------------------------------------------------- sink
+    # 서버측 코드로 보는 파일 (프론트 레포 안의 Next.js API, SSR 서버 등)
+    _SERVER_FILE = re.compile(r"(^|/)(pages/api/|app/.*route\.(t|j)sx?$|server/|api/|middleware\.(t|j)s$|"
+                              r"src/server|backend/|functions/|lambda)")
+    _FIXED_HOST = re.compile(r"""^\s*[`'"fF]*\s*(https?://)[^/'"`$+{}\s]+/""")
+
+    def _recv_alts(self, call: dict, fn: dict) -> list[str]:
+        """수신자의 다른 이름: 변수 타입, import 모듈, FQN 축약 (sink 를 이름이 아닌 실체로 판별)"""
+        recv = call.get("recv") or ""
+        alts = []
+        if "." in recv and re.match(r"^[a-z][\w]*(\.[a-z][\w]*)+\.[A-Z]\w*$", recv):
+            alts.append(recv.split(".")[-1])                       # java.nio.file.Files → Files
+        head = re.split(r"[.(\[]", recv, 1)[0] if recv else ""
+        if head:
+            t = (fn.get("local_types") or {}).get(head) or (fn.get("param_types") or {}).get(head)
+            if not t and recv.startswith("this."):
+                t = self._field_type(fn["repo"], fn["cls"], recv[5:].split(".")[0]) if fn.get("cls") else ""
+            if not t and fn.get("cls") and re.match(r"^\w+$", recv):
+                t = self._field_type(fn["repo"], fn["cls"], recv)
+            if t:
+                alts.append(re.sub(r"<.*", "", str(t)).split(".")[-1])
+        fscope = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), {})
+        imps = fscope.get("imports") or {}
+        key = head if head else call["name"]
+        imp = imps.get(key)
+        if imp and imp.get("mod"):
+            mod = imp["mod"]
+            canon = S.MODULE_CANON.get(mod, mod.split("/")[-1] if "/" in mod and not mod.startswith(".") else mod)
+            if head:
+                alts.append(canon + recv[len(head):])
+                alts.append(canon)
+            else:
+                alts.append(canon)                                   # from subprocess import check_output → subprocess
+        elif imp and imp.get("fqcn"):
+            alts.append(imp["fqcn"].split(".")[-1].split("\\")[-1])
+        return [a for a in dict.fromkeys(alts) if a]
+
+    def _canon_name(self, call: dict, fn: dict) -> str:
+        """from pickle import loads as ploads → loads"""
+        if call.get("recv"):
+            return call["name"]
+        fscope = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), {})
+        imp = (fscope.get("imports") or {}).get(call["name"])
+        if imp and imp.get("name") and imp["name"] not in ("*", "default"):
+            return imp["name"]
+        return call["name"]
+
     def find_sinks(self) -> None:
+        seen_line: set = set()
+        file_code: dict = {}
         for call in self.calls:
             fn = self.funcs.get(call["caller"])
             if fn is None:
                 continue
             role = self.role(fn["repo"])
-            for r in S.match_rules(call, fn["lang"]):
-                if role == "frontend" and r["cat"] in S.CLIENT_SIDE_IGNORE:
+            client_file = role == "frontend" and not self._SERVER_FILE.search(fn["file"])
+            if fn["file"].endswith((".test.ts", ".test.js", ".spec.ts", ".spec.js")) or "/src/test/" in "/" + fn["file"] \
+                    or re.search(r"(^|/)tests?/", fn["file"]) and fn["lang"] != "php":
+                continue
+            name = self._canon_name(call, fn)
+            c2 = {**call, "name": name} if name != call["name"] else call
+            for r in S.match_rules(c2, fn["lang"], self._recv_alts(call, fn)):
+                if client_file and r["cat"] in S.CLIENT_SIDE_IGNORE:
                     continue
-                hits = S.sink_args(call, r, fn["lang"])
+                if r.get("unless_file"):
+                    key = (fn["repo"], fn["file"])
+                    if key not in file_code:
+                        file_code[key] = "\n".join(c["code"] for c in self._calls_by_caller.get(fn["id"], []))
+                        try:
+                            file_code[key] = (self.root / fn["repo"] / fn["file"]).read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            pass
+                    if re.search(r["unless_file"], file_code[key]):
+                        continue
+                hits = S.sink_args(c2, r, fn["lang"], fn)
                 if not hits:
                     continue
                 if hits == [-1] or r.get("always"):
@@ -937,14 +1002,53 @@ class Graph:
                     args = [{"text": call["name"], "idents": [nm], "literal": False, "sources": [], "calls": [],
                              "free": [nm]}]
                 else:
-                    args = [call["args"][i] for i in hits]
-                self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": r["cat"], "sev": r["sev"],
+                    args = [call["recv_arg"] if i == -2 else call["args"][i] for i in hits]
+                sev = r["sev"]
+                detail = f"{call['recv'] + '.' if call['recv'] and call['recv'] != 'new' else ''}{call['name']}() 인자 " \
+                         f"#{','.join('수신자' if i == -2 else str(i) for i in hits)}"
+                if r["cat"] == "SSRF" and args and all(self._FIXED_HOST.match(a.get("text", "")) for a in args):
+                    sev = "low"
+                    detail += " · 호스트 고정 (경로만 조작 가능)"
+                k = (fn["id"], call["line"], r["cat"])
+                if k in seen_line:
+                    break
+                seen_line.add(k)
+                self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": r["cat"], "sev": sev,
                                    "file": fn["file"], "line": call["line"], "code": call["code"],
-                                   "repo": fn["repo"], "args": args,
-                                   "detail": f"{call['recv'] + '.' if call['recv'] and call['recv'] != 'new' else ''}"
-                                             f"{call['name']}() 인자 #{','.join(map(str, hits))}"})
+                                   "repo": fn["repo"], "args": args, "require_source": bool(r.get("require_source")),
+                                   "detail": detail})
                 break
+        self._return_sinks(seen_line)
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
+
+    _REDIRECT_RET = re.compile(r"""^\s*["']redirect:[^"']*["']\s*\+|^\s*["']forward:[^"']*["']\s*\+""")
+    _HTML_RET = re.compile(r"""["'`][^"'`]*<[a-zA-Z/!][^"'`]*["'`]""")
+
+    def _return_sinks(self, seen_line: set) -> None:
+        """반환값 sink: Spring "redirect:"+x / 뷰 이름 조립, HTML 문자열을 직접 반환하는 핸들러 (XSS)"""
+        for fid, e in self.entries.items():
+            fn = self.funcs.get(fid)
+            if not fn:
+                continue
+            for a in fn.get("assigns", {}).get("<return>", []):
+                text = a.get("text", "")
+                if not a.get("idents") and not a.get("sources"):
+                    continue
+                cat = rule = ""
+                if fn["lang"] == "java" and self._REDIRECT_RET.match(text):
+                    cat, rule, sev = "REDIRECT", "java-return-redirect", "medium"
+                elif fn["lang"] == "java" and re.match(r"""^\s*["'][\w/\-]*/?["']\s*\+\s*\w""", text) and \
+                        not self._HTML_RET.search(text) and not any(x.get("name") == "ResponseBody" for x in fn["annotations"]):
+                    cat, rule, sev = "SSTI", "java-view-name", "medium"
+                elif self._HTML_RET.search(text) and re.search(r"\+|%|\.format\(|\$\{|^[fF][\"']|\{\w+\}", text):
+                    cat, rule, sev = "XSS", f"{S.family(fn['lang'])}-return-html", "medium"
+                if not cat or (fid, a["line"], cat) in seen_line:
+                    continue
+                seen_line.add((fid, a["line"], cat))
+                arg = {**a, "literal": False}
+                self.sinks.append({"fid": fid, "rule": rule, "cat": cat, "sev": sev, "file": fn["file"], "line": a["line"],
+                                   "code": text[:200], "repo": fn["repo"], "args": [arg], "require_source": cat == "XSS",
+                                   "detail": f"반환값 {text[:80]}"})
 
     def build(self) -> "Graph":
         self._calls_by_caller = defaultdict(list)

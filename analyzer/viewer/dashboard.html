@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Path Analyzer</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#ffffff;--panel2:#f1f3f6;--line:#dfe3ea;--text:#1d2330;--muted:#677084;
+  --accent:#3563e9;--accent-soft:#e6ecfd;
+  --red:#d93a3a;--red-soft:#fde8e8;--orange:#e07b16;--orange-soft:#fdf0e1;--purple:#7b4fd6;--purple-soft:#efe8fc;
+  --green:#1f9d63;--green-soft:#e2f5ec;--blue:#2f7de1;--blue-soft:#e3eefc;--gray:#8a93a6;--gray-soft:#eceef2;
+  --teal:#0f8b8d;--teal-soft:#dff3f3;
+  --code-bg:#f7f8fa;--hl:#fff2b8;--hl-line:#e6b800;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"D2Coding","Malgun Gothic",monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--line:#2b313d;--text:#e4e8ef;--muted:#949db0;
+  --accent:#6b8ff5;--accent-soft:#1f2a47;--red:#f06a6a;--red-soft:#3a1d1f;--orange:#f2a04b;--orange-soft:#3a2a17;
+  --purple:#a988f2;--purple-soft:#2c2342;--green:#4cc792;--green-soft:#173327;--blue:#5ea1f5;--blue-soft:#18273d;
+  --gray:#7b8497;--gray-soft:#252a34;--teal:#46c2c4;--teal-soft:#16302f;--code-bg:#12161d;--hl:#3b3413;--hl-line:#c9a300;}}
+:root[data-theme="dark"]{
+  --bg:#0f1218;--panel:#171b23;--panel2:#1e232d;--line:#2b313d;--text:#e4e8ef;--muted:#949db0;
+  --accent:#6b8ff5;--accent-soft:#1f2a47;--red:#f06a6a;--red-soft:#3a1d1f;--orange:#f2a04b;--orange-soft:#3a2a17;
+  --purple:#a988f2;--purple-soft:#2c2342;--green:#4cc792;--green-soft:#173327;--blue:#5ea1f5;--blue-soft:#18273d;
+  --gray:#7b8497;--gray-soft:#252a34;--teal:#46c2c4;--teal-soft:#16302f;--code-bg:#12161d;--hl:#3b3413;--hl-line:#c9a300;}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:13px/1.45 -apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:12px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:15px;margin:0;font-weight:650;white-space:nowrap}
+.gsearch{flex:0 1 380px;display:flex;gap:4px}
+.gsearch input{flex:1;padding:6px 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)}
+.stats{display:flex;gap:6px;flex-wrap:wrap;flex:1;justify-content:flex-end}
+.chip{background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 9px;color:var(--muted);white-space:nowrap}
+.chip b{color:var(--text);font-weight:600}
+.tabs{display:flex;gap:2px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto}
+.tab{padding:9px 14px;border:0;background:none;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+.tab.on{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+.tab[hidden]{display:none}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:6px;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+main{height:calc(100% - 88px)}
+.view{display:none;height:100%}
+.view.on{display:grid}
+#v-findings{grid-template-columns:370px 1fr 480px}
+#v-explore{grid-template-columns:340px 1fr 520px}
+#v-services{grid-template-columns:1fr 460px}
+#v-analyze{grid-template-columns:minmax(380px,560px) 1fr;gap:14px;padding:14px;overflow:auto}
+.scroll-view{overflow:auto;padding:14px 16px}
+.view.scroll-view.on{display:block}
+.col{min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel)}
+.col:last-child{border-right:0}
+.center{background:var(--bg)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-height:0}
+.card h3{margin:0 0 10px;font-size:13.5px}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+.filters .full{grid-column:1/-1}
+input.f,select.f,textarea.f{width:100%;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
+.list{overflow:auto;flex:1}
+.item{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.item:hover{background:var(--panel2)}
+.item.on{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.item .t{display:flex;gap:5px;align-items:center;margin-bottom:3px;flex-wrap:wrap}
+.item .fn{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .loc{color:var(--muted);font-family:var(--mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .code{font-family:var(--mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:11px;font-weight:600;white-space:nowrap;line-height:18px}
+.b-EXTERNAL{background:var(--red-soft);color:var(--red)}
+.b-FRONTEND_CALLED,.b-DIRECT_FILE{background:var(--orange-soft);color:var(--orange)}
+.b-INTERNAL_ENTRY,.b-NOT_ROUTED,.b-INTERNAL{background:var(--purple-soft);color:var(--purple)}
+.b-NO_CALLER,.b-LIMIT,.b-ROUTE{background:var(--gray-soft);color:var(--muted)}
+.b-SANITIZED{background:var(--green-soft);color:var(--green)}
+.b-cat{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.b-high{background:var(--green-soft);color:var(--green)}
+.b-medium{background:var(--orange-soft);color:var(--orange)}
+.b-low{background:var(--red-soft);color:var(--red)}
+.b-src{background:var(--red);color:#fff}
+.a-REQUIRED{background:var(--green-soft);color:var(--green)}
+.a-LIKELY{background:var(--teal-soft);color:var(--teal)}
+.a-PUBLIC{background:var(--red);color:#fff}
+.a-UNKNOWN{background:var(--gray-soft);color:var(--muted)}
+.score{margin-left:auto;font-family:var(--mono);color:var(--muted);font-size:11.5px}
+.sec-title{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;margin:0 0 6px}
+.chainwrap{padding:12px 14px 6px;border-bottom:1px solid var(--line);background:var(--panel)}
+.pathtabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;align-items:center}
+.pathtab{border:1px solid var(--line);background:var(--panel2);border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px}
+.pathtab.on{border-color:var(--accent);background:var(--accent-soft)}
+.chain{display:flex;align-items:stretch;overflow-x:auto;padding-bottom:8px}
+.step{flex:0 0 auto;min-width:150px;max-width:230px;border:1px solid var(--line);border-left:4px solid var(--gray);
+  border-radius:8px;padding:6px 9px;background:var(--panel);cursor:pointer}
+.step:hover{border-color:var(--accent)}
+.step.on{outline:2px solid var(--accent)}
+.step .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+.step .l{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step .f{font-family:var(--mono);font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k-internet{border-left-color:var(--red)} .k-route{border-left-color:var(--orange)} .k-entry{border-left-color:var(--purple)}
+.k-sink{border-left-color:var(--red);background:var(--red-soft)} .k-http{border-left-color:var(--blue)}
+.k-event{border-left-color:var(--teal)} .k-sanitizer{border-left-color:var(--green);background:var(--green-soft)}
+.k-frontend{border-left-color:var(--orange)} .k-stop{border-left-color:var(--gray);border-style:dashed}
+.arrow{flex:0 0 auto;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:0 4px;color:var(--muted);min-width:44px}
+.arrow .a{font-size:16px;line-height:1}
+.arrow .c{font-size:10px}
+.arrow.low .a{color:var(--red)} .arrow.medium .a{color:var(--orange)} .arrow.http .a{color:var(--blue)} .arrow.event .a{color:var(--teal)}
+.graph{flex:1;min-height:0;position:relative}
+.graph .cy{position:absolute;inset:0}
+.legend{position:absolute;left:10px;bottom:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:11px;color:var(--muted);z-index:2;display:flex;gap:10px;flex-wrap:wrap;max-width:calc(100% - 20px)}
+.legend i{display:inline-block;width:18px;height:0;border-top:2px solid;vertical-align:middle;margin-right:4px}
+.legend s{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:middle;margin-right:4px;text-decoration:none}
+.gtools{position:absolute;right:10px;top:10px;z-index:2;display:flex;gap:4px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 6px}
+.gtools label{font-size:11.5px;color:var(--muted)}
+.gtools input[type=number]{width:48px;padding:2px 4px;border:1px solid var(--line);border-radius:5px;background:var(--panel2)}
+.evidence{overflow:auto;padding:14px;flex:1}
+.ev-head{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.ev-title{font-size:15px;font-weight:650;margin:2px 0 4px;word-break:break-all}
+.ev-loc{font-family:var(--mono);font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;word-break:break-all}
+.kv{display:grid;grid-template-columns:88px 1fr;gap:4px 10px;margin:10px 0;font-size:12.5px}
+.kv dt{color:var(--muted)} .kv dd{margin:0;word-break:break-word}
+.codebox{border:1px solid var(--line);border-radius:8px;background:var(--code-bg);overflow:auto;font-family:var(--mono);font-size:12px;margin:8px 0 14px}
+.codebox .ln{display:flex;white-space:pre}
+.codebox .ln span:first-child{flex:0 0 46px;text-align:right;padding-right:10px;color:var(--muted);user-select:none;border-right:1px solid var(--line);margin-right:8px}
+.codebox .ln.hl{background:var(--hl);box-shadow:inset 3px 0 0 var(--hl-line)}
+.note{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12.5px}
+.note.warn{background:var(--orange-soft);border-color:transparent}
+.note.ok{background:var(--green-soft);border-color:transparent}
+.empty{color:var(--muted);padding:40px 20px;text-align:center}
+.toolbar{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line);background:var(--panel);align-items:center;flex-wrap:wrap}
+table{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);font-size:12.5px}
+th,td{text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:0;background:var(--panel2);font-weight:600;z-index:1}
+tr.click{cursor:pointer} tr.click:hover td{background:var(--panel2)}
+td.mono,.mono{font-family:var(--mono);font-size:11.5px}
+.small{font-size:11.5px;color:var(--muted)}
+a.lnk{color:var(--accent);cursor:pointer;text-decoration:none}
+a.lnk:hover{text-decoration:underline}
+details summary{cursor:pointer;color:var(--muted);margin:6px 0}
+.subtabs{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 10px;background:var(--panel)}
+.subtab{padding:7px 12px;border:0;background:none;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent}
+.subtab.on{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+.src{font-family:var(--mono);font-size:12px;overflow:auto;flex:1;background:var(--code-bg)}
+.src .ln{display:flex;white-space:pre;position:relative}
+.src .ln:hover{background:var(--panel2)}
+.src .ln .n{flex:0 0 52px;text-align:right;padding-right:10px;color:var(--muted);user-select:none;border-right:1px solid var(--line);margin-right:8px;cursor:pointer}
+.src .ln.focus{background:var(--hl);box-shadow:inset 3px 0 0 var(--hl-line)}
+.src .ln.sinkln{box-shadow:inset 3px 0 0 var(--red)}
+.src .ln.fnstart .c{font-weight:700}
+.src .ln .tr{position:absolute;right:6px;top:0;display:none;font-size:11px;padding:0 6px;border-radius:4px;background:var(--accent);color:#fff;border:0;cursor:pointer}
+.src .ln:hover .tr{display:block}
+.src .ln .lk{color:var(--blue);text-decoration:underline dotted;cursor:pointer;margin-left:10px;font-family:inherit}
+.src .gap{color:var(--muted);padding:2px 0 2px 62px;font-style:italic}
+.srchead{padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.outline{max-height:120px;overflow:auto;border-bottom:1px solid var(--line);padding:6px 12px;background:var(--panel);font-size:12px}
+.outline a{display:inline-block;margin:1px 8px 1px 0}
+.res-group{padding:6px 12px 2px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:600;background:var(--panel2);border-bottom:1px solid var(--line)}
+pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-family:var(--mono);font-size:11.5px;max-height:420px;overflow:auto;white-space:pre-wrap;margin:0}
+.dirlist{border:1px solid var(--line);border-radius:8px;max-height:300px;overflow:auto;margin-top:8px;background:var(--panel2)}
+.dirlist div{padding:5px 10px;cursor:pointer;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center}
+.dirlist div:hover{background:var(--accent-soft)}
+.row{display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap}
+.row label{min-width:72px;color:var(--muted)}
+.toast{position:fixed;right:16px;bottom:16px;background:var(--text);color:var(--bg);padding:8px 14px;border-radius:8px;z-index:50;display:none;max-width:420px}
+@media (max-width:1100px){
+  #v-findings,#v-explore,#v-services,#v-analyze{grid-template-columns:1fr}
+  main{height:auto}.view.on{min-height:calc(100vh - 88px)}.graph{min-height:480px}.col{border-right:0;border-bottom:1px solid var(--line)}
+  .list,.evidence,.src{max-height:70vh}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Code Path Analyzer</h1>
+  <form class="gsearch" id="gsearch"><input id="gq" placeholder="함수 · URL · 파일 · 코드 검색 (Enter)"></form>
+  <div class="stats" id="stats"></div>
+  <span class="chip" id="mode"></span>
+  <button class="btn" id="themeBtn" title="테마 전환">◐</button>
+</header>
+<nav class="tabs" id="tabs">
+  <button class="tab" data-v="analyze" id="tab-analyze">분석 실행</button>
+  <button class="tab" data-v="findings">취약점 경로</button>
+  <button class="tab" data-v="explore">탐색 · 소스</button>
+  <button class="tab" data-v="services">서비스 맵</button>
+  <button class="tab" data-v="entries">진입점 · 인증</button>
+  <button class="tab" data-v="wrappers">룰 후보</button>
+  <button class="tab" data-v="coverage">해석률</button>
+  <button class="tab" data-v="unresolved">미해결 호출</button>
+</nav>
+<main>
+  <!-- 분석 실행 -->
+  <section class="view" id="v-analyze">
+    <div class="card">
+      <h3>새 분석</h3>
+      <div class="small" style="margin-bottom:8px">레포들이 들어 있는 <b>상위 폴더</b>를 지정하세요. git clone 한 폴더, zip 으로 받은 폴더 모두 됩니다.</div>
+      <div class="row"><input class="f" id="aroot" placeholder="예: D:\work\repos" style="flex:1"><button class="btn" id="abrowse">찾아보기</button><button class="btn" id="ascan">미리보기</button></div>
+      <div id="adirs"></div>
+      <div id="ascanres"></div>
+      <div class="row"><label>이름</label><input class="f" id="aname" placeholder="(선택) 예: 1차" style="flex:1"></div>
+      <div class="row"><label>레포 필터</label><input class="f" id="aonly" placeholder="(선택) 정규식, 예: order|user" style="flex:1"></div>
+      <div class="row"><button class="btn primary" id="astart">분석 시작</button><span class="small" id="astatus"></span></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+      <div class="card"><h3>작업 로그 <span class="small" id="jobstate"></span></h3><pre class="log" id="joblog">(작업 없음)</pre></div>
+      <div class="card"><h3>지난 분석</h3><div id="runs" style="overflow:auto"></div></div>
+    </div>
+  </section>
+
+  <!-- 취약점 -->
+  <section class="view" id="v-findings">
+    <div class="col">
+      <div class="filters">
+        <input class="f full" id="fq" placeholder="검색: 함수, 파일, 코드, 레포">
+        <select class="f" id="fverdict"><option value="">도달 판정 전체</option></select>
+        <select class="f" id="fcat"><option value="">유형 전체</option></select>
+        <select class="f" id="fauth"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
+        <select class="f" id="fconf"><option value="">신뢰도 전체</option><option value="high">high만</option><option value="medium">medium 이상</option></select>
+        <select class="f full" id="frepo"><option value="">레포 전체</option></select>
+      </div>
+      <div class="small" style="padding:6px 12px;border-bottom:1px solid var(--line)" id="fcount"></div>
+      <div class="list" id="flist"></div>
+    </div>
+    <div class="col center">
+      <div class="chainwrap">
+        <div class="pathtabs" id="pathtabs"></div>
+        <div class="chain" id="chain"><div class="empty">왼쪽에서 항목을 선택하세요</div></div>
+      </div>
+      <div class="graph"><div class="cy" id="cyF"></div>
+        <div class="gtools"><button class="btn" id="fitF">맞춤</button><button class="btn" id="allPathsF">모든 경로</button></div>
+        <div class="legend">
+          <span><s style="background:var(--red)"></s>외부/싱크</span><span><s style="background:var(--orange)"></s>라우트</span>
+          <span><s style="background:var(--purple)"></s>진입점</span><span><s style="background:var(--green)"></s>sanitizer</span>
+          <span><i style="border-color:var(--gray)"></i>함수 호출</span><span><i style="border-color:var(--blue)"></i>HTTP</span>
+          <span><i style="border-color:var(--teal)"></i>메시지/이벤트</span><span><i style="border-color:var(--gray);border-top-style:dashed"></i>신뢰도 낮음</span>
+        </div>
+      </div>
+    </div>
+    <div class="col"><div class="evidence" id="evF"><div class="empty">단계(카드)나 그래프의 노드/엣지를 누르면<br>근거 코드가 표시됩니다</div></div></div>
+  </section>
+
+  <!-- 탐색 -->
+  <section class="view" id="v-explore">
+    <div class="col">
+      <div class="filters">
+        <input class="f full" id="xq" placeholder="함수 · URL · 파일 · 코드 (2글자 이상)">
+        <select class="f full" id="xtype"><option value="all">전체</option><option value="function">함수/메서드</option><option value="route">라우트(URL)</option><option value="file">파일</option><option value="code">코드 문자열</option></select>
+      </div>
+      <div class="list" id="xres"><div class="empty">검색어를 입력하세요</div></div>
+    </div>
+    <div class="col center">
+      <div class="graph"><div class="cy" id="cyX"></div>
+        <div class="gtools">
+          <label>호출자 깊이</label><input type="number" id="xup" value="2" min="0" max="8">
+          <label>피호출 깊이</label><input type="number" id="xdown" value="1" min="0" max="8">
+          <label>최대</label><input type="number" id="xlim" value="120" min="10" max="600">
+          <button class="btn" id="xreload">다시 그리기</button><button class="btn" id="fitX">맞춤</button>
+        </div>
+        <div class="legend"><span>더블클릭: 그 노드 중심으로 다시 그리기</span><span><s style="background:var(--purple)"></s>진입점</span><span><s style="background:var(--red)"></s>sink 포함</span><span><i style="border-color:var(--blue)"></i>HTTP</span><span><i style="border-color:var(--teal)"></i>메시지</span></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="subtabs"><button class="subtab on" data-p="detail">상세</button><button class="subtab" data-p="source">소스</button></div>
+      <div class="evidence" id="xdetail"><div class="empty">검색 결과나 그래프 노드를 선택하세요</div></div>
+      <div id="xsource" style="display:none;flex:1;min-height:0;flex-direction:column"></div>
+    </div>
+  </section>
+
+  <!-- 서비스 맵 -->
+  <section class="view" id="v-services">
+    <div class="col center">
+      <div class="toolbar">
+        <input class="f" id="sq" placeholder="레포 검색" style="max-width:240px">
+        <select class="f" id="srole" style="max-width:160px"><option value="">역할 전체</option></select>
+        <label class="small"><input type="checkbox" id="siso" checked> 연결 없는 레포 숨기기</label>
+        <button class="btn" id="fitS">맞춤</button>
+      </div>
+      <div class="graph"><div class="cy" id="cyS"></div>
+        <div class="legend"><span><i style="border-color:var(--orange)"></i>라우팅</span><span><i style="border-color:var(--blue)"></i>HTTP 호출</span><span><i style="border-color:var(--teal)"></i>메시지</span><span>빨간 테두리 = 외부 도달 취약점 보유</span></div>
+      </div>
+    </div>
+    <div class="col"><div class="evidence" id="evS"><div class="empty">레포나 연결선을 누르면 상세가 표시됩니다</div></div></div>
+  </section>
+
+  <section class="view scroll-view" id="v-entries">
+    <div class="toolbar" style="border:1px solid var(--line);border-radius:8px;margin-bottom:10px">
+      <input class="f" id="eq" placeholder="경로, 레포, 파일 검색" style="max-width:280px">
+      <select class="f" id="eexp" style="max-width:180px"><option value="">노출 판정 전체</option></select>
+      <select class="f" id="eauth" style="max-width:180px"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
+      <span class="small" id="ecount"></span>
+    </div>
+    <div class="note small">외부 노출 + 인증 없음/미확인 조합이 가장 먼저 볼 대상입니다. 행을 누르면 탐색 탭에서 호출 그래프와 소스를 엽니다.</div>
+    <table id="etable"></table>
+  </section>
+  <section class="view scroll-view" id="v-wrappers">
+    <div class="note">파라미터가 그대로 sink 로 전달되고 여러 곳에서 호출되는 함수 = <b>래퍼 함수 후보</b>입니다.
+      아래 YAML 을 <span class="mono">rules/custom.yml</span> 에 붙여넣으면, 다음 분석부터 이 함수 자체를 sink 로 보고 호출부마다 따로 판정합니다.
+      sanitizer(검증 함수)나 인증 미들웨어 이름도 같은 파일에 <span class="mono">type: sanitizer / auth / public</span> 으로 추가할 수 있습니다.</div>
+    <table id="wtable"></table>
+  </section>
+  <section class="view scroll-view" id="v-coverage">
+    <div class="note small">정적 해석이 실제 코드에서 얼마나 연결됐는지입니다. <b>해석률 = 연결된 내부 호출 / (연결 + 미해석)</b>.
+      외부 라이브러리 호출(String, List, axios 등)은 제외합니다. "흔한 이름 미해석"은 get/save/find 처럼 수신자 타입을 몰라 연결하지 않은 호출로, 일부는 실제 누락일 수 있습니다.
+      해석률이 낮거나 low 비율이 높은 레포는 결과를 더 의심해서 보거나, 룰/정밀 분석을 보강할 대상입니다.</div>
+    <div id="covsum" style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0"></div>
+    <div style="display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);gap:12px;margin-bottom:12px">
+      <div class="card"><h3>언어별</h3><table id="covlang"></table></div>
+      <div class="card"><h3>연결 방법 (근거 종류)</h3><table id="covhow"></table></div>
+    </div>
+    <div class="card"><h3>레포별 (해석률 낮은 순)</h3><table id="covrepo"></table></div>
+  </section>
+  <section class="view scroll-view" id="v-unresolved">
+    <p class="small">호출 대상 후보가 너무 많아서 연결하지 않은 호출입니다. 자주 나오는 패턴은 룰 보강 대상입니다.</p>
+    <table id="utable"></table>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>/*__VENDOR__*/</script>
+<script id="static-data" type="application/json">__STATIC_DATA__</script>
+<script>
+(function(){
+"use strict";
+try{ if (window.cytoscapeDagre) cytoscape.use(window.cytoscapeDagre); }catch(e){}
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const short = p => { const s = String(p||"").split("/"); return s.length > 3 ? "…/" + s.slice(-2).join("/") : p; };
+const toast = (m, ms) => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms || 2600); };
+const VL = {EXTERNAL:"외부 노출 도달",FRONTEND_CALLED:"프론트 호출",DIRECT_FILE:"PHP 직접접근",INTERNAL_ENTRY:"내부 전용",
+  NOT_ROUTED:"라우트 미포함",NO_CALLER:"끊긴 체인",LIMIT:"탐색 한도",INTERNAL:"내부 전용",SANITIZED:"sanitizer 처리",ROUTE:"라우트 설정"};
+const AL = {REQUIRED:"인증 필요",LIKELY:"인증 추정",PUBLIC:"인증 없음",UNKNOWN:"인증 미확인"};
+const KL = {internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",
+  frontend:"프론트엔드",stop:"끊김",sanitizer:"Sanitizer"};
+const authBadge = a => a ? `<span class="badge a-${a}" title="인증 판정">${AL[a] || a}</span>` : "";
+
+/* ================================================================ 데이터 소스 */
+let STATIC = null;
+try { const t = document.getElementById("static-data").textContent; if (t && t.trim()[0] === "{") STATIC = JSON.parse(t); } catch(e) {}
+const LIVE = !STATIC;
+
+async function jget(path, params){
+  const u = new URL(path, location.origin);
+  Object.entries(params || {}).forEach(([k, v]) => v !== undefined && v !== "" && u.searchParams.set(k, v));
+  const r = await fetch(u, {credentials:"same-origin"});
+  const j = await r.json().catch(() => ({error:"응답 오류"}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+async function jpost(path, body){
+  const r = await fetch(path, {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json","X-CPA":"1"}, body:JSON.stringify(body || {})});
+  const j = await r.json().catch(() => ({error:"응답 오류"}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+/* 정적 리포트용 어댑터: 서버 API 와 같은 모양으로 응답 */
+const S = STATIC && (() => {
+  const D = STATIC; D.findings.forEach((f, i) => f._idx = i);
+  const XN = new Map(D.explorer.nodes.map(n => [n.id, n]));
+  const XF = new Map(), XR = new Map();
+  D.explorer.edges.forEach(e => { (XF.get(e.src) || XF.set(e.src, []).get(e.src)).push(e); (XR.get(e.dst) || XR.set(e.dst, []).get(e.dst)).push(e); });
+  const label = id => { const n = XN.get(id); return n ? (n.cls ? n.cls + "." : "") + n.name : id; };
+  const info = id => { const n = XN.get(id); if (!n) return null; return {...n, label:label(id), callers:(XR.get(id)||[]).length, callees:(XF.get(id)||[]).length, sinks:n.sinks || []}; };
+  return {
+    status: async () => ({run_id:"static", stats:D.stats}),
+    findings: async p => filterFindings(D.findings, p),
+    finding: async i => ({...D.findings[i], snippets:D.snippets}),
+    search: async (q, type) => {
+      q = q.toLowerCase(); const out = {functions:[], routes:[], files:[], code:[]};
+      if (type === "all" || type === "function") out.functions = D.explorer.nodes.filter(n => ((n.cls ? n.cls + "." : "") + n.name + " " + n.file).toLowerCase().includes(q)).slice(0, 60).map(n => info(n.id));
+      if (type === "all" || type === "route") out.routes = D.entries.filter(e => (e.method + " " + e.path).toLowerCase().includes(q)).slice(0, 60).map(e => ({...e, label:label(e.fid)}));
+      if (type === "all" || type === "file") out.files = Object.keys(D.snippets).filter(k => k.toLowerCase().includes(q)).slice(0, 60).map(k => { const i = k.indexOf("/", k.indexOf("/") + 1); return {repo:k.slice(0, i), file:k.slice(i + 1)}; });
+      if (type === "all" || type === "code") for (const [k, rows] of Object.entries(D.snippets)) { for (const [n, t] of rows) if (t.toLowerCase().includes(q)) { const i = k.indexOf("/", k.indexOf("/") + 1); out.code.push({repo:k.slice(0, i), file:k.slice(i + 1), line:n, code:t.trim()}); } if (out.code.length > 60) break; }
+      return out;
+    },
+    node: async id => { const n = info(id); if (!n) throw new Error("정적 리포트에 없는 함수"); return {...n, callers_list:(XR.get(id)||[]).map(e => ({...e, label:label(e.src)})), callees_list:(XF.get(id)||[]).map(e => ({...e, label:label(e.dst)}))}; },
+    neighborhood: async (id, up, down, limit) => {
+      const nodes = new Set([id]), edges = new Map();
+      for (const [dir, depth] of [["up", up], ["down", down]]) { let fr = [[id, 0]]; while (fr.length && nodes.size < limit) { const [cur, d] = fr.shift(); if (d >= depth) continue;
+        for (const e of (dir === "up" ? XR.get(cur) : XF.get(cur)) || []) { const nx = dir === "up" ? e.src : e.dst; edges.set(e.src + ">" + e.dst, e); if (!nodes.has(nx)) { nodes.add(nx); fr.push([nx, d + 1]); } } } }
+      return {nodes:[...nodes].map(info).filter(Boolean), edges:[...edges.values()].filter(e => nodes.has(e.src) && nodes.has(e.dst))};
+    },
+    source: async (repo, file, line) => {
+      const rows = D.snippets[repo + "/" + file]; if (!rows) throw new Error("정적 리포트에는 이 파일의 코드가 없습니다");
+      return {repo, file, start:rows[0][0], total:rows[rows.length - 1][0], rows, focus:line, functions:D.explorer.nodes.filter(n => n.repo === repo && n.file === file).map(n => ({id:n.id, label:label(n.id), line:n.line, entry:!!n.entry})), links:{}, sinks:{}};
+    },
+    services: async () => D.services,
+    entries: async p => { let r = D.entries.filter(e => (!p.exposure || e.exposure === p.exposure) && (!p.auth || e.auth === p.auth) && (!p.q || (e.repo + e.path + e.file).toLowerCase().includes(p.q.toLowerCase()))); return {total:r.length, items:r.slice(0, 3000), facets:[...new Set(D.entries.map(e => e.exposure))]}; },
+    unresolved: async () => D.unresolved,
+    wrappers: async () => D.wrappers || [],
+    coverage: async () => D.coverage || {},
+    trace: async () => { throw new Error("정적 리포트에서는 즉석 추적을 할 수 없습니다. 'python cli.py serve' 대시보드에서 사용하세요."); },
+  };
+})();
+function filterFindings(fl, p){
+  const q = (p.q || "").toLowerCase();
+  const res = fl.filter(f => (!p.verdict || f.verdict === p.verdict) && (!p.cat || f.sink.cat === p.cat) && (!p.repo || f.sink.repo === p.repo)
+    && (!p.auth || f.auth === p.auth) && (!p.conf || (p.conf === "high" ? f.confidence === "high" : f.confidence !== "low"))
+    && (!q || (f.fn_label + " " + f.sink.file + " " + f.sink.code + " " + f.sink.repo).toLowerCase().includes(q)));
+  return {total:res.length, facets:{verdict:[...new Set(fl.map(f => f.verdict))].sort(), cat:[...new Set(fl.map(f => f.sink.cat))].sort(), repo:[...new Set(fl.map(f => f.sink.repo))].sort()},
+    items:res.slice(0, 1500).map(f => ({idx:f._idx, verdict:f.verdict, cat:f.sink.cat, sev:f.sink.sev, confidence:f.confidence, source:f.source_confirmed, auth:f.auth, sanitized:f.sanitized_paths, score:f.score, fn:f.fn_label, repo:f.sink.repo, file:f.sink.file, line:f.sink.line, code:f.sink.code}))};
+}
+const API = S || {
+  status: () => jget("/api/status"),
+  findings: p => jget("/api/findings", p),
+  finding: i => jget("/api/findings/" + i),
+  search: (q, type) => jget("/api/search", {q, type}),
+  node: id => jget("/api/node", {id}),
+  neighborhood: (id, up, down, limit) => jget("/api/neighborhood", {id, up, down, limit}),
+  source: (repo, file, line) => jget("/api/source", {repo, file, line}),
+  services: () => jget("/api/services"),
+  entries: p => jget("/api/entries", p),
+  unresolved: () => jget("/api/unresolved"),
+  wrappers: () => jget("/api/wrappers"),
+  coverage: () => jget("/api/coverage"),
+  trace: (repo, file, line) => jpost("/api/trace", {repo, file, line}),
+};
+
+/* ================================================================ 공통 UI */
+$("#themeBtn").onclick = () => {
+  const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  r.dataset.theme = dark ? "light" : "dark"; try{ localStorage.setItem("cpa-theme", r.dataset.theme); }catch(e){}
+  [cyF, cyS, cyX].forEach(c => c && c.style(graphStyle()));
+};
+try{ const t = localStorage.getItem("cpa-theme"); if (t) document.documentElement.dataset.theme = t; }catch(e){}
+$("#mode").textContent = LIVE ? "로컬 대시보드 (127.0.0.1)" : "정적 리포트";
+if (!LIVE) $("#tab-analyze").hidden = true;
+
+let curView = null;
+function show(v){
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v));
+  document.querySelectorAll("main > .view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
+  curView = v;
+  ({analyze:initAnalyze, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage})[v]?.();
+  setTimeout(() => [cyF, cyS, cyX].forEach(c => c && c.resize()), 40);
+}
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => show(b.dataset.v));
+$("#gsearch").onsubmit = e => { e.preventDefault(); $("#xq").value = $("#gq").value; show("explore"); doSearch(); };
+
+function renderStats(st){
+  if (!st || !st.functions) { $("#stats").innerHTML = `<span class="chip">로드된 분석 없음</span>`; return; }
+  const chip = (k, v) => `<span class="chip">${k} <b>${typeof v === "number" ? v.toLocaleString() : v}</b></span>`;
+  $("#stats").innerHTML = chip("레포", st.repos) + chip("함수", st.functions) + chip("엣지", st.edges) + chip("진입점", st.entries) + chip("취약점", st.findings)
+    + (st.resolve_rate != null ? chip("해석률", st.resolve_rate + "%") : "")
+    + Object.entries(st.verdicts || {}).map(([k, v]) => `<span class="chip"><span class="badge b-${k}">${VL[k]||k}</span> <b>${v}</b></span>`).join("");
+}
+
+function graphStyle(){
+  return [
+    {selector:"node", style:{"label":"data(label)","font-size":11,"text-wrap":"wrap","text-max-width":200,"color":css("--text"),
+      "text-valign":"center","text-halign":"center","shape":"round-rectangle","width":"label","height":"label","padding":"9px",
+      "background-color":css("--panel"),"border-width":1.5,"border-color":css("--line"),"font-family":"Malgun Gothic, sans-serif"}},
+    {selector:"node:parent", style:{"label":"data(label)","text-valign":"top","text-halign":"center","font-size":11,"font-weight":600,
+      "background-color":css("--panel2"),"background-opacity":.55,"border-color":css("--line"),"border-style":"dashed","padding":"14px","color":css("--muted")}},
+    {selector:"node[k='internet']", style:{"background-color":css("--red"),"color":"#fff","border-width":0,"shape":"ellipse"}},
+    {selector:"node[k='route']", style:{"background-color":css("--orange-soft"),"border-color":css("--orange")}},
+    {selector:"node[k='sanitizer']", style:{"background-color":css("--green-soft"),"border-color":css("--green"),"border-width":2.5}},
+    {selector:"node[?entry]", style:{"border-color":css("--purple"),"border-width":2.5,"background-color":css("--purple-soft")}},
+    {selector:"node[?sink]", style:{"border-color":css("--red"),"border-width":3,"background-color":css("--red-soft")}},
+    {selector:"node[?center]", style:{"border-color":css("--accent"),"border-width":4}},
+    {selector:"node[k='stop']", style:{"border-style":"dashed","color":css("--muted"),"background-color":css("--gray-soft")}},
+    {selector:"node[role='gateway'],node[role='proxy']", style:{"background-color":css("--orange-soft"),"border-color":css("--orange")}},
+    {selector:"node[role='frontend']", style:{"background-color":css("--blue-soft"),"border-color":css("--blue")}},
+    {selector:"node[role='library']", style:{"border-style":"dashed"}},
+    {selector:"node[?hot]", style:{"border-color":css("--red"),"border-width":3}},
+    {selector:"node:selected", style:{"overlay-color":css("--accent"),"overlay-opacity":.18,"overlay-padding":4}},
+    {selector:"edge", style:{"width":1.6,"line-color":css("--gray"),"target-arrow-color":css("--gray"),"target-arrow-shape":"triangle",
+      "curve-style":"bezier","arrow-scale":.9,"label":"data(label)","font-size":9.5,"color":css("--muted"),"text-rotation":"autorotate",
+      "text-background-color":css("--bg"),"text-background-opacity":.85,"text-background-padding":2}},
+    {selector:"edge[t='http']", style:{"line-color":css("--blue"),"target-arrow-color":css("--blue"),"width":2.4}},
+    {selector:"edge[t='event']", style:{"line-color":css("--teal"),"target-arrow-color":css("--teal"),"width":2.4}},
+    {selector:"edge[t='route']", style:{"line-color":css("--orange"),"target-arrow-color":css("--orange"),"width":2.4}},
+    {selector:"edge[conf='low']", style:{"line-style":"dashed"}},
+    {selector:"edge[conf='medium']", style:{"line-style":"dashed","line-dash-pattern":[8,3]}},
+    {selector:"edge.hl", style:{"width":4,"line-color":css("--accent"),"target-arrow-color":css("--accent"),"z-index":9}},
+    {selector:"node.hl", style:{"border-color":css("--accent"),"border-width":3.5}},
+    {selector:"edge:selected", style:{"width":4,"line-color":css("--accent"),"target-arrow-color":css("--accent")}},
+  ];
+}
+const LR = {name:"dagre", rankDir:"LR", nodeSep:22, rankSep:70, edgeSep:10, padding:24, animate:false};
+const mkCy = id => cytoscape({container:document.getElementById(id), style:graphStyle(), wheelSensitivity:.25, minZoom:.06, maxZoom:3});
+
+let SNIP = {};
+function codeBox(repo, file, line){
+  const sn = SNIP[repo + "/" + file];
+  if (!sn || !line) return `<div class="note small">코드 스니펫 없음 (${esc(repo)}/${esc(file)})</div>`;
+  const rows = sn.filter(([n]) => Math.abs(n - line) <= 7);
+  if (!rows.length) return "";
+  return `<div class="codebox">` + rows.map(([n, t]) => `<div class="ln${n === line ? " hl" : ""}"><span>${n}</span><span>${esc(t)}</span></div>`).join("") + `</div>`;
+}
+function locLine(repo, file, line){
+  const p = `${repo}/${file}${line ? ":" + line : ""}`;
+  return `<div class="ev-loc"><span>${esc(p)}</span><button class="btn" style="padding:0 6px" data-copy="${esc(p)}" title="경로 복사">⧉</button>`
+    + (repo && file ? `<button class="btn" style="padding:0 6px" data-open="${esc(JSON.stringify([repo, file, line || 1]))}" title="소스 열기">소스</button>` : "") + `</div>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-copy]");
+  if (b) { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy); const o = b.textContent; b.textContent = "✓"; setTimeout(() => b.textContent = o, 900); return; }
+  const o = e.target.closest("[data-open]");
+  if (o) { const [r, f, l] = JSON.parse(o.dataset.open); show("explore"); openSource(r, f, l); return; }
+  const x = e.target.closest("[data-node]");
+  if (x) { show("explore"); focusNode(x.dataset.node); return; }
+  const fi = e.target.closest("[data-finding]");
+  if (fi) { show("findings"); openFinding(+fi.dataset.finding); }
+});
+
+function authSection(s){
+  if (!s.auth) return "";
+  let h = `<p class="sec-title" style="margin-top:12px">인증 판정 ${authBadge(s.auth)}</p>`;
+  if (s.auth_detail) h += `<div class="small" style="margin-bottom:4px">${esc(s.auth_detail)}</div>`;
+  (s.auth_evidence || []).forEach((ev, i) => {
+    h += `<div class="note small"><b>${esc(ev.kind)}</b> ${esc(ev.detail)}${ev.repo ? "<br>" + locLine(ev.repo, ev.file, ev.line) : ""}</div>`;
+    if (i === 0 && ev.repo && ev.line) h += codeBox(ev.repo, ev.file, ev.line);
+  });
+  if (s.auth === "UNKNOWN") h += `<div class="note warn small">인증 설정 근거를 찾지 못했습니다. 공통 필터/게이트웨이/서블릿 컨테이너 설정을 확인하거나, 자체 인증 함수 이름을 rules/*.yml (type: auth) 에 추가하세요.</div>`;
+  return h;
+}
+function stepEvidence(s, f){
+  const conf = s.confidence ? `<span class="badge b-${s.confidence}">신뢰도 ${s.confidence}</span>` : "";
+  let h = `<div class="ev-head"><span class="badge b-cat">${KL[s.kind]||s.kind}</span>${conf}${s.auth ? authBadge(s.auth) : ""}</div>`;
+  h += `<div class="ev-title">${esc(s.label || "")}</div>`;
+  if (s.repo) h += locLine(s.repo, s.file, s.line);
+  h += `<dl class="kv">`;
+  if (s.kind === "sink") h += `<dt>위험 호출</dt><dd>${esc(s.detail)}</dd>`;
+  if (s.reason) h += `<dt>연결 근거</dt><dd>${esc(s.reason)}</dd>`;
+  if (s.flow) h += `<dt>값 흐름</dt><dd>${esc(s.flow)}</dd>`;
+  if (s.detail && s.kind !== "sink") h += `<dt>설명</dt><dd>${esc(s.detail)}</dd>`;
+  if (s.alternatives && s.alternatives.length) h += `<dt>다른 라우트</dt><dd>${s.alternatives.map(esc).join("<br>")}</dd>`;
+  h += `</dl>`;
+  const tt = {call:"호출 지점 코드", http:"HTTP 호출 지점", event:"메시지 발행 지점", route:"라우트 설정", entry:"진입점 정의", sanitizer:"sanitizer 적용 위치"}[s.kind];
+  if (tt) h += `<p class="sec-title">${tt}</p>`;
+  if (s.repo) h += codeBox(s.repo, s.file, s.line);
+  if (s.kind === "stop") h += `<div class="note warn">${esc(s.detail)}</div>`;
+  if (s.kind === "sanitizer") h += `<div class="note ok small">이 경로의 값은 sanitizer 를 거칩니다. 함수가 실제로 안전한지(우회 가능성, 일부 인자만 처리) 확인하세요.</div>`;
+  if (s.kind === "entry") h += authSection(s);
+  if (s.fid && LIVE) h += `<div class="row"><a class="lnk" data-node="${esc(s.fid)}">탐색 탭에서 이 함수의 호출 그래프 보기 →</a></div>`;
+  if (f) h += findingSummary(f);
+  return h;
+}
+function findingSummary(f){
+  let h = `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0"><p class="sec-title">이 취약점 요약</p>`;
+  h += `<dl class="kv"><dt>판정</dt><dd><span class="badge b-${f.verdict}">${esc(f.verdict_label)}</span> ${f.source_confirmed ? '<span class="badge b-src">외부입력 확인</span>' : ""} ${authBadge(f.auth)}</dd>`;
+  h += `<dt>유형</dt><dd>${esc(f.category)} (${esc(f.sink.sev)})</dd><dt>경로 수</dt><dd>${f.path_count}개 발견 (표시 ${f.paths.length})${f.sanitized_paths ? ` · sanitizer 처리 경로 ${f.sanitized_paths}개` : ""}</dd>`;
+  h += `<dt>제외</dt><dd>상수만 전달되어 제외한 호출부 ${f.pruned_count}개</dd><dt>점수</dt><dd>${f.score}</dd></dl>`;
+  if (f.pruned && f.pruned.length) h += `<details><summary>제외된 호출부 보기</summary>` + f.pruned.map(p => `<div class="small" style="margin:6px 0">${esc((p.repo||"") + "/" + p.file + ":" + p.line)} <i>${esc(p.why || "")}</i><br><code>${esc(p.code)}</code></div>`).join("") + `</details>`;
+  h += `<div class="note small">판정 기준: sink 인자 → 지역변수 대입 → 파라미터 → 호출부 인자 순으로 거꾸로 추적. 신뢰도 low/medium 단계는 이름 기반 추정이니 코드를 직접 확인하세요.</div>`;
+  return h;
+}
+
+/* ================================================================ 취약점 */
+let cyF = null, curF = null, curPath = 0, showAll = false, findingsInit = false;
+const fillSel = (sel, vals, lab) => { const keep = sel.options[0].outerHTML; sel.innerHTML = keep + vals.map(v => `<option value="${esc(v)}">${esc(lab ? lab(v) : v)}</option>`).join(""); };
+async function initFindings(){
+  if (findingsInit) return; findingsInit = true;
+  ["#fq", "#fverdict", "#fcat", "#frepo", "#fconf", "#fauth"].forEach(s => $(s).addEventListener("input", debounce(loadList, 200)));
+  await loadList(true);
+}
+function debounce(fn, ms){ let h; return (...a) => { clearTimeout(h); h = setTimeout(() => fn(...a), ms); }; }
+async function loadList(first){
+  let r;
+  try { r = await API.findings({q:$("#fq").value, verdict:$("#fverdict").value, cat:$("#fcat").value, repo:$("#frepo").value, conf:$("#fconf").value, auth:$("#fauth").value}); }
+  catch(e) { $("#flist").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (first) { const v = $("#fverdict").value, c = $("#fcat").value, rp = $("#frepo").value; fillSel($("#fverdict"), r.facets.verdict, x => VL[x] || x); fillSel($("#fcat"), r.facets.cat); fillSel($("#frepo"), r.facets.repo); $("#fverdict").value = v; $("#fcat").value = c; $("#frepo").value = rp; }
+  $("#fcount").textContent = `${r.total.toLocaleString()}건 (점수순${r.total > r.items.length ? ", 상위 " + r.items.length + "건 표시" : ""})`;
+  $("#flist").innerHTML = r.items.map(f => `<div class="item${curF && curF._idx === f.idx ? " on" : ""}" data-idx="${f.idx}">
+    <div class="t"><span class="badge b-${f.verdict}">${VL[f.verdict] || f.verdict}</span><span class="badge b-cat">${esc(f.cat)}</span>${authBadge(f.auth)}
+      ${f.source ? '<span class="badge b-src" title="외부입력 패턴 확인">입력</span>' : ""}<span class="badge b-${f.confidence}">${f.confidence}</span><span class="score">${f.score}</span></div>
+    <div class="fn">${esc(f.fn)}</div><div class="loc">${esc(f.repo)} · ${esc(short(f.file))}:${f.line}</div>
+    <div class="code">${esc(f.code)}</div></div>`).join("") || `<div class="empty">조건에 맞는 항목 없음</div>`;
+  if (first && r.items.length && !curF) openFinding(r.items[0].idx);
+}
+$("#flist").onclick = e => { const it = e.target.closest(".item"); if (it) openFinding(+it.dataset.idx); };
+async function openFinding(idx){
+  let f; try { f = await API.finding(idx); } catch(e) { toast(e.message); return; }
+  f._idx = idx; renderFindingDetail(f);
+  document.querySelectorAll("#flist .item").forEach(x => x.classList.toggle("on", +x.dataset.idx === idx));
+}
+function renderFindingDetail(f){
+  curF = f; curPath = 0; showAll = false; SNIP = Object.assign({}, SNIP, f.snippets || {});
+  renderPathTabs(); renderChain(); renderPathGraph();
+  $("#evF").innerHTML = stepEvidence(f.paths[0].steps[0], f);
+}
+function renderPathTabs(){
+  const f = curF;
+  $("#pathtabs").innerHTML = `<span class="sec-title" style="margin:0 6px 0 0">${f._manual ? "수동 추적 · " : ""}경로</span>` + f.paths.map((p, i) =>
+    `<button class="pathtab${i === curPath ? " on" : ""}" data-i="${i}"><span class="badge b-${p.verdict}" style="padding:0 4px">${VL[p.verdict] || p.verdict}</span> ${p.steps.length}단계 · ${p.confidence}${p.auth ? " · " + (AL[p.auth] || "") : ""}</button>`).join("")
+    + (f.path_count > f.paths.length ? `<span class="small">외 ${f.path_count - f.paths.length}개</span>` : "");
+  $("#pathtabs").onclick = e => { const b = e.target.closest(".pathtab"); if (!b) return; curPath = +b.dataset.i; showAll = false; renderPathTabs(); renderChain(); renderPathGraph(); };
+}
+function displaySteps(p){
+  const out = [];
+  [...p.steps].reverse().forEach(s => {
+    const last = out[out.length - 1];
+    if (last && s.fid && last.fid === s.fid && s.kind !== "sink") { last.merged = (last.merged || []).concat([s]); return; }
+    out.push({...s});
+  });
+  return out;
+}
+function renderChain(){
+  const steps = displaySteps(curF.paths[curPath]);
+  let h = "";
+  steps.forEach((s, i) => {
+    if (i > 0) { const pv = steps[i - 1]; const t = pv.kind === "http" ? "http" : pv.kind === "event" ? "event" : (pv.confidence || "");
+      h += `<div class="arrow ${t}"><span class="a">→</span><span class="c">${pv.kind === "http" ? "HTTP" : pv.kind === "event" ? "메시지" : pv.kind === "route" ? "전달" : (pv.confidence || "")}</span></div>`; }
+    const entryStep = s.kind === "entry" ? s : (s.merged || []).find(m => m.kind === "entry");
+    const k = entryStep && s.kind !== "entry" ? "entry" : s.kind;
+    h += `<div class="step k-${k}" data-i="${i}"><div class="k">${KL[k] || k}${s.repo ? " · " + esc(s.repo.split("/").pop()) : ""}</div>
+      <div class="l" title="${esc(s.label)}">${esc(entryStep && s.kind !== "entry" ? entryStep.label : s.label)}</div>
+      ${entryStep ? `<div class="f">${entryStep.auth ? (AL[entryStep.auth] || "") + " · " : ""}${s.kind !== "entry" ? esc(s.label) : ""}</div>` : ""}
+      ${s.file ? `<div class="f" title="${esc(s.file)}">${esc(short(s.file))}${s.line ? ":" + s.line : ""}</div>` : ""}</div>`;
+  });
+  $("#chain").innerHTML = h;
+  $("#chain").onclick = e => {
+    const el = e.target.closest(".step"); if (!el) return;
+    document.querySelectorAll("#chain .step").forEach(x => x.classList.toggle("on", x === el));
+    const s = steps[+el.dataset.i];
+    let html = stepEvidence(s, null);
+    (s.merged || []).forEach(m => html += `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">` + stepEvidence(m, null));
+    $("#evF").innerHTML = html + findingSummary(curF);
+    const nid = nodeIdOf(s);
+    if (cyF && nid) { cyF.elements().removeClass("hl"); const n = cyF.getElementById(nid); n.addClass("hl"); cyF.animate({center:{eles:n}}, {duration:250}); }
+  };
+}
+function nodeIdOf(s){
+  if (s.kind === "internet") return "internet";
+  if (s.kind === "route") return "route:" + s.label;
+  if (s.kind === "stop") return "stop:" + s.file + s.line;
+  if (s.kind === "sanitizer") return "san:" + s.file + s.line;
+  return s.fid || null;
+}
+const fnLabel = s => (s.label || "").replace(/^\[\w+\]\s*/, "");
+function renderPathGraph(){
+  const f = curF, paths = showAll ? f.paths : [f.paths[curPath]];
+  const nodes = new Map(), edges = new Map(), parents = new Map();
+  const addNode = (id, data) => { if (!nodes.has(id)) nodes.set(id, {data:{id, ...data}}); else { const d = nodes.get(id).data; Object.entries(data).forEach(([k, v]) => { if (v && !d[k]) d[k] = v; }); } };
+  paths.forEach(p => {
+    let prevId = null;
+    p.steps.forEach(s => {
+      const id = nodeIdOf(s); if (!id) return;
+      const grp = s.repo && !["route", "stop", "internet"].includes(s.kind) ? "svc:" + s.repo : undefined;
+      if (grp) parents.set(grp, {data:{id:grp, label:s.repo, k:"group"}});
+      if (s.kind === "internet") addNode(id, {label:"🌐 " + s.label, k:"internet"});
+      else if (s.kind === "route") addNode(id, {label:s.label + "\n" + short(s.file), k:"route", step:s});
+      else if (s.kind === "stop") addNode(id, {label:"⛔ 호출자 없음", k:"stop", step:s});
+      else if (s.kind === "sanitizer") addNode(id, {label:"🛡 " + s.label + "\n" + short(s.file) + ":" + s.line, k:"sanitizer", parent:grp, step:s});
+      else if (s.kind === "entry") addNode(id, {entry:true, parent:grp, step2:s});
+      else addNode(id, {label:(s.kind === "sink" ? "⚠ " : "") + fnLabel(s) + "\n" + short(s.file) + ":" + s.line, k:"fn", parent:grp, sink:s.kind === "sink" || undefined, step:s});
+      if (prevId && prevId !== id) {
+        const eid = id + "->" + prevId;
+        const t = ["http", "frontend"].includes(s.kind) ? "http" : s.kind === "event" ? "event" : ["route", "internet"].includes(s.kind) ? "route" : "call";
+        if (!edges.has(eid) && s.kind !== "sanitizer") edges.set(eid, {data:{id:eid, source:id, target:prevId, t, conf:s.confidence || "high", step:s, label:t === "http" ? "HTTP" : t === "event" ? "MQ" : s.kind === "call" ? "L" + s.line : ""}});
+        if (s.kind === "sanitizer") edges.set(eid, {data:{id:eid, source:prevId, target:id, t:"call", conf:"high", step:s, label:"sanitize"}});
+      }
+      if (s.kind !== "sanitizer") prevId = id;
+    });
+  });
+  nodes.forEach(n => { const d = n.data; if (d.entry && d.step2) { const fs = d.step; d.label = "▶ " + d.step2.label + (d.step2.auth ? "  [" + (AL[d.step2.auth] || "") + "]" : "") + "\n" + (fs ? fnLabel(fs) + "\n" + short(fs.file) + ":" + fs.line : short(d.step2.file)); } });
+  if (cyF) cyF.destroy();
+  cyF = mkCy("cyF");
+  cyF.add([...parents.values(), ...nodes.values(), ...edges.values()]);
+  cyF.layout(LR).run(); cyF.fit(undefined, 30);
+  cyF.on("tap", "node", ev => {
+    const d = ev.target.data(); if (d.k === "group") return;
+    let h = ""; if (d.step2) h += stepEvidence(d.step2, null) + `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">`;
+    if (d.step) h += stepEvidence(d.step, null);
+    $("#evF").innerHTML = (h || `<div class="ev-title">${esc(d.label)}</div>`) + findingSummary(curF);
+  });
+  cyF.on("tap", "edge", ev => { const d = ev.target.data(); $("#evF").innerHTML = `<p class="sec-title">연결 근거 (${({http:"서비스 간 HTTP", event:"메시지/이벤트", route:"라우팅", call:"함수 호출"})[d.t]})</p>` + stepEvidence(d.step, null) + findingSummary(curF); });
+}
+$("#fitF").onclick = () => cyF && cyF.fit(undefined, 30);
+$("#allPathsF").onclick = () => { if (!curF) return; showAll = !showAll; $("#allPathsF").textContent = showAll ? "선택 경로만" : "모든 경로"; renderPathGraph(); };
+
+/* ================================================================ 탐색 · 소스 */
+let cyX = null, xCenter = null;
+const doSearch = debounce(async () => {
+  const q = $("#xq").value.trim(); if (q.length < 2) { $("#xres").innerHTML = `<div class="empty">2글자 이상 입력하세요</div>`; return; }
+  $("#xres").innerHTML = `<div class="empty">검색 중…</div>`;
+  let r; try { r = await API.search(q, $("#xtype").value); } catch(e) { $("#xres").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  let h = "";
+  if (r.functions.length) h += `<div class="res-group">함수 ${r.functions.length}</div>` + r.functions.map(n => `<div class="item" data-fn="${esc(n.id)}"><div class="t">${n.entry ? '<span class="badge b-INTERNAL">진입점</span>' : ""}${n.exposure ? `<span class="badge b-${n.exposure}">${VL[n.exposure] || n.exposure}</span>` : ""}${(n.sinks || []).length ? '<span class="badge b-EXTERNAL">sink</span>' : ""}<span class="score">↑${n.callers} ↓${n.callees}</span></div><div class="fn">${esc(n.label)}</div><div class="loc">${esc(n.repo)} · ${esc(short(n.file))}:${n.line}</div></div>`).join("");
+  if (r.routes.length) h += `<div class="res-group">라우트 ${r.routes.length}</div>` + r.routes.map(e => `<div class="item" ${e.fid ? `data-fn="${esc(e.fid)}"` : `data-src="${esc(JSON.stringify([e.repo, e.file, e.line || 1]))}"`}><div class="t"><span class="badge b-${e.exposure}">${VL[e.exposure] || e.exposure || ""}</span>${authBadge(e.auth)}</div><div class="fn mono">${esc(e.method)} ${esc(e.path)}</div><div class="loc">${esc(e.label || "")} · ${esc(e.repo)}</div></div>`).join("");
+  if (r.files.length) h += `<div class="res-group">파일 ${r.files.length}</div>` + r.files.map(f => `<div class="item" data-src="${esc(JSON.stringify([f.repo, f.file, 1]))}"><div class="loc">${esc(f.repo)}</div><div class="fn mono">${esc(f.file)}</div></div>`).join("");
+  if (r.code.length) h += `<div class="res-group">코드 ${r.code.length}</div>` + r.code.map(c => `<div class="item" data-src="${esc(JSON.stringify([c.repo, c.file, c.line]))}"><div class="loc">${esc(c.repo)} · ${esc(short(c.file))}:${c.line}</div><div class="code">${esc(c.code)}</div></div>`).join("");
+  $("#xres").innerHTML = h || `<div class="empty">결과 없음</div>`;
+}, 250);
+$("#xq").addEventListener("input", doSearch); $("#xtype").addEventListener("input", doSearch);
+$("#xres").onclick = e => {
+  const it = e.target.closest(".item"); if (!it) return;
+  document.querySelectorAll("#xres .item").forEach(x => x.classList.toggle("on", x === it));
+  if (it.dataset.fn) focusNode(it.dataset.fn); else { const [r, f, l] = JSON.parse(it.dataset.src); openSource(r, f, l); }
+};
+document.querySelectorAll(".subtab").forEach(b => b.onclick = () => subtab(b.dataset.p));
+function subtab(p){ document.querySelectorAll(".subtab").forEach(x => x.classList.toggle("on", x.dataset.p === p)); $("#xdetail").style.display = p === "detail" ? "block" : "none"; $("#xsource").style.display = p === "source" ? "flex" : "none"; }
+async function focusNode(id){
+  xCenter = id;
+  await drawNeighborhood(id);
+  await nodeDetail(id);
+}
+async function drawNeighborhood(id){
+  let r; try { r = await API.neighborhood(id, +$("#xup").value, +$("#xdown").value, +$("#xlim").value); } catch(e) { toast(e.message); return; }
+  if (cyX) cyX.destroy();
+  cyX = mkCy("cyX");
+  const groups = new Map();
+  const els = [];
+  r.nodes.forEach(n => {
+    if (n.kind === "internet") { els.push({data:{id:n.id, label:"🌐 " + n.label, k:"internet"}}); return; }
+    if (n.kind === "route") { els.push({data:{id:n.id, label:n.label + "\n" + short(n.file), k:"route", n}}); return; }
+    const g = "svc:" + n.repo; if (!groups.has(g)) groups.set(g, {data:{id:g, label:n.repo, k:"group"}});
+    els.push({data:{id:n.id, parent:g, n, entry:!!n.entry || undefined, sink:(n.sinks || []).length ? true : undefined, center:n.id === id || undefined,
+      label:(n.entry ? "▶ " + n.entry.method + " " + n.entry.path + "\n" : "") + ((n.sinks || []).length ? "⚠ " : "") + n.label + "\n" + short(n.file) + ":" + n.line}});
+  });
+  r.edges.forEach((e, i) => els.push({data:{id:"e" + i, source:e.src, target:e.dst, t:e.type, conf:e.confidence, e, label:e.type === "http" ? "HTTP" : e.type === "event" ? "MQ" : e.type === "route" ? "" : "L" + (e.line || "")}}));
+  cyX.add([...groups.values(), ...els]);
+  cyX.layout(LR).run(); cyX.fit(undefined, 30);
+  if (r.truncated) toast("노드가 많아 일부만 표시했습니다 (최대 값 조절 가능)");
+  cyX.on("tap", "node", ev => { const d = ev.target.data(); if (d.k === "group") return; if (d.k === "route" && d.n) { subtab("detail"); $("#xdetail").innerHTML = `<div class="ev-title">${esc(d.n.label)}</div>${locLine(d.n.repo, d.n.file, 0)}`; return; } if (d.n) nodeDetail(d.n.id); });
+  cyX.on("dbltap", "node", ev => { const d = ev.target.data(); if (d.n && d.n.id && d.k !== "route") focusNode(d.n.id); });
+  cyX.on("tap", "edge", ev => { const e = ev.target.data().e; subtab("detail");
+    $("#xdetail").innerHTML = `<p class="sec-title">${({http:"서비스 간 HTTP", event:"메시지/이벤트", route:"라우팅", call:"함수 호출"})[e.type] || e.type}</p><span class="badge b-${e.confidence}">${e.confidence || ""}</span>${e.repo ? locLine(e.repo, e.file, e.line) : ""}<div class="small" style="margin:6px 0">${esc(e.reason || "")}</div><div class="codebox"><div class="ln hl"><span>${e.line || ""}</span><span>${esc(e.code || "")}</span></div></div>`; });
+}
+async function nodeDetail(id){
+  let n; try { n = await API.node(id); } catch(e) { toast(e.message); return; }
+  subtab("detail");
+  let h = `<div class="ev-head">${n.entry ? `<span class="badge b-INTERNAL">진입점</span>` : ""}${n.exposure ? `<span class="badge b-${n.exposure}">${VL[n.exposure] || n.exposure}</span>` : ""}${n.auth ? authBadge(n.auth.status || n.auth) : ""}<span class="badge b-cat">${esc(n.kind)} · ${esc(n.lang || "")}</span></div>`;
+  h += `<div class="ev-title">${esc(n.label)}(${esc((n.params || []).join(", "))})</div>${locLine(n.repo, n.file, n.line)}`;
+  if (n.entry) h += `<dl class="kv"><dt>라우트</dt><dd class="mono">${esc(n.entry.method)} ${esc(n.entry.path)}</dd><dt>정의</dt><dd>${esc(n.entry.code)}</dd><dt>프레임워크</dt><dd>${esc(n.entry.framework)}</dd></dl>`;
+  if (n.auth && n.auth.evidence) h += authSection({auth:n.auth.status, auth_detail:(n.auth.decisive || {}).detail, auth_evidence:n.auth.evidence});
+  (n.routes || []).forEach(r => h += `<div class="note small"><b>외부 라우트</b> ${esc(r.kind)} ${esc(r.path)} → ${esc(r.target)}<br>백엔드 prefix ${esc(r.prefix)} ${esc(r.transform || "")} ${esc(r.via || "")}<br>${locLine(r.repo, r.file, 0)}</div>`);
+  (n.sinks || []).forEach(s => h += `<div class="note warn small"><b>sink</b> [${esc(s.cat)}] L${s.line} ${esc(s.detail)}</div>`);
+  if (LIVE) h += `<div class="row"><button class="btn primary" data-trace="${esc(JSON.stringify([n.repo, n.file, n.line]))}">이 함수를 sink 로 보고 역추적</button><button class="btn" data-open="${esc(JSON.stringify([n.repo, n.file, n.line]))}">소스 보기</button></div>`;
+  const row = (e, other, lab) => `<div class="small" style="margin:3px 0;display:flex;gap:6px;align-items:center"><span class="badge b-${e.confidence}">${e.confidence || ""}</span>${e.type !== "call" ? `<span class="badge b-cat">${esc(e.type)}</span>` : ""}<a class="lnk" data-node="${esc(other)}">${esc(lab)}</a><span>L${e.line || ""}</span></div>`;
+  h += `<p class="sec-title" style="margin-top:12px">호출하는 쪽 ${n.callers}</p>` + (n.callers_list || []).map(e => row(e, e.src, e.label)).join("");
+  h += `<p class="sec-title" style="margin-top:10px">호출되는 쪽 ${n.callees}</p>` + (n.callees_list || []).map(e => row(e, e.dst, e.label)).join("");
+  $("#xdetail").innerHTML = h;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-trace]"); if (!b) return;
+  const [r, f, l] = JSON.parse(b.dataset.trace); runTrace(r, f, l);
+});
+async function runTrace(repo, file, line){
+  toast("역추적 중…", 1500);
+  let res; try { res = await API.trace(repo, file, line); } catch(e) { toast(e.message, 4000); return; }
+  if (!res.result) { toast(res.message || "추적 결과 없음", 4000); return; }
+  const f = res.result; f._manual = true; show("findings"); renderFindingDetail(f);
+}
+let srcState = null;
+async function openSource(repo, file, line){
+  subtab("source");
+  $("#xsource").innerHTML = `<div class="empty">불러오는 중…</div>`;
+  let s; try { s = await API.source(repo, file, line); } catch(e) { $("#xsource").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  srcState = s;
+  const rows = s.rows || s.lines.map((t, i) => [s.start + i, t]);
+  const fnStart = new Map((s.functions || []).map(f => [f.line, f]));
+  let h = `<div class="srchead"><b class="mono" style="word-break:break-all">${esc(repo)}/${esc(file)}</b><span class="small">${s.total}줄</span><button class="btn" data-copy="${esc(repo + "/" + file)}">⧉</button></div>`;
+  if ((s.functions || []).length) h += `<div class="outline">` + s.functions.map(f => `<a class="lnk" data-jump="${f.line}" data-fid="${esc(f.id)}">${f.entry ? "▶ " : ""}${esc(f.label)}</a>`).join("") + `</div>`;
+  h += `<div class="src" id="srcbody">`;
+  let prev = null;
+  rows.forEach(([n, t]) => {
+    if (prev !== null && n !== prev + 1) h += `<div class="gap">… ${n - prev - 1}줄 생략 …</div>`;
+    prev = n;
+    const links = (s.links || {})[n] || [];
+    const cls = ["ln", n === line ? "focus" : "", (s.sinks || {})[n] ? "sinkln" : "", fnStart.has(n) ? "fnstart" : ""].join(" ");
+    h += `<div class="${cls}" id="L${n}"><span class="n" data-line="${n}">${n}</span><span class="c">${esc(t)}</span>`
+      + links.slice(0, 3).map(l => `<span class="lk" data-node="${esc(l.dst)}" title="${esc(l.type)} · ${esc(l.confidence || "")}">→ ${esc(l.label)}${l.repo && l.repo !== repo ? " (" + esc(l.repo.split("/").pop()) + ")" : ""}</span>`).join("")
+      + ((s.sinks || {})[n] ? `<span class="badge b-EXTERNAL" style="margin-left:8px">${esc(s.sinks[n])}</span>` : "")
+      + (LIVE ? `<button class="tr" data-trace="${esc(JSON.stringify([repo, file, n]))}">⟲ 이 줄 역추적</button>` : "") + `</div>`;
+  });
+  h += `</div>`;
+  $("#xsource").innerHTML = h;
+  const el = document.getElementById("L" + line); if (el) el.scrollIntoView({block:"center"});
+  $("#xsource").querySelector(".outline")?.addEventListener("click", e => { const a = e.target.closest("[data-jump]"); if (!a) return; const t = document.getElementById("L" + a.dataset.jump); if (t) t.scrollIntoView({block:"center"}); focusNode(a.dataset.fid).then(() => subtab("source")); });
+}
+$("#xreload").onclick = () => xCenter && drawNeighborhood(xCenter);
+$("#fitX").onclick = () => cyX && cyX.fit(undefined, 30);
+
+/* ================================================================ 서비스 맵 */
+let cyS = null, svcData = null;
+async function initServices(){
+  if (cyS) return;
+  try { svcData = await API.services(); } catch(e) { $("#evS").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const hotR = await API.findings({verdict:"EXTERNAL"}).catch(() => ({items:[]}));
+  const hot = new Set(hotR.items.map(f => f.repo));
+  fillSel($("#srole"), [...new Set(svcData.nodes.map(n => n.role).filter(Boolean))].sort());
+  cyS = mkCy("cyS");
+  const els = [{data:{id:"__internet__", label:"🌐 Internet", k:"internet"}}];
+  svcData.nodes.forEach(n => { const fc = Object.values(n.findings || {}).reduce((a, b) => a + b, 0);
+    els.push({data:{id:n.id, label:`${n.id.split("/").pop()}\n${n.role || "?"}${n.lang ? " · " + n.lang : ""}${fc ? "\n취약점 " + fc : ""}`, k:"svc", role:n.role, hot:hot.has(n.id) || undefined, n}}); });
+  const ids = new Set(els.map(e => e.data.id));
+  svcData.edges.forEach((e, i) => { if (ids.has(e.src) && ids.has(e.dst)) els.push({data:{id:"se" + i, source:e.src, target:e.dst, t:e.type, label:e.count > 1 ? String(e.count) : "", e}}); });
+  cyS.add(els); applyServiceFilter();
+  cyS.on("tap", "node", ev => serviceDetail(ev.target.data()));
+  cyS.on("tap", "edge", ev => { const e = ev.target.data().e;
+    $("#evS").innerHTML = `<p class="sec-title">${({http:"서비스 간 HTTP", event:"메시지", route:"라우팅"})[e.type] || e.type} · ${e.count}건</p><div class="ev-title">${esc(e.src)} → ${esc(e.dst)}</div>` +
+      e.samples.map(s => `<div style="margin-top:12px"><span class="badge b-${s.confidence}">${s.confidence}</span> ${s.src_label ? `<a class="lnk" data-node="${esc(s.src)}">${esc(s.src_label)}</a> → <a class="lnk" data-node="${esc(s.dst)}">${esc(s.dst_label)}</a>` : ""} ${s.target ? `<span class="small mono">${esc(s.target)}</span>` : ""}${locLine(s.repo, s.file, s.line)}<div class="small">${esc(s.reason || "")}</div><div class="codebox"><div class="ln hl"><span>${s.line || ""}</span><span>${esc(s.code)}</span></div></div></div>`).join(""); });
+}
+function applyServiceFilter(){
+  const q = $("#sq").value.toLowerCase(), r = $("#srole").value, iso = $("#siso").checked;
+  cyS.batch(() => cyS.nodes().forEach(n => { const d = n.data(); if (d.k === "internet") return;
+    let ok = (!q || d.id.toLowerCase().includes(q)) && (!r || d.role === r); if (iso && n.connectedEdges().length === 0) ok = false; n.style("display", ok ? "element" : "none"); }));
+  cyS.elements(":visible").layout({...LR, rankSep:110, nodeSep:14}).run(); cyS.fit(cyS.elements(":visible"), 30);
+}
+["#sq", "#srole", "#siso"].forEach(s => $(s).addEventListener("input", () => cyS && applyServiceFilter()));
+$("#fitS").onclick = () => cyS && cyS.fit(cyS.elements(":visible"), 30);
+async function serviceDetail(d){
+  if (d.k === "internet") { $("#evS").innerHTML = `<div class="ev-title">외부 (Internet)</div><p class="small">nginx / Ingress / Kong / LoadBalancer 설정에서 외부로 열린 대상이 연결됩니다.</p>`; return; }
+  const n = d.n;
+  const [ents, fs] = await Promise.all([API.entries({q:n.id}).catch(() => ({items:[]})), API.findings({repo:n.id}).catch(() => ({items:[]}))]);
+  const items = ents.items.filter(e => e.repo === n.id);
+  let h = `<div class="ev-head"><span class="badge b-cat">${esc(n.role || "역할 미상")}</span>${n.lang ? `<span class="badge b-cat">${esc(n.lang)}</span>` : ""}</div><div class="ev-title">${esc(n.id)}</div>`;
+  h += `<dl class="kv"><dt>프레임워크</dt><dd>${esc((n.frameworks || []).join(", ") || "-")}</dd><dt>서비스 별칭</dt><dd>${esc((n.aliases || []).join(", "))}</dd><dt>진입점</dt><dd>${items.length}개</dd></dl>`;
+  if (fs.items.length) h += `<p class="sec-title" style="margin-top:14px">취약점 ${fs.total}건</p>` + fs.items.slice(0, 60).map(f => `<div style="margin:5px 0"><span class="badge b-${f.verdict}">${VL[f.verdict] || f.verdict}</span> ${authBadge(f.auth)} <a class="lnk" data-finding="${f.idx}">${esc(f.fn)}</a> <span class="small">${esc(f.cat)}</span></div>`).join("");
+  h += `<p class="sec-title" style="margin-top:14px">진입점</p>` + items.slice(0, 300).map(e => `<div style="margin:4px 0;font-size:11.5px"><span class="badge b-${e.exposure}">${VL[e.exposure] || e.exposure}</span> ${authBadge(e.auth)} <a class="lnk mono" data-node="${esc(e.fid)}">${esc(e.method)} ${esc(e.path)}</a></div>`).join("");
+  $("#evS").innerHTML = h;
+}
+
+/* ================================================================ 표 */
+let entriesInit = false;
+async function renderEntries(){
+  if (!entriesInit) { ["#eq", "#eexp", "#eauth"].forEach(s => $(s).addEventListener("input", debounce(renderEntries, 200))); entriesInit = true; }
+  let r; try { r = await API.entries({q:$("#eq").value, exposure:$("#eexp").value, auth:$("#eauth").value}); } catch(e) { $("#etable").innerHTML = `<tr><td>${esc(e.message)}</td></tr>`; return; }
+  if ($("#eexp").options.length === 1) fillSel($("#eexp"), r.facets, v => VL[v] || v);
+  $("#ecount").textContent = r.total.toLocaleString() + "개";
+  $("#etable").innerHTML = `<tr><th>노출</th><th>인증</th><th>레포</th><th>메서드</th><th>경로</th><th>핸들러</th><th>프레임워크</th><th>외부 라우트</th><th>인증 근거</th><th>정의 위치</th></tr>` +
+    r.items.map(e => `<tr class="click" data-node="${esc(e.fid)}"><td><span class="badge b-${e.exposure}">${VL[e.exposure] || e.exposure}</span></td><td>${authBadge(e.auth)}</td><td>${esc(e.repo)}</td><td class="mono">${esc(e.method)}</td><td class="mono">${esc(e.path)}</td><td class="mono small">${esc(e.label || "")}</td><td>${esc(e.framework)}</td><td class="mono small">${esc(e.route)}</td><td class="small">${esc(e.auth_detail || "")}</td><td class="mono small">${esc(e.file)}:${e.line}</td></tr>`).join("");
+}
+async function renderWrappers(){
+  let r; try { r = await API.wrappers(); } catch(e) { $("#wtable").innerHTML = `<tr><td>${esc(e.message)}</td></tr>`; return; }
+  $("#wtable").innerHTML = `<tr><th>함수</th><th>유형</th><th>호출하는 곳</th><th>위치</th><th>내부 sink</th><th>룰 (rules/custom.yml)</th></tr>` +
+    (r.map(w => `<tr><td><a class="lnk" data-node="${esc(w.fid)}">${esc(w.label)}</a></td><td>${esc(w.cat)}</td><td>${w.callers}</td><td class="mono small">${esc(w.repo)}/${esc(w.file)}:${w.line}</td><td class="mono small">${esc(w.sink_code)}</td><td><pre class="log" style="max-height:none;margin:0">${esc(w.yaml)}</pre><button class="btn" data-copy="${esc(w.yaml)}">복사</button></td></tr>`).join("") || `<tr><td colspan="6" class="small">후보 없음</td></tr>`);
+}
+async function renderCoverage(){
+  let c; try { c = await API.coverage(); } catch(e) { $("#covsum").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
+  if (!c || !c.total) { $("#covsum").innerHTML = `<div class="note">해석률 데이터 없음</div>`; return; }
+  const pct = v => v == null ? "-" : v + "%";
+  const bar = (r, h) => r == null ? "" : `<div style="height:6px;background:var(--gray-soft);border-radius:3px;overflow:hidden;min-width:90px"><div style="height:100%;width:${r}%;background:var(--accent);position:relative"><div style="height:100%;width:${r ? h / r * 100 : 0}%;background:var(--green)"></div></div></div>`;
+  const t = c.total;
+  const card = (k, v, sub) => `<div class="card" style="min-width:150px"><div class="small">${k}</div><div style="font-size:22px;font-weight:650">${v}</div><div class="small">${sub || ""}</div></div>`;
+  $("#covsum").innerHTML = card("내부 호출 해석률", pct(t.rate), `high ${pct(t.high_rate)}`) + card("연결", t.resolved.toLocaleString(), `high ${t.high} · medium ${t.medium} · low ${t.low}`)
+    + card("미해석", t.unresolved.toLocaleString(), "프로젝트 내 같은 이름 함수 있음") + card("흔한 이름 미해석", t.common.toLocaleString(), "get/save/find 등") + card("외부 호출", t.external.toLocaleString(), "분모 제외");
+  $("#covlang").innerHTML = `<tr><th>언어</th><th>해석률</th><th></th><th>연결</th><th>미해석</th></tr>` + Object.entries(c.languages).map(([l, s]) => `<tr><td>${esc(l)}</td><td>${pct(s.rate)} <span class="small">(high ${pct(s.high_rate)})</span></td><td>${bar(s.rate, s.high_rate)}</td><td>${s.resolved}</td><td>${s.unresolved}</td></tr>`).join("");
+  $("#covhow").innerHTML = `<tr><th>방법</th><th>호출 수</th></tr>` + Object.entries(c.how).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.toLocaleString()}</td></tr>`).join("");
+  $("#covrepo").innerHTML = `<tr><th>레포</th><th>언어</th><th>해석률</th><th></th><th>high/med/low</th><th>미해석</th><th>흔한이름</th><th>끊긴 체인</th><th>자주 놓친 이름</th></tr>` +
+    c.repos.map(r => `<tr><td>${esc(r.repo)}</td><td>${esc(r.lang)}</td><td>${pct(r.rate)}</td><td>${bar(r.rate, r.high_rate)}</td><td class="small">${r.high}/${r.medium}/${r.low}</td><td>${r.unresolved}</td><td>${r.common}</td><td>${r.no_caller}${r.findings ? ` / ${r.findings}` : ""}</td><td class="mono small">${r.top_missing.map(m => esc(m.name) + "(" + m.count + ")").join(" ")}</td></tr>`).join("");
+}
+async function renderUnresolved(){
+  let r; try { r = await API.unresolved(); } catch(e) { $("#utable").innerHTML = `<tr><td>${esc(e.message)}</td></tr>`; return; }
+  $("#utable").innerHTML = `<tr><th>호출자</th><th>이름</th><th>수신자</th><th>코드</th><th>사유</th></tr>` +
+    r.map(u => `<tr><td class="mono small">${esc(u.caller)}</td><td class="mono">${esc(u.name)}</td><td class="mono">${esc(u.recv)}</td><td class="mono small">L${u.line} ${esc(u.code)}</td><td class="small">${esc(u.reason)}</td></tr>`).join("");
+}
+
+/* ================================================================ 분석 실행 (라이브) */
+let analyzeInit = false, logOffset = 0, pollH = null, lastRun = null;
+function initAnalyze(){
+  if (analyzeInit) return; analyzeInit = true;
+  $("#abrowse").onclick = () => browse($("#aroot").value);
+  $("#ascan").onclick = scanPreview;
+  $("#astart").onclick = async () => {
+    const root = $("#aroot").value.trim(); if (!root) { toast("폴더를 입력하세요"); return; }
+    try { await jpost("/api/analyze", {root, name:$("#aname").value, only:$("#aonly").value}); logOffset = 0; $("#joblog").textContent = ""; poll(); toast("분석을 시작했습니다"); }
+    catch(e) { toast(e.message, 4000); }
+  };
+  loadRuns();
+}
+async function browse(path){
+  let r; try { r = await jget("/api/ls", {path}); } catch(e) { toast(e.message); return; }
+  $("#aroot").value = r.path;
+  $("#adirs").innerHTML = `<div class="dirlist">` + (r.parent !== null && r.path ? `<div data-dir="${esc(r.parent)}">⬆ 상위 폴더</div>` : "") +
+    r.dirs.map(d => `<div data-dir="${esc(d.path)}">📁 ${esc(d.name)} ${d.repo ? '<span class="badge b-cat">git</span>' : ""}</div>`).join("") + `</div>`;
+  $("#adirs .dirlist").onclick = e => { const d = e.target.closest("[data-dir]"); if (d) browse(d.dataset.dir); };
+}
+async function scanPreview(){
+  const p = $("#aroot").value.trim(); if (!p) return;
+  $("#ascanres").innerHTML = `<div class="small">탐색 중…</div>`;
+  let r; try { r = await jget("/api/scan", {path:p}); } catch(e) { $("#ascanres").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
+  $("#ascanres").innerHTML = `<div class="note"><b>레포 ${r.count}개</b> 인식 (${Object.entries(r.kinds).map(([k, v]) => `${k === "git" ? ".git" : k === "marker" ? "빌드파일" : "폴더"} ${v}`).join(", ")})
+    <details><summary>목록 보기</summary><div class="mono" style="max-height:220px;overflow:auto">${r.repos.map(x => esc(x.path) + ` <span class="small">(${x.kind})</span>`).join("<br>")}</div></details></div>`;
+}
+async function poll(){
+  clearTimeout(pollH);
+  let st; try { st = await jget("/api/status", {log_offset:logOffset}); } catch(e) { pollH = setTimeout(poll, 3000); return; }
+  renderStats(st.stats);
+  const j = st.job;
+  if (j) {
+    if (j.log) { $("#joblog").textContent += j.log; $("#joblog").scrollTop = 1e9; }
+    logOffset = j.log_len;
+    $("#jobstate").textContent = `${j.kind === "load" ? "불러오기" : "분석"} · ${({running:"실행 중", done:"완료", failed:"실패"})[j.status]}`;
+    $("#astart").disabled = j.status === "running";
+    if (j.status === "running") { pollH = setTimeout(poll, 1200); return; }
+  }
+  if (st.run_id && st.run_id !== lastRun) { lastRun = st.run_id; onLoaded(); }
+  loadRuns();
+}
+function onLoaded(){
+  findingsInit = false; entriesInit = false; curF = null; if (cyS) { cyS.destroy(); cyS = null; }
+  toast("분석 결과가 로드되었습니다");
+  if (curView === "findings") initFindings();
+}
+async function loadRuns(){
+  let r; try { r = await jget("/api/runs"); } catch(e) { return; }
+  $("#runs").innerHTML = r.length ? `<table><tr><th>분석</th><th>폴더</th><th>결과</th><th></th></tr>` + r.map(x => `<tr><td class="mono small">${esc(x.id)}${x.id === lastRun ? ' <span class="badge b-high">로드됨</span>' : ""}</td><td class="mono small" style="word-break:break-all">${esc(x.root)}${x.only ? "<br>필터 " + esc(x.only) : ""}</td>
+    <td class="small">${x.summary ? `취약점 ${x.summary.findings} · 진입점 ${x.summary.entries} · 레포 ${x.summary.repos}` : "(미완료)"}</td>
+    <td style="white-space:nowrap"><button class="btn" data-load="${esc(x.id)}">불러오기</button> ${x.has_report ? `<a class="lnk" href="/runs/${encodeURIComponent(x.id)}/report.html" target="_blank">report</a> <a class="lnk" href="/runs/${encodeURIComponent(x.id)}/findings.csv">csv</a>` : ""}</td></tr>`).join("") + `</table>` : `<div class="small">아직 없음</div>`;
+  $("#runs").onclick = async e => { const b = e.target.closest("[data-load]"); if (!b) return; try { await jpost("/api/load", {id:b.dataset.load}); logOffset = 0; $("#joblog").textContent = ""; poll(); } catch(err) { toast(err.message, 4000); } };
+}
+
+/* ================================================================ 시작 */
+(async () => {
+  let st = null; try { st = await API.status(); } catch(e) {}
+  renderStats(st && st.stats);
+  if (LIVE) { lastRun = st && st.run_id; if (st && st.job && st.job.status === "running") poll(); show(st && st.run_id ? "findings" : "analyze"); }
+  else show("findings");
+})();
+})();
+</script>
+</body>
+</html>

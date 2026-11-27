@@ -1,0 +1,250 @@
+"""코드가 아닌 설정 파일/SQL 에서 연결 정보를 뽑는다.
+
+  web.xml               : 서블릿 URL 매핑, 필터(인증 필터) URL 패턴
+  struts.xml / struts-config.xml : 액션 경로 → 클래스.메서드
+  Spring XML            : <bean name="/x.do">, SimpleUrlHandlerMapping, <bean id class>
+  Spring Security XML   : <intercept-url>, <http pattern security="none">
+  *.sql 등              : 저장 프로시저/함수 정의, 내부 동적 SQL, 다른 프로시저 호출
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ..common import read_text, walk_files
+
+SQL_EXT = (".sql", ".prc", ".pks", ".pkb", ".pkg", ".fnc", ".trg", ".pls", ".plsql", ".ddl", ".tsql", ".psql")
+
+
+def _line(text: str, pos: int) -> int:
+    return text.count("\n", 0, pos) + 1
+
+
+def _tag(block: str, name: str) -> list[str]:
+    return [m.strip() for m in re.findall(rf"<{name}>\s*(.*?)\s*</{name}>", block, re.S)]
+
+
+def _attr(tag_text: str, name: str) -> str:
+    m = re.search(rf"\b{name}\s*=\s*[\"']([^\"']*)[\"']", tag_text)
+    return m.group(1) if m else ""
+
+
+def parse_webxml(text: str, rel: str) -> dict:
+    out = {"servlets": [], "filters": []}
+    cls_by_name = {}
+    for m in re.finditer(r"<servlet>(.*?)</servlet>", text, re.S):
+        n, c = _tag(m.group(1), "servlet-name"), _tag(m.group(1), "servlet-class")
+        if n and c:
+            cls_by_name[n[0]] = (c[0], _line(text, m.start()))
+    for m in re.finditer(r"<servlet-mapping>(.*?)</servlet-mapping>", text, re.S):
+        n = _tag(m.group(1), "servlet-name")
+        if n and n[0] in cls_by_name:
+            cls, _ = cls_by_name[n[0]]
+            out["servlets"].append({"cls": cls.split(".")[-1], "fqcn": cls, "paths": _tag(m.group(1), "url-pattern"),
+                                    "file": rel, "line": _line(text, m.start()), "name": n[0]})
+    fcls = {}
+    for m in re.finditer(r"<filter>(.*?)</filter>", text, re.S):
+        n, c = _tag(m.group(1), "filter-name"), _tag(m.group(1), "filter-class")
+        if n:
+            fcls[n[0]] = c[0] if c else ""
+    for m in re.finditer(r"<filter-mapping>(.*?)</filter-mapping>", text, re.S):
+        n = _tag(m.group(1), "filter-name")
+        if n:
+            out["filters"].append({"name": n[0], "cls": fcls.get(n[0], ""), "paths": _tag(m.group(1), "url-pattern"),
+                                   "file": rel, "line": _line(text, m.start())})
+    return out
+
+
+def parse_struts(text: str, rel: str) -> list[dict]:
+    out = []
+    # Struts2: <package namespace="/x"> <action name="login" class="..." method="...">
+    for pm in re.finditer(r"<package\b([^>]*)>(.*?)</package>", text, re.S):
+        ns = _attr(pm.group(1), "namespace").rstrip("/")
+        for am in re.finditer(r"<action\b([^>]*)>", pm.group(2)):
+            a = am.group(1)
+            name, cls = _attr(a, "name"), _attr(a, "class")
+            if name and cls:
+                out.append({"path": f"{ns}/{name}.action", "cls": cls.split(".")[-1],
+                            "method": _attr(a, "method") or "execute", "file": rel,
+                            "line": _line(text, pm.start(2) + am.start()), "framework": "struts2"})
+    # Struts1: <action path="/login" type="com.x.LoginAction" parameter="method">
+    for am in re.finditer(r"<action\b([^>]*\bpath\s*=[^>]*)>", text):
+        a = am.group(1)
+        path, cls = _attr(a, "path"), _attr(a, "type")
+        if path and cls:
+            out.append({"path": path + ".do", "cls": cls.split(".")[-1], "method": "execute", "file": rel,
+                        "line": _line(text, am.start()), "framework": "struts1",
+                        "dispatch": _attr(a, "parameter")})
+    return out
+
+
+def parse_spring_xml(text: str, rel: str) -> dict:
+    beans, urls, security = {}, [], []
+    for m in re.finditer(r"<bean\b([^>]*)>", text):
+        a = m.group(1)
+        bid, name, cls = _attr(a, "id"), _attr(a, "name"), _attr(a, "class")
+        if cls:
+            for b in filter(None, [bid] + re.split(r"[,\s]+", name)):
+                beans[b] = cls.split(".")[-1]
+                if b.startswith("/"):
+                    urls.append({"path": b, "cls": cls.split(".")[-1], "file": rel, "line": _line(text, m.start()),
+                                 "framework": "spring-xml"})
+    for m in re.finditer(r"<prop\s+key\s*=\s*[\"'](/[^\"']*)[\"']\s*>\s*([\w.\-]+)\s*</prop>", text):
+        urls.append({"path": m.group(1), "bean": m.group(2), "file": rel, "line": _line(text, m.start()),
+                     "framework": "spring-xml"})
+    for m in re.finditer(r"<entry\s+key\s*=\s*[\"'](/[^\"']*)[\"']\s+value-ref\s*=\s*[\"']([\w.\-]+)[\"']", text):
+        urls.append({"path": m.group(1), "bean": m.group(2), "file": rel, "line": _line(text, m.start()),
+                     "framework": "spring-xml"})
+    for m in re.finditer(r"<(?:security:)?intercept-url\b([^>]*)>", text):
+        a = m.group(1)
+        pat, acc = _attr(a, "pattern"), _attr(a, "access")
+        if pat:
+            public = bool(re.search(r"(?i)permitAll|IS_AUTHENTICATED_ANONYMOUSLY|ROLE_ANONYMOUS|isAnonymous", acc))
+            security.append({"patterns": [pat], "decision": "PUBLIC" if public else "REQUIRED", "file": rel,
+                             "line": _line(text, m.start()), "code": f"<intercept-url pattern=\"{pat}\" access=\"{acc}\">",
+                             "kind": "spring-security-xml"})
+    for m in re.finditer(r"<(?:security:)?http\b([^>]*\bsecurity\s*=\s*[\"']none[\"'][^>]*)>", text):
+        pat = _attr(m.group(1), "pattern")
+        if pat:
+            security.append({"patterns": [pat], "decision": "PUBLIC", "file": rel, "line": _line(text, m.start()),
+                             "code": f"<http pattern=\"{pat}\" security=\"none\">", "kind": "spring-security-xml"})
+    interceptors = []
+    for m in re.finditer(r"<mvc:interceptor>(.*?)</mvc:interceptor>", text, re.S):
+        blk = m.group(1)
+        cm = re.search(r"<bean\b[^>]*class\s*=\s*[\"']([^\"']+)", blk) or re.search(r"<ref\b[^>]*bean\s*=\s*[\"']([^\"']+)", blk)
+        if cm:
+            interceptors.append({"cls": cm.group(1).split(".")[-1],
+                                 "include": re.findall(r"<mvc:mapping\s+path\s*=\s*[\"']([^\"']+)", blk),
+                                 "exclude": re.findall(r"<mvc:exclude-mapping\s+path\s*=\s*[\"']([^\"']+)", blk),
+                                 "file": rel, "line": _line(text, m.start())})
+    return {"beans": beans, "urls": urls, "security": security, "interceptors": interceptors}
+
+
+# ----------------------------------------------------------------- 저장 프로시저
+
+_PROC_HEAD = re.compile(
+    r"(?im)^[ \t]*(?:CREATE\s+(?:OR\s+(?:REPLACE|ALTER)\s+)?|ALTER\s+)?(?:DEFINER\s*=\s*\S+\s+)?"
+    r"(PROCEDURE|PROC|FUNCTION)\s+([\w.\[\]\"`]+)")
+_DYN = [
+    (re.compile(r"(?i)\bEXEC(?:UTE)?\s*\(\s*(@\w+|'[^']*'\s*\+)"), "EXEC(동적 문자열)"),
+    (re.compile(r"(?i)\bsp_executesql\s+(@\w+|N?'[^']*'\s*\+)"), "sp_executesql"),
+    (re.compile(r"(?i)\bEXECUTE\s+IMMEDIATE\b"), "EXECUTE IMMEDIATE"),
+    (re.compile(r"(?i)\bDBMS_SQL\.PARSE\b"), "DBMS_SQL.PARSE"),
+    (re.compile(r"(?i)\bOPEN\s+\w+\s+FOR\s+(?!SELECT\b)[\w@:]+"), "OPEN cursor FOR 변수"),
+    (re.compile(r"(?i)\bPREPARE\s+\w+\s+FROM\s+@?\w+"), "PREPARE FROM 변수"),
+    (re.compile(r"(?i)\bEXECUTE\s+(?:format\s*\(|'[^']*'\s*\|\||[a-z_]\w*\s*(?:;|USING|INTO))"), "EXECUTE 동적 SQL"),
+]
+_PROC_CALL = re.compile(r"(?i)\b(?:EXEC(?:UTE)?|CALL)\s+(?!IMMEDIATE\b)(?!sp_executesql\b)([\w.\[\]\"`]+)")
+
+
+def _norm_proc(name: str) -> str:
+    return re.sub(r"[\[\]\"`]", "", name).split(".")[-1].lower()
+
+
+def parse_procedures(text: str, rel: str) -> list[dict]:
+    heads = list(_PROC_HEAD.finditer(text))
+    out = []
+    for i, h in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        body = text[h.start():end]
+        name = re.sub(r"[\[\]\"`]", "", h.group(2))
+        line0 = _line(text, h.start())
+        # 파라미터: MSSQL @p, 그 외 괄호 안 첫 토큰
+        params = list(dict.fromkeys(re.findall(r"@(\w+)", body[:body.find("AS") if "AS" in body[:2000] else 400])))
+        if not params:
+            pm = re.search(r"\(([^()]*(?:\([^()]*\)[^()]*)*)\)", body[:1500])
+            if pm:
+                for part in pm.group(1).split(","):
+                    toks = [t for t in re.split(r"\s+", part.strip()) if t and t.upper() not in ("IN", "OUT", "INOUT",
+                                                                                                    "NOCOPY")]
+                    if toks:
+                        params.append(toks[0].strip("\"`"))
+        lines = body.splitlines()
+        assigns: dict[str, list[str]] = {}
+        for ln in lines:
+            m = re.match(r"(?i)\s*(?:SET|SELECT)\s+@(\w+)\s*=\s*(.*)", ln) or re.match(r"\s*([a-z_]\w*)\s*:=\s*(.*)", ln, re.I)
+            if m:
+                assigns.setdefault(m.group(1).lower(), []).append(m.group(2))
+        dyn, calls = [], []
+        for j, ln in enumerate(lines):
+            for rx, label in _DYN:
+                if rx.search(ln):
+                    idents = {x.lower() for x in re.findall(r"@?([a-z_]\w*)", ln, re.I)}
+                    seen, work, flows = set(), list(idents), set()
+                    while work:
+                        v = work.pop()
+                        if v in seen:
+                            continue
+                        seen.add(v)
+                        if v in {p.lower() for p in params}:
+                            flows.add(v)
+                        for expr in assigns.get(v, []):
+                            work.extend(x.lower() for x in re.findall(r"@?([a-z_]\w*)", expr, re.I))
+                    dyn.append({"line": line0 + j, "code": ln.strip()[:200], "kind": label,
+                                "params": [p for p in params if p.lower() in flows]})
+                    break
+            for cm in _PROC_CALL.finditer(ln):
+                callee = _norm_proc(cm.group(1))
+                if callee and callee != _norm_proc(name) and not callee.startswith("@"):
+                    calls.append({"name": callee, "line": line0 + j, "code": ln.strip()[:200]})
+        out.append({"name": name, "norm": _norm_proc(name), "kind": h.group(1).upper(), "params": params[:40],
+                    "file": rel, "line": line0, "end_line": line0 + len(lines) - 1, "dyn": dyn, "calls": calls})
+    return out
+
+
+def _load_jsonc(text: str):
+    import json
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"(?m)^\s*//.*$|(?<=[,{\[\s])//[^\n\"]*$", "", text)
+    text = re.sub(r",\s*([}\]])", r"\1", text)
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def scan_configs(repo_dir: Path) -> dict:
+    res = {"servlets": [], "filters": [], "struts": [], "beans": {}, "xml_urls": [], "security": [], "procedures": [],
+           "interceptors": []}
+    res["tsconfig"], res["npm"] = [], []
+    for f in walk_files(repo_dir):
+        low = f.name.lower()
+        rel = f.relative_to(repo_dir).as_posix()
+        if (low.startswith("tsconfig") or low.startswith("jsconfig")) and low.endswith(".json"):
+            cfg = _load_jsonc(read_text(f) or "")
+            co = (cfg or {}).get("compilerOptions") or {}
+            if co.get("paths") or co.get("baseUrl"):
+                d = Path(rel).parent.as_posix()
+                res["tsconfig"].append({"dir": "" if d == "." else d,
+                                        "baseUrl": co.get("baseUrl", ""), "paths": co.get("paths") or {}})
+            continue
+        if low == "package.json":
+            cfg = _load_jsonc(read_text(f) or "") or {}
+            if cfg.get("name"):
+                d = Path(rel).parent.as_posix()
+                res["npm"].append({"name": cfg["name"], "dir": "" if d == "." else d,
+                                   "main": cfg.get("main") or cfg.get("module") or cfg.get("types") or ""})
+            continue
+        if low.endswith(SQL_EXT):
+            text = read_text(f)
+            if text and re.search(r"(?i)\b(PROCEDURE|FUNCTION)\b", text):
+                res["procedures"] += parse_procedures(text, rel)
+            continue
+        if not low.endswith(".xml"):
+            continue
+        text = read_text(f)
+        if not text:
+            continue
+        if low == "web.xml" or "<web-app" in text[:3000]:
+            w = parse_webxml(text, rel)
+            res["servlets"] += w["servlets"]
+            res["filters"] += w["filters"]
+        if "<struts" in text[:3000] or "struts-config" in low:
+            res["struts"] += parse_struts(text, rel)
+        if "<beans" in text[:5000] or "springframework" in text[:5000]:
+            sx = parse_spring_xml(text, rel)
+            res["beans"].update(sx["beans"])
+            res["xml_urls"] += sx["urls"]
+            res["security"] += sx["security"]
+            res["interceptors"] += sx["interceptors"]
+    return res

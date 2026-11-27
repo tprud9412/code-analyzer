@@ -1,0 +1,304 @@
+"""진입점별 인증 필요 여부 판정 (근거 포함).
+
+판정:
+  REQUIRED : 인증/권한 검사 근거가 명확함 (어노테이션, 보안 설정 경로 규칙, 인증 미들웨어/필터/인터셉터, 게이트웨이 인증)
+  PUBLIC   : 명시적으로 인증 제외 (permitAll, @Public, excludePathPatterns, security="none" ...)
+  LIKELY   : 추정 (상위 클래스/생성자의 세션 검사, 레거시 PHP 세션 체크 include 등)
+  UNKNOWN  : 근거 없음
+
+우선순위: 메서드 명시 > 클래스 명시 > 라우트 미들웨어 > 보안 설정 경로 규칙 > 인터셉터/필터 > 라우터 공통 미들웨어
+          > 게이트웨이 인증 > 추정 규칙
+"""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+
+from . import sinks as S
+
+REQ_ANNOS = {"PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed", "Authenticated", "RequiresAuthentication",
+             "RequiresPermissions", "RequiresRoles", "RequiresUser", "login_required", "permission_required",
+             "jwt_required", "user_passes_test", "staff_member_required", "auth_required", "token_required",
+             "requires_auth", "UseGuards", "Roles", "Auth", "Authorized", "Authorize"}
+PUB_ANNOS = {"PermitAll", "Public", "AllowAnonymous", "AnonymousAllowed", "SkipAuth", "NoAuth", "IgnoreAuth",
+             "csrf_exempt_public"}
+DECISIONS = {"permitAll": "PUBLIC", "anonymous": "PUBLIC", "authenticated": "REQUIRED", "fullyAuthenticated": "REQUIRED",
+             "hasRole": "REQUIRED", "hasAnyRole": "REQUIRED", "hasAuthority": "REQUIRED", "hasAnyAuthority": "REQUIRED",
+             "access": "REQUIRED", "denyAll": "REQUIRED", "rememberMe": "REQUIRED", "hasIpAddress": "REQUIRED"}
+GW_AUTH = {"tokenrelay", "jwt", "key-auth", "oauth2", "basic-auth", "openid-connect", "hmac-auth", "ldap-auth",
+           "auth_request", "auth_basic", "auth_jwt", "jwt-auth", "acl"}
+
+
+def _ant_regex(p: str) -> re.Pattern:
+    p = p.strip()
+    out, i = "", 0
+    while i < len(p):
+        if p.startswith("**", i):
+            out += ".*"
+            i += 2
+        elif p[i] == "*":
+            out += "[^/]*"
+            i += 1
+        elif p[i] == "?":
+            out += "."
+            i += 1
+        elif p[i] == "{":
+            j = p.find("}", i)
+            out += "[^/]+"
+            i = j + 1 if j > 0 else i + 1
+        else:
+            out += re.escape(p[i])
+            i += 1
+    return re.compile("^" + out + "$")
+
+
+def path_match(pattern: str, path: str) -> bool:
+    if not pattern:
+        return False
+    norm = re.sub(r"\{[^}]*\}|:\w+|<[^>]*>", "VAR", path or "/")
+    rx = _ant_regex(pattern if pattern.startswith("/") else "/" + pattern)
+    return bool(rx.match(norm) or rx.match(norm.rstrip("/") + "/") or
+                (pattern.endswith("/**") and norm.rstrip("/") == pattern[:-3].rstrip("/")))
+
+
+def _ev(kind, detail, file="", line=0, repo="", code=""):
+    return {"kind": kind, "detail": detail, "file": file, "line": line, "repo": repo, "code": code}
+
+
+class AuthDetector:
+    def __init__(self, g):
+        self.g = g
+        self.path_rules = defaultdict(list)     # repo -> [(patterns, decision, ev)] (순서 유지)
+        self.inter_rules = defaultdict(list)    # repo -> [(include, exclude, ev)]
+        self.router_mw = defaultdict(list)      # (repo, file, recv) -> [(line, ev)]
+        self.app_mw = defaultdict(list)         # repo -> [ev]
+        self.classes_by_fid = {}
+        for lst in g.classes.values():
+            for c in lst:
+                for m in c["methods"]:
+                    self.classes_by_fid[m] = c
+
+    # ---------------------------------------------------------------- 수집
+    def collect(self) -> None:
+        g = self.g
+        # 체인 호출(a.requestMatchers(..).permitAll().anyRequest().authenticated())은 모두 같은 라인에서 시작하므로
+        # 수신자 텍스트가 짧은(체인 앞쪽) 호출이 먼저 오도록 정렬한다 → 선언 순서 = 평가 순서
+        calls_sorted = sorted(enumerate(g.calls), key=lambda x: (g.funcs.get(x[1]["caller"], {}).get("file", ""),
+                                                                 x[1]["line"], len(x[1]["recv"])))
+        for _, c in calls_sorted:
+            fn = g.funcs.get(c["caller"])
+            if fn is None:
+                continue
+            repo, recv = fn["repo"], c["recv"]
+            # Spring Security DSL
+            if c["name"] in DECISIONS and re.search(r"(?i)(ant|request|mvc|regex|path|security)Matchers?\(|"
+                                                   r"anyRequest\(\)|anyExchange\(\)", recv):
+                last = max(recv.rfind("Matchers("), recv.rfind("matchers("))
+                if "anyRequest()" in recv[-20:] or "anyExchange()" in recv[-20:]:
+                    pats = ["/**"]
+                else:
+                    seg = recv[last:] if last >= 0 else recv
+                    pats = [p for p in re.findall(r"[\"']([^\"']+)[\"']", seg) if p.startswith("/")]
+                if pats:
+                    self.path_rules[repo].append((pats, DECISIONS[c["name"]], _ev(
+                        "spring-security", f"{', '.join(pats)} → {c['name']}()", fn["file"], c["line"], repo, c["code"])))
+            if c["name"] in ("antMatchers", "requestMatchers", "mvcMatchers") and "ignoring()" in recv:
+                pats = [_strip(a["text"]) for a in c["args"] if a["literal"]]
+                self.path_rules[repo].insert(0, (pats, "PUBLIC", _ev(
+                    "spring-security", f"web.ignoring() {', '.join(pats)}", fn["file"], c["line"], repo, c["code"])))
+            # Spring MVC 인터셉터
+            if c["name"] in ("addPathPatterns", "excludePathPatterns") and "addInterceptor" in recv:
+                im = re.search(r"addInterceptor\(\s*(?:new\s+)?([\w.]+)", recv)
+                iname = im.group(1) if im else recv
+                if S.auth_like(iname):
+                    pats = [_strip(a["text"]) for a in c["args"] if a["literal"]]
+                    pats += [p for a in c["args"] if not a["literal"] for p in re.findall(r"[\"'](/[^\"']*)", a["text"])]
+                    inc = pats if c["name"] == "addPathPatterns" else []
+                    exc = pats if c["name"] == "excludePathPatterns" else []
+                    if c["name"] == "excludePathPatterns":
+                        im2 = re.search(r"addPathPatterns\(([^)]*)\)", recv)
+                        if im2:
+                            inc = re.findall(r"[\"']([^\"']+)", im2.group(1))
+                    self.inter_rules[repo].append((inc, exc, _ev(
+                        "interceptor", f"{iname}: 포함 {inc or '-'} / 제외 {exc or '-'}", fn["file"], c["line"], repo,
+                        c["code"])))
+            # Express/Koa router.use(auth)
+            if c["name"] == "use" and fn["lang"] in ("javascript", "typescript", "tsx"):
+                mws = [a["text"] for a in c["args"] if not a["literal"]]
+                if any(S.auth_like(m.split("(")[0]) for m in mws):
+                    ev = _ev("middleware", f"{recv}.use({', '.join(m[:40] for m in mws)})", fn["file"], c["line"],
+                             repo, c["code"])
+                    path_lit = _strip(c["args"][0]["text"]) if c["args"][0]["literal"] else ""
+                    self.router_mw[(repo, fn["file"], recv)].append((c["line"], ev, path_lit))
+                    if recv in ("app", "server") and not path_lit:
+                        self.app_mw[repo].append(ev)
+        for repo, xc in g.xconf.items():
+            for s in xc.get("security", []):
+                self.path_rules[repo].append((s["patterns"], s["decision"], _ev(s["kind"], s["code"], s["file"],
+                                                                                 s["line"], repo, s["code"])))
+            for f in xc.get("filters", []):
+                if S.auth_like(f["name"]) or S.auth_like(f["cls"].split(".")[-1]):
+                    self.inter_rules[repo].append((f["paths"], [], _ev(
+                        "servlet-filter", f"web.xml filter {f['name']} ({f['cls'].split('.')[-1]}) → {f['paths']}",
+                        f["file"], f["line"], repo)))
+            for it in xc.get("interceptors", []):
+                if S.auth_like(it["cls"]):
+                    self.inter_rules[repo].append((it["include"], it["exclude"], _ev(
+                        "interceptor-xml", f"<mvc:interceptor> {it['cls']} 포함 {it['include']} 제외 {it['exclude']}",
+                        it["file"], it["line"], repo)))
+
+    # ---------------------------------------------------------------- 판정
+    def _anno_decision(self, annos, where, fn) -> tuple[str, dict] | None:
+        for a in annos:
+            nm = a["name"]
+            argtxt = " ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, a.get("kv", {}).values()))
+            if nm in PUB_ANNOS or S.public_like(nm):
+                return "PUBLIC", _ev("annotation", f"{where} @{nm}", fn["file"], a["line"], fn["repo"])
+            if nm == "UseGuards" and not S.auth_like(argtxt):
+                continue
+            if nm in REQ_ANNOS or S.auth_like(nm):
+                return "REQUIRED", _ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"],
+                                       fn["repo"])
+            if "dependencies" in a.get("kv", {}) and S.auth_like(argtxt):
+                return "REQUIRED", _ev("annotation", f"{where} dependencies={a['kv']['dependencies'][:60]}",
+                                       fn["file"], a["line"], fn["repo"])
+        return None
+
+    def decide(self, fid: str) -> dict:
+        g = self.g
+        fn = g.funcs[fid]
+        e = g.entries[fid]
+        repo, path = fn["repo"], e["path"]
+        evid = []
+        c = self.classes_by_fid.get(fid)
+
+        def result(status, ev, extra=()):
+            return {"status": status, "decisive": ev, "evidence": [ev] + [x for x in extra if x is not ev][:5]}
+
+        # 1. 메서드 어노테이션/데코레이터
+        d = self._anno_decision(fn["annotations"], "메서드", fn)
+        if d:
+            return result(*d)
+        for p, dv in (fn.get("param_defaults") or {}).items():
+            if "Depends(" in dv and S.auth_like(dv):
+                return result("REQUIRED", _ev("fastapi-depends", f"파라미터 {p} = {dv[:60]}", fn["file"], fn["line"], repo))
+        for an in sum(fn.get("param_annos", []), []):
+            if an in ("AuthenticationPrincipal", "CurrentUser", "LoginUser") or S.auth_like(an):
+                evid.append(_ev("param", f"파라미터 @{an} (로그인 사용자 주입)", fn["file"], fn["line"], repo))
+        # 2. 클래스
+        if c:
+            chain = self.g._class_chain(c["repo"], c["name"])
+            for cc in chain:
+                d = self._anno_decision(cc["annotations"], f"클래스 {cc['name']}", {"file": cc["file"], "repo": cc["repo"]})
+                if d:
+                    return result(*d)
+                attrs = cc.get("attrs", {})
+                pc = attrs.get("permission_classes") or attrs.get("authentication_classes")
+                if pc:
+                    if "AllowAny" in pc:
+                        return result("PUBLIC", _ev("drf", f"{cc['name']}.permission_classes = {pc}", cc["file"], cc["line"], repo))
+                    return result("REQUIRED", _ev("drf", f"{cc['name']}.permission_classes = {pc}", cc["file"], cc["line"], repo))
+                if any(b in ("LoginRequiredMixin", "PermissionRequiredMixin", "UserPassesTestMixin") for b in cc["bases"]):
+                    return result("REQUIRED", _ev("mixin", f"{cc['name']}({', '.join(cc['bases'])})", cc["file"], cc["line"], repo))
+            # Laravel 생성자 $this->middleware('auth')
+            for cc in chain:
+                for mid in self.g.methods.get((cc["repo"], cc["name"], "__construct"), []):
+                    for call in g._calls_by_caller.get(mid, []):
+                        if call["name"] == "middleware" and any(S.auth_like(_strip(a["text"])) for a in call["args"]):
+                            return result("REQUIRED", _ev("laravel", f"{cc['name']} 생성자 middleware", g.funcs[mid]["file"],
+                                                          call["line"], repo, call["code"]))
+        # 3. 라우트 미들웨어 (Express/Laravel)
+        note = e.get("note", "")
+        if note.startswith("미들웨어:"):
+            mws = [m.strip() for m in note[5:].split(",")]
+            am = [m for m in mws if S.auth_like(m.split("(")[0])]
+            if am:
+                return result("REQUIRED", _ev("route-middleware", f"라우트 미들웨어 {', '.join(am)}", e["file"], e["line"], repo, e["code"]))
+        if e["framework"] in ("laravel", "php-router"):
+            d = self._laravel_route(e, fn)
+            if d:
+                return result(*d)
+        # 4. 보안 설정 경로 규칙 (먼저 선언된 규칙 우선)
+        for pats, dec, ev in self.path_rules.get(repo, []):
+            if any(path_match(p, path) for p in pats):
+                return result(dec, ev, evid)
+        # 5. 인터셉터/필터
+        for inc, exc, ev in self.inter_rules.get(repo, []):
+            if any(path_match(p, path) for p in exc):
+                return result("PUBLIC", {**ev, "detail": "인증 인터셉터 제외 경로: " + ev["detail"]}, evid)
+        for inc, exc, ev in self.inter_rules.get(repo, []):
+            if any(path_match(p, path) for p in inc):
+                return result("REQUIRED", ev, evid)
+        # 6. 같은 라우터에 먼저 등록된 공통 미들웨어
+        recv = re.match(r"\s*(\w+)\.", e.get("code", ""))
+        for line, ev, pfx in self.router_mw.get((repo, e["file"], recv.group(1) if recv else ""), []):
+            if line < e["line"] and (not pfx or path.startswith(pfx)):
+                return result("REQUIRED", ev, evid)
+        if self.app_mw.get(repo):
+            evid.append({**self.app_mw[repo][0], "detail": "앱 전역 미들웨어 (적용 순서 확인 필요): " + self.app_mw[repo][0]["detail"]})
+        # 7. 게이트웨이 인증
+        ex = g.exposure.get(fid, {})
+        for m in ex.get("matches", []):
+            flt = (m["route"].get("filters") or "")
+            names = [x.strip().split("=")[0] for x in re.split(r"[;,]", flt) if x.strip()]
+            hit = [n for n in names if n.lower() in GW_AUTH or S.auth_like(n)]
+            if hit:
+                return result("REQUIRED", _ev("gateway", f"{m['route']['kind']} {m['route']['path']} 인증 필터 {hit}",
+                                              m["route"]["file"], 0, m["route"]["repo"]), evid)
+        # 8. 추정
+        if evid:
+            return result("LIKELY", evid[0], evid)
+        if c:
+            for cc in self.g._class_chain(c["repo"], c["name"])[1:]:
+                if S.auth_like(cc["name"]):
+                    return result("LIKELY", _ev("base-class", f"상위 클래스 {cc['name']} (인증 처리 추정)", cc["file"], cc["line"], repo))
+            for cc in self.g._class_chain(c["repo"], c["name"]):
+                for mid in self.g.methods.get((cc["repo"], cc["name"], "__construct"), []) + \
+                        self.g.methods.get((cc["repo"], cc["name"], cc["name"]), []):
+                    for call in g._calls_by_caller.get(mid, []):
+                        if re.search(r"(?i)session|is_?log(ged)?_?in|check_?(auth|login)|login_?check", call["code"]):
+                            return result("LIKELY", _ev("constructor", f"{cc['name']} 생성자 세션/로그인 검사",
+                                                        g.funcs[mid]["file"], call["line"], repo, call["code"]))
+        if e["framework"] == "php-file":
+            for call in g._calls_by_caller.get(fid, []):
+                if call["kind"] == "include" and S.auth_like(" ".join(a["text"] for a in call["args"])):
+                    return result("LIKELY", _ev("php-include", "인증/세션 체크 파일 include", fn["file"], call["line"], repo, call["code"]))
+                if "$_SESSION" in call["code"] and re.search(r"(?i)header|exit|die|redirect|location", call["code"]):
+                    return result("LIKELY", _ev("php-session", "세션 검사 후 리다이렉트/종료", fn["file"], call["line"], repo, call["code"]))
+        return {"status": "UNKNOWN", "decisive": None, "evidence": []}
+
+    def _laravel_route(self, e, fn):
+        g = self.g
+        repo, file = e["repo"], e["file"]
+        for c in g.calls:
+            cf = g.funcs.get(c["caller"])
+            if cf is None or cf["repo"] != repo or cf["file"] != file:
+                continue
+            if c["line"] == e["line"] and c["name"] in ("middleware", "withoutMiddleware"):
+                if any(S.auth_like(_strip(a["text"])) for a in c["args"]):
+                    return ("PUBLIC" if c["name"] == "withoutMiddleware" else "REQUIRED",
+                            _ev("laravel", f"라우트 ->{c['name']}(...)", file, c["line"], repo, c["code"]))
+        # 그룹: Route::middleware('auth')->group(function(){...})  /  Route::group(['middleware'=>'auth'], fn)
+        for f in g.funcs.values():
+            if f["repo"] == repo and f["file"] == file and f["kind"] == "anon" and f["line"] <= e["line"] <= f["end_line"]:
+                for c in g._calls_by_caller.get(next((x["caller"] for x in g.calls if x.get("target") == f["id"]), ""), []):
+                    if c["name"] == "group" and c["line"] == f["line"] and (
+                            S.auth_like(c["recv"]) or any("middleware" in a["text"] and S.auth_like(a["text"]) for a in c["args"])):
+                        return "REQUIRED", _ev("laravel", "auth 미들웨어 그룹 안의 라우트", file, c["line"], repo, c["code"])
+        return None
+
+
+def _strip(s: str) -> str:
+    return (s or "").strip().strip("\"'`")
+
+
+def detect_auth(g) -> None:
+    det = AuthDetector(g)
+    det.collect()
+    g.auth = {}
+    cnt = defaultdict(int)
+    for fid in g.entries:
+        r = det.decide(fid)
+        g.auth[fid] = r
+        cnt[r["status"]] += 1
+    print(f"[graph] 인증 판정 {dict(cnt)}")

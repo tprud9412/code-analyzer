@@ -1,0 +1,28 @@
+# 파일 이름을 custom.yml 로 바꾸면 다음 분석부터 적용된다 (rules/*.yml 전부 로드).
+# 종류(type): sink(기본) / sanitizer / auth / public
+
+# ---- sink: 자체 DB/명령 실행 유틸
+- id: my-db-exec
+  cat: SQLI            # SQLI NOSQLI CMDI CODE REFLECT SSRF PATH LFI DESER REDIRECT XSS SSTI
+  sev: critical        # critical high medium low
+  fam: java            # java php python js
+  names: [executeRawSql, runQuery]
+  recv: "(?i)dbutil|commondao"   # 수신자 정규식 (생략하면 무관)
+  args: [0]            # 검사할 인자 인덱스, 또는 all
+  # concat: true       # 인자가 문자열 조립일 때만
+  # code: "(?i)select" # 호출 라인에 이 패턴이 있을 때만
+
+# ---- sanitizer: 거친 값은 해당 카테고리에서 제외
+- type: sanitizer
+  id: my-sql-safe
+  fam: java
+  names: [toSafeSql, escapeSql]
+  cats: [SQLI]
+
+# ---- auth: 인증 미들웨어/어노테이션/인터셉터/필터 이름 (부분 일치)
+- type: auth
+  names: [checkMember, MemberOnly, needLogin]
+
+# ---- public: 인증 예외 표시 이름
+- type: public
+  names: [NoLoginRequired]

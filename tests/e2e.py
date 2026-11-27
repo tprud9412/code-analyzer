@@ -1,0 +1,134 @@
+"""설치 검증용 통합 테스트: tests/fixture 의 가짜 서비스 묶음을 분석해서 기대 결과와 비교.
+
+  python tests/e2e.py          (.venv 의 python 으로 실행)
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+
+EXPECTED = {
+    # (레포, 파일 끝부분, 카테고리) -> 판정
+    ("grp/user-service", "UserMapper.xml", "SQLI"): "EXTERNAL",        # 게이트웨이 → 컨트롤러 → 서비스 → MyBatis ${}
+    ("grp/user-service", "UserController.java", "SSRF"): "EXTERNAL",   # @Value URL + 파라미터
+    ("grp/report-service", "main.py", "CMDI"): "EXTERNAL",             # 내부 API지만 user-service가 HTTP로 중계
+    ("grp/file-svc", "routes.ts", "PATH"): "EXTERNAL",
+    ("grp/file-svc", "routes.ts", "CMDI"): "EXTERNAL",
+    ("grp/board-php", "list.php", "SQLI"): "DIRECT_FILE",
+    ("grp/board-php", "Admin.php", "PATH"): "INTERNAL_ENTRY",
+    ("grp/legacy-batch", "OldJob.java", "SQLI"): "NO_CALLER",
+    ("grp/order-service", "OrderRepository.java", "SQLI"): "EXTERNAL",   # search(): permitAll 경로 (아래 인증 검사)
+    ("grp/billing-service", "BillingListener.java", "CMDI"): "EXTERNAL",  # Kafka 소비자 ← order-service 생산자
+    ("grp/db-scripts", "sp_find_order.sql", "SQLI"): "EXTERNAL",         # 프로시저 내부 EXEC(@sql)
+    ("grp/py-api", "items.py", "SQLI"): "INTERNAL_ENTRY",                # SQLAlchemy text(f"...")
+    ("grp/node-api", "products.ts", "SQLI"): "INTERNAL_ENTRY",           # TypeORM where(`${}`)
+    ("grp/legacy-web", "DownloadServlet.java", "PATH"): "INTERNAL_ENTRY",  # web.xml 서블릿 매핑
+}
+# 같은 파일에 sink 가 여러 개인 경우: (레포, 파일, 라인) -> 판정
+EXPECTED_LINE = {
+    ("grp/order-service", "OrderRepository.java", 13): "SANITIZED",      # Long.parseLong 거친 id
+    ("grp/node-api", "products.ts", 6): "SANITIZED",                      # parseInt 거친 id
+    # --- 해석 정확도 (resolve-lab: 같은 이름의 미끼 클래스/함수가 있음)
+    ("grp/resolve-lab", "Helper.java@a", 5): "INTERNAL_ENTRY",           # import com.ex.a.Helper → a 패키지
+    ("grp/resolve-lab", "Helper.java@b", 5): "NO_CALLER",                # 미끼: import 안 된 b 패키지
+    ("grp/resolve-lab", "Executor.java", 5): "INTERNAL_ENTRY",           # 체인/대입/Lombok getter 반환 타입
+    ("grp/resolve-lab", "shell.ts", 4): "INTERNAL_ENTRY",                # tsconfig 별칭 @/util/shell
+    ("grp/resolve-lab", "cmd.py", 5): "INTERNAL_ENTRY",                  # from app.services.cmd import
+    ("grp/resolve-lab", "Runner.php@A", 5): "INTERNAL_ENTRY",            # use App\A\Runner
+    ("grp/resolve-lab", "Runner.php@B", 5): "NO_CALLER",                 # 미끼
+}
+# 경로에 반드시 등장해야 하는 진입점 (파일, 라인) -> {라벨}
+EXPECTED_PATH_ENTRIES = {
+    ("grp/resolve-lab", "Executor.java", 5): {"GET /lab/chain", "GET /lab/local", "GET /lab/lombok"},
+    ("grp/resolve-lab", "Helper.java@a", 5): {"GET /lab/a"},
+}
+# 최고 신뢰도가 high 여야 하는 결과 (이름 기반 추정이 아니라 import 근거)
+EXPECTED_HIGH = {("grp/resolve-lab", "shell.ts", 4), ("grp/resolve-lab", "cmd.py", 5),
+                 ("grp/resolve-lab", "Helper.java@a", 5), ("grp/resolve-lab", "Runner.php@A", 5)}
+EXPECTED_AUTH = {
+    ("grp/order-service", "OrderRepository.java", 9): "PUBLIC",          # requestMatchers(...).permitAll()
+    ("grp/billing-service", "BillingListener.java", 7): "REQUIRED",       # 생산자 쪽 진입점 anyRequest().authenticated()
+    ("grp/py-api", "items.py", 8): "REQUIRED",                            # Depends(get_current_user)
+    ("grp/file-svc", "routes.ts", 10): "REQUIRED",                        # router.get(..., auth, ...)
+}
+EXPECTED_ENTRY = {("grp/legacy-web", "/download", "servlet(web.xml)")}
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        repos = Path(tmp) / "repos"
+        shutil.copytree(HERE / "fixture", repos)
+        for d in (repos / "grp").iterdir():
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+        out = Path(tmp) / "out"
+        subprocess.run([sys.executable, str(ROOT / "cli.py"), "analyze", "--root", str(repos), "--out", str(out),
+                        "--workers", "2"], check=True)
+        findings = json.loads((out / "findings.json").read_text(encoding="utf-8"))
+        got, by_line, auth, entries_in, conf = {}, {}, {}, {}, {}
+
+        def short(path: str) -> str:
+            # 같은 파일 이름이 여러 개인 경우 상위 폴더로 구분: com/ex/a/Helper.java -> Helper.java@a
+            parts = path.split("/")
+            if parts[-1] in ("Helper.java", "Runner.php") and len(parts) > 1:
+                return f"{parts[-1]}@{parts[-2]}"
+            return parts[-1]
+        for f in findings:
+            s = f["sink"]
+            lk = (s["repo"], short(s["file"]), s["line"])
+            entries_in[lk] = {st["label"] for p in f["paths"] for st in p["steps"] if st["kind"] == "entry"}
+            conf[lk] = f["confidence"]
+            k = (s["repo"], s["file"].split("/")[-1], s["cat"])
+            # 같은 키가 여러 개면 가장 높은 판정을 사용
+            if k not in got or f["verdict"] != "SANITIZED":
+                got[k] = got.get(k) if got.get(k) not in (None, "SANITIZED") else f["verdict"]
+            by_line[lk] = f["verdict"]
+            auth[lk] = f.get("auth")
+        fails = 0
+        for k, v in EXPECTED.items():
+            ok = got.get(k) == v
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} {k[0]}/{k[1]} [{k[2]}] 기대={v} 결과={got.get(k)}")
+        for k, v in EXPECTED_LINE.items():
+            ok = by_line.get(k) == v
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} {k[0]}/{k[1]}:{k[2]} 기대={v} 결과={by_line.get(k)}")
+        for k, v in EXPECTED_PATH_ENTRIES.items():
+            ok = v <= entries_in.get(k, set())
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} 경로 진입점 {k[1]}:{k[2]} 기대⊇{sorted(v)} 결과={sorted(entries_in.get(k, []))}")
+        for k in EXPECTED_HIGH:
+            ok = conf.get(k) == "high"
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} 신뢰도 high {k[1]}:{k[2]} 결과={conf.get(k)}")
+        for k, v in EXPECTED_AUTH.items():
+            ok = auth.get(k) == v
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} 인증 {k[0]}/{k[1]}:{k[2]} 기대={v} 결과={auth.get(k)}")
+        import csv
+        with open(out / "entries.csv", encoding="utf-8-sig") as fh:
+            ents = {(r["repo"], r["path"], r["framework"]) for r in csv.DictReader(fh)}
+        for k in EXPECTED_ENTRY:
+            ok = k in ents
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} 진입점 {k}")
+        if (k := ("grp/user-service", "UserServiceImpl.java", "SQLI")) in got:
+            print(f"FAIL 상수만 전달되는 jdbcTemplate 호출이 보고됨: {got[k]}")
+            fails += 1
+        with open(out / "wrapper_candidates.csv", encoding="utf-8-sig") as fh:
+            wr = [r["function"] for r in csv.DictReader(fh)]
+        ok = "CommonDao.runSql" in wr
+        fails += not ok
+        print(f"{'OK  ' if ok else 'FAIL'} 래퍼 후보 CommonDao.runSql (결과 {wr})")
+        print("\n통과" if not fails else f"\n실패 {fails}건")
+        return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,16 @@
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: user
+          uri: lb://user-service
+          predicates: [ "Path=/api/users/**" ]
+          filters: [ "StripPrefix=1" ]
+        - id: files
+          uri: http://file-svc:3000
+          predicates: [ "Path=/api/files/**" ]
+          filters: [ "StripPrefix=1" ]
+        - id: orders
+          uri: lb://order-service
+          predicates: [ "Path=/api/orders/**" ]
+          filters: [ "StripPrefix=1" ]

@@ -1,0 +1,13 @@
+# 분석 대상 소스와 결과는 커밋하지 않는다
+/repos/
+/output/
+/*.csv
+/*.json
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.idea/
+.vscode/

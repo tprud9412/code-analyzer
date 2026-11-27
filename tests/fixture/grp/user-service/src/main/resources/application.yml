@@ -1,0 +1,5 @@
+spring:
+  application:
+    name: user-service
+report:
+  url: http://report-service:8080

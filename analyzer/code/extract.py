@@ -1,0 +1,1123 @@
+"""tree-sitter 기반 언어별 사실(fact) 추출기.
+
+파일 하나에서 다음을 뽑는다.
+  functions : 함수/메서드 (파라미터, 어노테이션/데코레이터, 지역 대입 정보 포함)
+  calls     : 호출 지점 (호출 대상 이름, 수신자, 인자 분석, 라인)
+  classes   : 클래스 (상속/구현, 필드 타입, 어노테이션)
+  routes    : 프레임워크 라우트 등록 (Express, Laravel, Django urls 등 '호출'로 등록되는 것)
+
+어노테이션/데코레이터 기반 라우트(Spring, NestJS, FastAPI 등)는 functions 의
+annotations 를 보고 graph 단계에서 판단한다.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import tree_sitter_java
+import tree_sitter_javascript
+import tree_sitter_php
+import tree_sitter_python
+import tree_sitter_typescript
+from tree_sitter import Language, Node, Parser
+
+_LANGS = {
+    "java": Language(tree_sitter_java.language()),
+    "python": Language(tree_sitter_python.language()),
+    "php": Language(tree_sitter_php.language_php()),
+    "typescript": Language(tree_sitter_typescript.language_typescript()),
+    "tsx": Language(tree_sitter_typescript.language_tsx()),
+    "javascript": Language(tree_sitter_javascript.language()),
+}
+EXT_TO_LANG = {
+    ".java": "java", ".py": "python", ".php": "php", ".phtml": "php", ".inc": "php",
+    ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "tsx",
+    ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
+}
+_PARSERS: dict[str, Parser] = {}
+
+# 외부 입력(source) 패턴: 표현식 텍스트에 대해 검사
+SOURCE_PATTERNS = {
+    "java": re.compile(r"\.(getParameter|getParameterValues|getParameterMap|getHeader|getHeaders|getQueryString|"
+                       r"getInputStream|getReader|getCookies|getRequestURI|getPathInfo|getPart|getParts)\s*\("),
+    "php": re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\b|php://input|\$request->(input|get|query|post|all|"
+                      r"file|cookie|header|json|getContent)\s*\(|\$this->input->(get|post|cookie|get_post|server)\s*\(|"
+                      r"\bRequest::(input|get|query|all)\s*\(|\binput\s*\("),
+    "python": re.compile(r"\brequest\.(args|form|values|json|data|files|cookies|headers|GET|POST|body|"
+                         r"query_params|path_params|get_json|COOKIES|META|FILES)\b|\binput\s*\("),
+    "js": re.compile(r"\b(req|request|ctx\.request|ctx)\.(query|body|params|headers|cookies|files|file|url|"
+                     r"originalUrl|path|get)\b|location\.(search|hash|href)|document\.(URL|cookie|referrer)|"
+                     r"window\.location|URLSearchParams|process\.argv"),
+}
+
+TEXT_LIMIT = 300
+
+
+def lang_of(path: Path) -> str | None:
+    lang = EXT_TO_LANG.get(path.suffix.lower())
+    if lang == "javascript" and path.name.endswith(".min.js"):
+        return None
+    return lang
+
+
+def _parser(lang: str) -> Parser:
+    p = _PARSERS.get(lang)
+    if p is None:
+        p = _PARSERS[lang] = Parser(_LANGS[lang])
+    return p
+
+
+def _t(node: Node | None, src: bytes) -> str:
+    if node is None:
+        return ""
+    return src[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+
+
+def _strip_quotes(s: str) -> str:
+    s = s.strip()
+    if len(s) >= 2 and s[0] in "\"'`" and s[-1] == s[0]:
+        return s[1:-1]
+    return s
+
+
+_CONST_NAME = re.compile(r"^[A-Z][A-Z0-9_]+$")
+
+
+class FileExtractor:
+    def __init__(self, repo: str, rel: str, lang: str, src: bytes):
+        self.repo, self.rel, self.lang, self.src = repo, rel, lang, src
+        self.family = "js" if lang in ("typescript", "tsx", "javascript") else lang
+        self.lines = src.decode("utf-8", errors="replace").splitlines()
+        self.functions: list[dict] = []
+        self.calls: list[dict] = []
+        self.classes: list[dict] = []
+        self.routes: list[dict] = []
+        self._source_re = SOURCE_PATTERNS[self.family]
+        self._fn_stack: list[dict] = []
+        self._cls_stack: list[dict] = []
+        self._pending_decorators: list[dict] = []
+
+    # ------------------------------------------------------------------ util
+    def code_line(self, line: int) -> str:
+        if 1 <= line <= len(self.lines):
+            return self.lines[line - 1].strip()[:TEXT_LIMIT]
+        return ""
+
+    def new_function(self, name: str, node: Node, params: list[str], kind: str = "function",
+                     annotations: list[dict] | None = None, param_types: dict | None = None,
+                     param_annos: list[list[str]] | None = None) -> dict:
+        cls = self._cls_stack[-1]["name"] if self._cls_stack else ""
+        line = node.start_point[0] + 1
+        fid = f"{self.repo}::{self.rel}::{(cls + '.') if cls else ''}{name}@{line}"
+        fn = {
+            "id": fid, "repo": self.repo, "file": self.rel, "lang": self.lang, "name": name, "cls": cls,
+            "line": line, "end_line": node.end_point[0] + 1, "params": params, "kind": kind,
+            "annotations": annotations or [], "param_types": param_types or {},
+            "param_annos": param_annos or [[] for _ in params],
+            "assigns": {}, "local_types": {}, "has_body": True,
+        }
+        ret = self._ret_type(node)
+        if ret:
+            fn["ret"] = ret
+        self.functions.append(fn)
+        if self._cls_stack:
+            self._cls_stack[-1]["methods"].append(fid)
+        return fn
+
+    _WRAPPERS = re.compile(r"^(Promise|Observable|Optional|Mono|Flux|Future|CompletableFuture|Awaitable|"
+                           r"Coroutine|Maybe|Single|Callable)\s*[<\[](.*)[>\]]$")
+    _NO_TYPE = {"void", "any", "unknown", "none", "never", "object", "mixed", "self", "static", "string", "number",
+                "boolean", "int", "long", "float", "double", "str", "bool", "dict", "list", "array", "iterable",
+                "string[]", "char", "byte", "short", "null", "undefined", "integer"}
+
+    @classmethod
+    def clean_type(cls, t: str) -> str:
+        t = (t or "").strip().lstrip(":").replace("->", "").strip().lstrip("?").strip("'\" ")
+        for _ in range(3):
+            m = cls._WRAPPERS.match(t)
+            if not m:
+                break
+            t = m.group(2).split(",")[-1].strip() if m.group(1) == "Coroutine" else m.group(2).strip()
+        t = t.split("|")[0].strip()
+        t = re.sub(r"<.*>|\[.*\]", "", t).strip()
+        t = t.split(".")[-1].split("\\")[-1].strip()
+        return "" if t.lower() in cls._NO_TYPE or not re.match(r"^[A-Za-z_]\w*$", t) else t
+
+    def _ret_type(self, node: Node) -> str:
+        if node.type == "method_declaration" and self.family == "java":
+            t = node.child_by_field_name("type")
+        else:
+            t = node.child_by_field_name("return_type")
+        return self.clean_type(_t(t, self.src)) if t is not None else ""
+
+    _CALL_TYPES = {"method_invocation", "call", "call_expression", "function_call_expression", "member_call_expression",
+                   "scoped_call_expression", "nullsafe_member_call_expression", "object_creation_expression",
+                   "new_expression"}
+
+    def _unwrap(self, n: Node | None) -> Node | None:
+        while n is not None and n.type in ("await_expression", "parenthesized_expression", "await", "non_null_expression",
+                                           "as_expression"):
+            kids = n.named_children
+            n = kids[0] if kids else None
+        return n
+
+    @staticmethod
+    def cid(n: Node) -> str:
+        return f"{n.start_byte}:{n.end_byte}"
+
+    _NUM_CAST = {"int", "long", "short", "byte", "double", "float", "integer", "bool", "boolean"}
+
+    def _call_name(self, n: Node) -> tuple[str, list[tuple[Node, str]]]:
+        """호출 노드면 (이름, [(자식노드, 'recv'|'args')]) 반환, 아니면 ("", [])."""
+        ty = n.type
+        f = n.child_by_field_name
+        if ty == "method_invocation":
+            return _t(f("name"), self.src), [(f("object"), "recv"), (f("arguments"), "args")]
+        if ty == "object_creation_expression" and self.family == "java":
+            return _t(f("type"), self.src).split("<")[0].split(".")[-1], [(f("arguments"), "args")]
+        if ty in ("call", "call_expression", "new_expression"):
+            fnode = f("function") or f("constructor")
+            args = f("arguments")
+            if fnode is not None and fnode.type in ("attribute", "member_expression"):
+                nm = fnode.child_by_field_name("attribute") or fnode.child_by_field_name("property")
+                return _t(nm, self.src), [(fnode.child_by_field_name("object"), "recv"), (args, "args")]
+            return _t(fnode, self.src).split(".")[-1], [(args, "args")]
+        if ty == "function_call_expression":
+            return _t(f("function"), self.src).split("\\")[-1], [(f("arguments"), "args")]
+        if ty in ("member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"):
+            return _t(f("name"), self.src), [(f("object") or f("scope"), "recv"), (f("arguments"), "args")]
+        if ty == "cast_expression":
+            t = _t(f("type"), self.src).strip("() ").lower()
+            if t in self._NUM_CAST:
+                return "cast:" + t, [(f("value"), "args")]
+        return "", []
+
+    def analyze_expr(self, node: Node | None) -> dict:
+        """표현식에서 참조 식별자, 외부입력 여부, 리터럴 여부를 계산.
+
+        calls: 표현식 안의 호출마다 그 호출이 '직접' 감싸는 식별자 (sanitizer 판정용)
+        free : 어떤 호출에도 감싸이지 않은 식별자
+        """
+        if node is None:
+            return {"text": "", "idents": [], "literal": True, "sources": [], "calls": [], "free": []}
+        text = _t(node, self.src)
+        idents: list[str] = []
+        free: list[str] = []
+        calls: list[dict] = []
+        stack: list[tuple[Node, int | None]] = [(node, None)]
+
+        def add(name: str, owner):
+            idents.append(name)
+            (free if owner is None else calls[owner]["idents"]).append(name)
+
+        while stack:
+            n, owner = stack.pop()
+            if n is None:
+                continue
+            ty = n.type
+            if ty in ("identifier", "variable_name", "property_identifier", "shorthand_property_identifier"):
+                name = _t(n, self.src).lstrip("$")
+                if ty == "property_identifier" and n.parent is not None and n.parent.type == "member_expression"                         and n.parent.child_by_field_name("property") == n:
+                    obj = n.parent.child_by_field_name("object")
+                    if obj is not None and obj.type == "this":
+                        add("this." + name, owner)
+                    continue
+                if ty == "variable_name" and n.parent is not None and n.parent.type == "variable_name":
+                    continue
+                add(name, owner)
+                if ty == "variable_name":
+                    continue
+            if ty == "member_access_expression" and self.family == "php":
+                obj = n.child_by_field_name("object")
+                nm = n.child_by_field_name("name")
+                if obj is not None and _t(obj, self.src) == "$this" and nm is not None:
+                    add("this." + _t(nm, self.src), owner)
+                    continue
+            if ty == "field_access" and self.family == "java":
+                obj = n.child_by_field_name("object")
+                fld = n.child_by_field_name("field")
+                if obj is not None and obj.type == "this" and fld is not None:
+                    add("this." + _t(fld, self.src), owner)
+                    continue
+            if ty == "attribute" and self.family == "python":
+                obj = n.child_by_field_name("object")
+                attr = n.child_by_field_name("attribute")
+                if obj is not None and _t(obj, self.src) == "self" and attr is not None:
+                    add("this." + _t(attr, self.src), owner)
+                    continue
+            cname, parts = self._call_name(n)
+            if cname:
+                idx = len(calls)
+                recv_node = next((c for c, k in parts if k == "recv" and c is not None), None)
+                calls.append({"name": cname, "recv": _t(recv_node, self.src)[:80] if recv_node is not None else "",
+                              "idents": [], "text": _t(n, self.src)[:200]})
+                # 호출 대상 이름 자체는 데이터가 아니므로 제외 (수신자와 인자는 이 호출 소유)
+                for c, _k in parts:
+                    if c is not None:
+                        stack.append((c, idx))
+                continue
+            if ty in ("type_identifier", "scoped_type_identifier", "generic_type", "integral_type", "cast_type"):
+                continue
+            stack.extend((c, owner) for c in n.children)
+
+        def clean(lst):
+            return [i for i in dict.fromkeys(lst)
+                    if i not in ("this", "self", "true", "false", "null", "None", "True", "False", "undefined")
+                    and not _CONST_NAME.match(i)]
+        idents, free = clean(idents), clean(free)
+        for c in calls:
+            c["idents"] = clean(c["idents"])
+        calls = [c for c in calls if c["idents"] or self._source_re.search(c["text"])][:16]
+        sources = [m.group(0) for m in self._source_re.finditer(text)]
+        return {"text": text[:TEXT_LIMIT], "idents": idents, "literal": not idents and not sources,
+                "sources": sorted(set(sources)), "calls": calls, "free": free}
+
+    def add_call(self, node: Node, name: str, recv: str, arg_nodes: list[Node], kind: str = "call",
+                 arg_names: list[str | None] | None = None) -> dict | None:
+        fn = self._fn_stack[-1] if self._fn_stack else None
+        if fn is None:
+            return None
+        line = node.start_point[0] + 1
+        args = [self.analyze_expr(a) for a in arg_nodes]
+        if arg_names:
+            for a, n in zip(args, arg_names):
+                if n:
+                    a["name"] = n
+        call = {"caller": fn["id"], "name": name, "recv": recv[:120], "args": args, "line": line,
+                "code": self.code_line(line), "kind": kind, "cid": self.cid(node)}
+        # 체인 호출: 수신자가 다른 호출의 결과인 경우 그 호출을 가리킨다 (a.getB().doC())
+        _, parts = self._call_name(node)
+        rn = self._unwrap(next((c for c, k in parts if k == "recv" and c is not None), None))
+        if rn is not None and rn.type in self._CALL_TYPES:
+            call["recv_cid"] = self.cid(rn)
+        self.calls.append(call)
+        return call
+
+    def add_assign(self, var: str, value: Node | None, line: int, vtype: str = "") -> None:
+        if not self._fn_stack or not var:
+            return
+        fn = self._fn_stack[-1]
+        info = self.analyze_expr(value) if value is not None else             {"idents": [], "sources": [], "text": "", "calls": [], "free": []}
+        entry = {"idents": info["idents"], "sources": info["sources"], "line": line, "text": info["text"][:150],
+                 "calls": info["calls"], "free": info["free"]}
+        vn = self._unwrap(value)
+        if vn is not None and vn.type in self._CALL_TYPES:
+            entry["from_cid"] = self.cid(vn)   # x = repo.find(id) → x 의 타입은 find 의 반환 타입
+        fn["assigns"].setdefault(var, []).append(entry)
+        if vtype:
+            fn["local_types"][var] = vtype
+
+    # ------------------------------------------------------------------ run
+    def run(self) -> dict:
+        tree = _parser(self.lang).parse(self.src)
+        root = tree.root_node
+        # 파일 최상위 코드도 하나의 실행 단위로 본다 (PHP 직접 접근, 스크립트, JS 모듈 최상위)
+        top = self.new_function("<file>", root, [], kind="file")
+        top["end_line"] = root.end_point[0] + 1
+        top.update(scan_imports(self.family, self.src.decode("utf-8", errors="replace")))
+        self._fn_stack.append(top)
+        getattr(self, f"visit_{self.family}")(root)
+        self._fn_stack.pop()
+        for c in self.classes:
+            c["package"] = top.get("package", "")
+        return {"functions": self.functions, "calls": self.calls, "classes": self.classes, "routes": self.routes}
+
+    def visit_children(self, node: Node, visitor):
+        for c in node.children:
+            visitor(c)
+
+    # ================================================================== JAVA
+    def _java_annotations(self, modifiers: Node | None) -> list[dict]:
+        annos = []
+        if modifiers is None:
+            return annos
+        for c in modifiers.children:
+            if c.type in ("annotation", "marker_annotation"):
+                name = _t(c.child_by_field_name("name"), self.src).split(".")[-1]
+                args, kv = [], {}
+                al = c.child_by_field_name("arguments")
+                if al is not None:
+                    for a in al.named_children:
+                        if a.type == "element_value_pair":
+                            k = _t(a.child_by_field_name("key"), self.src)
+                            kv[k] = self._java_anno_value(a.child_by_field_name("value"))
+                        else:
+                            args.append(self._java_anno_value(a))
+                annos.append({"name": name, "args": args, "kv": kv, "line": c.start_point[0] + 1})
+        return annos
+
+    def _java_anno_value(self, v: Node | None):
+        if v is None:
+            return ""
+        if v.type == "element_value_array_initializer" or v.type == "array_initializer":
+            return [self._java_anno_value(x) for x in v.named_children]
+        return _strip_quotes(_t(v, self.src))
+
+    @staticmethod
+    def _simple_type(t: str) -> str:
+        t = re.sub(r"<.*>", "", t).replace("[]", "").strip()
+        return t.split(".")[-1]
+
+    def visit_java(self, node: Node):
+        ty = node.type
+        if ty in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration"):
+            name = _t(node.child_by_field_name("name"), self.src)
+            mods = next((c for c in node.children if c.type == "modifiers"), None)
+            sup = node.child_by_field_name("superclass")
+            ifs = node.child_by_field_name("interfaces")
+            ext = next((c for c in node.children if c.type == "extends_interfaces"), None)
+            bases = []
+            if sup is not None:
+                bases.append(self._simple_type(_t(sup, self.src).replace("extends", "")))
+            for part in (ifs, ext):
+                if part is not None:
+                    for tnode in part.named_children:
+                        for tt in (tnode.named_children if tnode.type == "type_list" else [tnode]):
+                            bases.append(self._simple_type(_t(tt, self.src)))
+            cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
+                   "kind": ty.split("_")[0], "bases": bases, "fields": {}, "field_annos": {},
+                   "annotations": self._java_annotations(mods), "methods": []}
+            self.classes.append(cls)
+            self._cls_stack.append(cls)
+            body = node.child_by_field_name("body")
+            if body is not None:
+                self.visit_children(body, self.visit_java)
+            self._cls_stack.pop()
+            return
+        if ty == "field_declaration" and self._cls_stack:
+            ftype = self._simple_type(_t(node.child_by_field_name("type"), self.src))
+            mods = next((c for c in node.children if c.type == "modifiers"), None)
+            annos = self._java_annotations(mods)
+            for d in node.children:
+                if d.type == "variable_declarator":
+                    fname = _t(d.child_by_field_name("name"), self.src)
+                    self._cls_stack[-1]["fields"][fname] = ftype
+                    if annos:
+                        self._cls_stack[-1]["field_annos"][fname] = annos
+            return
+        if ty in ("method_declaration", "constructor_declaration"):
+            name = _t(node.child_by_field_name("name"), self.src)
+            mods = next((c for c in node.children if c.type == "modifiers"), None)
+            params, ptypes, pannos = [], {}, []
+            plist = node.child_by_field_name("parameters")
+            if plist is not None:
+                for p in plist.named_children:
+                    if p.type in ("formal_parameter", "spread_parameter"):
+                        pn = p.child_by_field_name("name")
+                        if pn is None:
+                            pn = next((c for c in p.named_children if c.type == "variable_declarator"), None)
+                            pn = pn.child_by_field_name("name") if pn is not None else None
+                        pname = _t(pn, self.src)
+                        params.append(pname)
+                        ptypes[pname] = self._simple_type(_t(p.child_by_field_name("type"), self.src))
+                        pm = next((c for c in p.children if c.type == "modifiers"), None)
+                        pannos.append([a["name"] for a in self._java_annotations(pm)])
+            fn = self.new_function(name, node, params, kind="method", annotations=self._java_annotations(mods),
+                                   param_types=ptypes, param_annos=pannos)
+            body = node.child_by_field_name("body")
+            fn["has_body"] = body is not None
+            if body is not None:
+                self._fn_stack.append(fn)
+                self.visit_children(body, self.visit_java)
+                self._fn_stack.pop()
+            return
+        if ty == "lambda_expression":
+            # 람다 본문은 바깥 함수 소속으로 처리
+            self.visit_children(node, self.visit_java)
+            return
+        if ty == "local_variable_declaration":
+            vtype = self._simple_type(_t(node.child_by_field_name("type"), self.src))
+            for d in node.children:
+                if d.type == "variable_declarator":
+                    self.add_assign(_t(d.child_by_field_name("name"), self.src), d.child_by_field_name("value"),
+                                    d.start_point[0] + 1, vtype)
+            self.visit_children(node, self.visit_java)
+            return
+        if ty == "assignment_expression":
+            left = node.child_by_field_name("left")
+            lt = _t(left, self.src)
+            if lt.startswith("this."):
+                lt = lt
+            self.add_assign(lt, node.child_by_field_name("right"), node.start_point[0] + 1)
+            # 누적(+=) 은 기존 값도 유지
+            self.visit_children(node, self.visit_java)
+            return
+        if ty == "enhanced_for_statement":
+            self.add_assign(_t(node.child_by_field_name("name"), self.src), node.child_by_field_name("value"),
+                            node.start_point[0] + 1)
+        if ty == "method_invocation":
+            obj = node.child_by_field_name("object")
+            args = node.child_by_field_name("arguments")
+            self.add_call(node, _t(node.child_by_field_name("name"), self.src), _t(obj, self.src),
+                          list(args.named_children) if args is not None else [])
+        elif ty == "object_creation_expression":
+            tname = self._simple_type(_t(node.child_by_field_name("type"), self.src))
+            args = node.child_by_field_name("arguments")
+            self.add_call(node, tname, "new", list(args.named_children) if args is not None else [], kind="new")
+        self.visit_children(node, self.visit_java)
+
+    # ================================================================ PYTHON
+    def _py_params(self, plist: Node | None) -> tuple[list[str], dict]:
+        params, ptypes = [], {}
+        if plist is None:
+            return params, ptypes
+        for p in plist.named_children:
+            if p.type == "identifier":
+                params.append(_t(p, self.src))
+            elif p.type in ("typed_parameter", "default_parameter", "typed_default_parameter"):
+                n = p.child_by_field_name("name") or next((c for c in p.named_children if c.type == "identifier"), None)
+                nm = _t(n, self.src)
+                params.append(nm)
+                tnode = p.child_by_field_name("type")
+                if tnode is not None:
+                    ptypes[nm] = _t(tnode, self.src).split(".")[-1]
+            elif p.type in ("list_splat_pattern", "dictionary_splat_pattern"):
+                params.append(_t(p, self.src).lstrip("*"))
+        return params, ptypes
+
+    def _py_decorators(self, node: Node) -> list[dict]:
+        out = []
+        for d in node.children:
+            if d.type != "decorator":
+                continue
+            expr = next((c for c in d.named_children), None)
+            info = {"name": "", "recv": "", "args": [], "kv": {}, "line": d.start_point[0] + 1}
+            target = expr
+            if expr is not None and expr.type == "call":
+                target = expr.child_by_field_name("function")
+                al = expr.child_by_field_name("arguments")
+                if al is not None:
+                    for a in al.named_children:
+                        if a.type == "keyword_argument":
+                            info["kv"][_t(a.child_by_field_name("name"), self.src)] = \
+                                _strip_quotes(_t(a.child_by_field_name("value"), self.src))
+                        else:
+                            info["args"].append(_strip_quotes(_t(a, self.src)))
+            tt = _t(target, self.src)
+            info["name"] = tt.split(".")[-1]
+            info["recv"] = ".".join(tt.split(".")[:-1])
+            out.append(info)
+        return out
+
+    def visit_python(self, node: Node):
+        ty = node.type
+        if ty == "decorated_definition":
+            self._pending_decorators = self._py_decorators(node)
+            d = node.child_by_field_name("definition")
+            if d is not None:
+                self.visit_python(d)
+            return
+        if ty == "class_definition":
+            decos, self._pending_decorators = self._pending_decorators, []
+            name = _t(node.child_by_field_name("name"), self.src)
+            sup = node.child_by_field_name("superclasses")
+            bases = [_t(b, self.src).split(".")[-1] for b in sup.named_children] if sup is not None else []
+            cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
+                   "kind": "class", "bases": bases, "fields": {}, "field_annos": {}, "annotations": decos,
+                   "methods": []}
+            self.classes.append(cls)
+            self._cls_stack.append(cls)
+            fn_stack_backup = self._fn_stack
+            self._fn_stack = self._fn_stack[:1]  # 클래스 본문 코드는 파일 단위 소속
+            body = node.child_by_field_name("body")
+            if body is not None:
+                self.visit_children(body, self.visit_python)
+            self._fn_stack = fn_stack_backup
+            self._cls_stack.pop()
+            return
+        if ty == "function_definition":
+            decos, self._pending_decorators = self._pending_decorators, []
+            name = _t(node.child_by_field_name("name"), self.src)
+            params, ptypes = self._py_params(node.child_by_field_name("parameters"))
+            in_class = bool(self._cls_stack) and (len(self._fn_stack) <= 1)
+            if in_class and params and params[0] in ("self", "cls"):
+                params = params[1:]
+            if not in_class:
+                saved = self._cls_stack
+                self._cls_stack = []
+            fn = self.new_function(name, node, params, kind="method" if in_class else "function",
+                                   annotations=decos, param_types=ptypes)
+            plist = node.child_by_field_name("parameters")
+            if plist is not None:
+                defaults = {}
+                for p in plist.named_children:
+                    if p.type in ("default_parameter", "typed_default_parameter"):
+                        defaults[_t(p.child_by_field_name("name"), self.src)] =                             _t(p.child_by_field_name("value"), self.src)[:160]
+                if defaults:
+                    fn["param_defaults"] = defaults
+            if not in_class:
+                self._cls_stack = saved
+            self._fn_stack.append(fn)
+            body = node.child_by_field_name("body")
+            if body is not None:
+                self.visit_children(body, self.visit_python)
+            self._fn_stack.pop()
+            return
+        if ty == "assignment" or ty == "augmented_assignment":
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            lt = _t(left, self.src)
+            if lt.startswith("self."):
+                lt = "this." + lt[5:]
+            vtype = ""
+            if right is not None and right.type == "call":
+                fnode = right.child_by_field_name("function")
+                cand = _t(fnode, self.src).split(".")[-1]
+                if cand[:1].isupper():
+                    vtype = cand
+            if left is not None and left.type in ("pattern_list", "tuple_pattern"):
+                for c in left.named_children:
+                    self.add_assign(_t(c, self.src), right, node.start_point[0] + 1)
+            else:
+                self.add_assign(lt, right, node.start_point[0] + 1, vtype)
+                if lt.startswith("this.") and vtype and self._cls_stack:
+                    self._cls_stack[-1]["fields"][lt[5:]] = vtype
+                if self._cls_stack and len(self._fn_stack) == 1 and right is not None:
+                    # 클래스 본문 속성 (DRF permission_classes 등)
+                    self._cls_stack[-1].setdefault("attrs", {})[lt] = _t(right, self.src)[:200]
+        if ty == "for_statement":
+            self.add_assign(_t(node.child_by_field_name("left"), self.src), node.child_by_field_name("right"),
+                            node.start_point[0] + 1)
+        if ty == "call":
+            fnode = node.child_by_field_name("function")
+            al = node.child_by_field_name("arguments")
+            arg_nodes, arg_names = [], []
+            if al is not None:
+                for a in al.named_children:
+                    if a.type == "keyword_argument":
+                        arg_nodes.append(a.child_by_field_name("value"))
+                        arg_names.append(_t(a.child_by_field_name("name"), self.src))
+                    elif a.type != "comment":
+                        arg_nodes.append(a)
+                        arg_names.append(None)
+            if fnode is not None and fnode.type == "attribute":
+                name = _t(fnode.child_by_field_name("attribute"), self.src)
+                recv = _t(fnode.child_by_field_name("object"), self.src)
+            else:
+                name, recv = _t(fnode, self.src), ""
+            call = self.add_call(node, name, recv, [a for a in arg_nodes if a is not None], arg_names=arg_names)
+            self._py_route_call(node, call)
+        self.visit_children(node, self.visit_python)
+
+    def _py_route_call(self, node: Node, call: dict | None):
+        """Django urls.py: path('x/', views.fn) / re_path / url()"""
+        if call is None or call["name"] not in ("path", "re_path", "url") or "urls" not in self.rel:
+            return
+        args = call["args"]
+        if len(args) >= 2 and args[0]["literal"]:
+            handler = args[1]["text"]
+            if "include(" in handler:
+                return
+            self.routes.append({"framework": "django", "method": "ANY", "path": _strip_quotes(args[0]["text"]),
+                                "handler_ref": handler.split(".")[-1].replace(".as_view()", "").replace("()", ""),
+                                "handler_cls": handler.split(".")[-2] if handler.count(".") >= 1 else "",
+                                "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
+
+    # ==================================================================== JS
+    def _js_params(self, plist: Node | None) -> tuple[list[str], dict, list[list[str]]]:
+        params, ptypes, pannos = [], {}, []
+        if plist is None:
+            return params, ptypes, pannos
+        nodes = plist.named_children if plist.type == "formal_parameters" else [plist]
+        for p in nodes:
+            if p.type in ("comment",):
+                continue
+            pat = p.child_by_field_name("pattern") if p.type in ("required_parameter", "optional_parameter") else p
+            if pat is not None and pat.type == "assignment_pattern":
+                pat = pat.child_by_field_name("left")
+            name = _t(pat, self.src) if pat is not None else _t(p, self.src)
+            if pat is not None and pat.type in ("object_pattern", "array_pattern"):
+                name = _t(pat, self.src)
+            params.append(name.lstrip("."))
+            tnode = p.child_by_field_name("type")
+            if tnode is not None:
+                ptypes[name] = _t(tnode, self.src).lstrip(":").strip().split("<")[0].split(".")[-1]
+            annos = []
+            for c in p.children:
+                if c.type == "decorator":
+                    annos.append(_t(c, self.src).lstrip("@").split("(")[0])
+            pannos.append(annos)
+        return params, ptypes, pannos
+
+    def _js_decorator(self, d: Node) -> dict:
+        expr = next((c for c in d.named_children), None)
+        info = {"name": "", "args": [], "kv": {}, "line": d.start_point[0] + 1}
+        target = expr
+        if expr is not None and expr.type == "call_expression":
+            target = expr.child_by_field_name("function")
+            al = expr.child_by_field_name("arguments")
+            if al is not None:
+                for a in al.named_children:
+                    if a.type == "object":
+                        for pr in a.named_children:
+                            if pr.type == "pair":
+                                info["kv"][_strip_quotes(_t(pr.child_by_field_name("key"), self.src))] = \
+                                    _strip_quotes(_t(pr.child_by_field_name("value"), self.src))
+                    else:
+                        info["args"].append(_strip_quotes(_t(a, self.src)))
+        info["name"] = _t(target, self.src).split(".")[-1]
+        return info
+
+    def _js_function(self, node: Node, name: str, kind: str, decorators: list[dict] | None = None):
+        params, ptypes, pannos = self._js_params(node.child_by_field_name("parameters")
+                                                 or node.child_by_field_name("parameter"))
+        fn = self.new_function(name, node, params, kind=kind, annotations=decorators or [],
+                               param_types=ptypes, param_annos=pannos)
+        if kind == "method" and name == "constructor" and self._cls_stack:
+            # TS 생성자 파라미터 프로퍼티 (private readonly svc: UserService)
+            for p, t in ptypes.items():
+                self._cls_stack[-1]["fields"][p] = t
+        self._fn_stack.append(fn)
+        body = node.child_by_field_name("body")
+        if body is not None:
+            if body.type in ("statement_block",):
+                self.visit_children(body, self.visit_js)
+            else:
+                self.visit_js(body)
+        self._fn_stack.pop()
+        return fn
+
+    def visit_js(self, node: Node):
+        ty = node.type
+        if ty in ("export_statement",):
+            decos = [self._js_decorator(c) for c in node.children if c.type == "decorator"]
+            if decos:
+                self._pending_decorators = decos
+            self.visit_children(node, self.visit_js)
+            return
+        if ty in ("class_declaration", "class", "abstract_class_declaration"):
+            decos = self._pending_decorators + [self._js_decorator(c) for c in node.children if c.type == "decorator"]
+            self._pending_decorators = []
+            name = _t(node.child_by_field_name("name"), self.src) or "<anon_class>"
+            bases = []
+            for c in node.children:
+                if c.type == "class_heritage":
+                    for h in c.named_children:
+                        for v in (h.named_children if h.type in ("extends_clause", "implements_clause") else [h]):
+                            bases.append(_t(v, self.src).split("<")[0].split(".")[-1])
+            cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
+                   "kind": "class", "bases": bases, "fields": {}, "field_annos": {}, "annotations": decos,
+                   "methods": []}
+            self.classes.append(cls)
+            self._cls_stack.append(cls)
+            body = node.child_by_field_name("body")
+            pending: list[dict] = []
+            if body is not None:
+                for c in body.children:
+                    if c.type == "decorator":
+                        pending.append(self._js_decorator(c))
+                    elif c.type == "method_definition":
+                        mname = _t(c.child_by_field_name("name"), self.src)
+                        self._js_function(c, mname, "method", pending)
+                        pending = []
+                    elif c.type in ("public_field_definition", "field_definition"):
+                        fname = _t(c.child_by_field_name("name") or c.child_by_field_name("property"), self.src)
+                        tnode = c.child_by_field_name("type")
+                        val = c.child_by_field_name("value")
+                        if val is not None and val.type in ("arrow_function", "function_expression", "function"):
+                            self._js_function(val, fname, "method", pending)
+                        else:
+                            if tnode is not None:
+                                cls["fields"][fname] = _t(tnode, self.src).lstrip(":").strip().split("<")[0]
+                            if val is not None:
+                                self.visit_js(val)
+                        pending = []
+                    else:
+                        self.visit_js(c)
+            self._cls_stack.pop()
+            return
+        if ty in ("function_declaration", "generator_function_declaration"):
+            name = _t(node.child_by_field_name("name"), self.src)
+            saved, self._cls_stack = self._cls_stack, []
+            self._js_function(node, name, "function")
+            self._cls_stack = saved
+            return
+        if ty == "variable_declarator":
+            name_node = node.child_by_field_name("name")
+            val = node.child_by_field_name("value")
+            if val is not None and val.type in ("arrow_function", "function_expression", "function"):
+                saved, self._cls_stack = self._cls_stack, []
+                self._js_function(val, _t(name_node, self.src), "function")
+                self._cls_stack = saved
+                return
+            self.add_assign(_t(name_node, self.src), val, node.start_point[0] + 1, self._js_new_type(val))
+            self.visit_children(node, self.visit_js)
+            return
+        if ty == "assignment_expression":
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            lt = _t(left, self.src)
+            if right is not None and right.type in ("arrow_function", "function_expression", "function"):
+                saved, self._cls_stack = self._cls_stack, []
+                self._js_function(right, lt.split(".")[-1], "function")
+                self._cls_stack = saved
+                return
+            self.add_assign(lt, right, node.start_point[0] + 1, self._js_new_type(right))
+            if lt.startswith("this.") and self._cls_stack:
+                t = self._js_new_type(right)
+                if t:
+                    self._cls_stack[-1]["fields"][lt[5:]] = t
+        if ty in ("arrow_function", "function_expression", "function"):
+            # 콜백 등 이름 없는 함수: 별도 함수 노드로 만들어 호출 관계 근거를 남긴다
+            parent_call = node.parent.parent if node.parent is not None and node.parent.type == "arguments" else None
+            label = "<anon>"
+            if parent_call is not None and parent_call.type == "call_expression":
+                label = f"<callback:{_t(parent_call.child_by_field_name('function'), self.src)[:40]}>"
+            saved, self._cls_stack = self._cls_stack, []
+            fn = self._js_function(node, label, "anon")
+            self._cls_stack = saved
+            # 부모 함수가 익명 함수를 '정의-호출'한다고 간주 (콜백 연결)
+            if len(self._fn_stack) >= 1:
+                self.calls.append({"caller": self._fn_stack[-1]["id"], "name": fn["name"], "recv": "<inline>",
+                                   "args": [], "line": fn["line"], "code": self.code_line(fn["line"]),
+                                   "kind": "inline", "target": fn["id"]})
+            node_fn_id = fn["id"]
+            self._last_anon = node_fn_id
+            return
+        if ty in ("call_expression", "new_expression"):
+            fnode = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+            al = node.child_by_field_name("arguments")
+            arg_nodes = [a for a in al.named_children if a.type != "comment"] if al is not None else []
+            if fnode is not None and fnode.type == "member_expression":
+                name = _t(fnode.child_by_field_name("property"), self.src)
+                recv = _t(fnode.child_by_field_name("object"), self.src)
+            else:
+                name, recv = _t(fnode, self.src), ""
+            if ty == "new_expression":
+                recv = "new"
+            call = self.add_call(node, name, recv, arg_nodes, kind="new" if ty == "new_expression" else "call")
+            # 자식 방문 (콜백 익명함수 생성) 후 라우트 판단
+            self._last_anon = None
+            anon_ids = []
+            for a in arg_nodes:
+                self._last_anon = None
+                self.visit_js(a)
+                if self._last_anon:
+                    anon_ids.append(self._last_anon)
+            if fnode is not None:
+                self.visit_js(fnode)
+            self._js_route_call(call, arg_nodes, anon_ids)
+            return
+        self.visit_children(node, self.visit_js)
+
+    def _js_new_type(self, val: Node | None) -> str:
+        if val is not None and val.type == "new_expression":
+            c = val.child_by_field_name("constructor")
+            return _t(c, self.src).split(".")[-1]
+        return ""
+
+    _HTTP_VERBS = {"get", "post", "put", "delete", "patch", "all", "options", "head", "use"}
+    _ROUTER_RECV = re.compile(r"^(app|router|api|server|route|routes|r|\w*[Rr]outer|\w*[Aa]pp|fastify|koa\w*)$")
+
+    def _js_route_call(self, call: dict | None, arg_nodes: list[Node], anon_ids: list[str]):
+        if call is None or call["name"] not in self._HTTP_VERBS or not self._ROUTER_RECV.match(call["recv"]):
+            return
+        if not arg_nodes or arg_nodes[0].type not in ("string", "template_string"):
+            return
+        path = _strip_quotes(_t(arg_nodes[0], self.src))
+        if not path.startswith("/") and path != "*":
+            return
+        handler_ref, handler_id = "", ""
+        last = arg_nodes[-1]
+        if anon_ids:
+            handler_id = anon_ids[-1]
+        elif last.type in ("identifier", "member_expression"):
+            handler_ref = _t(last, self.src).split(".")[-1]
+        middlewares = [_t(a, self.src)[:60] for a in arg_nodes[1:-1]]
+        self.routes.append({"framework": "express", "method": call["name"].upper(), "path": path,
+                            "handler_ref": handler_ref, "handler_id": handler_id, "handler_cls": "",
+                            "middlewares": middlewares, "recv": call["recv"],
+                            "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
+
+    # =================================================================== PHP
+    def _php_params(self, plist: Node | None) -> tuple[list[str], dict]:
+        params, ptypes = [], {}
+        if plist is None:
+            return params, ptypes
+        for p in plist.named_children:
+            if p.type in ("simple_parameter", "variadic_parameter", "property_promotion_parameter"):
+                nm = _t(p.child_by_field_name("name"), self.src).lstrip("$")
+                params.append(nm)
+                tnode = p.child_by_field_name("type")
+                if tnode is not None:
+                    ptypes[nm] = _t(tnode, self.src).lstrip("?").split("\\")[-1]
+                    if p.type == "property_promotion_parameter" and self._cls_stack:
+                        self._cls_stack[-1]["fields"][nm] = ptypes[nm]
+        return params, ptypes
+
+    def _php_attrs(self, node: Node) -> list[dict]:
+        out = []
+        for c in node.children:
+            if c.type == "attribute_list":
+                for g in c.named_children:
+                    for a in g.named_children:
+                        if a.type == "attribute":
+                            nm = _t(a.named_children[0], self.src).split("\\")[-1] if a.named_children else ""
+                            args = []
+                            al = a.child_by_field_name("parameters")
+                            if al is not None:
+                                args = [_strip_quotes(_t(x, self.src)) for x in al.named_children]
+                            out.append({"name": nm, "args": args, "kv": {}, "line": a.start_point[0] + 1})
+        return out
+
+    def visit_php(self, node: Node):
+        ty = node.type
+        if ty in ("class_declaration", "interface_declaration", "trait_declaration"):
+            name = _t(node.child_by_field_name("name"), self.src)
+            bases = []
+            for c in node.children:
+                if c.type in ("base_clause", "class_interface_clause"):
+                    bases += [_t(x, self.src).split("\\")[-1] for x in c.named_children]
+            cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
+                   "kind": ty.split("_")[0], "bases": bases, "fields": {}, "field_annos": {},
+                   "annotations": self._php_attrs(node), "methods": []}
+            self.classes.append(cls)
+            self._cls_stack.append(cls)
+            body = node.child_by_field_name("body")
+            if body is not None:
+                self.visit_children(body, self.visit_php)
+            self._cls_stack.pop()
+            return
+        if ty == "property_declaration" and self._cls_stack:
+            tnode = node.child_by_field_name("type")
+            for el in node.named_children:
+                if el.type == "property_element":
+                    nm = _t(el.named_children[0] if el.named_children else el, self.src).lstrip("$")
+                    if tnode is not None:
+                        self._cls_stack[-1]["fields"][nm] = _t(tnode, self.src).lstrip("?").split("\\")[-1]
+            return
+        if ty in ("method_declaration", "function_definition"):
+            name = _t(node.child_by_field_name("name"), self.src)
+            params, ptypes = self._php_params(node.child_by_field_name("parameters"))
+            in_class = ty == "method_declaration"
+            vis = next((_t(c, self.src) for c in node.children if c.type == "visibility_modifier"), "public")
+            if not in_class:
+                saved, self._cls_stack = self._cls_stack, []
+            fn = self.new_function(name, node, params, kind="method" if in_class else "function",
+                                   annotations=self._php_attrs(node), param_types=ptypes)
+            fn["visibility"] = vis
+            if not in_class:
+                self._cls_stack = saved
+            body = node.child_by_field_name("body")
+            fn["has_body"] = body is not None
+            if body is not None:
+                self._fn_stack.append(fn)
+                self.visit_children(body, self.visit_php)
+                self._fn_stack.pop()
+            return
+        if ty in ("anonymous_function", "arrow_function", "anonymous_function_creation_expression"):
+            params, ptypes = self._php_params(node.child_by_field_name("parameters"))
+            saved, self._cls_stack = self._cls_stack, []
+            fn = self.new_function("<closure>", node, params, kind="anon", param_types=ptypes)
+            self._cls_stack = saved
+            self.calls.append({"caller": self._fn_stack[-1]["id"], "name": "<closure>", "recv": "<inline>",
+                               "args": [], "line": fn["line"], "code": self.code_line(fn["line"]),
+                               "kind": "inline", "target": fn["id"]})
+            self._last_anon = fn["id"]
+            self._fn_stack.append(fn)
+            body = node.child_by_field_name("body")
+            if body is not None:
+                self.visit_children(body, self.visit_php) if body.type == "compound_statement" else self.visit_php(body)
+            self._fn_stack.pop()
+            return
+        if ty in ("assignment_expression", "augmented_assignment_expression"):
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            lt = _t(left, self.src)
+            lt = lt.replace("$this->", "this.").lstrip("$")
+            lt = re.sub(r"\[.*\]$", "", lt)
+            vtype = ""
+            if right is not None and right.type == "object_creation_expression":
+                vtype = _t(right.named_children[0], self.src).split("\\")[-1] if right.named_children else ""
+            self.add_assign(lt, right, node.start_point[0] + 1, vtype)
+            if lt.startswith("this.") and vtype and self._cls_stack:
+                self._cls_stack[-1]["fields"][lt[5:]] = vtype
+        if ty == "foreach_statement":
+            kids = node.named_children
+            if len(kids) >= 2:
+                self.add_assign(_t(kids[1], self.src).lstrip("$").split("=>")[-1].strip().lstrip("$"),
+                                kids[0], node.start_point[0] + 1)
+        if ty in ("function_call_expression", "member_call_expression", "nullsafe_member_call_expression",
+                  "scoped_call_expression"):
+            al = node.child_by_field_name("arguments")
+            arg_nodes = []
+            if al is not None:
+                for a in al.named_children:
+                    if a.type == "argument":
+                        arg_nodes.append(a.named_children[-1] if a.named_children else a)
+                    elif a.type != "comment":
+                        arg_nodes.append(a)
+            if ty == "function_call_expression":
+                name = _t(node.child_by_field_name("function"), self.src).split("\\")[-1]
+                recv = ""
+            elif ty == "scoped_call_expression":
+                name = _t(node.child_by_field_name("name"), self.src)
+                recv = _t(node.child_by_field_name("scope"), self.src).split("\\")[-1]
+            else:
+                name = _t(node.child_by_field_name("name"), self.src)
+                recv = _t(node.child_by_field_name("object"), self.src)
+            call = self.add_call(node, name, recv, arg_nodes)
+            self._last_anon = None
+            anon = []
+            for a in arg_nodes:
+                self._last_anon = None
+                self.visit_php(a)
+                if self._last_anon:
+                    anon.append(self._last_anon)
+            for fld in ("object", "function", "scope"):
+                c = node.child_by_field_name(fld)
+                if c is not None:
+                    self.visit_php(c)
+            self._php_route_call(call, anon)
+            return
+        if ty == "object_creation_expression":
+            kids = node.named_children
+            tname = _t(kids[0], self.src).split("\\")[-1] if kids else ""
+            al = next((c for c in kids if c.type == "arguments"), None)
+            arg_nodes = [a.named_children[-1] if a.named_children else a for a in al.named_children
+                         if a.type == "argument"] if al is not None else []
+            self.add_call(node, tname, "new", arg_nodes, kind="new")
+        if ty in ("include_expression", "include_once_expression", "require_expression", "require_once_expression"):
+            kid = node.named_children[0] if node.named_children else None
+            self.add_call(node, ty.split("_")[0], "", [kid] if kid is not None else [], kind="include")
+        if ty == "shell_command_expression":
+            self.add_call(node, "`backtick`", "", [node], kind="shell")
+        if ty in ("echo_statement", "print_intrinsic"):
+            self.add_call(node, "echo", "", list(node.named_children), kind="output")
+        self.visit_children(node, self.visit_php)
+
+    def _php_route_call(self, call: dict | None, anon: list[str]):
+        """Laravel: Route::get('/x', [Ctrl::class, 'm']) / 'Ctrl@m' / 클로저, Slim/Lumen: $app->get(...)"""
+        if call is None:
+            return
+        verbs = {"get", "post", "put", "patch", "delete", "options", "any", "match", "map"}
+        recv = call["recv"]
+        if call["name"].lower() not in verbs or not (recv == "Route" or re.match(r"^\$(app|router|route)$", recv)):
+            return
+        args = call["args"]
+        if not args or not args[0]["literal"]:
+            return
+        path = _strip_quotes(args[0]["text"])
+        handler_ref, handler_cls, handler_id = "", "", anon[-1] if anon else ""
+        if len(args) >= 2 and not handler_id:
+            h = args[1]["text"]
+            m = re.search(r"([\w\\]+)::class\s*,\s*['\"](\w+)['\"]", h)
+            m2 = re.search(r"['\"]([\w\\]+)@(\w+)['\"]", h)
+            if m:
+                handler_cls, handler_ref = m.group(1).split("\\")[-1], m.group(2)
+            elif m2:
+                handler_cls, handler_ref = m2.group(1).split("\\")[-1], m2.group(2)
+            elif re.search(r"([\w\\]+)::class\s*\]?$", h.strip()):
+                handler_cls, handler_ref = re.search(r"([\w\\]+)::class", h).group(1).split("\\")[-1], "__invoke"
+        self.routes.append({"framework": "laravel" if recv == "Route" else "php-router",
+                            "method": call["name"].upper(), "path": path if path.startswith("/") else "/" + path,
+                            "handler_ref": handler_ref, "handler_cls": handler_cls, "handler_id": handler_id,
+                            "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
+
+
+_JAVA_PKG = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.M)
+_JAVA_IMP = re.compile(r"^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;", re.M)
+_JS_IMP = re.compile(r"^\s*import\s+(?:type\s+)?([^'\";]+?)\s+from\s+['\"]([^'\"]+)['\"]", re.M | re.S)
+_JS_REQ = re.compile(r"(?:const|let|var)\s+(\w+|\{[^}]*\})\s*=\s*(?:await\s+)?require\(\s*['\"]([^'\"]+)['\"]\s*\)")
+_PY_FROM = re.compile(r"^[ \t]*from\s+([.\w]+)\s+import\s+(\([^)]*\)|[^\n]+)", re.M)
+_PY_IMP = re.compile(r"^[ \t]*import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)", re.M)
+_PHP_NS = re.compile(r"^\s*namespace\s+([\w\\]+)\s*[;{]", re.M)
+_PHP_USE = re.compile(r"^\s*use\s+(?!function\b|const\b)([\w\\]+)(?:\s+as\s+(\w+))?\s*;", re.M)
+_PHP_GROUP = re.compile(r"^\s*use\s+([\w\\]+)\\\{([^}]*)\}\s*;", re.M)
+
+
+def _js_clause(clause: str, mod: str, out: dict) -> None:
+    clause = clause.strip()
+    m = re.search(r"\{([^}]*)\}", clause, re.S)
+    if m:
+        for part in m.group(1).split(","):
+            part = part.strip().replace("type ", "")
+            if not part:
+                continue
+            name, _, alias = part.partition(" as ")
+            out[(alias or name).strip()] = {"mod": mod, "name": name.strip()}
+        clause = clause.replace(m.group(0), "")
+    m = re.search(r"\*\s+as\s+(\w+)", clause)
+    if m:
+        out[m.group(1)] = {"mod": mod, "name": "*"}
+        clause = clause.replace(m.group(0), "")
+    d = clause.strip(" ,")
+    if re.match(r"^\w+$", d):
+        out[d] = {"mod": mod, "name": "default"}
+
+
+def scan_imports(family: str, text: str) -> dict:
+    """파일의 import 정보: imports{로컬이름: 대상}, package, wildcards, static_imports"""
+    imports, wild, static = {}, [], {}
+    pkg = ""
+    if family == "java":
+        m = _JAVA_PKG.search(text)
+        pkg = m.group(1) if m else ""
+        for m in _JAVA_IMP.finditer(text):
+            name = m.group(2)
+            if m.group(3):
+                (wild if not m.group(1) else wild).append(name)
+            elif m.group(1):
+                cls, _, meth = name.rpartition(".")
+                static[meth] = cls
+            else:
+                imports[name.split(".")[-1]] = {"fqcn": name}
+    elif family == "js":
+        for m in _JS_IMP.finditer(text):
+            _js_clause(m.group(1), m.group(2), imports)
+        for m in _JS_REQ.finditer(text):
+            lhs, mod = m.group(1), m.group(2)
+            if lhs.startswith("{"):
+                _js_clause(lhs, mod, imports)
+            else:
+                imports[lhs] = {"mod": mod, "name": "*"}
+    elif family == "python":
+        for m in _PY_FROM.finditer(text):
+            mod = m.group(1)
+            for part in m.group(2).strip("() \n").replace("\n", " ").split(","):
+                part = part.strip()
+                if not part or part == "*":
+                    continue
+                name, _, alias = part.partition(" as ")
+                imports[(alias or name).strip()] = {"mod": mod, "name": name.strip()}
+        for m in _PY_IMP.finditer(text):
+            for part in m.group(1).split(","):
+                name, _, alias = part.strip().partition(" as ")
+                name = name.strip()
+                imports[(alias or name).strip()] = {"mod": name, "name": "*"}
+    elif family == "php":
+        m = _PHP_NS.search(text)
+        pkg = m.group(1) if m else ""
+        for m in _PHP_USE.finditer(text):
+            fq = m.group(1).lstrip("\\")
+            imports[m.group(2) or fq.split("\\")[-1]] = {"fqcn": fq}
+        for m in _PHP_GROUP.finditer(text):
+            for part in m.group(2).split(","):
+                name, _, alias = part.strip().partition(" as ")
+                if name.strip():
+                    fq = m.group(1).lstrip("\\") + "\\" + name.strip()
+                    imports[(alias or name.split("\\")[-1]).strip()] = {"fqcn": fq}
+    out = {"imports": imports, "package": pkg}
+    if wild:
+        out["wildcards"] = wild
+    if static:
+        out["static_imports"] = static
+    return out
+
+
+def extract_file(repo: str, root: Path, path: Path) -> dict | None:
+    lang = lang_of(path)
+    if lang is None:
+        return None
+    try:
+        src = path.read_bytes()
+    except OSError:
+        return None
+    if len(src) > 1_500_000 or b"\x00" in src[:2000]:
+        return None
+    rel = path.relative_to(root).as_posix()
+    ex = FileExtractor(repo, rel, lang, src)
+    try:
+        return ex.run()
+    except RecursionError:
+        return None

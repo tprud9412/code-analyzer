@@ -1,0 +1,87 @@
+"""analyze / trace 실행 진입점."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from .. import inventory as inv_mod
+from . import sinks as S
+from ..repos import find_repos
+from .graph import Graph, extract_all
+from .report import build_report
+from .trace import Tracer, trace_all
+
+RULES_DIR = Path(__file__).resolve().parent.parent.parent / "rules"
+
+
+def _inventory(root: Path, out: Path, workers: int) -> dict:
+    # 폴더가 바뀔 수 있으므로 매번 새로 스캔 (빠름)
+    inv_mod.run_inventory(root, out, workers)
+    return {r["repo"]: r for r in json.loads((out / "inventory.json").read_text(encoding="utf-8"))}
+
+
+def _build(root: Path, out: Path, workers: int, only: str | None,
+           cache_dir: Path | None = None) -> tuple[Graph, dict]:
+    S.load_custom_rules(RULES_DIR)
+    if not root.is_dir():
+        raise SystemExit(f"폴더가 없습니다: {root}")
+    repos = find_repos(root)
+    if repos == [root]:
+        raise SystemExit(f"레포 하나를 지정했습니다. 상위 폴더를 지정하세요: {root.parent}")
+    if only:
+        rx = re.compile(only)
+        repos = [r for r in repos if rx.search(r.relative_to(root).as_posix())]
+    if not repos:
+        raise SystemExit(f"분석할 레포를 찾지 못했습니다: {root}")
+    print(f"[analyze] 대상 폴더 {root} / 레포 {len(repos)}개")
+    inventory = _inventory(root, out, workers)
+    caches = extract_all(root, repos, cache_dir or (out / "cache"), workers)
+    g = Graph(root, inventory)
+    g.load(caches)
+    g.build()
+    return g, inventory
+
+
+def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
+            cache_dir: Path | None = None) -> None:
+    root = root.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "run.json").write_text(json.dumps({"root": str(root), "only": only}, ensure_ascii=False), encoding="utf-8")
+    g, inventory = _build(root, out, workers, only, cache_dir)
+    findings = trace_all(g)
+    build_report(g, findings, out, root, inventory)
+
+
+def trace(root: Path, out: Path, locations: list[str], workers: int = 4, cache_dir: Path | None = None) -> None:
+    """locations: 'repo/path/File.java:123' 형식. 레포 경로는 --root 기준."""
+    root = root.resolve()
+    g, inventory = _build(root, out, workers, None, cache_dir)
+    t = Tracer(g)
+    repos = sorted({f["repo"] for f in g.funcs.values()}, key=len, reverse=True)
+    results = []
+    for loc in locations:
+        m = re.match(r"(.+):(\d+)$", loc.replace("\\", "/"))
+        if not m:
+            print(f"[trace] 형식 오류: {loc} (예: group/repo/src/A.java:120)")
+            continue
+        path, line = m.group(1), int(m.group(2))
+        repo = next((r for r in repos if path.startswith(r + "/")), None)
+        if repo is None:
+            print(f"[trace] 레포를 찾지 못함: {path}")
+            continue
+        r = t.trace_location(repo, path[len(repo) + 1:], line)
+        if r is None:
+            print(f"[trace] {loc}: 추적 결과 없음 (함수 밖이거나 외부 값이 흘러들지 않음)")
+            continue
+        results.append(r)
+        print(f"\n[trace] {loc}\n  판정: {r['verdict_label']} / 신뢰도 {r['confidence']} / 경로 {r['path_count']}개")
+        for s in reversed(r["paths"][0]["steps"]):
+            where = f"{s.get('repo', '')}/{s.get('file', '')}:{s.get('line', '')}" if s.get("file") else ""
+            print(f"    [{s['kind']:8}] {s.get('label', ''):50} {where}")
+            if s.get("reason"):
+                print(f"               근거: {s['reason']}")
+            if s.get("flow"):
+                print(f"               흐름: {s['flow']}")
+    if results:
+        build_report(g, results, out / "trace", root, inventory)

@@ -1,0 +1,4 @@
+{
+  // 경로 별칭
+  "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } }
+}

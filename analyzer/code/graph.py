@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "9"
+CACHE_VERSION = "11"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -176,7 +176,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
         except (ValueError, KeyError):
             pass
     from .templates import SFC_EXT, is_template, scan_template
-    facts = {"functions": [], "calls": [], "classes": [], "routes": []}
+    facts = {"functions": [], "calls": [], "classes": [], "routes": [], "mounts": []}
     skipped: dict[str, list[str]] = {}
     unsupported: dict[str, int] = {}
     templates: list[dict] = []
@@ -287,6 +287,7 @@ class Graph:
         self.file_scope: dict[tuple, str] = {}                          # (repo, file) -> <file> fid
         self.repo_files: dict[str, set[str]] = defaultdict(set)
         self.repo_routes: list[dict] = []
+        self.mounts: list[dict] = []
         self.edge_routes: list[dict] = []
         self.mybatis: list[dict] = []
         self.xconf: dict[str, dict] = {}
@@ -333,6 +334,7 @@ class Graph:
                     self.implementers[b].append(c)
             self.calls.extend(facts["calls"])
             self.repo_routes.extend(facts["routes"])
+            self.mounts.extend(facts.get("mounts", []))
             self.edge_routes.extend(facts.get("edge_routes", []))
             self.mybatis.extend(facts.get("mybatis", []))
             self.xconf[repo] = facts.get("configs", {})
@@ -515,12 +517,165 @@ class Graph:
     def _add_entry(self, fid: str, method: str, path: str, framework: str, file: str, line: int, code: str,
                    confidence: str = "high", note: str = "") -> None:
         fn = self.funcs[fid]
-        self.entries[fid] = {"fid": fid, "repo": fn["repo"], "method": method, "path": path or "/",
+        path = re.sub(r"/{2,}", "/", path or "/")
+        cur = self.entries.get(fid)
+        if cur is not None and cur["path"].startswith("(") and not path.startswith("("):
+            cur = None      # "(web.xml 매핑 확인 필요)" 같은 임시 경로는 실제 경로로 교체
+        if cur is not None:
+            if (method, path) != (cur["method"], cur["path"]) and (method, path) not in cur.setdefault("alt_paths", []):
+                cur["alt_paths"].append((method, path))
+            return
+        self.entries[fid] = {"fid": fid, "repo": fn["repo"], "method": method, "path": path,
                              "framework": framework, "file": file, "line": line, "code": code,
                              "confidence": confidence, "note": note}
 
     def _code(self, fn: dict, line: int) -> str:
         return f"{fn['file']}:{line}"
+
+    # ------------------------------------------------------------- 라우터 마운트 / prefix
+    def _mount_index(self):
+        if getattr(self, "_mi", None) is None:
+            self._mi = {"decl": defaultdict(list), "mount": defaultdict(list), "include": defaultdict(list),
+                        "group": defaultdict(list), "global": defaultdict(list)}
+            for m in self.mounts:
+                k = m.get("kind")
+                if k == "decl":
+                    self._mi["decl"][(m["repo"], m["file"], m["var"])].append(m)
+                elif k in ("mount", "include", "global"):
+                    self._mi[k][m["repo"]].append(m)
+                elif k == "group":
+                    self._mi["group"][(m["repo"], m["file"])].append(m)
+        return self._mi
+
+    def _target_files(self, repo: str, file: str, target: str) -> list[tuple[str, str, str | None]]:
+        """마운트 대상 표현식 → [(repo, file, 변수명 또는 None)]"""
+        target = (target or "").strip()
+        fs = self.funcs.get(self.file_scope.get((repo, file), ""), {})
+        imps = fs.get("imports") or {}
+        m = re.match(r"""^(?:await\s+)?(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)(?:\.(\w+))?""", target)
+        head, _, rest = target.partition(".")
+        mod, name = None, None
+        if m:
+            mod, name = m.group(1), m.group(2)
+        elif head in imps and imps[head].get("mod"):
+            mod = imps[head]["mod"]
+            nm = imps[head].get("name")
+            name = rest.split(".")[0] if rest else (nm if nm not in ("*", "default", None) else None)
+        else:
+            return [(repo, file, target.split(".")[0])]
+        if not fs or not hasattr(self, "resolver"):
+            return []
+        out = []
+        try:
+            for r, f in self.resolver.resolve_module(fs, mod):
+                out.append((r, f, name))
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    def _router_prefix(self, repo: str, file: str, var: str, depth: int = 0) -> tuple[list[str], list[str]]:
+        """(가능한 전체 prefix 목록, 경로에 걸린 미들웨어) — app.use('/api', r) / include_router(r, prefix=) / Blueprint(url_prefix=)"""
+        if depth > 6:
+            return [""], []
+        mi = self._mount_index()
+        own = ""
+        for d in mi["decl"].get((repo, file, var), [])[:1]:
+            own = d.get("prefix") or ""
+        parents, mws = [], []
+        for m in mi["mount"].get(repo, []):
+            for r, f, v in self._target_files(m["repo"], m["file"], m.get("target", "")):
+                if r == repo and f == file and (v is None or v == var or not var):
+                    pp, pm = self._router_prefix(repo, m["file"], m.get("var") or "", depth + 1)
+                    for p in pp:
+                        parents.append(join_path(p, m.get("prefix") or ""))
+                    mws += (m.get("middlewares") or []) + pm
+                    if m.get("deps"):
+                        mws.append("dependencies=" + m["deps"])
+        if not parents:
+            parents = [""]
+        return [join_path(p, own) for p in dict.fromkeys(parents)], mws
+
+    def _django_prefix(self, repo: str, file: str, depth: int = 0) -> list[str]:
+        if depth > 6:
+            return [""]
+        mi = self._mount_index()
+        out = []
+        mod_path = re.sub(r"\.py$", "", file).replace("/", ".")
+        for m in mi["include"].get(repo, []):
+            mod = m.get("module") or ""
+            if mod and (mod_path.endswith(mod) or mod_path.endswith(mod.replace(".", "/"))):
+                for p in self._django_prefix(repo, m["file"], depth + 1):
+                    out.append(join_path(p, m.get("prefix") or ""))
+        return out or [""]
+
+    def _drf_prefix(self, repo: str, file: str, router_var: str) -> list[str]:
+        mi = self._mount_index()
+        out = []
+        for m in mi["include"].get(repo, []):
+            if (m.get("target") or "").split(".")[0] == router_var.split(".")[-1]:
+                for p in self._django_prefix(repo, m["file"]):
+                    out.append(join_path(p, m.get("prefix") or ""))
+        return out or [""]
+
+    def _laravel_groups(self, repo: str, file: str, line: int) -> tuple[str, list[str], str]:
+        gs = [g for g in self._mount_index()["group"].get((repo, file), []) if g["start"] <= line <= g["end"]]
+        gs.sort(key=lambda g: -(g["end"] - g["start"]))
+        prefix, mws, ctl = "", [], ""
+        for g in gs:
+            prefix = join_path(prefix, g.get("prefix") or "")
+            mws += g.get("middlewares") or []
+            ctl = g.get("controller") or ctl
+        if re.search(r"(^|/)routes/api\.php$", file):
+            prefix = join_path("/api", prefix)
+        return prefix, mws, ctl
+
+    def _java_const(self, repo: str, cls: str, expr: str, depth: int = 0) -> str:
+        """경로 상수 풀기: ApiPaths.FILES / BASE + "/x" / "/a" """
+        expr = (expr or "").strip()
+        if depth > 5 or not expr:
+            return expr
+        out = []
+        for tok in re.split(r"\s*\+\s*", expr):
+            tok = tok.strip()
+            if re.match(r'^".*"$', tok):
+                out.append(tok[1:-1])
+                continue
+            cname, _, fname = tok.rpartition(".")
+            cands = self.classes_by_name.get(cname.split(".")[-1], []) if cname else self._class_chain(repo, cls)
+            val = None
+            for c in cands:
+                if fname in (c.get("consts") or {}):
+                    val = self._java_const(c["repo"], c["name"], c["consts"][fname], depth + 1)
+                    break
+            if val is None and not cname:
+                for lst in self.classes.values():
+                    for c in lst:
+                        if c["repo"] == repo and fname in (c.get("consts") or {}):
+                            val = self._java_const(repo, c["name"], c["consts"][fname], depth + 1)
+                            break
+                    if val is not None:
+                        break
+            out.append(val if val is not None else tok)
+        return "".join(out)
+
+    def _anno_paths(self, a: dict | None, repo: str = "", cls: str = "") -> list[str]:
+        if not a:
+            return [""]
+        v = a["kv"].get("value") or a["kv"].get("path") or a["kv"].get("urlPatterns") or (a["args"][0] if a["args"] else "")
+        vals = v if isinstance(v, list) else [v]
+        out = []
+        for x in vals:
+            x = str(x).strip()
+            if x.startswith("{") and x.endswith("}") and '"' in x:
+                x = x[1:-1].strip()
+            for part in re.split(r'",\s*"', x) if '","' in x.replace(" ", "") else [x]:
+                part = part.strip().strip('"')
+                if part and not part.startswith("/") and re.match(r"^[A-Za-z_][\w.]*(\s*\+.*)?$", part):
+                    part = self._java_const(repo, cls, part if '"' in part or "+" in part else part)
+                elif "+" in part:
+                    part = self._java_const(repo, cls, part)
+                out.append(part)
+        return out or [""]
 
     def detect_entries(self) -> None:
         classes_by_fid = {}
@@ -537,17 +692,21 @@ class Graph:
                 if "FeignClient" in cannos:
                     self._feign_stub(fn, cannos, mannos)
                     continue
-                is_ctrl = "RestController" in cannos or "Controller" in cannos
+                is_ctrl = any(n == "Controller" or n.endswith("RestController") or n.endswith("Controller") and n != "ControllerAdvice"
+                              for n in cannos) or (c is not None and c["kind"] == "interface" and "RequestMapping" in cannos)
                 for an, method in JAVA_MAPPING.items():
                     if an in mannos and (is_ctrl or "RequestMapping" in cannos):
                         a = mannos[an]
-                        prefix = self._anno_path(cannos.get("RequestMapping"))
-                        mpath = self._anno_path(a)
+                        prefixes = self._anno_paths(cannos.get("RequestMapping"), fn["repo"], fn["cls"])
+                        mpaths = self._anno_paths(a, fn["repo"], fn["cls"])
                         if an == "RequestMapping":
                             mv = str(a["kv"].get("method", ""))
-                            method = re.sub(r".*RequestMethod\.", "", mv) or "ANY"
-                        self._add_entry(fid, method, join_path(prefix, mpath), "spring", fn["file"], a["line"],
-                                        f"@{an}({mpath or ''})" + (f"  [class @RequestMapping({prefix})]" if prefix else ""))
+                            ms = re.findall(r"(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)", mv)
+                            method = ",".join(dict.fromkeys(ms)) or "ANY"
+                        for pf in prefixes:
+                            for mp in mpaths:
+                                self._add_entry(fid, method, join_path(pf, mp), "spring", fn["file"], a["line"],
+                                                f"@{an}({mp or ''})" + (f"  [class @RequestMapping({pf})]" if pf else ""))
                         break
                 if fid not in self.entries and "Path" in cannos and (set(mannos) & JAXRS_METHODS):
                     meth = next(iter(set(mannos) & JAXRS_METHODS))
@@ -557,18 +716,21 @@ class Graph:
                 if fid not in self.entries and c and fn["name"] in ("doGet", "doPost", "doPut", "doDelete", "service"):
                     if "HttpServlet" in [b for cc in self._class_chain(c["repo"], c["name"]) for b in cc["bases"]] \
                             or "WebServlet" in cannos:
-                        p = self._anno_path(cannos.get("WebServlet")) or "(web.xml 매핑 확인 필요)"
+                        p = self._anno_paths(cannos.get("WebServlet"), fn["repo"], fn["cls"])[0] or "(web.xml 매핑 확인 필요)"
                         self._add_entry(fid, fn["name"][2:].upper() or "ANY", p, "servlet", fn["file"], fn["line"],
                                         f"{c['name']} extends HttpServlet", "medium" if "WebServlet" not in cannos else "high")
             elif lang == "python":
                 for a in fn["annotations"]:
-                    if a["name"] in PY_ROUTE_DECOS and a["args"] and str(a["args"][0]).startswith("/"):
+                    p0 = str(a["args"][0]) if a["args"] else str(a["kv"].get("path", a["kv"].get("rule", "")))
+                    if a["name"] in PY_ROUTE_DECOS and a.get("recv") and (p0.startswith("/") or p0 == ""):
                         method = PY_ROUTE_DECOS[a["name"]]
-                        if a["name"] == "route" and a["kv"].get("methods"):
-                            method = re.sub(r"[\[\]'\" ]", "", a["kv"]["methods"])
-                        self._add_entry(fid, method, a["args"][0], "fastapi/flask", fn["file"], a["line"],
-                                        f"@{a['recv']}.{a['name']}({a['args'][0]})")
-                        break
+                        if a["name"] in ("route", "api_route") and a["kv"].get("methods"):
+                            method = re.sub(r"[\[\]'\" ]", "", a["kv"]["methods"]).upper()
+                        prefixes, mws = self._router_prefix(fn["repo"], fn["file"], a["recv"].split(".")[-1])
+                        for pf in prefixes:
+                            self._add_entry(fid, method, join_path(pf, p0) if p0 else (pf or "/"), "fastapi/flask",
+                                            fn["file"], a["line"], f"@{a['recv']}.{a['name']}({p0})" + (f"  [prefix {pf}]" if pf else ""),
+                                            note=("미들웨어: " + ", ".join(mws)) if mws else "")
                     if a["name"] == "api_view":
                         self._add_entry(fid, ",".join(a["args"]) or "ANY", "(urls.py 참조)", "drf", fn["file"],
                                         a["line"], "@api_view", "medium")
@@ -578,8 +740,9 @@ class Graph:
                         if dn in mannos:
                             prefix = (cannos["Controller"]["args"] or [cannos["Controller"]["kv"].get("path", "")])[0]
                             mp = (mannos[dn]["args"] or [""])[0]
-                            self._add_entry(fid, method, join_path(prefix, mp), "nestjs", fn["file"],
-                                            mannos[dn]["line"], f"@Controller('{prefix}') @{dn}('{mp}')")
+                            gp = next((m["prefix"] for m in self._mount_index()["global"].get(fn["repo"], [])), "")
+                            self._add_entry(fid, method, join_path(gp, join_path(prefix, mp)), "nestjs", fn["file"],
+                                            mannos[dn]["line"], f"@Controller('{prefix}') @{dn}('{mp}')" + (f" [global {gp}]" if gp else ""))
                             break
             elif lang == "php":
                 if c and fn["kind"] == "method" and fn.get("visibility", "public") == "public" \
@@ -597,6 +760,27 @@ class Graph:
         for r in self.repo_routes:
             fids = []
             conf = "high"
+            r = dict(r)
+            mws_extra = []
+            if r["framework"] in ("express", "fastify", "fastapi/flask"):
+                prefixes, mws_extra = self._router_prefix(r["repo"], r["file"], r.get("recv") or "")
+            elif r["framework"] == "django":
+                prefixes = self._django_prefix(r["repo"], r["file"])
+            elif r["framework"] == "drf":
+                prefixes = self._drf_prefix(r["repo"], r["file"], r.get("recv") or "")
+            elif r["framework"] == "laravel":
+                lp, lmw, lctl = self._laravel_groups(r["repo"], r["file"], r["line"])
+                prefixes, mws_extra = [lp], lmw
+                if lctl and not r.get("handler_cls") and r.get("handler_ref"):
+                    r["handler_cls"] = lctl
+            else:
+                prefixes = [""]
+            if r.get("viewset") or r.get("as_view"):
+                self._class_routes(r, prefixes)
+                continue
+            r["paths"] = [join_path(p, r["path"]) for p in prefixes]
+            if r.get("middlewares") or mws_extra:
+                r["middlewares"] = list(r.get("middlewares") or []) + mws_extra
             if r.get("handler_id"):
                 fids = [r["handler_id"]]
             elif r.get("handler_cls"):
@@ -607,18 +791,199 @@ class Graph:
                         fids += self.methods.get((r["repo"], r["handler_cls"], m), [])
             if not fids and r.get("handler_ref"):
                 same = self.file_funcs.get((r["repo"], r["file"], r["handler_ref"]), [])
-                fids = same or self.by_name.get((r["repo"], r["handler_ref"]), [])
+                fids = same
+                if not fids and r.get("handler_qual"):
+                    # ctrl.getUser: ctrl 을 import 한 모듈의 함수/메서드를 우선
+                    for rr, ff, _v in self._target_files(r["repo"], r["file"], r["handler_qual"]):
+                        fids += self.file_funcs.get((rr, ff, r["handler_ref"]), [])
+                        fids += [m for m in self.by_name.get((rr, r["handler_ref"]), []) if self.funcs[m]["file"] == ff]
+                    fids = fids or self.methods.get((r["repo"], r["handler_qual"], r["handler_ref"]), [])
+                fids = fids or self.by_name.get((r["repo"], r["handler_ref"]), [])
                 conf = "high" if same else ("medium" if len(fids) == 1 else "low")
             for fid in fids[:4]:
                 if fid in self.funcs:
                     mw = r.get("middlewares") or []
-                    self._add_entry(fid, r["method"], r["path"], r["framework"], r["file"], r["line"], r["code"],
-                                    conf, ("미들웨어: " + ", ".join(mw)) if mw else
-                                    ("마운트 prefix 는 app.use()에 따라 달라질 수 있음" if r["framework"] == "express" else ""))
+                    for p in r.get("paths") or [r["path"]]:
+                        self._add_entry(fid, r["method"], p, r["framework"], r["file"], r["line"], r["code"],
+                                        conf, ("미들웨어: " + ", ".join(mw)) if mw else "")
+        self._java_inherited_entries(classes_by_fid)
+        self._functional_routes()
+        self._convention_entries(classes_by_fid)
         by_fw = defaultdict(int)
         for e in self.entries.values():
             by_fw[e["framework"]] += 1
         print(f"[graph] 진입점 {len(self.entries):,}개 {dict(by_fw)}  / Feign 클라이언트 {len(self.http_stubs)}개")
+
+    _VIEWSET_ACTIONS = [("list", "GET", ""), ("create", "POST", ""), ("retrieve", "GET", "/{pk}"), ("update", "PUT", "/{pk}"),
+                        ("partial_update", "PATCH", "/{pk}"), ("destroy", "DELETE", "/{pk}")]
+    _VIEW_VERBS = ("get", "post", "put", "patch", "delete", "head", "options")
+
+    def _class_routes(self, r: dict, prefixes: list[str]) -> None:
+        """DRF ViewSet / Django CBV / Flask MethodView → 클래스의 동작 메서드를 진입점으로"""
+        cls = r.get("handler_cls")
+        if not cls:
+            return
+        chain = self._class_chain(r["repo"], cls) or [c for c in self.classes_by_name.get(cls, [])[:1]]
+        mnames = {}
+        for cc in chain:
+            for m in cc["methods"]:
+                mnames.setdefault(self.funcs[m]["name"], m)
+        mw = r.get("middlewares") or []
+        base_cls = {b for cc in chain for b in cc["bases"]}
+        for p in prefixes:
+            full = join_path(p, r["path"])
+            if r.get("viewset"):
+                acts = list(self._VIEWSET_ACTIONS)
+                if any("ModelViewSet" in b or "GenericViewSet" in b or "Mixin" in b for b in base_cls) and \
+                        not any(a in mnames for a, _, _ in acts):
+                    acts = acts  # 기본 동작은 상위 클래스 (본문 없음) → 아래에서 클래스 대표 진입점으로
+                for act, meth, suf in acts:
+                    if act in mnames:
+                        self._add_entry(mnames[act], meth, full + suf, "drf", r["file"], r["line"], r["code"], "high",
+                                        ("미들웨어: " + ", ".join(mw)) if mw else "")
+                for nm, mid in mnames.items():
+                    deco = next((a for a in self.funcs[mid]["annotations"] if a["name"] == "action"), None)
+                    if deco:
+                        detail = str(deco["kv"].get("detail", "")).lower() == "true"
+                        up = deco["kv"].get("url_path") or nm
+                        meth = re.sub(r"[\[\]'\" ]", "", str(deco["kv"].get("methods", "get"))).upper() or "GET"
+                        self._add_entry(mid, meth, full + ("/{pk}" if detail else "") + "/" + up, "drf", r["file"], r["line"],
+                                        r["code"], "high")
+            else:
+                for v in self._VIEW_VERBS + ("dispatch",):
+                    if v in mnames:
+                        self._add_entry(mnames[v], v.upper() if v != "dispatch" else "ANY", full, r["framework"], r["file"],
+                                        r["line"], r["code"], "high", ("미들웨어: " + ", ".join(mw)) if mw else "")
+
+    def _java_inherited_entries(self, classes_by_fid: dict) -> None:
+        """인터페이스에 선언된 매핑 → 구현 클래스 메서드 / 상위 클래스의 매핑 → 하위 컨트롤러 prefix 로"""
+        for fid, e in list(self.entries.items()):
+            fn = self.funcs[fid]
+            if fn["lang"] != "java" or e["framework"] != "spring":
+                continue
+            c = classes_by_fid.get(fid)
+            if not c or not (c["kind"] == "interface" or not fn.get("has_body", True)):
+                continue
+            for impl in self.implementers.get(c["name"], []):
+                for mid in impl["methods"]:
+                    mf = self.funcs.get(mid)
+                    if mf and mf["name"] == fn["name"] and len(mf["params"]) == len(fn["params"]):
+                        pfx = self._anno_paths(next((a for a in impl["annotations"] if a["name"] == "RequestMapping"), None),
+                                               impl["repo"], impl["name"])[0]
+                        for meth, p in [(e["method"], e["path"])] + list(e.get("alt_paths", [])):
+                            self._add_entry(mid, meth, join_path(pfx, p), "spring", e["file"], e["line"],
+                                            e["code"] + f"  [인터페이스 {c['name']} 매핑]", "high")
+                        if mid in self.entries:
+                            self.entries[mid]["anno_from"] = fid
+        for lst in list(self.classes.values()):
+            for c in lst:
+                cn = {a["name"] for a in c["annotations"]}
+                if not any(n.endswith("Controller") for n in cn) or c.get("kind") == "interface":
+                    continue
+                own = {self.funcs[m]["name"] for m in c["methods"] if m in self.funcs}
+                pfx = self._anno_paths(next((a for a in c["annotations"] if a["name"] == "RequestMapping"), None),
+                                       c["repo"], c["name"])[0]
+                for cc in self._class_chain(c["repo"], c["name"])[1:]:
+                    for mid in cc["methods"]:
+                        mf = self.funcs.get(mid)
+                        if not mf or mf["name"] in own:
+                            continue
+                        ma = {a["name"]: a for a in mf["annotations"]}
+                        for an, method in JAVA_MAPPING.items():
+                            if an in ma:
+                                for mp in self._anno_paths(ma[an], cc["repo"], cc["name"]):
+                                    self._add_entry(mid, method, join_path(pfx, mp), "spring", mf["file"], ma[an]["line"],
+                                                    f"@{an}({mp})  [상속: {c['name']} extends {cc['name']}]", "high")
+                                break
+
+    _NEXT_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
+
+    def _convention_entries(self, classes_by_fid: dict) -> None:
+        """파일 위치/이름 규칙으로 정해지는 진입점: Next.js app/route.ts, pages/api, page.tsx(searchParams),
+        서버리스(Lambda) handler, Symfony #[Route], fastify.route({...})"""
+        for fid, fn in self.funcs.items():
+            if fid in self.entries or fn["kind"] == "file":
+                continue
+            f = fn["file"]
+            lang = fn["lang"]
+            if lang in ("typescript", "tsx", "javascript"):
+                m = re.search(r"(?:^|/)app/(.*?)/?route\.(?:t|j)sx?$", f)
+                if m and fn["name"] in self._NEXT_VERBS and not fn["cls"]:
+                    path = "/" + re.sub(r"\(([^)]*)\)/?", "", m.group(1)).replace("[", "{").replace("]", "}")
+                    self._add_entry(fid, fn["name"], path, "nextjs", f, fn["line"], f"export function {fn['name']} ({f})", "high")
+                    continue
+                m = re.search(r"(?:^|/)pages/api/(.*?)\.(?:t|j)sx?$", f)
+                if m and fn["name"] in ("handler", "default", "<anon>") or (m and len(self.file_funcs.get((fn["repo"], f, fn["name"]), [])) == 1
+                                                                          and fn["params"][:1] in (["req"], ["request"])):
+                    p = "/api/" + re.sub(r"/?index$", "", m.group(1)).replace("[", "{").replace("]", "}")
+                    self._add_entry(fid, "ANY", p, "nextjs", f, fn["line"], f"pages/api ({f})", "high")
+                    continue
+                m = re.search(r"(?:^|/)app/(.*?)/?page\.(?:t|j)sx?$", f)
+                if m and not fn["cls"] and any("searchParams" in p or "params" in p for p in fn["params"]):
+                    path = "/" + re.sub(r"\(([^)]*)\)/?", "", m.group(1)).replace("[", "{").replace("]", "}")
+                    self._add_entry(fid, "GET", path, "nextjs-page", f, fn["line"], f"page ({f})", "medium")
+                    continue
+                if fn["params"][:1] == ["event"] and re.search(r"(?i)(handler|lambda|function)", f + fn["name"]) and \
+                        fn["name"] in ("handler", "main", "run", "lambdaHandler") + tuple(n for n in [fn["name"]] if n.endswith("Handler")):
+                    self._add_entry(fid, "EVENT", f"(serverless) {f}#{fn['name']}", "lambda", f, fn["line"],
+                                    f"{fn['name']}(event, ...)", "medium", "서버리스 함수: 트리거(API Gateway 등) 설정 확인 필요")
+                    continue
+            if lang == "python" and fn["params"][:2] == ["event", "context"] and fn["name"] in ("handler", "lambda_handler", "main"):
+                self._add_entry(fid, "EVENT", f"(serverless) {f}#{fn['name']}", "lambda", f, fn["line"], f"{fn['name']}(event, context)",
+                                "medium", "서버리스 함수")
+                continue
+            if lang == "php":
+                ra = next((a for a in fn["annotations"] if a["name"] == "Route"), None)
+                if ra:
+                    c = classes_by_fid.get(fid)
+                    cr = next((a for a in (c["annotations"] if c else []) if a["name"] == "Route"), None)
+
+                    def _p(a):
+                        for x in a.get("args") or []:
+                            x = str(x)
+                            mm = re.match(r"^(?:path\s*:\s*)?['\"]?(/[^'\"]*)['\"]?$", x.strip())
+                            if mm:
+                                return mm.group(1)
+                        return ""
+                    meth = next((re.sub(r"[^A-Z,]", "", str(x).upper()) for x in ra.get("args") or [] if "methods" in str(x)), "ANY")
+                    self._add_entry(fid, meth or "ANY", join_path(_p(cr) if cr else "", _p(ra)), "symfony", f, ra["line"],
+                                    "#[Route]", "high")
+        # fastify.route({ method, url, handler })
+        for c in self.calls:
+            if c["name"] != "route" or not c["args"]:
+                continue
+            fn = self.funcs.get(c["caller"])
+            if not fn or fn["lang"] not in ("typescript", "tsx", "javascript"):
+                continue
+            t = c["args"][0].get("text", "")
+            mu = re.search(r"url\s*:\s*['\"`]([^'\"`]+)", t)
+            if not mu:
+                continue
+            mm = re.search(r"method\s*:\s*\[?\s*['\"](\w+)", t)
+            mh = re.search(r"handler\s*:\s*([\w$.]+)", t)
+            hname = mh.group(1).split(".")[-1] if mh else "handler"
+            for hid in self.file_funcs.get((fn["repo"], fn["file"], hname), [])[:2] or self.by_name.get((fn["repo"], hname), [])[:1]:
+                self._add_entry(hid, (mm.group(1) if mm else "ANY").upper(), mu.group(1), "fastify", fn["file"], c["line"], c["code"])
+
+    def _functional_routes(self) -> None:
+        """WebFlux RouterFunctions: route(GET("/x"), h::m) / .GET("/x", h::m)"""
+        verbs = {"GET", "POST", "PUT", "DELETE", "PATCH"}
+        for c in self.calls:
+            fn = self.funcs.get(c["caller"])
+            if not fn or fn["lang"] != "java" or len(c["args"]) < 2:
+                continue
+            path, meth, ref = "", "", ""
+            if c["name"] in verbs and c["args"][0]["literal"]:
+                path, meth, ref = c["args"][0]["text"].strip('"'), c["name"], c["args"][1]["text"]
+            elif c["name"] in ("route", "andRoute") :
+                m = re.match(r'^(GET|POST|PUT|DELETE|PATCH)\(\s*"([^"]+)"', c["args"][0]["text"])
+                if m:
+                    meth, path, ref = m.group(1), m.group(2), c["args"][1]["text"]
+            mm = re.match(r"^(\w+)::(\w+)$", ref.strip())
+            if not path or not mm:
+                continue
+            for mid in self.by_name.get((fn["repo"], mm.group(2)), [])[:3]:
+                self._add_entry(mid, meth, path, "webflux", fn["file"], c["line"], c["code"], "high")
 
     def _laravel_repo(self, repo: str) -> bool:
         if not hasattr(self, "_laravel_repos"):
@@ -884,14 +1249,19 @@ class Graph:
         for fid, e in self.entries.items():
             repo = e["repo"]
             matches = []
+            cand_paths = [e["path"]] + [p for _m, p in e.get("alt_paths", [])]
             for r in routes_by_target.get(repo, []):
                 base, wildcard, note = self._route_base(r)
-                es = _path_segments(e["path"])
                 bs = _path_segments(base)
-                if wildcard:
-                    ok = len(es) >= len(bs) and all(_seg_match(a, b) for a, b in zip(bs, es))
-                else:
-                    ok = len(es) == len(bs) and all(_seg_match(a, b) for a, b in zip(bs, es))
+                ok = False
+                for cp in cand_paths:
+                    es = _path_segments(cp)
+                    if wildcard:
+                        ok = len(es) >= len(bs) and all(_seg_match(a, b) for a, b in zip(bs, es))
+                    else:
+                        ok = len(es) == len(bs) and all(_seg_match(a, b) for a, b in zip(bs, es))
+                    if ok:
+                        break
                 if not ok:
                     continue
                 via = ""
@@ -911,6 +1281,9 @@ class Graph:
                 status = "FRONTEND_CALLED"
             elif routes_by_target.get(repo):
                 status = "NOT_ROUTED"
+            elif not any(x["type"] == "http" for x in self.rev.get(fid, [])) and self.role(repo) not in ("library", "infra") \
+                    and not any(r for r in self.edge_routes):
+                status = "UNKNOWN"      # 분석 대상에 라우팅 설정(게이트웨이/nginx/Ingress)이 전혀 없음
             else:
                 status = "INTERNAL"
             self.exposure[fid] = {"status": status, "matches": matches[:5], "frontend_callers": fe_callers[:3],
@@ -922,8 +1295,8 @@ class Graph:
 
     # ------------------------------------------------------------- sink
     # 서버측 코드로 보는 파일 (프론트 레포 안의 Next.js API, SSR 서버 등)
-    _SERVER_FILE = re.compile(r"(^|/)(pages/api/|app/.*route\.(t|j)sx?$|server/|api/|middleware\.(t|j)s$|"
-                              r"src/server|backend/|functions/|lambda)")
+    _SERVER_FILE = re.compile(r"(^|/)(pages/api/|app/(.*/)?route\.(t|j)sx?$|server/|middleware\.(t|j)s$|src/server/|"
+                              r"backend/|functions/|lambda/|netlify/functions/)|\.server\.(t|j)sx?$|(^|/)actions?\.(t|j)sx?$")
     _FIXED_HOST = re.compile(r"""^\s*[`'"fF]*\s*(https?://)[^/'"`$+{}\s]+/""")
 
     def _recv_alts(self, call: dict, fn: dict) -> list[str]:

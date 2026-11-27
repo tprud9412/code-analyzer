@@ -430,14 +430,24 @@ class Resolver:
 
         # 5. 이름 기반
         from .graph import COMMON_NAMES
-        if name in COMMON_NAMES or len(name) <= 2:
+        if len(name) <= 2:
+            return [], "", "", ""
+        if name in COMMON_NAMES:
+            # 흔한 이름이라도 수신자 없는 함수 호출이고 레포에 그 이름의 최상위 함수가 하나뿐이면 연결 (PHP include 공통 함수 등)
+            if not call.get("recv"):
+                tops = [f for f in g.by_name.get((repo, name), []) if f != caller["id"] and not g.funcs[f]["cls"]]
+                if len(tops) == 1:
+                    return tops, "medium", f"최상위 함수 '{name}' 유일 일치 (흔한 이름)", "name_unique"
             return [], "", "", ""
         cands = [f for f in g.by_name.get((repo, name), []) if f != caller["id"]]
         lib = False
-        if not cands:
+        recv = call.get("recv") or ""
+        if not cands and not (recv[:1].isupper() or "objects" in recv or "::" in recv):
+            fam = "js" if caller["lang"] in ("typescript", "tsx", "javascript") else caller["lang"]
             for r, rr in g.inventory.items():
                 if rr.get("role") == "library":
-                    cands += g.by_name.get((r, name), [])
+                    cands += [f for f in g.by_name.get((r, name), [])
+                              if ("js" if g.funcs[f]["lang"] in ("typescript", "tsx", "javascript") else g.funcs[f]["lang"]) == fam]
             lib = bool(cands)
         if len(cands) == 1:
             return cands, "medium", ("공통 라이브러리 레포에서 " if lib else "") + f"이름 '{name}' 유일 일치", \

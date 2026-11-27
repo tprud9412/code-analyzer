@@ -118,6 +118,8 @@ class FileExtractor:
         self.calls: list[dict] = []
         self.classes: list[dict] = []
         self.routes: list[dict] = []
+        self.mounts: list[dict] = []     # 라우터 prefix 선언 / 마운트 / 그룹 (graph 에서 전체 경로 계산)
+        self._router_vars: set[str] = set()
         self._source_re = SOURCE_PATTERNS[self.family]
         self._fn_stack: list[dict] = []
         self._cls_stack: list[dict] = []
@@ -375,7 +377,11 @@ class FileExtractor:
         self._fn_stack.pop()
         for c in self.classes:
             c["package"] = top.get("package", "")
-        return {"functions": self.functions, "calls": self.calls, "classes": self.classes, "routes": self.routes}
+        return {"functions": self.functions, "calls": self.calls, "classes": self.classes, "routes": self.routes,
+                "mounts": self.mounts}
+
+    def _mount(self, **kw):
+        self.mounts.append({"repo": self.repo, "file": self.rel, **kw})
 
     _GUARD_FN = re.compile(r"(?i)\b(contains|containsKey|includes|has|matches|test|fullmatch|match|startsWith|startswith|"
                            r"in_array|array_key_exists|preg_match|isValid\w*|isInteger|isNumeric|is_numeric|ctype_\w+|"
@@ -689,6 +695,15 @@ class FileExtractor:
                 cand = _t(fnode, self.src).split(".")[-1]
                 if cand[:1].isupper():
                     vtype = cand
+            if right is not None and right.type == "call" and left is not None and left.type == "identifier":
+                fname = _t(right.child_by_field_name("function"), self.src).split(".")[-1]
+                if fname in ("Blueprint", "APIRouter", "Flask", "FastAPI", "Quart", "Sanic", "Router", "APIBlueprint",
+                             "Namespace", "DefaultRouter", "SimpleRouter"):
+                    rt = _t(right, self.src)
+                    m = re.search(r"(?:url_prefix|prefix|path)\s*=\s*['\"]([^'\"]*)['\"]", rt)
+                    deps = re.search(r"dependencies\s*=\s*\[([^\]]*)\]", rt)
+                    self._mount(kind="decl", var=lt, prefix=m.group(1) if m else "", line=node.start_point[0] + 1,
+                                deps=deps.group(1)[:200] if deps else "", ctor=fname)
             if left is not None and left.type in ("pattern_list", "tuple_pattern"):
                 for c in left.named_children:
                     self.add_assign(_t(c, self.src), right, node.start_point[0] + 1)
@@ -730,21 +745,83 @@ class FileExtractor:
                 name, recv = _t(fnode, self.src), ""
             call = self.add_call(node, name, recv, [a for a in arg_nodes if a is not None], arg_names=arg_names)
             self._py_route_call(node, call)
+            self._py_mount_call(call)
         self.visit_children(node, self.visit_python)
 
+    _PY_WRAP = re.compile(r"^\s*([\w.]+)\((.*)\)\s*$", re.S)
+
+    def _unwrap_handler(self, h: str) -> tuple[str, list[str]]:
+        """login_required(views.export) / csrf_exempt(View.as_view()) → (views.export, [login_required])"""
+        wrappers = []
+        h = h.strip()
+        for _ in range(4):
+            if h.endswith(".as_view()") or re.search(r"\.as_view\(.*\)$", h):
+                break
+            m = self._PY_WRAP.match(h)
+            if not m or m.group(1).endswith("as_view"):
+                break
+            wrappers.append(m.group(1).split(".")[-1])
+            h = m.group(2).split(",")[0].strip()
+        return h, wrappers
+
     def _py_route_call(self, node: Node, call: dict | None):
-        """Django urls.py: path('x/', views.fn) / re_path / url()"""
-        if call is None or call["name"] not in ("path", "re_path", "url") or "urls" not in self.rel:
+        """Django urls.py: path('x/', views.fn) / re_path / url() / include(), Flask add_url_rule, FastAPI add_api_route,
+        DRF router.register"""
+        if call is None:
             return
         args = call["args"]
-        if len(args) >= 2 and args[0]["literal"]:
+        if call["name"] in ("path", "re_path", "url") and ("urls" in self.rel or "router" in self.rel) and \
+                len(args) >= 2 and args[0]["literal"]:
             handler = args[1]["text"]
-            if "include(" in handler:
+            prefix = _strip_quotes(args[0]["text"])
+            if prefix.startswith("^"):
+                prefix = re.sub(r"[\^$]", "", prefix)
+            mi = re.search(r"include\(\s*['\"]([\w.]+)['\"]", handler)
+            if mi or "include(" in handler:
+                tgt = re.search(r"include\(\s*([\w.]+)", handler)
+                self._mount(kind="include", prefix=prefix, module=mi.group(1) if mi else "",
+                            target=tgt.group(1) if tgt and not mi else "", line=call["line"])
                 return
-            self.routes.append({"framework": "django", "method": "ANY", "path": _strip_quotes(args[0]["text"]),
-                                "handler_ref": handler.split(".")[-1].replace(".as_view()", "").replace("()", ""),
-                                "handler_cls": handler.split(".")[-2] if handler.count(".") >= 1 else "",
+            h, wrappers = self._unwrap_handler(handler)
+            self.routes.append({"framework": "django", "method": "ANY", "path": prefix,
+                                "handler_ref": h.split(".")[-1].replace(".as_view()", "").replace("()", ""),
+                                "handler_cls": h.split(".")[-2] if h.count(".") >= 1 else "",
+                                "middlewares": wrappers, "as_view": ".as_view(" in h or "View" in h,
                                 "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
+            return
+        if call["name"] in ("add_url_rule", "add_api_route", "add_route", "api_route") and args and args[0]["literal"]:
+            view = next((a for a in args if a.get("name") in ("view_func", "endpoint", "handler")), None)
+            if view is None and len(args) >= 2:
+                view = args[2] if call["name"] == "add_url_rule" and len(args) >= 3 else args[1]
+            if view is None:
+                return
+            h = view["text"]
+            meth = next((a["text"] for a in args if a.get("name") == "methods"), "")
+            cls = re.match(r"^([\w.]+)\.as_view\(", h)
+            self.routes.append({"framework": "fastapi/flask", "method": re.sub(r"[\[\]'\" ]", "", meth).upper() or "ANY",
+                                "path": _strip_quotes(args[0]["text"]),
+                                "handler_ref": "" if cls else h.split(".")[-1], "handler_cls": cls.group(1).split(".")[-1] if cls else "",
+                                "as_view": bool(cls), "recv": call["recv"], "file": self.rel, "line": call["line"],
+                                "code": call["code"], "repo": self.repo})
+            return
+        if call["name"] == "register" and len(args) >= 2 and args[0]["literal"] and re.search(r"(?i)router", call["recv"]):
+            self.routes.append({"framework": "drf", "method": "VIEWSET", "path": "/" + _strip_quotes(args[0]["text"]).strip("^/"),
+                                "handler_ref": "", "handler_cls": args[1]["text"].split(".")[-1], "viewset": True,
+                                "recv": call["recv"], "file": self.rel, "line": call["line"], "code": call["code"],
+                                "repo": self.repo})
+
+    def _py_mount_call(self, call: dict | None):
+        if call is None:
+            return
+        args = call["args"]
+        if call["name"] in ("register_blueprint", "include_router", "mount", "register_api", "add_namespace") and args:
+            pfx = next((a["text"] for a in args if a.get("name") in ("url_prefix", "prefix", "path")), "")
+            target = next((a["text"] for a in args if not a.get("name")), "")
+            if call["name"] == "mount" and len(args) >= 2 and args[0]["literal"]:
+                pfx, target = args[0]["text"], args[1]["text"]
+            deps = next((a["text"] for a in args if a.get("name") == "dependencies"), "")
+            self._mount(kind="mount", var=call["recv"], target=target, prefix=_strip_quotes(pfx), line=call["line"],
+                        deps=deps[:200])
 
     # ==================================================================== JS
     def _js_params(self, plist: Node | None) -> tuple[list[str], dict, list[list[str]]]:
@@ -878,6 +955,14 @@ class FileExtractor:
                 self._js_function(val, _t(name_node, self.src), "function")
                 self._cls_stack = saved
                 return
+            if val is not None and name_node is not None and name_node.type == "identifier":
+                vt = _t(val, self.src)
+                if re.match(r"^(express\.)?Router\(|^express\(\)|^new\s+(Koa)?Router\(|^fastify\(|^Fastify\(|^new\s+Koa\(|"
+                            r"^new\s+Hono\(|^polka\(|^restify\.createServer\(|^new\s+Elysia\(|^Router\(\)", vt):
+                    self._router_vars.add(_t(name_node, self.src))
+                    m = re.search(r"prefix\s*:\s*['\"`]([^'\"`]*)['\"`]", vt)
+                    self._mount(kind="decl", var=_t(name_node, self.src), prefix=m.group(1) if m else "",
+                                line=node.start_point[0] + 1, ctor=vt.split("(")[0][:30])
             if name_node is not None and name_node.type in ("object_pattern", "array_pattern"):
                 for nm in self._js_pattern_names(name_node):
                     self.add_assign(nm, val, node.start_point[0] + 1)
@@ -923,6 +1008,25 @@ class FileExtractor:
                 t = self._js_new_type(right)
                 if t:
                     self._cls_stack[-1]["fields"][lt[5:]] = t
+        if ty == "pair":
+            # 객체 리터럴의 함수 값: module.exports = { getUser: async (req, res) => {...} }
+            key = node.child_by_field_name("key")
+            val = node.child_by_field_name("value")
+            if key is not None and val is not None and val.type in ("arrow_function", "function_expression", "function"):
+                saved, self._cls_stack = self._cls_stack, []
+                fn = self._js_function(val, _strip_quotes(_t(key, self.src)), "function")
+                self._cls_stack = saved
+                if self._fn_stack:
+                    self.calls.append({"caller": self._fn_stack[-1]["id"], "name": fn["name"], "recv": "<inline>", "args": [],
+                                       "line": fn["line"], "code": self.code_line(fn["line"]), "kind": "inline",
+                                       "target": fn["id"]})
+                return
+        if ty == "method_definition" and not self._cls_stack:
+            # 객체 리터럴 메서드: { search(req, res) { ... } }
+            saved, self._cls_stack = self._cls_stack, []
+            self._js_function(node, _t(node.child_by_field_name("name"), self.src), "function")
+            self._cls_stack = saved
+            return
         if ty == "jsx_attribute":
             kids = node.named_children
             if kids and _t(kids[0], self.src) in ("dangerouslySetInnerHTML", "srcDoc") and len(kids) > 1:
@@ -999,23 +1103,57 @@ class FileExtractor:
     _ROUTER_RECV = re.compile(r"^(app|router|api|server|route|routes|r|\w*[Rr]outer|\w*[Aa]pp|fastify|koa\w*)$")
 
     def _js_route_call(self, call: dict | None, arg_nodes: list[Node], anon_ids: list[str]):
-        if call is None or call["name"] not in self._HTTP_VERBS or not self._ROUTER_RECV.match(call["recv"]):
+        if call is None:
             return
-        if not arg_nodes or arg_nodes[0].type not in ("string", "template_string"):
-            return
-        path = _strip_quotes(_t(arg_nodes[0], self.src))
+        recv = call["recv"]
+        # app.use('/prefix', [mw...], router) → 마운트
+        if call["name"] in ("use", "register") and arg_nodes:
+            first = arg_nodes[0]
+            if call["name"] == "use" and first.type in ("string", "template_string") and len(arg_nodes) >= 2:
+                last = arg_nodes[-1]
+                if last.type in ("identifier", "member_expression", "call_expression"):
+                    self._mount(kind="mount", var=recv, target=_t(last, self.src)[:120], prefix=_strip_quotes(_t(first, self.src)),
+                                middlewares=[_t(a, self.src)[:60] for a in arg_nodes[1:-1]], line=call["line"])
+            elif call["name"] == "register" and len(arg_nodes) >= 2:
+                m = re.search(r"prefix\s*:\s*['\"`]([^'\"`]*)['\"`]", _t(arg_nodes[1], self.src))
+                if m:
+                    self._mount(kind="mount", var=recv, target=_t(arg_nodes[0], self.src)[:120], prefix=m.group(1),
+                                line=call["line"])
+        if call["name"] == "setGlobalPrefix" and arg_nodes and arg_nodes[0].type == "string":
+            self._mount(kind="global", prefix=_strip_quotes(_t(arg_nodes[0], self.src)), line=call["line"])
+        # router.route('/x').get(h)
+        mroute = re.match(r"^([\w$.]+)\.route\(\s*['\"`]([^'\"`]+)['\"`]\s*\)", recv or "")
+        if mroute and call["name"] in self._HTTP_VERBS:
+            path = mroute.group(2)
+            recv = mroute.group(1)
+            arg_nodes = [None] + list(arg_nodes)
+        else:
+            if call["name"] not in self._HTTP_VERBS or not (self._ROUTER_RECV.match(recv) or recv in self._router_vars):
+                return
+            if not arg_nodes or arg_nodes[0].type not in ("string", "template_string"):
+                return
+            path = _strip_quotes(_t(arg_nodes[0], self.src))
         if not path.startswith("/") and path != "*":
             return
-        handler_ref, handler_id = "", ""
+        handler_ref, handler_id, handler_qual = "", "", ""
         last = arg_nodes[-1]
         if anon_ids:
             handler_id = anon_ids[-1]
-        elif last.type in ("identifier", "member_expression"):
-            handler_ref = _t(last, self.src).split(".")[-1]
-        middlewares = [_t(a, self.src)[:60] for a in arg_nodes[1:-1]]
-        self.routes.append({"framework": "express", "method": call["name"].upper(), "path": path,
-                            "handler_ref": handler_ref, "handler_id": handler_id, "handler_cls": "",
-                            "middlewares": middlewares, "recv": call["recv"],
+        elif last is not None and last.type in ("identifier", "member_expression"):
+            parts = _t(last, self.src).split(".")
+            handler_ref = parts[-1]
+            handler_qual = parts[-2] if len(parts) >= 2 else ""
+        elif last is not None and last.type == "call_expression":
+            # wrap(ctrl.m) / ctrl.m.bind(ctrl) / asyncHandler(ctrl.m)
+            lt = _t(last, self.src)
+            m = re.match(r"^([\w$.]+)\.bind\(", lt) or re.search(r"\(\s*([\w$]+(?:\.[\w$]+)+)\s*\)\s*$", lt)
+            if m:
+                parts = m.group(1).split(".")
+                handler_ref, handler_qual = parts[-1], (parts[-2] if len(parts) >= 2 else "")
+        middlewares = [_t(a, self.src)[:60] for a in arg_nodes[1:-1] if a is not None]
+        self.routes.append({"framework": "fastify" if "fastify" in recv.lower() else "express", "method": call["name"].upper(),
+                            "path": path, "handler_ref": handler_ref, "handler_id": handler_id, "handler_cls": "",
+                            "handler_qual": handler_qual, "middlewares": middlewares, "recv": recv,
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
 
     # =================================================================== PHP
@@ -1108,6 +1246,7 @@ class FileExtractor:
             if body is not None:
                 self.visit_children(body, self.visit_php) if body.type == "compound_statement" else self.visit_php(body)
             self._fn_stack.pop()
+            self._last_anon = fn["id"]    # 본문 안의 호출이 지운 값을 되돌림 (클로저 라우트 연결)
             return
         if ty in ("assignment_expression", "augmented_assignment_expression"):
             left = node.child_by_field_name("left")
@@ -1184,10 +1323,47 @@ class FileExtractor:
             return
         verbs = {"get", "post", "put", "patch", "delete", "options", "any", "match", "map"}
         recv = call["recv"]
-        if call["name"].lower() not in verbs or not (recv == "Route" or re.match(r"^\$(app|router|route)$", recv)):
-            return
+        is_route = recv == "Route" or recv.startswith("Route::") or re.match(r"^\$(app|router|route|r)$", recv) or \
+            recv.startswith("$router->") or recv.startswith("$app->")
         args = call["args"]
-        if not args or not args[0]["literal"]:
+        name = call["name"].lower()
+        if not is_route:
+            return
+        chain_mw = re.findall(r"middleware\(\s*\[?([^)\]]*)", recv)
+        if name == "group":
+            # Route::prefix('admin')->middleware('auth')->group(function(){...}) / Route::group(['prefix'=>...], fn)
+            text = recv + " " + " ".join(a["text"] for a in args[:1])
+            pm = re.search(r"prefix\(\s*['\"]([^'\"]*)['\"]|['\"]prefix['\"]\s*=>\s*['\"]([^'\"]*)['\"]", text)
+            mw = re.findall(r"middleware\(\s*\[?([^)\]]*)|['\"]middleware['\"]\s*=>\s*\[?([^\],)]*)", text)
+            ctl = re.search(r"controller\(\s*([\w\\]+)::class", text)
+            if anon:
+                fn = next((f for f in self.functions if f["id"] == anon[-1]), None)
+                if fn:
+                    self._mount(kind="group", prefix=(pm.group(1) or pm.group(2)) if pm else "",
+                                middlewares=[x for t in mw for x in t if x][:6], controller=ctl.group(1).split("\\")[-1] if ctl else "",
+                                start=fn["line"], end=fn["end_line"], line=call["line"])
+            return
+        if name in ("resource", "apiresource") and len(args) >= 2 and args[0]["literal"]:
+            res = _strip_quotes(args[0]["text"]).strip("/")
+            cm = re.search(r"([\w\\]+)::class", args[1]["text"]) or re.search(r"['\"]([\w\\]+)['\"]", args[1]["text"])
+            if not cm:
+                return
+            ctl = cm.group(1).split("\\")[-1]
+            param = "{" + re.sub(r"s$", "", res.split(".")[-1].split("/")[-1]) + "}"
+            acts = [("GET", "", "index"), ("POST", "", "store"), ("GET", "/" + param, "show"), ("PUT", "/" + param, "update"),
+                    ("DELETE", "/" + param, "destroy")]
+            if name == "resource":
+                acts += [("GET", "/create", "create"), ("GET", "/" + param + "/edit", "edit")]
+            for meth, suf, act in acts:
+                self.routes.append({"framework": "laravel", "method": meth, "path": "/" + res + suf, "handler_ref": act,
+                                    "handler_cls": ctl, "handler_id": "", "middlewares": [x.strip() for x in chain_mw][:6],
+                                    "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
+            return
+        if name not in verbs or not args:
+            return
+        if name == "match" and len(args) >= 2:
+            args = args[1:]
+        if not args[0]["literal"]:
             return
         path = _strip_quotes(args[0]["text"])
         handler_ref, handler_cls, handler_id = "", "", anon[-1] if anon else ""
@@ -1201,9 +1377,12 @@ class FileExtractor:
                 handler_cls, handler_ref = m2.group(1).split("\\")[-1], m2.group(2)
             elif re.search(r"([\w\\]+)::class\s*\]?$", h.strip()):
                 handler_cls, handler_ref = re.search(r"([\w\\]+)::class", h).group(1).split("\\")[-1], "__invoke"
-        self.routes.append({"framework": "laravel" if recv == "Route" else "php-router",
+        if not handler_ref and not handler_id and len(args) >= 2 and re.match(r"^['\"]\w+['\"]$", args[1]["text"].strip()):
+            handler_ref = _strip_quotes(args[1]["text"])     # Route::controller(X::class)->group(...) 안의 'method' 문자열
+        self.routes.append({"framework": "laravel" if recv.startswith("Route") else "php-router",
                             "method": call["name"].upper(), "path": path if path.startswith("/") else "/" + path,
                             "handler_ref": handler_ref, "handler_cls": handler_cls, "handler_id": handler_id,
+                            "middlewares": [x.strip() for x in chain_mw][:6],
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
 
 

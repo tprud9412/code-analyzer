@@ -16,9 +16,9 @@ from . import sinks as S
 from .graph import Graph
 
 CONF_RANK = {"high": 3, "medium": 2, "low": 1}
-VERDICT_RANK = {"EXTERNAL": 7, "FRONTEND_CALLED": 6, "DIRECT_FILE": 5, "INTERNAL_ENTRY": 4, "NOT_ROUTED": 4,
+VERDICT_RANK = {"CLIENT_SIDE": 5, "EXTERNAL": 7, "FRONTEND_CALLED": 6, "DIRECT_FILE": 5, "EXPOSURE_UNKNOWN": 5, "INTERNAL_ENTRY": 4, "NOT_ROUTED": 4,
                 "NO_CALLER": 2, "SANITIZED": 1, "LIMIT": 0}
-VERDICT_WEIGHT = {"EXTERNAL": 3.0, "FRONTEND_CALLED": 2.6, "DIRECT_FILE": 2.4, "INTERNAL_ENTRY": 1.5,
+VERDICT_WEIGHT = {"CLIENT_SIDE": 2.0, "EXTERNAL": 3.0, "FRONTEND_CALLED": 2.6, "DIRECT_FILE": 2.4, "EXPOSURE_UNKNOWN": 2.2, "INTERNAL_ENTRY": 1.5,
                   "NOT_ROUTED": 1.4, "NO_CALLER": 0.8, "SANITIZED": 0.3, "LIMIT": 0.8}
 VERDICT_LABEL = {
     "EXTERNAL": "외부 노출 경로로 도달",
@@ -26,6 +26,8 @@ VERDICT_LABEL = {
     "DIRECT_FILE": "PHP 파일 직접 접근",
     "INTERNAL_ENTRY": "내부 전용 진입점까지 도달",
     "NOT_ROUTED": "서비스는 라우팅되나 이 경로는 미포함",
+    "EXPOSURE_UNKNOWN": "진입점까지 도달 (라우팅 설정이 없어 외부 노출 여부 미확인)",
+    "CLIENT_SIDE": "브라우저 코드 (사용자 입력이 그대로 화면/이동에 사용)",
     "NO_CALLER": "호출자 없음 (끊긴 체인)",
     "SANITIZED": "모든 경로가 sanitizer 를 거침",
     "LIMIT": "탐색 한도 도달",
@@ -289,6 +291,8 @@ class Tracer:
         elif status == "DIRECT_FILE":
             steps.append({"kind": "internet", "label": "외부 (웹서버 직접 접근 추정)"})
             return "DIRECT_FILE", steps
+        if status == "UNKNOWN":
+            return "EXPOSURE_UNKNOWN", steps
         if status in ("INTERNAL", "NOT_ROUTED"):
             return ("NOT_ROUTED" if status == "NOT_ROUTED" else "INTERNAL_ENTRY"), steps
         return status, steps
@@ -477,6 +481,9 @@ class Tracer:
             res = self.trace(sink["fid"], first, ids, srcs, cat, pre_sanitized=pre)
         if res is None:
             return None
+        if res["verdict"] in ("NO_CALLER", "LIMIT") and self.g.role(sink["repo"]) == "frontend" and \
+                not self.g._SERVER_FILE.search(sink["file"]) and sink["cat"] in ("XSS", "REDIRECT", "CODE", "PROTO"):
+            res["verdict"], res["verdict_label"] = "CLIENT_SIDE", VERDICT_LABEL["CLIENT_SIDE"]
         score = S.SEV_WEIGHT.get(sink["sev"], 2) * VERDICT_WEIGHT[res["verdict"]] * \
             (1.3 if res["source_confirmed"] else 1.0) * {"high": 1.0, "medium": 0.85, "low": 0.65}[res["confidence"]] * \
             AUTH_WEIGHT.get(res["auth"], 1.0)

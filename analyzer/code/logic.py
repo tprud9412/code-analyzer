@@ -548,7 +548,7 @@ class LogicAnalyzer:
         auth = p["auth"]["status"]
         flags, score = [], 0
         x = p["exposure"]
-        score += {"EXTERNAL": 3, "FRONTEND_CALLED": 3, "DIRECT_FILE": 3, "NOT_ROUTED": 1, "INTERNAL": 1}.get(x, 1)
+        score += {"EXTERNAL": 3, "FRONTEND_CALLED": 3, "DIRECT_FILE": 3, "UNKNOWN": 2, "NOT_ROUTED": 1, "INTERNAL": 1}.get(x, 1)
         score += {"PUBLIC": 3, "UNKNOWN": 2, "LIKELY": 1}.get(auth, 0)
         writes = [d for d in p["data"] if d["op"] == "write"]
         reads = [d for d in p["data"] if d["op"] == "read"]
@@ -662,7 +662,7 @@ class LogicAnalyzer:
             sensitive = [f for f in fields if SENSITIVE_FIELD_RE.match(f)]
             hidden_sensitive = [f for f in sensitive if not fe_known or _norm_field(f) not in sent]
             score = 2 + (3 if flows else 0) + (3 if hidden_sensitive else 0) + (2 if entity else 0) + \
-                (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED") else 0) + (1 if unsent else 0)
+                (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + (1 if unsent else 0)
             if not fields and var == "(요청 본문 전체)":
                 score += 2
             prio = "P1" if score >= 9 else "P2" if score >= 6 else "P3"
@@ -719,7 +719,7 @@ class LogicAnalyzer:
                                                                      rf"\b{nm}\b\s*(==|!=|===|&&|\|\|)", l)]
             if not conds:
                 continue
-            score = 6 + (2 if p["state_actions"] else 0) + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED") else 0)
+            score = 6 + (2 if p["state_actions"] else 0) + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0)
             out.append({
                 "key": _key("CLIENT_STATE", fn["repo"], fn["file"], self.label(fid), inp["name"]),
                 "type": "CLIENT_STATE", "cat": "STATE", "priority": "P1" if score >= 9 else "P2", "score": score,
@@ -737,7 +737,7 @@ class LogicAnalyzer:
                 "request_template": self._request(fid, p, mode="state", override={inp["name"]: _flip(inp["name"])}),
             })
         if p["state_actions"] and not p["sess_r"] and not p["state_check"]:
-            score = 4 + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED") else 0) + (1 if p["auth"]["status"] in ("PUBLIC", "UNKNOWN") else 0)
+            score = 4 + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + (1 if p["auth"]["status"] in ("PUBLIC", "UNKNOWN") else 0)
             same_repo_flow = [o for o, op in profiles.items() if o != fid and op["sess_w"] and g.funcs[o]["repo"] == fn["repo"]]
             if same_repo_flow:
                 score += 2

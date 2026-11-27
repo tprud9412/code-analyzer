@@ -67,6 +67,14 @@ pre.snip{background:var(--code-bg);border:1px solid var(--line);border-radius:8p
 .selbar .btn{padding:2px 8px;font-size:12px}
 .item .rck{margin:0 2px 0 0;cursor:pointer;width:15px;height:15px;flex:0 0 auto}
 .item.sel{background:var(--blue-soft)}
+.aibar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12px}
+.aibar .btn{padding:2px 8px;font-size:12px}
+#aijob{position:fixed;left:16px;bottom:16px;width:min(460px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  box-shadow:0 6px 24px rgba(0,0,0,.18);z-index:40;display:none;font-size:12px}
+#aijob .hd{display:flex;gap:6px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)}
+#aijob .hd b{flex:1}
+#aijob pre{margin:0;max-height:180px;overflow:auto;padding:8px 10px;font-family:var(--mono);font-size:11px;white-space:pre-wrap;background:var(--code-bg);border-radius:0 0 10px 10px}
+#aijob.min pre{display:none}
 .okx{color:var(--green);font-weight:600}.ngx{color:var(--red);font-weight:600}
 .scroll-view{overflow:auto;padding:14px 16px}
 .view.scroll-view.on{display:block}
@@ -238,6 +246,11 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
         <select class="f full" id="rorigin"><option value="">출처 전체 (코드 + AI)</option><option value="code">코드가 찾은 것</option><option value="ai">AI 가 추가로 찾은 것</option></select>
       </div>
       <div class="small" style="padding:6px 12px;border-bottom:1px solid var(--line)" id="rcount"></div>
+      <div class="aibar live-only"><span class="aistate small"></span>
+        <button class="btn" id="rfverify" title="현재 필터 결과 위에서부터 N건">필터 결과 검증</button>
+        <button class="btn" id="rfsink" title="현재 필터의 주입/템플릿 sink 를 이미 판정한 것도 다시">필터 결과 재검증</button>
+        <button class="btn" id="rdisc" title="레포 필터 또는 선택한 후보의 레포에서 코드가 놓친 후보 찾기">추가 후보 찾기</button>
+        <label class="small">N <input class="f" id="rfn" value="10" style="width:50px;padding:1px 4px"></label></div>
       <div class="selbar"><label title="현재 목록 전체 선택/취소"><input type="checkbox" id="rall"> 전체</label><span id="rsel">선택 0건</span>
         <span class="live-only" style="display:contents"><button class="btn primary" id="rverify" disabled>선택 검증</button><button class="btn" id="rsink" disabled title="주입/템플릿 후보만">선택 sink 재검증</button></span>
         <button class="btn" id="rclear" disabled>선택 해제</button></div>
@@ -318,9 +331,16 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
         <select class="f" id="fcat"><option value="">유형 전체</option></select>
         <select class="f" id="fauth"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
         <select class="f" id="fconf"><option value="">신뢰도 전체</option><option value="high">high만</option><option value="medium">medium 이상</option></select>
-        <select class="f full" id="frepo"><option value="">레포 전체</option></select>
+        <select class="f" id="frepo"><option value="">레포 전체</option></select>
+        <select class="f live-only" id="frev"><option value="">AI/검증 상태 전체</option><option value="none">미검증</option><option value="any">검증됨</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">오탐</option><option value="UNSURE">판단 보류</option></select>
       </div>
       <div class="small" style="padding:6px 12px;border-bottom:1px solid var(--line)" id="fcount"></div>
+      <div class="aibar live-only"><span class="aistate small"></span>
+        <button class="btn" id="ffsink" title="현재 필터 결과를 위에서부터 N건, 이미 판정한 것도 다시">필터 결과 재검증</button>
+        <button class="btn" id="ffverify">필터 결과 검증</button>
+        <label class="small">N <input class="f" id="ffn" value="10" style="width:50px;padding:1px 4px"></label></div>
+      <div class="selbar live-only"><label title="현재 목록 전체 선택/취소"><input type="checkbox" id="fall"> 전체</label><span id="fsel">선택 0건</span>
+        <button class="btn primary" id="fsink" disabled>선택 재검증</button><button class="btn" id="fverify" disabled>선택 검증</button><button class="btn" id="fclear" disabled>선택 해제</button></div>
       <div class="list" id="flist"></div>
     </div>
     <div class="col center">
@@ -420,6 +440,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
   </section>
 </main>
 <div class="toast" id="toast"></div>
+<div id="aijob"><div class="hd"><b id="aijobT">AI 작업</b><button class="btn" id="aijobStop" style="padding:0 8px">중지</button><button class="btn" id="aijobMin" style="padding:0 8px" title="접기/펼치기">▁</button><button class="btn" id="aijobX" style="padding:0 8px" title="닫기">✕</button></div><pre id="aijobLog"></pre></div>
 
 <script>/*__VENDOR__*/</script>
 <script id="static-data" type="application/json">__STATIC_DATA__</script>
@@ -550,6 +571,7 @@ function show(v){
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v));
   document.querySelectorAll("main > .view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
   curView = v;
+  if (["review", "findings"].includes(v)) refreshAIState();
   ({analyze:initAnalyze, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage,
     review:initReview, blind:renderBlind, ai:initAI})[v]?.();
   setTimeout(() => [cyF, cyS, cyX].forEach(c => c && c.resize()), 40);
@@ -657,6 +679,20 @@ function stepEvidence(s, f){
   if (f) h += findingSummary(f);
   return h;
 }
+function findingAI(f){
+  if (!LIVE || !f.cand_key) return "";
+  const r = f.review;
+  let h = `<div class="card" style="padding:10px 12px;margin-bottom:12px;background:var(--panel2)"><p class="sec-title" style="margin-bottom:6px">AI · 검증 <span class="aistate"></span></p>`;
+  if (r) h += `<div class="note">${revBadge(r)} ${r.confidence ? `<span class="badge b-${r.confidence}">${esc(r.confidence)}</span>` : ""} <span class="small">${r.mode === "sink" ? "재검증 · " : ""}${esc(r.by || "")} · ${new Date(r.at * 1000).toLocaleString()}</span>
+    <div style="margin-top:6px;white-space:pre-wrap">${esc(r.reason || "")}</div>
+    ${r.priority ? `<div class="small">우선순위 조정 → <b>${esc(r.priority)}</b></div>` : ""}
+    ${r.sink_check && typeof r.sink_check === "object" ? `<dl class="kv">` + Object.entries(r.sink_check).map(([k, v]) => `<dt>${esc(({sink:"sink", tainted_arg:"오염 인자", path:"경로", sanitizer:"검증", reachability:"도달"})[k] || k)}</dt><dd>${esc(typeof v === "string" ? v : JSON.stringify(v))}</dd>`).join("") + `</dl>` : ""}
+    ${(f.corrections || []).length ? `<div class="small">호출 관계 보정 제안 ${f.corrections.length}건 (검토 대상에서 승인)</div>` : ""}</div>`;
+  else h += `<div class="small" style="margin-bottom:6px">아직 판정 없음</div>`;
+  h += `<div class="row"><button class="btn primary" data-airun="${f.cand_key}" data-mode="sink">AI 재검증</button><button class="btn" data-airun="${f.cand_key}" data-mode="verify">AI 검증</button>
+    <a class="lnk" data-cand="${f.cand_key}">검토 대상에서 보기 · 직접 판정 →</a></div></div>`;
+  return h;
+}
 function findingSummary(f){
   let h = `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0"><p class="sec-title">이 취약점 요약</p>`;
   h += `<dl class="kv"><dt>판정</dt><dd><span class="badge b-${f.verdict}">${esc(f.verdict_label)}</span> ${f.source_confirmed ? '<span class="badge b-src">외부입력 확인</span>' : ""} ${authBadge(f.auth)}</dd>`;
@@ -672,33 +708,58 @@ let cyF = null, curF = null, curPath = 0, showAll = false, findingsInit = false;
 const fillSel = (sel, vals, lab) => { const keep = sel.options[0].outerHTML; sel.innerHTML = keep + vals.map(v => `<option value="${esc(v)}">${esc(lab ? lab(v) : v)}</option>`).join(""); };
 async function initFindings(){
   if (findingsInit) return; findingsInit = true;
-  ["#fq", "#fverdict", "#fcat", "#frepo", "#fconf", "#fauth"].forEach(s => $(s).addEventListener("input", debounce(loadList, 200)));
+  ["#fq", "#fverdict", "#fcat", "#frepo", "#fconf", "#fauth", "#frev"].forEach(s => $(s).addEventListener("input", debounce(loadList, 200)));
   await loadList(true);
 }
 function debounce(fn, ms){ let h; return (...a) => { clearTimeout(h); h = setTimeout(() => fn(...a), ms); }; }
 async function loadList(first){
   let r;
-  try { r = await API.findings({q:$("#fq").value, verdict:$("#fverdict").value, cat:$("#fcat").value, repo:$("#frepo").value, conf:$("#fconf").value, auth:$("#fauth").value}); }
+  try { r = await API.findings({q:$("#fq").value, verdict:$("#fverdict").value, cat:$("#fcat").value, repo:$("#frepo").value, conf:$("#fconf").value, auth:$("#fauth").value, review:LIVE ? $("#frev").value : ""}); }
   catch(e) { $("#flist").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (first) { const v = $("#fverdict").value, c = $("#fcat").value, rp = $("#frepo").value; fillSel($("#fverdict"), r.facets.verdict, x => VL[x] || x); fillSel($("#fcat"), r.facets.cat); fillSel($("#frepo"), r.facets.repo); $("#fverdict").value = v; $("#fcat").value = c; $("#frepo").value = rp; }
   $("#fcount").textContent = `${r.total.toLocaleString()}건 (점수순${r.total > r.items.length ? ", 상위 " + r.items.length + "건 표시" : ""})`;
-  $("#flist").innerHTML = r.items.map(f => `<div class="item${curF && curF._idx === f.idx ? " on" : ""}" data-idx="${f.idx}">
-    <div class="t"><span class="badge b-${f.verdict}">${VL[f.verdict] || f.verdict}</span><span class="badge b-cat">${esc(f.cat)}</span>${authBadge(f.auth)}
+  fItems = r.items;
+  $("#flist").innerHTML = r.items.map(f => `<div class="item${curF && curF._idx === f.idx ? " on" : ""}" data-idx="${f.idx}" data-key="${f.key || ""}">
+    <div class="t">${LIVE && f.key ? `<input type="checkbox" class="fck" data-key="${f.key}" title="검증 대상으로 선택">` : ""}${revBadge(f.review)}<span class="badge b-${f.verdict}">${VL[f.verdict] || f.verdict}</span><span class="badge b-cat">${esc(f.cat)}</span>${authBadge(f.auth)}
       ${f.source ? '<span class="badge b-src" title="외부입력 패턴 확인">입력</span>' : ""}<span class="badge b-${f.confidence}">${f.confidence}</span><span class="score">${f.score}</span></div>
     <div class="fn">${esc(f.fn)}</div><div class="loc">${esc(f.repo)} · ${esc(short(f.file))}:${f.line}</div>
     <div class="code">${esc(f.code)}</div></div>`).join("") || `<div class="empty">조건에 맞는 항목 없음</div>`;
+  updateFSel();
   if (first && r.items.length && !curF) openFinding(r.items[0].idx);
 }
-$("#flist").onclick = e => { const it = e.target.closest(".item"); if (it) openFinding(+it.dataset.idx); };
+let fItems = [];
+const fSelected = new Set();
+function updateFSel(){
+  if (!LIVE) return;
+  const vis = fItems.filter(f => f.key).map(f => f.key), n = vis.filter(k => fSelected.has(k)).length;
+  $("#fall").checked = vis.length > 0 && n === vis.length; $("#fall").indeterminate = n > 0 && n < vis.length;
+  const hid = fSelected.size - n;
+  $("#fsel").textContent = `선택 ${fSelected.size}건` + (hid > 0 ? ` (현재 목록 밖 ${hid})` : "");
+  ["#fsink", "#fverify", "#fclear"].forEach(s => $(s).disabled = !fSelected.size);
+  document.querySelectorAll("#flist .item").forEach(x => { const on = fSelected.has(x.dataset.key); x.classList.toggle("sel", on); const cb = x.querySelector(".fck"); if (cb) cb.checked = on; });
+}
+$("#flist").onclick = e => {
+  const cb = e.target.closest(".fck");
+  if (cb) { cb.checked ? fSelected.add(cb.dataset.key) : fSelected.delete(cb.dataset.key); updateFSel(); return; }
+  const it = e.target.closest(".item"); if (it) openFinding(+it.dataset.idx);
+};
+if (LIVE) {
+  $("#fall").onchange = () => { const on = $("#fall").checked; fItems.forEach(f => f.key && (on ? fSelected.add(f.key) : fSelected.delete(f.key))); updateFSel(); };
+  $("#fclear").onclick = () => { fSelected.clear(); updateFSel(); };
+  $("#fsink").onclick = () => aiRun([...fSelected], "sink");
+  $("#fverify").onclick = () => aiRun([...fSelected], "verify");
+  $("#ffsink").onclick = () => aiRun(fItems.filter(f => f.key).slice(0, +$("#ffn").value || 10).map(f => f.key), "sink");
+  $("#ffverify").onclick = () => aiRun(fItems.filter(f => f.key && !f.review).slice(0, +$("#ffn").value || 10).map(f => f.key), "verify");
+}
 async function openFinding(idx){
   let f; try { f = await API.finding(idx); } catch(e) { toast(e.message); return; }
-  f._idx = idx; renderFindingDetail(f);
+  f._idx = idx; renderFindingDetail(f); refreshAIState();
   document.querySelectorAll("#flist .item").forEach(x => x.classList.toggle("on", +x.dataset.idx === idx));
 }
 function renderFindingDetail(f){
   curF = f; curPath = 0; showAll = false; SNIP = Object.assign({}, SNIP, f.snippets || {});
   renderPathTabs(); renderChain(); renderPathGraph();
-  $("#evF").innerHTML = stepEvidence(f.paths[0].steps[0], f);
+  $("#evF").innerHTML = findingAI(curF) + stepEvidence(f.paths[0].steps[0], f);
 }
 function renderPathTabs(){
   const f = curF;
@@ -736,7 +797,7 @@ function renderChain(){
     const s = steps[+el.dataset.i];
     let html = stepEvidence(s, null);
     (s.merged || []).forEach(m => html += `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">` + stepEvidence(m, null));
-    $("#evF").innerHTML = html + findingSummary(curF);
+    $("#evF").innerHTML = findingAI(curF) + html + findingSummary(curF);
     const nid = nodeIdOf(s);
     if (cyF && nid) { cyF.elements().removeClass("hl"); const n = cyF.getElementById(nid); n.addClass("hl"); cyF.animate({center:{eles:n}}, {duration:250}); }
   };
@@ -783,9 +844,9 @@ function renderPathGraph(){
     const d = ev.target.data(); if (d.k === "group") return;
     let h = ""; if (d.step2) h += stepEvidence(d.step2, null) + `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">`;
     if (d.step) h += stepEvidence(d.step, null);
-    $("#evF").innerHTML = (h || `<div class="ev-title">${esc(d.label)}</div>`) + findingSummary(curF);
+    $("#evF").innerHTML = findingAI(curF) + (h || `<div class="ev-title">${esc(d.label)}</div>`) + findingSummary(curF);
   });
-  cyF.on("tap", "edge", ev => { const d = ev.target.data(); $("#evF").innerHTML = `<p class="sec-title">연결 근거 (${({http:"서비스 간 HTTP", event:"메시지/이벤트", route:"라우팅", call:"함수 호출"})[d.t]})</p>` + stepEvidence(d.step, null) + findingSummary(curF); });
+  cyF.on("tap", "edge", ev => { const d = ev.target.data(); $("#evF").innerHTML = findingAI(curF) + `<p class="sec-title">연결 근거 (${({http:"서비스 간 HTTP", event:"메시지/이벤트", route:"라우팅", call:"함수 호출"})[d.t]})</p>` + stepEvidence(d.step, null) + findingSummary(curF); });
 }
 $("#fitF").onclick = () => cyF && cyF.fit(undefined, 30);
 $("#allPathsF").onclick = () => { if (!curF) return; showAll = !showAll; $("#allPathsF").textContent = showAll ? "선택 경로만" : "모든 경로"; renderPathGraph(); };
@@ -1060,14 +1121,8 @@ $("#rlist").onclick = e => {
 };
 $("#rall").onchange = () => { const on = $("#rall").checked; rItems.forEach(c => on ? rSelected.set(c.key, c.type) : rSelected.delete(c.key)); updateSel(); };
 $("#rclear").onclick = () => { rSelected.clear(); updateSel(); };
-$("#rverify").onclick = () => runSelected("verify");
-$("#rsink").onclick = () => runSelected("sink");
-async function runSelected(mode){
-  let keys = [...rSelected.entries()].filter(([, t]) => mode !== "sink" || t === "INJECTION" || t === "TEMPLATE").map(([k]) => k);
-  if (!keys.length) { toast(mode === "sink" ? "선택한 후보 중 주입/템플릿 sink 가 없습니다" : "선택한 후보가 없습니다"); return; }
-  try { const r = await jpost("/api/review/run", {keys, mode}); toast(`${mode === "sink" ? "sink 재검증" : "검증"} 시작: ${r.total}건 (AI · 검증 관리 탭에서 진행 확인)`, 4000); aiLogOff = 0; $("#b_log").textContent = ""; pollAI(); }
-  catch(e) { toast(e.message, 5000); }
-}
+$("#rverify").onclick = () => aiRun([...rSelected.keys()], "verify");
+$("#rsink").onclick = () => aiRun([...rSelected.entries()].filter(([, t]) => t === "INJECTION" || t === "TEMPLATE").map(([k]) => k), "sink");
 async function openCand(key){
   let c; try { c = await API.candidate(key); } catch(e) { toast(e.message); return; }
   curC = c;
@@ -1135,8 +1190,8 @@ function renderSide(c){
     ${LIVE ? `<div class="row"><button class="btn" data-cst="${x.id}" data-s="accepted">승인</button><button class="btn" data-cst="${x.id}" data-s="rejected">거절</button></div>` : ""}</div>`).join("");
   $("#rside").innerHTML = h;
   if (!LIVE) return;
-  $("#aiOne").onclick = () => runAI([c.key], true, "verify");
-  if ($("#aiSink")) $("#aiSink").onclick = () => runAI([c.key], true, "sink");
+  $("#aiOne").onclick = () => aiRun([c.key], "verify", c.key);
+  if ($("#aiSink")) $("#aiSink").onclick = () => aiRun([c.key], "sink", c.key);
   jget("/api/review/status").then(r => { const el = $("#aiOnOff"); if (el) el.innerHTML = r.enabled ? '<span class="okx">AI 사용 중</span>' : '<span class="ngx">AI 꺼짐 — AI · 검증 관리 탭에서 켜기</span>'; }).catch(() => {});
   $("#rside").querySelectorAll("[data-mv]").forEach(b => b.onclick = async () => { try { await jpost("/api/review/verdict", {key:c.key, verdict:b.dataset.mv, reason:$("#mvReason").value}); toast("저장했습니다"); openCand(c.key); loadCands(false); } catch(e) { toast(e.message, 4000); } });
   $("#cpPrompt").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(promptText(c)); toast("복사했습니다"); };
@@ -1150,6 +1205,46 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("[data-cst]"); if (!b) return;
   try { await jpost("/api/review/correction", {id:b.dataset.cst, status:b.dataset.s}); toast(b.dataset.s === "accepted" ? "승인: 재분석하면 반영됩니다" : "거절했습니다"); if (curC) openCand(curC.key); if (curView === "ai") loadCorrections(); } catch(err) { toast(err.message, 4000); }
 });
+
+/* ================================================================ AI 공통 (어느 탭에서든) */
+let aiEnabled = null, aiWatch = null;
+async function refreshAIState(){
+  if (!LIVE) return;
+  try { const r = await jget("/api/review/status"); aiEnabled = !!r.enabled;
+    document.querySelectorAll(".aistate").forEach(el => el.innerHTML = r.enabled ? '<span class="okx">AI 사용 중</span>' : `<a class="lnk" data-gotoai="1">${r.configured ? "AI 꺼짐 — 켜기" : "AI 미설정 — 설정하기"}</a>`);
+    if (r.review && r.review.status === "running") pollAI(); } catch(e) {}
+}
+document.addEventListener("click", e => {
+  const g = e.target.closest("[data-gotoai]"); if (g) { show("ai"); return; }
+  const a = e.target.closest("[data-airun]"); if (a) { aiRun([a.dataset.airun], a.dataset.mode, a.dataset.airun); return; }
+  const c = e.target.closest("[data-cand]"); if (c) { show("review"); openCand(c.dataset.cand); }
+});
+async function aiRun(keys, mode, watchKey){
+  keys = [...new Set(keys)].filter(Boolean);
+  if (!keys.length) { toast("대상이 없습니다"); return; }
+  try { const r = await jpost("/api/review/run", {keys, mode}); toast(`${mode === "sink" ? "재검증" : "검증"} 시작: ${r.total}건`, 2500);
+    aiLogOff = 0; aiWatch = watchKey || null; $("#aijobLog").textContent = ""; if ($("#b_log")) $("#b_log").textContent = ""; $("#aijob").style.display = "block"; pollAI(); }
+  catch(e) { toast(e.message, 5000); if (/꺼져|설정이 없/.test(e.message)) refreshAIState(); }
+}
+$("#aijobStop").onclick = () => jpost("/api/review/stop", {}).then(() => toast("현재 항목이 끝나면 멈춥니다"));
+$("#aijobMin").onclick = () => $("#aijob").classList.toggle("min");
+$("#aijobX").onclick = () => $("#aijob").style.display = "none";
+function aiDone(){
+  if (reviewInit) loadCands(false);
+  if (findingsInit) loadList(false);
+  if (curC) openCand(curC.key);
+  if (curF && curF.cand_key && (!aiWatch || aiWatch === curF.cand_key)) openFinding(curF._idx);
+}
+if (LIVE) {
+  $("#rfverify").onclick = async () => { const r = await API.candidates({...candFilter(), limit:3000}); aiRun(r.items.filter(c => !c.review).slice(0, +$("#rfn").value || 10).map(c => c.key), "verify"); };
+  $("#rfsink").onclick = async () => { const r = await API.candidates({...candFilter(), limit:3000}); const ks = r.items.filter(c => c.type === "INJECTION" || c.type === "TEMPLATE").slice(0, +$("#rfn").value || 10).map(c => c.key);
+    if (!ks.length) toast("현재 필터에 주입/템플릿 후보가 없습니다"); else aiRun(ks, "sink"); };
+  $("#rdisc").onclick = async () => {
+    const repos = $("#rrepo").value ? [$("#rrepo").value] : [...new Set(rItems.filter(c => rSelected.has(c.key)).map(c => c.repo))];
+    if (!repos.length) { toast("레포 필터를 고르거나 후보를 선택하세요 (선택한 후보의 레포를 둘러봅니다)", 4000); return; }
+    try { const r = await jpost("/api/review/discover", {repos}); toast(`추가 후보 찾기: ${r.repos.join(", ")}`); aiLogOff = 0; $("#aijobLog").textContent = ""; $("#aijob").style.display = "block"; pollAI(); } catch(e) { toast(e.message, 5000); }
+  };
+}
 
 /* ================================================================ 사각지대 */
 async function renderBlind(){
@@ -1218,10 +1313,6 @@ async function loadCorrections(){
     <td class="mono small" style="word-break:break-all">${esc(x.src || x.fid)}<br>→ ${esc(x.dst || (x.method + " " + x.path))}<div style="font-family:inherit" class="small">${esc(x.reason)}</div></td><td class="small">${esc(x.by)}</td>
     <td style="white-space:nowrap"><button class="btn" data-cst="${x.id}" data-s="accepted">승인</button> <button class="btn" data-cst="${x.id}" data-s="rejected">거절</button></td></tr>`).join("") || `<tr><td colspan="5" class="small">없음</td></tr>`);
 }
-async function runAI(keys, single, mode){
-  try { const r = await jpost("/api/review/run", {keys, mode:mode || "verify"}); aiLogOff = 0; $("#b_log").textContent = ""; if (single) { $("#aiOneLog").style.display = "block"; $("#aiOneLog").textContent = ""; $("#aiOneState").textContent = "실행 중…"; } pollAI(single ? keys[0] : null); }
-  catch(e) { toast(e.message, 5000); }
-}
 async function pollAI(watchKey){
   clearTimeout(aiPollH);
   let r; try { r = await jget("/api/review/status", {log_offset:aiLogOff}); } catch(e) { return; }
@@ -1229,12 +1320,14 @@ async function pollAI(watchKey){
   aiLogOff = rv.log_len;
   const target = watchKey && document.getElementById("aiOneLog") ? $("#aiOneLog") : $("#b_log");
   if (rv.log && target) { target.textContent += rv.log; target.scrollTop = 1e9; }
+  if (rv.log) { $("#aijobLog").textContent += rv.log; $("#aijobLog").scrollTop = 1e9; }
+  if (rv.status === "running") $("#aijob").style.display = "block";
   const stTxt = `${({discover:"추가 후보 찾기", verify:"검증·정제", sink:"sink 재검증"})[rv.kind] || ""} ${({running:"실행 중", done:"완료", stopped:"중지됨"})[rv.status] || rv.status} · ${rv.done + rv.failed}/${rv.total}${rv.failed ? ` (실패 ${rv.failed})` : ""}${rv.kind === "discover" ? ` · 새 후보 ${rv.found}개` : ""}`;
   if ($("#b_state")) $("#b_state").textContent = stTxt;
+  $("#aijobT").textContent = "AI " + stTxt; $("#aijobStop").style.display = rv.status === "running" ? "" : "none";
   if (watchKey && document.getElementById("aiOneState")) $("#aiOneState").textContent = stTxt;
   if (rv.status === "running") { aiPollH = setTimeout(() => pollAI(watchKey), 1500); return; }
-  if (reviewInit) loadCands(false);
-  if (watchKey && curC && curC.key === watchKey) openCand(watchKey);
+  aiDone();
 }
 
 /* ================================================================ 분석 실행 (라이브) */
@@ -1280,7 +1373,7 @@ async function poll(){
   loadRuns();
 }
 function onLoaded(){
-  findingsInit = false; entriesInit = false; reviewInit = false; curF = null; curC = null; rSelected.clear(); if (cyS) { cyS.destroy(); cyS = null; }
+  findingsInit = false; entriesInit = false; reviewInit = false; curF = null; curC = null; rSelected.clear(); fSelected.clear(); if (cyS) { cyS.destroy(); cyS = null; }
   toast("분석 결과가 로드되었습니다");
   if (curView === "findings") initFindings();
   if (curView === "review") initReview();

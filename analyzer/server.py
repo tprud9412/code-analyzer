@@ -210,6 +210,8 @@ class State:
             self.sinks_by_fid, self.fn_index, self.files, self.stats = sbf, idx, files, stats
             self.files_set = set(files)
             self.code_candidates, self.blind = cands, blind
+            self.key_by_finding = {c["finding_idx"]: c["key"] for c in cands
+                                   if c["type"] == "INJECTION" and c.get("finding_idx") is not None}
             self._merge_ai_candidates()
 
     # ------------------------------------------------------------------ AI 작업
@@ -515,8 +517,20 @@ class Handler(BaseHTTPRequestHandler):
             off, lim = int(q.get("offset", 0)), min(int(q.get("limit", 300)), 2000)
             facets = {"verdict": sorted({f["verdict"] for f in fl}), "cat": sorted({f["sink"]["cat"] for f in fl}),
                       "repo": sorted({f["sink"]["repo"] for f in fl})}
+            vds = RV.verdicts()
+            kbf = getattr(st, "key_by_finding", {})
+
+            def rv_of(i):
+                cur = (vds.get(kbf.get(i, "")) or {}).get("current")
+                return {"verdict": cur["verdict"], "source": cur.get("source"), "mode": cur.get("mode"),
+                        "priority": cur.get("priority")} if cur else None
+            rvf = q.get("review", "")
+            if rvf:
+                res = [f for f in res if (rvf == "none" and not rv_of(f["_idx"])) or (rvf == "any" and rv_of(f["_idx"]))
+                       or (rv_of(f["_idx"]) or {}).get("verdict") == rvf]
             return self._json({"total": len(res), "facets": facets, "items": [
-                {"idx": f["_idx"], "verdict": f["verdict"], "cat": f["sink"]["cat"], "sev": f["sink"]["sev"],
+                {"idx": f["_idx"], "key": kbf.get(f["_idx"]), "review": rv_of(f["_idx"]),
+                 "verdict": f["verdict"], "cat": f["sink"]["cat"], "sev": f["sink"]["sev"],
                  "confidence": f["confidence"], "source": f["source_confirmed"], "score": f["score"],
                  "auth": f.get("auth"), "sanitized": f.get("sanitized_paths", 0),
                  "fn": f["fn_label"], "repo": f["sink"]["repo"], "file": f["sink"]["file"], "line": f["sink"]["line"],
@@ -526,7 +540,12 @@ class Handler(BaseHTTPRequestHandler):
             i = int(m.group(1))
             if i >= len(st.findings):
                 return self._err("없음", 404)
-            return self._json(st.with_snippets(json.loads(json.dumps(st.findings[i]))))
+            out = st.with_snippets(json.loads(json.dumps(st.findings[i])))
+            k = getattr(st, "key_by_finding", {}).get(i)
+            vd = RV.verdicts().get(k, {}) if k else {}
+            out.update({"cand_key": k, "review": vd.get("current"), "review_history": len(vd.get("history", [])),
+                        "corrections": [x for x in RV.corrections() if k and x.get("from_key") == k]})
+            return self._json(out)
         if path == "/api/search":
             return self._json(self._search(q.get("q", ""), q.get("type", "all"), int(q.get("limit", 60))))
         if path == "/api/node":

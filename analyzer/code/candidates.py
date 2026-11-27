@@ -26,7 +26,7 @@ QUESTIONS = {
 
 def _injection_candidates(g, findings) -> list[dict]:
     out = []
-    for f in findings:
+    for fi, f in enumerate(findings):
         s = f["sink"]
         prio = PRIO_BY_VERDICT.get(f["verdict"], "P2")
         if f["verdict"] == "SANITIZED":
@@ -45,7 +45,7 @@ def _injection_candidates(g, findings) -> list[dict]:
             "type": "INJECTION", "cat": s["cat"], "priority": prio, "score": round(f.get("score", 0), 2),
             "title": f"{s['cat']} — {f.get('fn_label', '')} ({f.get('verdict_label', f['verdict'])})",
             "repo": s["repo"], "file": s["file"], "line": s["line"], "fid": s.get("fid") or f.get("fid", ""),
-            "fn": f.get("fn_label", ""), "finding_idx": f.get("_idx"),
+            "fn": f.get("fn_label", ""), "finding_idx": fi,
             "entry": None, "flags": [f"판정 {f['verdict']}", f"신뢰도 {f['confidence']}", f"경로 {f.get('path_count', 0)}개"] +
             ([f"인증 {f['auth']}"] if f.get("auth") else []) + ([f"검증 거친 경로 {f['sanitized_paths']}개"] if f.get("sanitized_paths") else []),
             "evidence": ev, "facts": {"verdict": f["verdict"], "confidence": f["confidence"], "rule": s.get("rule"),

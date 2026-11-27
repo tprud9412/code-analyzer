@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "30"
+CACHE_VERSION = "34"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1541,7 +1541,7 @@ class Graph:
     _REDIRECT_RET = re.compile(r"""^\s*["']redirect:[^"']*["']\s*\+|^\s*["']forward:[^"']*["']\s*\+""")
     _HTML_RET = re.compile(r"""["'`][^"'`]*<[a-zA-Z/!][^"'`]*["'`]""")
 
-    _PY_NON_HTML_RET = re.compile(r"^\s*(jsonify|json\.|JSONResponse|JsonResponse|redirect|send_file|send_from_directory|render_template\(\s*['\"]|"
+    _PY_NON_HTML_RET = re.compile(r"^\s*(?:\w+\.)*(jsonify|json\.|JSONResponse|JsonResponse|redirect|send_file|send_from_directory|render_template\(\s*['\"]|"
                                   r"Response\(.*mimetype\s*=\s*['\"](?!text/html)|abort|HttpResponseRedirect|FileResponse|\{|\[|None\b|True\b|False\b|\d)")
     _flask_cache: dict = {}
 
@@ -1557,6 +1557,43 @@ class Graph:
                 if self._DB_RESULT.search(a.get("text", "")):
                     return True
         return False
+
+    _MAKE_RESP = re.compile(r"^\s*(?:flask\.)?(make_response|Response|HttpResponse)\(\s*\(?\s*(.*)$", re.S)
+
+    def _py_response_body(self, fn: dict, text: str, ret_line: int):
+        """return v 이고 v = make_response((본문, 헤더)) / Response(본문, headers=..) 이면 본문 식만 sink 로.
+        반환: None(해당 없음) / False(본문 상수) / (arg, line, code)"""
+        v = text.strip()
+        if not re.match(r"^[A-Za-z_]\w*$", v):
+            return None
+        asg = [x for x in (fn.get("assigns") or {}).get(v, []) if x.get("line", 0) <= ret_line]
+        if not asg:
+            return None
+        last = max(asg, key=lambda x: x.get("line", 0))
+        m = self._MAKE_RESP.match(last.get("text", ""))
+        if not m:
+            return None
+        inner = m.group(2)
+        depth, body = 0, ""
+        for ch in inner:                       # 첫 번째 인자(튜플이면 첫 원소)만
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch == "," and depth == 0:
+                break
+            body += ch
+        body = body.strip()
+        if not body or re.match(r"""^[rbuRBU]?['"].*['"]$""", body, re.S) and "{" not in body:
+            return False
+        ids = [i for i in last.get("idents", []) if re.search(r"(?<![\w.])" + re.escape(i) + r"\b", body)]
+        if not ids:
+            return False
+        arg = {"text": body, "idents": ids, "sources": [x for x in last.get("sources", []) if x in body], "literal": False,
+               "calls": [], "free": ids, "line": last["line"]}
+        return arg, last["line"], last.get("text", "")[:200]
 
     def _flask_like(self, fn: dict) -> bool:
         k = (fn["repo"], fn["file"])
@@ -1592,10 +1629,20 @@ class Graph:
                     cat, rule, sev = "XSS", "py-return-body", "medium"
                 if not cat or (fid, a["line"], cat) in seen_line:
                     continue
-                seen_line.add((fid, a["line"], cat))
                 arg = {**a, "literal": False}
-                self.sinks.append({"fid": fid, "rule": rule, "cat": cat, "sev": sev, "file": fn["file"], "line": a["line"],
-                                   "code": text[:200], "repo": fn["repo"], "args": [arg], "require_source": cat == "XSS",
+                sline, scode = a["line"], text[:200]
+                if rule == "py-return-body":
+                    pm = re.match(r"^\s*(\w+)\(\s*\)\s*$", text)
+                    if pm and any(f2 in self.entries for f2 in self.by_name.get((fn["repo"], pm.group(1)), [])):
+                        continue                  # 다른 핸들러 결과를 그대로 반환 (그 핸들러에서 판정)
+                    body = self._py_response_body(fn, text, a["line"])
+                    if body is not None:
+                        if body is False:
+                            continue              # 본문이 상수 (외부 값은 헤더/쿠키 등으로만 감)
+                        arg, sline, scode = body
+                seen_line.add((fid, a["line"], cat))
+                self.sinks.append({"fid": fid, "rule": rule, "cat": cat, "sev": sev, "file": fn["file"], "line": sline,
+                                   "code": scode, "repo": fn["repo"], "args": [arg], "require_source": cat == "XSS",
                                    "detail": f"반환값 {text[:80]}"})
 
     def build(self) -> "Graph":

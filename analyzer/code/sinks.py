@@ -273,6 +273,11 @@ rule("py-xxe-sax", "XXE", "high", "python", ["parseString", "parse", "make_parse
      if_file=r"feature_external_ges\s*,\s*True|feature_external_pes\s*,\s*True")
 rule("py-xpath", "XPATH", "high", "python", ["xpath", "find", "findall", "iterfind"], recv=r"(?i)tree|doc|root|etree|\)$",
      concat=True)
+rule("py-xpath-compile", "XPATH", "high", "python", ["XPath", "ETXPath", "XPathEvaluator", "XPathDocumentEvaluator"],
+     recv=r"(?i)etree|lxml|^$", concat=True)
+rule("py-elementpath", "XPATH", "high", "python", ["select", "iter_select", "Selector"], recv=r"(?i)^elementpath$", args=[1], concat=True)
+rule("py-et-find", "XPATH", "medium", "python", ["find", "findall", "findtext", "iterfind"], recv=r"(?i)root|tree|doc|et$|etree|element|\)$",
+     concat=True, code=r"\[|@|/")
 rule("py-archive", "PATH", "high", "python", ["extractall", "extract"], recv=r"(?i)zip|tar|^z$|^t$|archive|^zf$|^tf$|\)$",
      args=[], recv_arg=True)
 rule("py-pathlib", "PATH", "high", "python", ["read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink",
@@ -512,8 +517,11 @@ rule("java-hardcoded-secret", "CONFIG", "medium", "java", ["setPassword", "setSe
 rule("py-debug", "CONFIG", "medium", "python", ["run"], recv=r"(?i)^(app|application|flask_app)$", code=r"debug\s*=\s*True", always=True)
 rule("py-verify-false", "CONFIG", "high", "python", ["get", "post", "put", "delete", "patch", "request", "Session", "Client",
                                                        "AsyncClient", "urlopen"], code=r"verify\s*=\s*False", always=True)
-rule("py-weak-hash", "CONFIG", "low", "python", ["md5", "sha1", "new"], recv=r"^hashlib$", always=True,
+rule("py-weak-hash", "CONFIG", "low", "python", ["md5", "sha1"], recv=r"^hashlib$", always=True,
      nocode=r"usedforsecurity\s*=\s*False")
+rule("py-weak-hash-new", "CONFIG", "low", "python", ["new"], recv=r"^hashlib$", always=True,
+     ctx=r"(?i)['\"](md5|md4|md2|sha1?|ripemd160|md5-sha1|sha-1)['\"]", nocode=r"usedforsecurity\s*=\s*False")
+rule("py-weak-hash-crypto", "CONFIG", "low", "python", ["new"], recv=r"(?i)^(MD5|MD4|MD2|SHA1|SHA)$|Crypto\.Hash\.(MD5|SHA1?)$", always=True)
 rule("py-csrf-exempt", "CONFIG", "low", "python", ["csrf_exempt"], always=True)
 rule("py-mktemp", "CONFIG", "low", "python", ["mktemp"], recv=r"^(tempfile|os\.path)$", always=True)
 rule("py-chmod", "CONFIG", "low", "python", ["chmod"], recv=r"^os$", code=r"0o?7[0-7]7", always=True)
@@ -603,6 +611,7 @@ sanitizer("py-sqla-builder", "python", ["select", "insert", "update", "delete", 
 sanitizer("py-psycopg-ident", "python", ["Identifier", "Literal", "Placeholder"], {"SQLI"}, recv=r"^(sql|psycopg2\.sql)$")
 sanitizer("py-html", "python", ["escape", "clean", "conditional_escape", "strip_tags"], {"XSS"},
           recv=r"^(html|markupsafe|bleach|django\.utils\.html|cgi|)$")
+sanitizer("py-xpath-quote", "python", ["replace"], {"XPATH"}, text=r"replace\([^,]{1,8},\s*['\"](&apos;|&quot;|''|\\\\')")
 sanitizer("py-basename", "python", ["basename", "secure_filename"], {"PATH", "LFI"}, recv=r"(?i)^(os\.path|path|werkzeug.*|)$")
 sanitizer("js-num", "js", ["parseInt", "parseFloat", "Number", "floor", "ceil", "round", "trunc", "toInt", "isUUID"],
           NUMERIC, recv=r"^(|Number|Math|validator|_)$")
@@ -734,6 +743,13 @@ def _concat_via_assign(fn: dict | None, a: dict, cre) -> bool:
     for asg in (fn.get("assigns", {}).get(t) or [])[:6]:
         if cre.search(asg.get("text", "")) and asg.get("idents"):
             return True
+        # 빌더로 조립: q = sb.toString() / strIO.getvalue() / "".join(parts) ← sb.append(x) / strIO.write(x)
+        m = re.match(r"^\s*([\w$]+)\.(toString|getvalue|getValue|build|str|join|toStr|value)\(\s*\)\s*$", asg.get("text", "")) or \
+            re.match(r"^\s*['\"][^'\"]*['\"]\.join\(\s*([\w$]+)\s*\)\s*$", asg.get("text", ""))
+        if m:
+            b = m.group(1)
+            if any(x.get("acc") and x.get("idents") for x in (fn.get("assigns", {}).get(b) or [])):
+                return True
     return False
 
 
@@ -783,8 +799,10 @@ def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> li
 # 사용자 정의 검증 함수 (이름 기반 추정): 프로젝트가 직접 만든 escape/encode/sanitize 함수
 # 확정이 아니라 '추정' 으로 근거에 남기고, AI 검증 단계에서 실제 구현을 확인하게 한다
 CUSTOM_SANITIZER_NAMES = [
-    (re.compile(r"^(escape|encode|sanitiz\w*|clean|purify|strip_?tags|htmlspecialchars|htmlentities)_?(for_?)?_?(html|xml|xss|js|javascript|attr\w*|output|text|content)?$|"
-                r"^(html|xml|xss)_?(escape|encode|sanitiz\w*|clean)$|(escape|encode)(For)?(Html|Xml|JavaScript|Js|HtmlAttribute)\w*$", re.I),
+    # escape/encode 단독(str.encode, base64 encode 등)은 제외: 대상(html/xml/js/attr/...)이 이름에 붙은 것만
+    (re.compile(r"^(escape|encode|sanitiz\w*|clean|purify)_?(for_?)?_?(html|xml|xss|js|javascript|attr\w*|output|markup|entities)$|"
+                r"^(sanitiz\w*|purify|strip_?tags|htmlspecialchars|htmlentities|xss_?clean|clean_?xss|html_?purify\w*)$|"
+                r"^(html|xml|xss)_?(escape|encode|sanitiz\w*|clean)$|^(escape|encode)(For)?(Html|Xml|JavaScript|Js|HtmlAttribute)\w*$", re.I),
      {"XSS", "HEADER"}),
     (re.compile(r"(escape|quote)_?sql|sql_?(escape|quote)|real_escape|escapeSql|quoteIdentifier|sanitiz\w*sql", re.I), {"SQLI"}),
     (re.compile(r"secure_?filename|safe_?(path|join|filename|file_?name)|sanitiz\w*(path|file)|normaliz\w*_?path|validate_?path|"
@@ -800,6 +818,8 @@ def custom_sanitizer(call: dict, cat: str) -> dict | None:
     nm = call.get("name") or ""
     if not nm or nm.startswith(("=", "cast:")):
         return None
+    if re.match(r"(?i)^(base64|codecs|binascii|urllib|json|pickle|zlib|hashlib|str|bytes)\b", call.get("recv") or ""):
+        return None                       # 인코딩/직렬화 라이브러리는 검증 함수가 아님
     for rx, cats in CUSTOM_SANITIZER_NAMES:
         if cat in cats and rx.search(nm):
             return {"id": "custom-name:" + nm, "fam": "*", "names": {nm}, "cats": cats, "custom": True}

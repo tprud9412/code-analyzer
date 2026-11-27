@@ -86,10 +86,22 @@ def _safe_field(fn: dict, pname: str, field: str) -> bool:
     return bool(ann & SAFE_PARAM_ANNOS) or (c.get("fields") or {}).get(field, "") in SAFE_PARAM_TYPES
 
 
+_DERIVE_RX = re.compile(r"(?i)\b(urlparse|urlsplit|urlparse\w*|URL|URI|parse|Path|PurePath|resolve|normpath|realpath|abspath|"
+                        r"basename|unquote\w*|create|of|valueOf|toURI|getHost|netloc)\s*\(")
+
+
 def _guarded(fn: dict, var: str, cat: str):
-    for gd in fn.get("guards") or []:
+    guards = fn.get("guards") or []
+    for gd in guards:
         if gd["var"] == var and (gd["kind"] == "any" or cat in ("PATH", "LFI")):
             return gd
+    # 파생 변수 검사: u = urlparse(x); if u.netloc not in ALLOWED: return → x 도 검증된 값
+    for gd in guards:
+        if not (gd["kind"] == "any" or cat in ("PATH", "LFI")):
+            continue
+        for a in (fn.get("assigns") or {}).get(gd["var"], [])[:3]:
+            if var in (a.get("idents") or []) and _DERIVE_RX.search(a.get("text", "")) and a.get("line", 0) <= gd.get("line", 0):
+                return {**gd, "text": f"{gd['text']} (← {a.get('text', '')[:60]})"}
     return None
 
 
@@ -371,6 +383,11 @@ def _collection_get(fn: dict, a: dict):
         elif op in ("pop", "removeLast") and not args:
             if lst:
                 lst.pop()
+        elif op == "pop" and len(args) == 1 and _unq(args[0].get("text")) and _unq(args[0].get("text"))[0] == "i":
+            i = _unq(args[0]["text"])[1]
+            if not -len(lst) <= i < len(lst):
+                return None
+            lst.pop(i)
         elif op == "clear":
             lst = []
         elif op == "set" and len(args) == 2 and _unq(args[0].get("text")) and _unq(args[0].get("text"))[0] == "i":
@@ -413,6 +430,20 @@ def _dominating(asg: list, use_line):
         if not killed:
             out.append(e)
     return out or cand
+
+
+_PATH_SRC = re.compile(r"(request|req)\.(path|url_rule|script_root|route)\b|getServletPath|getContextPath|request\.matchdict")
+
+
+def _static_route_src(fn: dict, src: str) -> bool:
+    """고정 경로 라우트(변수 구간 없음)의 request.path 는 라우팅으로 정해진 값 → 외부에서 바꿀 수 없음"""
+    if _G is None or not _PATH_SRC.search(src or ""):
+        return False
+    e = _G.entries.get(fn["id"])
+    if not e:
+        return False
+    paths = [e.get("path", "")] + [p for _m, p in (e.get("alt_paths") or [])]
+    return all(p and not re.search(r"[{<*:]|\(", p) for p in paths)
 
 
 def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0, use_line: int | None = None) -> dict:
@@ -482,6 +513,14 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                     continue
                 ids, srcs, san = S.effective(a, fn["lang"], cat)
                 ids = _const_call_idents(fn, a, ids, cat)
+                if _depth < 2 and not san:
+                    # 연결된 프로젝트 함수/메서드가 외부 입력을 돌려주면 그 값도 출처 (wrapped.get_form_parameter(..) 같은 래퍼)
+                    for c in (a.get("calls") or [])[:4]:
+                        callee, _rec = _callee_of(fn, a.get("line", 0), c.get("name", ""))
+                        if callee:
+                            rs, _h = _return_sources(callee, cat, _depth)
+                            if rs:
+                                srcs = list(srcs) + [f"{c['name']}() 반환값 ← {x}" for x in list(rs)[:2]]
                 if san:
                     res["sanitized"].append({"var": v, "line": a["line"], "text": a["text"],
                                              "names": [s["name"] for s in san]})
@@ -506,6 +545,8 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
             continue
         elif not (base[:1].isupper()):
             res["unknown"].add(v)
+    if res["sources"] and any(_static_route_src(fn, x) for x in res["sources"]):
+        res["sources"] = {x for x in res["sources"] if not _static_route_src(fn, x)}
     return res
 
 

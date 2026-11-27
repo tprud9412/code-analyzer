@@ -390,7 +390,23 @@ class FileExtractor:
                 idents.append(pseudo)
                 c["idents"] = [pseudo]
         calls = [c for c in calls if c["idents"] or self._source_re.search(c["text"])][:16]
-        sources = [m.group(0) for m in self._source_re.finditer(text)]
+        # 외부 입력 패턴은 문자열 '내용' 을 뺀 코드에서만 찾는다 ("request.args 가 없습니다" 같은 메시지 오탐 방지)
+        code_txt = text
+        if "\"" in text or "'" in text or "`" in text:
+            spans = []
+            st2 = [node]
+            while st2:
+                x = st2.pop()
+                if x.type in ("string_content", "string_fragment", "escape_sequence", "string_value", "character_literal"):
+                    spans.append((x.start_byte - node.start_byte, x.end_byte - node.start_byte))
+                    continue
+                st2.extend(x.children)
+            if spans:
+                b = bytearray(self.src[node.start_byte:node.end_byte])
+                for a0, a1 in spans:
+                    b[a0:a1] = b" " * (a1 - a0)
+                code_txt = b.decode("utf-8", errors="replace")
+        sources = [m.group(0) for m in self._source_re.finditer(code_txt)]
         return {"text": text[:TEXT_LIMIT], "idents": idents, "literal": not idents and not sources,
                 "sources": sorted(set(sources)), "calls": calls, "free": free}
 
@@ -545,6 +561,11 @@ class FileExtractor:
             return
         ct, bt = _t(cond, self.src), _t(body, self.src)[:400]
         if len(ct) <= 300 and self._GUARD_EXIT.search(bt):
+            mq = re.search(r"""^\(?\s*(['"])(\\'|'|\\"|"|<|>|;|&|\|)\1\s+in\s+([A-Za-z_]\w*)\s*\)?$""", ct.strip())
+            if mq:                              # if "'" in x: return (따옴표/메타문자 차단) → 문자열 문맥 주입 검증
+                self._fn_stack[-1].setdefault("guards", []).append({"var": mq.group(3), "line": node.start_point[0] + 1,
+                                                                     "kind": "any", "text": ct[:120]})
+                return
             m = re.search(r"""^\(?\s*['"](\.\./|\.\.\\\\|\.\.|/|\\\\)['"]\s+in\s+([A-Za-z_]\w*)\s*\)?$|"""
                           r"""^\(?\s*([A-Za-z_$][\w$]*)\.(contains|includes|indexOf|find|startsWith)\(\s*['"](\.\.|\.\./|/)['"]\s*\)""", ct.strip())
             if m:
@@ -557,7 +578,11 @@ class FileExtractor:
         negative = bool(re.search(r"^\s*\(?\s*!|\bnot\b|===?\s*(false|-1)|<\s*0|!==?\s*true|==\s*0\b", ct))
         if not negative:
             return
-        kind = "path" if re.search(r"(?i)startsWith|startswith|realpath|normalize|commonpath|is_relative_to", ct) else "any"
+        # 따옴표로 시작·끝나는지 확인하는 '문자열 리터럴만 허용' 검사는 모든 유형에 대한 검증 (eval/exec 등)
+        quote_literal = bool(re.search(r"""(starts?[Ww]ith|endswith|endsWith)\(\s*(['"])(\\?['"])\2\s*\)""", ct)) or \
+            bool(re.search(r"""(starts?[Ww]ith|ends?[Ww]ith)\(\s*(\"'\"|'\\''|'"'|"\\"")\s*\)""", ct))
+        kind = "any" if quote_literal else \
+            "path" if re.search(r"(?i)startsWith|startswith|realpath|normalize|commonpath|is_relative_to", ct) else "any"
         names = set()
         for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct):
             nm = m.group(1)
@@ -967,6 +992,13 @@ class FileExtractor:
                 if _obj is not None:
                     self.add_call(node, "=[]", _t(_obj, self.src)[:80], [x for x in (_key, _rgt) if x is not None], kind="assign")
                     _on = _t(_obj, self.src)
+                    if re.match(r"^(self\.)?[A-Za-z_]\w*$", _on) and self._fn_stack:
+                        # d['k'] = v → d 에 v 가 담김 (컨테이너 누적)
+                        self._acc_assign = True
+                        try:
+                            self.add_assign(_on.replace("self.", "this.", 1), _rgt, node.start_point[0] + 1)
+                        finally:
+                            self._acc_assign = False
                     if _key is not None and re.match(r"^[A-Za-z_]\w*$", _on) and self._fn_stack and not self._in_dead(node):
                         _ki, _vi = self.analyze_expr(_key), self.analyze_expr(_rgt)
                         self._fn_stack[-1].setdefault("coll_ops", {}).setdefault(_on, []).append(

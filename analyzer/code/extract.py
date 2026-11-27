@@ -1105,19 +1105,36 @@ def scan_imports(family: str, text: str) -> dict:
     return out
 
 
-def extract_file(repo: str, root: Path, path: Path) -> dict | None:
+def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None) -> dict | None:
+    """skipped 가 주어지면 건너뛴 이유를 기록한다 (사각지대 리포트용)."""
+    from .templates import SFC_EXT, sfc_script
+    rel = path.relative_to(root).as_posix()
+
+    def skip(reason):
+        if skipped is not None:
+            skipped.setdefault(reason, []).append(rel)
+        return None
+    sfc = path.suffix.lower() in SFC_EXT
     lang = lang_of(path)
-    if lang is None:
+    if lang is None and not sfc:
         return None
     try:
         src = path.read_bytes()
     except OSError:
-        return None
-    if len(src) > 1_500_000 or b"\x00" in src[:2000]:
-        return None
-    rel = path.relative_to(root).as_posix()
+        return skip("읽기 실패")
+    if len(src) > 1_500_000:
+        return skip("1.5MB 초과")
+    if b"\x00" in src[:2000]:
+        return skip("바이너리")
+    if sfc:
+        r = sfc_script(src)
+        if r is None:
+            return None
+        src, lang = r
     ex = FileExtractor(repo, rel, lang, src)
     try:
         return ex.run()
     except RecursionError:
-        return None
+        return skip("파싱 실패(중첩 과다)")
+    except Exception as e:  # noqa: BLE001 - 파일 하나 실패가 레포 전체를 막지 않게
+        return skip(f"파싱 실패({type(e).__name__})")

@@ -50,6 +50,24 @@ main{height:calc(100% - 88px)}
 #v-explore{grid-template-columns:340px 1fr 520px}
 #v-services{grid-template-columns:1fr 460px}
 #v-analyze{grid-template-columns:minmax(380px,560px) 1fr;gap:14px;padding:14px;overflow:auto}
+#v-review{grid-template-columns:400px 1fr 420px}
+#v-ai{grid-template-columns:minmax(380px,560px) 1fr;gap:14px;padding:14px;overflow:auto;align-content:start}
+.p-P1{background:var(--red);color:#fff}.p-P2{background:var(--orange-soft);color:var(--orange)}.p-P3{background:var(--gray-soft);color:var(--muted)}
+.r-CONFIRMED{background:var(--red);color:#fff}.r-LIKELY{background:var(--red-soft);color:var(--red)}.r-NEEDS_DYNAMIC{background:var(--orange-soft);color:var(--orange)}
+.r-FALSE_POSITIVE{background:var(--green-soft);color:var(--green)}.r-UNSURE{background:var(--gray-soft);color:var(--muted)}
+.flag{margin:3px 0;padding-left:14px;position:relative;font-size:12.5px}.flag:before{content:"•";position:absolute;left:3px;color:var(--orange)}
+.evrow{border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin:6px 0;background:var(--panel)}
+.evrow .h{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px}
+.evrow code{display:block;font-family:var(--mono);font-size:11.5px;white-space:pre-wrap;word-break:break-all;margin-top:4px;color:var(--text)}
+pre.snip{background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-family:var(--mono);font-size:11.5px;overflow:auto;margin:4px 0 10px;white-space:pre}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:8px 0}
+.kgrid .card{padding:8px 10px}.kgrid .v{font-size:18px;font-weight:650}
+.selbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--panel2);font-size:12px}
+.selbar label{display:flex;gap:5px;align-items:center;cursor:pointer;font-weight:600}
+.selbar .btn{padding:2px 8px;font-size:12px}
+.item .rck{margin:0 2px 0 0;cursor:pointer;width:15px;height:15px;flex:0 0 auto}
+.item.sel{background:var(--blue-soft)}
+.okx{color:var(--green);font-weight:600}.ngx{color:var(--red);font-weight:600}
 .scroll-view{overflow:auto;padding:14px 16px}
 .view.scroll-view.on{display:block}
 .col{min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel)}
@@ -163,7 +181,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 .row label{min-width:72px;color:var(--muted)}
 .toast{position:fixed;right:16px;bottom:16px;background:var(--text);color:var(--bg);padding:8px 14px;border-radius:8px;z-index:50;display:none;max-width:420px}
 @media (max-width:1100px){
-  #v-findings,#v-explore,#v-services,#v-analyze{grid-template-columns:1fr}
+  #v-findings,#v-explore,#v-services,#v-analyze,#v-review,#v-ai{grid-template-columns:1fr}
   main{height:auto}.view.on{min-height:calc(100vh - 88px)}.graph{min-height:480px}.col{border-right:0;border-bottom:1px solid var(--line)}
   .list,.evidence,.src{max-height:70vh}}
 </style>
@@ -178,6 +196,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 </header>
 <nav class="tabs" id="tabs">
   <button class="tab" data-v="analyze" id="tab-analyze">분석 실행</button>
+  <button class="tab" data-v="review">검토 대상</button>
   <button class="tab" data-v="findings">취약점 경로</button>
   <button class="tab" data-v="explore">탐색 · 소스</button>
   <button class="tab" data-v="services">서비스 맵</button>
@@ -185,6 +204,8 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
   <button class="tab" data-v="wrappers">룰 후보</button>
   <button class="tab" data-v="coverage">해석률</button>
   <button class="tab" data-v="unresolved">미해결 호출</button>
+  <button class="tab" data-v="blind">사각지대</button>
+  <button class="tab" data-v="ai" id="tab-ai">AI · 검증 관리</button>
 </nav>
 <main>
   <!-- 분석 실행 -->
@@ -202,6 +223,89 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
     <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
       <div class="card"><h3>작업 로그 <span class="small" id="jobstate"></span></h3><pre class="log" id="joblog">(작업 없음)</pre></div>
       <div class="card"><h3>지난 분석</h3><div id="runs" style="overflow:auto"></div></div>
+    </div>
+  </section>
+
+  <!-- 검토 대상 -->
+  <section class="view" id="v-review">
+    <div class="col">
+      <div class="filters">
+        <input class="f full" id="rq" placeholder="검색: 경로, 함수, 파일, 레포, 근거">
+        <select class="f" id="rtype"><option value="">종류 전체</option></select>
+        <select class="f" id="rprio"><option value="">우선순위 전체</option><option value="P1">P1</option><option value="P2">P2</option><option value="P3">P3</option></select>
+        <select class="f" id="rrev"><option value="">검증 상태 전체</option><option value="none">미검증</option><option value="any">검증됨</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">오탐</option><option value="UNSURE">판단 보류</option></select>
+        <select class="f" id="rrepo"><option value="">레포 전체</option></select>
+        <select class="f full" id="rorigin"><option value="">출처 전체 (코드 + AI)</option><option value="code">코드가 찾은 것</option><option value="ai">AI 가 추가로 찾은 것</option></select>
+      </div>
+      <div class="small" style="padding:6px 12px;border-bottom:1px solid var(--line)" id="rcount"></div>
+      <div class="selbar"><label title="현재 목록 전체 선택/취소"><input type="checkbox" id="rall"> 전체</label><span id="rsel">선택 0건</span>
+        <span class="live-only" style="display:contents"><button class="btn primary" id="rverify" disabled>선택 검증</button><button class="btn" id="rsink" disabled title="주입/템플릿 후보만">선택 sink 재검증</button></span>
+        <button class="btn" id="rclear" disabled>선택 해제</button></div>
+      <div class="list" id="rlist"></div>
+    </div>
+    <div class="col center"><div class="evidence" id="rdetail"><div class="empty">왼쪽에서 후보를 선택하세요.<br><br>코드는 <b>놓치지 않도록 넓게</b> 후보를 모았습니다.<br>우선순위는 정렬용이고, 판정은 AI/사람이 근거를 따라가며 내립니다.</div></div></div>
+    <div class="col"><div class="evidence" id="rside"><div class="empty">검증 기록과 AI 실행은 여기에 표시됩니다</div></div></div>
+  </section>
+
+  <!-- 사각지대 -->
+  <section class="view scroll-view" id="v-blind">
+    <div class="note small">정적 분석이 <b>못 본 곳</b>입니다. 여기에 있는 레포/파일/호출은 후보가 비어 있을 수 있으니 AI 나 사람이 따로 확인해야 합니다.</div>
+    <div class="kgrid" id="bsum"></div>
+    <div class="card" style="margin-bottom:12px"><h3>주의가 필요한 레포</h3><table id="bnotes"></table></div>
+    <div class="card" style="margin-bottom:12px"><h3>레포별 상태</h3><table id="brepos"></table></div>
+    <div class="card" style="margin-bottom:12px"><h3>대상을 못 찾은 HTTP 호출</h3><div class="small">URL 을 정적으로 알 수 없거나, 분석 대상에 없는 서비스를 부르는 호출. 실제 대상이 내부 서비스면 경로가 여기서 끊깁니다.</div><table id="bhttp"></table></div>
+  </section>
+
+  <!-- AI · 검증 관리 -->
+  <section class="view" id="v-ai">
+    <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+      <div class="card"><h3>AI 연결 (OpenAI 호환 / LiteLLM)</h3>
+        <div class="small" style="margin-bottom:8px">설정은 도구 폴더의 <span class="mono" id="envfile">.env</span> 에 저장됩니다. 비워두면 코드 분석만 동작합니다.</div>
+        <div class="row"><label>AI 사용</label><label class="small"><input type="checkbox" id="s_enabled"> 켜기 (끄면 코드 분석 결과만 사용, 코드가 밖으로 나가지 않음)</label></div>
+        <div class="row"><label>주소</label><input class="f" id="s_url" placeholder="http://litellm.사내:4000" style="flex:1"></div>
+        <div class="row"><label>API 키</label><input class="f" id="s_key" type="password" placeholder="sk-..." autocomplete="off" style="flex:1"></div>
+        <div class="row"><label>모델</label><input class="f" id="s_model" list="s_models" placeholder="LiteLLM 에 등록된 모델 이름" style="flex:1"><datalist id="s_models"></datalist></div>
+        <details><summary>고급 설정</summary>
+          <div class="row"><label>타임아웃(초)</label><input class="f" id="s_timeout" style="width:90px"><label>최대 단계</label><input class="f" id="s_steps" style="width:70px"><label>최대 토큰</label><input class="f" id="s_tokens" style="width:90px"></div>
+          <div class="row"><label>temperature</label><input class="f" id="s_temp" style="width:70px"><label>도구 모드</label><select class="f" id="s_tool" style="width:140px"><option value="auto">auto</option><option value="native">native (function calling)</option><option value="json">json (텍스트)</option></select></div>
+          <div class="row"><label>TLS 검증</label><select class="f" id="s_tls" style="width:110px"><option value="true">사용</option><option value="false">끔</option></select><label>CA 파일</label><input class="f" id="s_ca" placeholder="(선택) 사내 CA 인증서 경로" style="flex:1"></div>
+        </details>
+        <div class="row"><button class="btn primary" id="s_save">저장</button><button class="btn" id="s_test">연결 확인</button><span class="small" id="s_state"></span></div>
+        <div id="s_result"></div>
+      </div>
+      <div class="card"><h3>AI 작업 <span class="small">코드가 먼저 전부 뽑은 뒤 → ① 추가 후보 → ② 검증·정제 → ③ sink 재검증</span></h3>
+        <div class="note small" id="b_off" style="display:none">AI 사용이 꺼져 있습니다. 위에서 켜고 저장하면 실행할 수 있습니다.</div>
+        <p class="sec-title">① 추가 후보 찾기 (AI 가 레포를 둘러보며 코드가 놓친 후보 보고)</p>
+        <div class="row"><label>레포 필터</label><input class="f" id="d_re" placeholder="정규식 (비우면 전체)" style="flex:1"><label>레포 수</label><input class="f" id="d_limit" value="3" style="width:60px"></div>
+        <div class="row"><label class="small"><input type="checkbox" id="d_blind" checked> 사각지대가 큰 레포부터</label><button class="btn primary" id="d_start">추가 후보 찾기</button></div>
+        <p class="sec-title" style="margin-top:10px">② 후보 검증 · 정제 (판정, 우선순위 조정, 중복 표시, 호출 관계 보정 제안)</p>
+        <div class="row"><label>개수</label><input class="f" id="b_limit" value="10" style="width:80px"><label class="small"><input type="checkbox" id="b_unrev" checked> 미검증만</label>
+          <span class="small">검토 대상 탭의 현재 필터 기준</span><button class="btn primary" id="b_start">검증 시작</button></div>
+        <p class="sec-title" style="margin-top:10px">③ 취약 sink 재검증 (주입/템플릿 sink 를 하나씩: sink·오염 인자·경로·검증·도달 점검, 이미 판정한 것도 다시)</p>
+        <div class="row"><label>우선순위</label><select class="f" id="k_prio" style="width:110px"><option value="">전체</option><option value="P1">P1</option><option value="P2">P2</option><option value="P3">P3</option></select>
+          <label>개수</label><input class="f" id="k_limit" value="20" style="width:70px"><button class="btn primary" id="k_start">재검증 시작</button></div>
+        <div class="row"><button class="btn" id="b_stop">중지</button><span class="small" id="b_state"></span></div>
+        <pre class="log" id="b_log">(작업 없음)</pre>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+      <div class="card"><h3>내 AI 로 검증하기 (내보내기 / 가져오기)</h3>
+        <div class="small">분석할 때마다 <span class="mono" id="aidir">output/runs/&lt;id&gt;/ai/</span> 에 AI 용 데이터가 만들어집니다. 사용법은 <b>AI_GUIDE.md</b> 참고.</div>
+        <div class="row" id="ailinks"></div>
+        <p class="sec-title" style="margin-top:10px">결과 가져오기 (verdicts.jsonl)</p>
+        <textarea class="f" id="imp_text" rows="5" placeholder='{"key":"...","verdict":"CONFIRMED","reason":"...","evidence":[...],"corrections":[...]}  (한 줄에 하나)'></textarea>
+        <div class="row"><input type="file" id="imp_file" accept=".jsonl,.json,.txt"><button class="btn primary" id="imp_go">가져오기</button><span class="small" id="imp_state"></span></div>
+      </div>
+      <div class="card"><h3>호출 관계 보정 <span class="small">승인한 것만 다음 분석부터 그래프에 반영</span></h3>
+        <div class="row"><button class="btn primary" id="c_reanalyze">승인된 보정 반영해서 재분석</button><button class="btn" id="c_reload">새로고침</button></div>
+        <details><summary>직접 추가</summary>
+          <div class="row"><select class="f" id="c_op" style="width:130px"><option value="add_edge">엣지 추가</option><option value="remove_edge">엣지 삭제</option><option value="add_entry">진입점 추가</option></select></div>
+          <div class="row"><input class="f" id="c_src" placeholder="src (repo::file::Cls.method) / add_entry 는 함수" style="flex:1"></div>
+          <div class="row"><input class="f" id="c_dst" placeholder="dst (repo::file::Cls.method) / add_entry 는 'METHOD /path'" style="flex:1"></div>
+          <div class="row"><input class="f" id="c_reason" placeholder="이유" style="flex:1"><button class="btn" id="c_add">추가(승인)</button></div>
+        </details>
+        <div style="overflow:auto;max-height:520px"><table id="c_table"></table></div>
+      </div>
     </div>
   </section>
 
@@ -391,8 +495,19 @@ const S = STATIC && (() => {
     wrappers: async () => D.wrappers || [],
     coverage: async () => D.coverage || {},
     trace: async () => { throw new Error("정적 리포트에서는 즉석 추적을 할 수 없습니다. 'python cli.py serve' 대시보드에서 사용하세요."); },
+    candidates: async p => filterCands(D.candidates || [], p),
+    candidate: async k => { const c = (D.candidates || []).find(x => x.key === k); if (!c) throw new Error("없음"); return {...c, snippets:[], history:[], corrections:[]}; },
+    blind: async () => D.blind || {},
   };
 })();
+function filterCands(cl, p){
+  const q = (p.q || "").toLowerCase();
+  const res = cl.filter(c => (!p.type || c.type === p.type) && (!p.prio || c.priority === p.prio) && (!p.repo || c.repo === p.repo)
+    && (!p.review || p.review === "none") && (!q || (c.title + " " + c.repo + " " + c.file + " " + c.fn + " " + (c.flags || []).join(" ")).toLowerCase().includes(q)));
+  const counts = {}; res.forEach(c => counts[c.type] = (counts[c.type] || 0) + 1);
+  return {total:res.length, counts, review_stats:{"미검증":cl.length}, facets:{type:[...new Set(cl.map(c => c.type))].sort(), repo:[...new Set(cl.map(c => c.repo))].sort()},
+    items:res.slice(0, 2000).map(c => ({...c, flags:(c.flags || []).slice(0, 4), auth:(c.entry || {}).auth, exposure:(c.entry || {}).exposure, review:null}))};
+}
 function filterFindings(fl, p){
   const q = (p.q || "").toLowerCase();
   const res = fl.filter(f => (!p.verdict || f.verdict === p.verdict) && (!p.cat || f.sink.cat === p.cat) && (!p.repo || f.sink.repo === p.repo)
@@ -415,6 +530,9 @@ const API = S || {
   wrappers: () => jget("/api/wrappers"),
   coverage: () => jget("/api/coverage"),
   trace: (repo, file, line) => jpost("/api/trace", {repo, file, line}),
+  candidates: p => jget("/api/candidates", p),
+  candidate: k => jget("/api/candidates/" + k),
+  blind: () => jget("/api/blind"),
 };
 
 /* ================================================================ 공통 UI */
@@ -425,14 +543,15 @@ $("#themeBtn").onclick = () => {
 };
 try{ const t = localStorage.getItem("cpa-theme"); if (t) document.documentElement.dataset.theme = t; }catch(e){}
 $("#mode").textContent = LIVE ? "로컬 대시보드 (127.0.0.1)" : "정적 리포트";
-if (!LIVE) $("#tab-analyze").hidden = true;
+if (!LIVE) { $("#tab-analyze").hidden = true; $("#tab-ai").hidden = true; document.querySelectorAll(".live-only").forEach(x => x.style.display = "none"); }
 
 let curView = null;
 function show(v){
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === v));
   document.querySelectorAll("main > .view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
   curView = v;
-  ({analyze:initAnalyze, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage})[v]?.();
+  ({analyze:initAnalyze, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage,
+    review:initReview, blind:renderBlind, ai:initAI})[v]?.();
   setTimeout(() => [cyF, cyS, cyX].forEach(c => c && c.resize()), 40);
 }
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => show(b.dataset.v));
@@ -441,7 +560,7 @@ $("#gsearch").onsubmit = e => { e.preventDefault(); $("#xq").value = $("#gq").va
 function renderStats(st){
   if (!st || !st.functions) { $("#stats").innerHTML = `<span class="chip">로드된 분석 없음</span>`; return; }
   const chip = (k, v) => `<span class="chip">${k} <b>${typeof v === "number" ? v.toLocaleString() : v}</b></span>`;
-  $("#stats").innerHTML = chip("레포", st.repos) + chip("함수", st.functions) + chip("엣지", st.edges) + chip("진입점", st.entries) + chip("취약점", st.findings)
+  $("#stats").innerHTML = chip("레포", st.repos) + chip("함수", st.functions) + chip("엣지", st.edges) + chip("진입점", st.entries) + (st.candidates != null ? chip("검토 대상", st.candidates) : "") + chip("취약점", st.findings)
     + (st.resolve_rate != null ? chip("해석률", st.resolve_rate + "%") : "")
     + Object.entries(st.verdicts || {}).map(([k, v]) => `<span class="chip"><span class="badge b-${k}">${VL[k]||k}</span> <b>${v}</b></span>`).join("");
 }
@@ -896,6 +1015,228 @@ async function renderUnresolved(){
     r.map(u => `<tr><td class="mono small">${esc(u.caller)}</td><td class="mono">${esc(u.name)}</td><td class="mono">${esc(u.recv)}</td><td class="mono small">L${u.line} ${esc(u.code)}</td><td class="small">${esc(u.reason)}</td></tr>`).join("");
 }
 
+/* ================================================================ 검토 대상 */
+const TL = {OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
+const RVL = {CONFIRMED:"취약 확인", LIKELY:"가능성 높음", NEEDS_DYNAMIC:"동적 확인 필요", FALSE_POSITIVE:"오탐", UNSURE:"판단 보류"};
+const EVK = {"auth:":"인증 근거", authz:"권한 검사", principal:"로그인 사용자", owner:"소유자 비교", sibling:"다른 진입점 비교", binding:"요청 바인딩", dto:"DTO", flow:"값 전달",
+  "frontend-request":"프론트 요청", input:"입력", condition:"조건", "state-action":"상태 변경", "session-write":"세션 저장", "session-read":"세션 읽기", sink:"SINK", template:"템플릿", ai:"AI 근거"};
+const evLabel = k => { k = k || ""; if (k.startsWith("auth:")) return "인증 근거 · " + k.slice(5); if (k.startsWith("path:")) return "경로 · " + (KL[k.slice(5)] || k.slice(5)); if (k.startsWith("data-")) return "데이터 " + (k === "data-write" ? "변경" : "조회"); return EVK[k] || k; };
+const revBadge = r => r ? `<span class="badge r-${r.verdict}" title="${esc(r.source || "")}">${RVL[r.verdict] || r.verdict}${r.source === "llm" ? " · AI" : r.source === "import" ? " · 가져옴" : ""}</span>` : "";
+let reviewInit = false, curC = null, rItems = [];
+const rSelected = new Map();   // key -> type (필터를 바꿔도 선택 유지)
+function updateSel(){
+  const vis = rItems.map(c => c.key), nSel = vis.filter(k => rSelected.has(k)).length;
+  const all = $("#rall"); all.checked = vis.length > 0 && nSel === vis.length; all.indeterminate = nSel > 0 && nSel < vis.length;
+  const hidden = rSelected.size - nSel;
+  $("#rsel").textContent = `선택 ${rSelected.size}건` + (hidden > 0 ? ` (현재 목록 밖 ${hidden})` : "");
+  ["#rverify", "#rclear"].forEach(s => $(s).disabled = !rSelected.size);
+  $("#rsink").disabled = ![...rSelected.values()].some(t => t === "INJECTION" || t === "TEMPLATE");
+  document.querySelectorAll("#rlist .item").forEach(x => { const on = rSelected.has(x.dataset.key); x.classList.toggle("sel", on); const cb = x.querySelector(".rck"); if (cb) cb.checked = on; });
+}
+async function initReview(){
+  if (reviewInit) return; reviewInit = true;
+  ["#rq", "#rtype", "#rprio", "#rrev", "#rrepo", "#rorigin"].forEach(s => $(s).addEventListener("input", debounce(() => loadCands(false), 200)));
+  await loadCands(true);
+}
+function candFilter(){ return {q:$("#rq").value, type:$("#rtype").value, prio:$("#rprio").value, review:$("#rrev").value, repo:$("#rrepo").value, origin:$("#rorigin").value}; }
+async function loadCands(first){
+  let r; try { r = await API.candidates({...candFilter(), limit:3000}); } catch(e) { $("#rlist").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (first) { const t = $("#rtype").value, rp = $("#rrepo").value; fillSel($("#rtype"), r.facets.type, x => TL[x] || x); fillSel($("#rrepo"), r.facets.repo); $("#rtype").value = t; $("#rrepo").value = rp; }
+  $("#rcount").innerHTML = `${r.total.toLocaleString()}건 · ` + Object.entries(r.counts).map(([k, v]) => `${TL[k] || k} ${v}`).join(" · ")
+    + `<br>검증: ` + Object.entries(r.review_stats || {}).map(([k, v]) => `${RVL[k] || k} ${v}`).join(" · ");
+  rItems = r.items;
+  $("#rlist").innerHTML = r.items.map(c => `<div class="item${curC && curC.key === c.key ? " on" : ""}" data-key="${c.key}">
+    <div class="t"><input type="checkbox" class="rck" data-key="${c.key}" data-type="${c.type}" title="검증 대상으로 선택"><span class="badge p-${c.priority}" title="${c.code_priority && c.code_priority !== c.priority ? "코드 " + c.code_priority + " → AI 조정 " + c.priority : ""}">${c.priority}${c.code_priority && c.code_priority !== c.priority ? "*" : ""}</span>${c.origin === "ai" ? '<span class="badge b-INTERNAL">AI 발견</span>' : ""}${c.duplicate_of ? '<span class="badge b-cat" title="' + esc(c.duplicate_of) + '">중복</span>' : ""}<span class="badge b-cat">${esc(TL[c.type] || c.type)}</span>${c.type === "INJECTION" || c.type === "TEMPLATE" ? `<span class="badge b-cat">${esc(c.cat)}</span>` : ""}
+      ${c.exposure ? `<span class="badge b-${c.exposure}">${VL[c.exposure] || c.exposure}</span>` : ""}${authBadge(c.auth)}${revBadge(c.review)}<span class="score">${c.score}</span></div>
+    <div class="fn">${esc(c.title)}</div><div class="loc">${esc(c.repo)} · ${esc(short(c.file))}:${c.line}</div>
+    ${(c.flags || []).slice(0, 2).map(f => `<div class="code" style="font-family:inherit;color:var(--muted)">${esc(f)}</div>`).join("")}</div>`).join("") || `<div class="empty">조건에 맞는 후보 없음</div>`;
+  updateSel();
+  if (first && r.items.length && !curC) openCand(r.items[0].key);
+}
+$("#rlist").onclick = e => {
+  const cb = e.target.closest(".rck");
+  if (cb) { if (cb.checked) rSelected.set(cb.dataset.key, cb.dataset.type); else rSelected.delete(cb.dataset.key); updateSel(); return; }
+  const it = e.target.closest(".item"); if (it) openCand(it.dataset.key);
+};
+$("#rall").onchange = () => { const on = $("#rall").checked; rItems.forEach(c => on ? rSelected.set(c.key, c.type) : rSelected.delete(c.key)); updateSel(); };
+$("#rclear").onclick = () => { rSelected.clear(); updateSel(); };
+$("#rverify").onclick = () => runSelected("verify");
+$("#rsink").onclick = () => runSelected("sink");
+async function runSelected(mode){
+  let keys = [...rSelected.entries()].filter(([, t]) => mode !== "sink" || t === "INJECTION" || t === "TEMPLATE").map(([k]) => k);
+  if (!keys.length) { toast(mode === "sink" ? "선택한 후보 중 주입/템플릿 sink 가 없습니다" : "선택한 후보가 없습니다"); return; }
+  try { const r = await jpost("/api/review/run", {keys, mode}); toast(`${mode === "sink" ? "sink 재검증" : "검증"} 시작: ${r.total}건 (AI · 검증 관리 탭에서 진행 확인)`, 4000); aiLogOff = 0; $("#b_log").textContent = ""; pollAI(); }
+  catch(e) { toast(e.message, 5000); }
+}
+async function openCand(key){
+  let c; try { c = await API.candidate(key); } catch(e) { toast(e.message); return; }
+  curC = c;
+  document.querySelectorAll("#rlist .item").forEach(x => x.classList.toggle("on", x.dataset.key === key));
+  const en = c.entry || {};
+  let h = `<div class="ev-head"><span class="badge p-${c.priority}">${c.priority}</span><span class="badge b-cat">${esc(TL[c.type] || c.type)}</span><span class="badge b-cat">${esc(c.cat)}</span>
+    ${en.exposure ? `<span class="badge b-${en.exposure}">${VL[en.exposure] || en.exposure}</span>` : ""}${authBadge(en.auth)}${revBadge(c.review)}<span class="score">점수 ${c.score} · key ${c.key} <button class="btn" style="padding:0 6px" data-copy="${c.key}">⧉</button></span></div>`;
+  h += `<div class="ev-title">${esc(c.title)}</div>${locLine(c.repo, c.file, c.line)}`;
+  if (c.fid && LIVE) h += `<div class="row"><a class="lnk" data-node="${esc(c.fid)}">탐색 탭에서 호출 그래프 보기 →</a>${c.finding_idx != null ? ` <a class="lnk" data-finding="${c.finding_idx}">경로 보기 →</a>` : ""}</div>`;
+  if (en.method) h += `<dl class="kv"><dt>진입점</dt><dd class="mono">${esc(en.method)} ${esc(en.path)} <span class="small">(${esc(en.framework || "")})</span></dd>
+    <dt>외부 경로</dt><dd class="mono">${(en.external_paths || []).map(esc).join("<br>") || "-"}</dd><dt>인증 판정</dt><dd>${authBadge(en.auth)} ${esc(en.auth_detail || "")}</dd></dl>`;
+  if ((c.flags || []).length) h += `<p class="sec-title">코드가 찾은 사실</p>` + c.flags.map(f => `<div class="flag">${esc(f)}</div>`).join("");
+  h += factsHtml(c);
+  if ((c.questions || []).length) h += `<p class="sec-title" style="margin-top:12px">확인할 질문</p>` + c.questions.map(q => `<div class="flag">${esc(q)}</div>`).join("");
+  if (c.request_template) h += `<p class="sec-title" style="margin-top:12px">요청 템플릿 (Burp 등에 붙여넣기) <button class="btn" style="padding:0 6px" data-copy="${esc(c.request_template)}">복사</button></p><pre class="snip">${esc(c.request_template)}</pre>`;
+  h += `<p class="sec-title" style="margin-top:12px">근거 ${(c.evidence || []).length}개</p>` + (c.evidence || []).map(ev => `<div class="evrow"><div class="h"><span class="badge b-cat">${esc(evLabel(ev.kind))}</span><span>${esc(ev.detail || "")}</span></div>
+    ${ev.repo && ev.file ? locLine(ev.repo, ev.file, ev.line) : ""}${ev.code ? `<code>${esc(ev.code)}</code>` : ""}</div>`).join("");
+  if ((c.snippets || []).length) h += `<p class="sec-title" style="margin-top:12px">관련 코드</p>` + c.snippets.map(sn => `<div class="small mono">${esc(sn.repo)}/${esc(sn.file)}</div><pre class="snip">${esc(sn.code)}</pre>`).join("");
+  $("#rdetail").innerHTML = h; $("#rdetail").scrollTop = 0;
+  renderSide(c);
+}
+function factsHtml(c){
+  const f = c.facts || {};
+  let h = "";
+  if (c.type === "AUTHZ") {
+    h += `<p class="sec-title" style="margin-top:12px">진입점 요약</p><div class="kgrid">` + [["권한 검사", f.role_checks], ["로그인 사용자 사용", f.principal_uses], ["소유자 비교", f.owner_compares], ["데이터 변경", f.data_writes], ["데이터 조회", f.data_reads]]
+      .map(([k, v]) => `<div class="card"><div class="small">${k}</div><div class="v ${v ? "" : "ngx"}">${v}</div></div>`).join("") + `</div>`;
+    if ((f.inputs || []).length) h += `<table><tr><th>외부 입력</th><th>위치</th><th>타입</th><th></th></tr>` + f.inputs.map(i => `<tr><td class="mono">${esc(i.name)}</td><td>${esc(i.where)}</td><td class="mono small">${esc(i.type || "")}</td><td>${i.id_like ? '<span class="badge b-medium">식별자</span>' : ""}${i.state_like ? '<span class="badge b-medium">상태값</span>' : ""}${i.whole ? '<span class="badge b-cat">객체 전체</span>' : ""}</td></tr>`).join("") + `</table>`;
+    if ((f.session_reads || []).length || (f.session_writes || []).length) h += `<div class="small" style="margin-top:6px">세션 읽기: ${esc((f.session_reads || []).join(", ") || "-")} · 저장: ${esc((f.session_writes || []).join(", ") || "-")}</div>`;
+    if ((f.state_actions || []).length) h += `<div class="small">상태 변경 호출: ${esc(f.state_actions.join(", "))}</div>`;
+  }
+  if (c.type === "MASS_ASSIGN") {
+    const sent = new Set((f.frontend_sends || []).map(x => x.toLowerCase().replace(/[_-]/g, "")));
+    h += `<p class="sec-title" style="margin-top:12px">DTO 필드 ${f.dto ? "(" + esc(f.dto) + ")" : ""}</p>`;
+    const fields = Object.entries(f.fields || {});
+    if (fields.length) h += `<table><tr><th>필드</th><th>타입</th><th>프론트 전송</th><th></th></tr>` + fields.map(([k, t]) => `<tr><td class="mono">${esc(k)}</td><td class="mono small">${esc(t)}</td><td>${f.frontend_known ? (sent.has(k.toLowerCase().replace(/[_-]/g, "")) ? '<span class="okx">보냄</span>' : '<span class="ngx">안 보냄</span>') : '<span class="small">알 수 없음</span>'}</td><td>${(f.sensitive || []).includes(k) ? '<span class="badge b-low">민감</span>' : ""}</td></tr>`).join("") + `</table>`;
+    else h += `<div class="small">요청 본문 전체를 그대로 사용 (필드 목록 없음)</div>`;
+    if ((f.excluded || []).length) h += `<div class="small" style="margin-top:4px">바인딩 제외: ${f.excluded.map(x => esc(x.field) + "(" + esc(x.why) + ")").join(", ")}</div>`;
+    if ((f.flows_to || []).length) h += `<div class="small">전달되는 곳: ${esc(f.flows_to.join(", "))}</div>`;
+  }
+  if (c.type === "INJECTION" && (f.path || []).length) {
+    h += `<p class="sec-title" style="margin-top:12px">역추적 경로 (진입 → sink)</p>` + [...f.path].reverse().map(s => `<div class="small" style="margin:2px 0"><span class="badge b-cat">${esc(KL[s.kind] || s.kind)}</span> ${esc(s.label || "")} <span class="mono">${esc(short(s.file || ""))}${s.line ? ":" + s.line : ""}</span> ${s.confidence ? `<span class="badge b-${s.confidence}">${s.confidence}</span>` : ""}</div>`).join("");
+  }
+  if (c.type === "STATE_FLOW") h += `<div class="small" style="margin-top:8px">앞 단계: ${esc((f.writers || []).join(", "))}<br>뒷 단계: ${esc((f.readers || []).join(", "))}</div>`;
+  return h;
+}
+function renderSide(c){
+  let h = `<p class="sec-title">판정 기록</p>`;
+  if (c.review) h += `<div class="note">${revBadge(c.review)} ${c.review.confidence ? `<span class="badge b-${c.review.confidence}">${esc(c.review.confidence)}</span>` : ""} <span class="small">${esc(c.review.by || "")} · ${new Date(c.review.at * 1000).toLocaleString()}</span>
+    <div style="margin-top:6px;white-space:pre-wrap">${esc(c.review.reason || "")}</div>
+    ${(c.review.evidence || []).map(ev => `<div class="small mono" style="margin-top:4px">${esc((ev.repo || "") + "/" + (ev.file || "") + ":" + (ev.line || ""))} ${esc(ev.note || "")}</div>`).join("")}
+    ${c.review.test_request ? `<p class="sec-title" style="margin-top:8px">AI 가 제안한 확인 요청 <button class="btn" style="padding:0 6px" data-copy="${esc(c.review.test_request)}">복사</button></p><pre class="snip">${esc(c.review.test_request)}</pre>` : ""}
+    ${c.review.priority ? `<div class="small">AI 우선순위 조정: ${esc(c.priority)} → <b>${esc(c.review.priority)}</b></div>` : ""}
+    ${c.review.duplicate_of ? `<div class="small">AI 판단: 후보 <span class="mono">${esc(c.review.duplicate_of)}</span> 와 같은 문제</div>` : ""}
+    ${c.review.sink_check ? `<p class="sec-title" style="margin-top:8px">sink 재검증 결과</p><dl class="kv">` + (typeof c.review.sink_check === "object" ? Object.entries(c.review.sink_check).map(([k, v]) => `<dt>${esc(({sink:"sink", tainted_arg:"오염 인자", path:"경로", sanitizer:"검증", reachability:"도달"})[k] || k)}</dt><dd>${esc(typeof v === "string" ? v : JSON.stringify(v))}</dd>`).join("") : `<dt>결과</dt><dd>${esc(c.review.sink_check)}</dd>`) + `</dl>` : ""}
+    ${c.review.steps != null ? `<div class="small">${c.review.mode === "sink" ? "재검증 · " : ""}AI 도구 호출 ${c.review.steps}회${c.review.usage ? ` · 토큰 ${(c.review.usage.prompt_tokens || 0) + (c.review.usage.completion_tokens || 0)}` : ""}</div>` : ""}</div>`;
+  else h += `<div class="small">아직 판정 없음</div>`;
+  if ((c.history || []).length > 1) h += `<details><summary>이전 기록 ${c.history.length - 1}개</summary>` + c.history.slice(0, -1).reverse().map(r => `<div class="small" style="margin:4px 0">${revBadge(r)} ${esc(r.by || "")} ${new Date(r.at * 1000).toLocaleString()}<br>${esc((r.reason || "").slice(0, 300))}</div>`).join("") + `</details>`;
+  if (LIVE) {
+    h += `<p class="sec-title" style="margin-top:14px">AI 검증 <span class="small" id="aiOnOff"></span></p><div class="row"><button class="btn primary" id="aiOne">이 후보를 AI 로 검증</button>${["INJECTION", "TEMPLATE"].includes(c.type) ? `<button class="btn" id="aiSink">sink 재검증</button>` : ""}<span class="small" id="aiOneState"></span></div><pre class="log" id="aiOneLog" style="display:none;max-height:260px"></pre>`;
+    h += `<p class="sec-title" style="margin-top:14px">직접 판정</p><div class="row">` + Object.entries(RVL).map(([k, v]) => `<button class="btn" data-mv="${k}">${v}</button>`).join("") + `</div><textarea class="f" id="mvReason" rows="3" placeholder="근거 (선택)"></textarea>`;
+    h += `<p class="sec-title" style="margin-top:14px">AI 에 직접 붙여넣을 프롬프트</p><button class="btn" id="cpPrompt">프롬프트 복사</button>`;
+  }
+  if ((c.corrections || []).length) h += `<p class="sec-title" style="margin-top:14px">이 후보에서 나온 호출 관계 보정</p>` + c.corrections.map(x => `<div class="note small"><span class="badge b-cat">${esc(x.op)}</span> <span class="badge ${x.status === "accepted" ? "b-high" : x.status === "rejected" ? "b-low" : "b-medium"}">${esc(x.status)}</span><br><span class="mono">${esc(x.src || x.fid)}<br>→ ${esc(x.dst || x.method + " " + x.path)}</span><br>${esc(x.reason)}
+    ${LIVE ? `<div class="row"><button class="btn" data-cst="${x.id}" data-s="accepted">승인</button><button class="btn" data-cst="${x.id}" data-s="rejected">거절</button></div>` : ""}</div>`).join("");
+  $("#rside").innerHTML = h;
+  if (!LIVE) return;
+  $("#aiOne").onclick = () => runAI([c.key], true, "verify");
+  if ($("#aiSink")) $("#aiSink").onclick = () => runAI([c.key], true, "sink");
+  jget("/api/review/status").then(r => { const el = $("#aiOnOff"); if (el) el.innerHTML = r.enabled ? '<span class="okx">AI 사용 중</span>' : '<span class="ngx">AI 꺼짐 — AI · 검증 관리 탭에서 켜기</span>'; }).catch(() => {});
+  $("#rside").querySelectorAll("[data-mv]").forEach(b => b.onclick = async () => { try { await jpost("/api/review/verdict", {key:c.key, verdict:b.dataset.mv, reason:$("#mvReason").value}); toast("저장했습니다"); openCand(c.key); loadCands(false); } catch(e) { toast(e.message, 4000); } });
+  $("#cpPrompt").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(promptText(c)); toast("복사했습니다"); };
+}
+function promptText(c){
+  return `다음은 정적 분석 도구가 넓게 모은 보안 검토 후보다. 코드를 직접 따라가 확인하고 판정해라.\n판정: CONFIRMED / LIKELY / NEEDS_DYNAMIC / FALSE_POSITIVE / UNSURE\n결과는 한 줄 JSON: {"key":"${c.key}","verdict":"...","confidence":"high|medium|low","reason":"...","evidence":[{"repo":"","file":"","line":0,"note":""}],"corrections":[]}\n\n`
+    + JSON.stringify({type:c.type, title:c.title, repo:c.repo, file:c.file, line:c.line, fid:c.fid, entry:c.entry, flags:c.flags, facts:c.facts, questions:c.questions, evidence:c.evidence, request_template:c.request_template}, null, 1)
+    + "\n\n" + (c.snippets || []).map(s => `### ${s.repo}/${s.file}\n${s.code}`).join("\n\n");
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-cst]"); if (!b) return;
+  try { await jpost("/api/review/correction", {id:b.dataset.cst, status:b.dataset.s}); toast(b.dataset.s === "accepted" ? "승인: 재분석하면 반영됩니다" : "거절했습니다"); if (curC) openCand(curC.key); if (curView === "ai") loadCorrections(); } catch(err) { toast(err.message, 4000); }
+});
+
+/* ================================================================ 사각지대 */
+async function renderBlind(){
+  let b; try { b = await API.blind(); } catch(e) { $("#bsum").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
+  const s = b.summary || {};
+  const card = (k, v, sub) => `<div class="card"><div class="small">${k}</div><div class="v">${(v ?? 0).toLocaleString()}</div><div class="small">${sub || ""}</div></div>`;
+  $("#bsum").innerHTML = card("지원 안 되는 소스 파일", s.unsupported_files, "Kotlin/Go/JSP 등") + card("건너뛴 파일", s.skipped_files, "크기/바이너리/파싱 실패") + card("연결 못 한 호출", s.unresolved_calls, "후보가 여러 개")
+    + card("대상 모르는 HTTP 호출", s.http_unlinked) + card("대상 미확인 라우트", s.unmatched_routes) + card("라우트에 없는 진입점", s.not_routed_entries);
+  const lv = {high:"b-low", mid:"b-medium", low:"b-cat"};
+  $("#bnotes").innerHTML = `<tr><th>수준</th><th>레포</th><th>내용</th></tr>` + ((b.notes || []).map(n => `<tr><td><span class="badge ${lv[n.level]}">${n.level}</span></td><td class="mono small">${esc(n.repo)}</td><td class="small">${esc(n.msg)}</td></tr>`).join("") || `<tr><td colspan="3" class="small">없음</td></tr>`);
+  $("#brepos").innerHTML = `<tr><th>레포</th><th>파싱 파일</th><th>지원 안 됨</th><th>건너뜀</th><th>진입점</th><th>라우트 없음</th><th>연결 못 한 호출</th><th>대상 모르는 HTTP</th></tr>` +
+    Object.entries(b.repos || {}).map(([r, x]) => `<tr><td class="mono small">${esc(r)}</td><td>${x.parsed_files}</td><td class="small">${esc(Object.entries(x.unsupported || {}).map(([k, v]) => k + " " + v).join(", "))}</td><td class="small">${esc(Object.entries(x.skipped || {}).map(([k, v]) => k + " " + v).join(", "))}</td><td>${x.entries}</td><td>${x.not_routed_entries}</td><td>${x.unresolved_calls}</td><td>${x.http_unlinked}</td></tr>`).join("");
+  $("#bhttp").innerHTML = `<tr><th>위치</th><th>호출</th><th>URL</th><th>사유</th></tr>` + ((b.http_unlinked || []).slice(0, 2000).map(h => `<tr class="click" data-open="${esc(JSON.stringify([h.repo, h.file, h.line]))}"><td class="mono small">${esc(h.repo)}/${esc(short(h.file))}:${h.line}</td><td class="mono small">${esc(h.code)}</td><td class="mono small">${esc(h.url)}</td><td class="small">${esc(h.reason)}</td></tr>`).join("") || `<tr><td colspan="4" class="small">없음</td></tr>`);
+}
+
+/* ================================================================ AI · 검증 관리 */
+let aiInit = false, aiLogOff = 0, aiPollH = null;
+const SET = {LLM_ENABLED:"#s_enabled", LLM_BASE_URL:"#s_url", LLM_API_KEY:"#s_key", LLM_MODEL:"#s_model", LLM_TIMEOUT:"#s_timeout", LLM_MAX_STEPS:"#s_steps", LLM_MAX_TOKENS:"#s_tokens",
+  LLM_TEMPERATURE:"#s_temp", LLM_TOOL_MODE:"#s_tool", LLM_VERIFY_TLS:"#s_tls", LLM_CA_BUNDLE:"#s_ca"};
+const formSettings = () => Object.fromEntries(Object.entries(SET).map(([k, sel]) => [k, $(sel).type === "checkbox" ? ($(sel).checked ? "true" : "false") : $(sel).value.trim()]));
+function aiStateText(s){ return !s.configured ? `<span class="ngx">미설정 (코드 분석만)</span>` : s.enabled ? `<span class="okx">AI 사용 중</span>` : `<span class="ngx">설정됨 · AI 꺼짐 (코드 분석만)</span>`; }
+async function initAI(){
+  if (!LIVE) return;
+  try { const s = await jget("/api/settings"); Object.entries(SET).forEach(([k, sel]) => { if (k === "LLM_API_KEY") { $(sel).value = ""; $(sel).placeholder = s[k] ? "저장됨: " + s[k] + " (바꿀 때만 입력)" : "sk-..."; } else if ($(sel).type === "checkbox") $(sel).checked = String(s[k]).toLowerCase() === "true"; else $(sel).value = s[k] ?? ""; });
+    $("#envfile").textContent = s.env_file; $("#s_state").innerHTML = aiStateText(s); $("#b_off").style.display = s.enabled ? "none" : "block"; } catch(e) { toast(e.message); }
+  try { const st = await jget("/api/status"); if (st.run_id) { const base = "/runs/" + encodeURIComponent(st.run_id) + "/";
+    $("#aidir").textContent = (st.out || "output") + "/runs/" + st.run_id + "/ai/";
+    $("#ailinks").innerHTML = ["ai/AI_GUIDE.md", "ai/candidates.jsonl", "ai/entries.jsonl", "ai/edges.jsonl", "ai/functions.jsonl", "ai/unresolved.jsonl", "ai/blindspots.json", "candidates.csv"].map(f => `<a class="lnk" href="${base + f}">${f.replace("ai/", "")}</a>`).join(" · "); } } catch(e) {}
+  loadCorrections();
+  if (aiInit) return; aiInit = true;
+  $("#s_save").onclick = async () => { try { const s = await jpost("/api/settings", formSettings()); $("#s_key").value = ""; $("#s_key").placeholder = s.LLM_API_KEY ? "저장됨: " + s.LLM_API_KEY : "sk-..."; $("#s_state").innerHTML = aiStateText(s); $("#b_off").style.display = s.enabled ? "none" : "block"; toast("저장했습니다"); } catch(e) { toast(e.message, 4000); } };
+  $("#s_test").onclick = async () => {
+    $("#s_result").innerHTML = `<div class="small">확인 중… (최대 수십 초)</div>`;
+    let r; try { r = await jpost("/api/settings/test", formSettings()); } catch(e) { $("#s_result").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
+    $("#s_result").innerHTML = `<div class="note ${r.ok ? "ok" : "warn"}"><b>${r.ok ? "연결 정상" : "연결 실패"}</b> ${r.base ? `<span class="small mono">${esc(r.base)} · ${esc(r.model)}</span>` : ""}` +
+      (r.steps || []).map(s => `<div class="small" style="margin-top:4px"><span class="${s.ok ? "okx" : "ngx"}">${s.ok ? "✓" : "✗"}</span> ${esc(s.name)} — ${esc(s.detail)}${s.ms != null ? ` <span class="small">(${s.ms}ms)</span>` : ""}</div>`).join("") + `</div>`;
+    if (r.models) $("#s_models").innerHTML = r.models.map(m => `<option value="${esc(m)}">`).join("");
+  };
+  $("#b_start").onclick = async () => {
+    const f = candFilter(); if ($("#b_unrev").checked) f.review = "none";
+    try { const r = await jpost("/api/review/run", {filter:f, limit:+$("#b_limit").value || 10, mode:"verify"}); toast(`검증 시작: ${r.total}건`); aiLogOff = 0; $("#b_log").textContent = ""; pollAI(); } catch(e) { toast(e.message, 5000); }
+  };
+  $("#k_start").onclick = async () => {
+    const f = {...candFilter(), prio:$("#k_prio").value};
+    try { const r = await jpost("/api/review/run", {filter:f, limit:+$("#k_limit").value || 20, mode:"sink"}); toast(`sink 재검증 시작: ${r.total}건`); aiLogOff = 0; $("#b_log").textContent = ""; pollAI(); } catch(e) { toast(e.message, 5000); }
+  };
+  $("#d_start").onclick = async () => {
+    try { const r = await jpost("/api/review/discover", {repo_re:$("#d_re").value.trim(), limit:+$("#d_limit").value || 3, blind_first:$("#d_blind").checked}); toast(`추가 후보 찾기 시작: ${r.repos.join(", ")}`); aiLogOff = 0; $("#b_log").textContent = ""; pollAI(); } catch(e) { toast(e.message, 5000); }
+  };
+  $("#b_stop").onclick = () => jpost("/api/review/stop", {}).then(() => toast("현재 후보가 끝나면 멈춥니다"));
+  $("#imp_file").onchange = async e => { const f = e.target.files[0]; if (f) $("#imp_text").value = await f.text(); };
+  $("#imp_go").onclick = async () => { try { const r = await jpost("/api/review/import", {text:$("#imp_text").value}); $("#imp_state").textContent = `판정 ${r.imported}건, 보정 제안 ${r.corrections}건` + (r.errors.length ? ` · 오류 ${r.errors.length}건: ${r.errors.slice(0, 3).join(" / ")}` : ""); reviewInit && loadCands(false); loadCorrections(); } catch(e) { toast(e.message, 4000); } };
+  $("#c_reload").onclick = loadCorrections;
+  $("#c_reanalyze").onclick = async () => { try { await jpost("/api/reanalyze", {}); toast("재분석을 시작했습니다 (분석 실행 탭에서 로그 확인)"); show("analyze"); logOffset = 0; $("#joblog").textContent = ""; poll(); } catch(e) { toast(e.message, 4000); } };
+  $("#c_add").onclick = async () => {
+    const op = $("#c_op").value, body = {op, reason:$("#c_reason").value, status:"accepted"};
+    if (op === "add_entry") { body.fid = $("#c_src").value.trim(); const m = $("#c_dst").value.trim().split(/\s+/); body.method = m[0] || "ANY"; body.path = m[1] || "/"; }
+    else { body.src = $("#c_src").value.trim(); body.dst = $("#c_dst").value.trim(); }
+    try { await jpost("/api/review/correction", body); toast("추가했습니다 (재분석하면 반영)"); loadCorrections(); } catch(e) { toast(e.message, 4000); }
+  };
+  pollAI();
+}
+async function loadCorrections(){
+  let r; try { r = await jget("/api/review/corrections"); } catch(e) { return; }
+  $("#c_table").innerHTML = `<tr><th>상태</th><th>종류</th><th>내용</th><th>제안</th><th></th></tr>` + (r.map(x => `<tr><td><span class="badge ${x.status === "accepted" ? "b-high" : x.status === "rejected" ? "b-low" : "b-medium"}">${esc(x.status)}</span></td><td class="small">${esc(x.op)}</td>
+    <td class="mono small" style="word-break:break-all">${esc(x.src || x.fid)}<br>→ ${esc(x.dst || (x.method + " " + x.path))}<div style="font-family:inherit" class="small">${esc(x.reason)}</div></td><td class="small">${esc(x.by)}</td>
+    <td style="white-space:nowrap"><button class="btn" data-cst="${x.id}" data-s="accepted">승인</button> <button class="btn" data-cst="${x.id}" data-s="rejected">거절</button></td></tr>`).join("") || `<tr><td colspan="5" class="small">없음</td></tr>`);
+}
+async function runAI(keys, single, mode){
+  try { const r = await jpost("/api/review/run", {keys, mode:mode || "verify"}); aiLogOff = 0; $("#b_log").textContent = ""; if (single) { $("#aiOneLog").style.display = "block"; $("#aiOneLog").textContent = ""; $("#aiOneState").textContent = "실행 중…"; } pollAI(single ? keys[0] : null); }
+  catch(e) { toast(e.message, 5000); }
+}
+async function pollAI(watchKey){
+  clearTimeout(aiPollH);
+  let r; try { r = await jget("/api/review/status", {log_offset:aiLogOff}); } catch(e) { return; }
+  const rv = r.review; if (!rv) return;
+  aiLogOff = rv.log_len;
+  const target = watchKey && document.getElementById("aiOneLog") ? $("#aiOneLog") : $("#b_log");
+  if (rv.log && target) { target.textContent += rv.log; target.scrollTop = 1e9; }
+  const stTxt = `${({discover:"추가 후보 찾기", verify:"검증·정제", sink:"sink 재검증"})[rv.kind] || ""} ${({running:"실행 중", done:"완료", stopped:"중지됨"})[rv.status] || rv.status} · ${rv.done + rv.failed}/${rv.total}${rv.failed ? ` (실패 ${rv.failed})` : ""}${rv.kind === "discover" ? ` · 새 후보 ${rv.found}개` : ""}`;
+  if ($("#b_state")) $("#b_state").textContent = stTxt;
+  if (watchKey && document.getElementById("aiOneState")) $("#aiOneState").textContent = stTxt;
+  if (rv.status === "running") { aiPollH = setTimeout(() => pollAI(watchKey), 1500); return; }
+  if (reviewInit) loadCands(false);
+  if (watchKey && curC && curC.key === watchKey) openCand(watchKey);
+}
+
 /* ================================================================ 분석 실행 (라이브) */
 let analyzeInit = false, logOffset = 0, pollH = null, lastRun = null;
 function initAnalyze(){
@@ -939,14 +1280,15 @@ async function poll(){
   loadRuns();
 }
 function onLoaded(){
-  findingsInit = false; entriesInit = false; curF = null; if (cyS) { cyS.destroy(); cyS = null; }
+  findingsInit = false; entriesInit = false; reviewInit = false; curF = null; curC = null; rSelected.clear(); if (cyS) { cyS.destroy(); cyS = null; }
   toast("분석 결과가 로드되었습니다");
   if (curView === "findings") initFindings();
+  if (curView === "review") initReview();
 }
 async function loadRuns(){
   let r; try { r = await jget("/api/runs"); } catch(e) { return; }
   $("#runs").innerHTML = r.length ? `<table><tr><th>분석</th><th>폴더</th><th>결과</th><th></th></tr>` + r.map(x => `<tr><td class="mono small">${esc(x.id)}${x.id === lastRun ? ' <span class="badge b-high">로드됨</span>' : ""}</td><td class="mono small" style="word-break:break-all">${esc(x.root)}${x.only ? "<br>필터 " + esc(x.only) : ""}</td>
-    <td class="small">${x.summary ? `취약점 ${x.summary.findings} · 진입점 ${x.summary.entries} · 레포 ${x.summary.repos}` : "(미완료)"}</td>
+    <td class="small">${x.summary ? `검토 대상 ${x.summary.candidates ?? "-"} · 취약점 ${x.summary.findings} · 진입점 ${x.summary.entries} · 레포 ${x.summary.repos}` : "(미완료)"}</td>
     <td style="white-space:nowrap"><button class="btn" data-load="${esc(x.id)}">불러오기</button> ${x.has_report ? `<a class="lnk" href="/runs/${encodeURIComponent(x.id)}/report.html" target="_blank">report</a> <a class="lnk" href="/runs/${encodeURIComponent(x.id)}/findings.csv">csv</a>` : ""}</td></tr>`).join("") + `</table>` : `<div class="small">아직 없음</div>`;
   $("#runs").onclick = async e => { const b = e.target.closest("[data-load]"); if (!b) return; try { await jpost("/api/load", {id:b.dataset.load}); logOffset = 0; $("#joblog").textContent = ""; poll(); } catch(err) { toast(err.message, 4000); } };
 }
@@ -955,8 +1297,8 @@ async function loadRuns(){
 (async () => {
   let st = null; try { st = await API.status(); } catch(e) {}
   renderStats(st && st.stats);
-  if (LIVE) { lastRun = st && st.run_id; if (st && st.job && st.job.status === "running") poll(); show(st && st.run_id ? "findings" : "analyze"); }
-  else show("findings");
+  if (LIVE) { lastRun = st && st.run_id; if (st && st.job && st.job.status === "running") poll(); show(st && st.run_id ? "review" : "analyze"); }
+  else show("review");
 })();
 })();
 </script>

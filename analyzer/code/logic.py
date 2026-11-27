@@ -1,0 +1,913 @@
+"""로직 취약 후보 추출 (인증/인가, 필드 추가 요청, 상태/단계 우회).
+
+방침: '판정'이 아니라 **놓치지 않는 후보 수집 + 근거 정리**.
+  - 모든 진입점에 대해 인가 검토 패킷(AUTHZ)을 만든다. 우선순위로 정렬할 뿐 버리지 않는다.
+  - 코드가 하는 일: 인증/인가 근거, 외부 입력 지점, 로그인 사용자 사용 여부, 도달하는 데이터 접근,
+    세션/상태 값, 같은 기능을 하는 다른 진입점과의 차이를 사실 그대로 모은다.
+  - 최종 판단(실제로 남의 데이터에 접근되는지 등)은 AI/사람이 이 근거를 따라가며 한다.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections import defaultdict, deque
+from pathlib import Path
+
+# ----------------------------------------------------------------------------- 패턴
+ROLE_RE = re.compile(
+    r"(?i)(hasRole|hasAnyRole|hasAuthority|hasAnyAuthority|hasPermission|@Secured|@RolesAllowed|@PreAuthorize|"
+    r"@PostAuthorize|\bisAdmin\b|\bis_admin\b|isGranted|checkPermission|check_permission|checkRole|check_role|"
+    r"requireRole|require_role|requiresRole|requiresPermission|RequiresRoles|RequiresPermissions|Gate::|->can\(|"
+    r"->authorize\(|abort_unless|abort_if|permission_required|user_passes_test|staff_member_required|IsAdminUser|"
+    r"\bis_staff\b|\bis_superuser\b|ROLE_[A-Z_]+|@Roles\(|RolesGuard|PermissionsGuard|PermissionGuard|"
+    r"accessControl|hasAccess|checkAccess|check_access|isOwner|is_owner|checkOwner|verifyOwner|assertOwner|"
+    r"ownerCheck|authorizeRequest|policy\(|Policy::|@Permission|@CheckPermission|@AdminOnly|adminOnly|admin_required)")
+PRINCIPAL_RE = re.compile(
+    r"(?i)(@AuthenticationPrincipal|@CurrentUser|@LoginUser|@AuthUser|\bPrincipal\b|\bAuthentication\b|"
+    r"SecurityContextHolder|getRemoteUser|getUserPrincipal|currentUser|current_user|loginUser|login_user|"
+    r"sessionUser|getLoginUser|getCurrentUser|get_current_user|req\.user\b|request\.user\b|ctx\.state\.user|"
+    r"res\.locals\.user|Auth::(id|user)|auth\(\)->(id|user)|\$request->user\(\)|"
+    r"\$_SESSION\[['\"]?(user|member|login|uid|mem|admin|account)|session\[['\"](user|uid|member|login|account)|"
+    r"\bg\.user\b|getSession\(\)\.getAttribute\(\s*\"(user|login|member|uid|account))")
+OWNER_CMP_RE = re.compile(r"(?i)(owner|user|member|account|writer|author|creator|tenant|uid)\w*\s*(==|!=|===|!==|"
+                          r"\.equals\(|\.eq\(|\bis\b)|\.equals\([^)]*(owner|user|member|uid)|(owner|user|member)_?id\b")
+ADMIN_PATH_RE = re.compile(r"(?i)(^|/)(admin|adm|manage|manager|management|mgmt|mgr|backoffice|back-office|bo|ops|"
+                           r"console|sys|system|internal|staff|operator|super)(/|$|-|_)")
+DAO_RECV_RE = re.compile(r"(?i)(repo|repository|dao|mapper|store|model|objects|\bdb\b|database|orm|prisma|knex|"
+                         r"query|\bem\b|entityManager|session|jdbc|template|table|collection|sqlSession|"
+                         r"mongo|redis|cache|client|\$this->db|DB::|Model)")
+DATA_WRITE_RE = re.compile(r"(?i)^(save\w*|insert\w*|update\w*|delete\w*|remove\w*|persist|merge|create\w*|destroy\w*|"
+                           r"upsert\w*|modify\w*|executeUpdate|bulk\w*|replace\w*|drop\w*|truncate\w*|"
+                           r"findByIdAndUpdate|findOneAndUpdate|findByIdAndDelete|findOneAndDelete|forceFill|fill)$")
+DATA_READ_RE = re.compile(r"(?i)^(find\w*|get\w*By\w*|getById|getOne|select\w*|load\w*|fetch\w*|query\w*|read\w*|"
+                          r"exists\w*|count\w*|search\w*|list\w*|retrieve\w*|filter|all|first|where\w*|aggregate|"
+                          r"executeQuery|execute|raw)$")
+STATE_ACT_RE = re.compile(r"(?i)^(mark\w*|approve\w*|confirm\w*|complete\w*|refund\w*|cancel\w*|pay\w*|charge\w*|"
+                          r"withdraw\w*|transfer\w*|issue\w*|grant\w*|reward\w*|settle\w*|ship\w*|activate\w*|"
+                          r"publish\w*|accept\w*|reject\w*|finali[sz]e\w*|redeem\w*|use(Coupon|Point)\w*|"
+                          r"change(Status|State|Grade|Role|Level)\w*|set(Status|State|Paid|Approved|Verified)\w*|"
+                          r"upgrade\w*|unlock\w*|verify\w*|deposit\w*|send(Money|Point)\w*)$")
+STATE_CHECK_RE = re.compile(r"(?i)(getStatus\(\)|\.status\b|\[['\"]status['\"]\]|\bstatus\s*(==|!=|===|in\b)|"
+                            r"getState\(\)|\.state\b|\bstate\s*(==|!=|===)|is(Paid|Verified|Approved|Confirmed|"
+                            r"Completed|Active|Valid)\w*\(|STATUS_|Status\.\w+|State\.\w+|\bstep\b|\bphase\b|"
+                            r"getAttribute\(|\$_SESSION\[|session\[|session\.get\(|req\.session\.)")
+CLIENT_STATE_NAME_RE = re.compile(r"(?i)^(is_?)?(verified|authenticated|auth|authorized|authed|paid|payed|approved|"
+                                  r"confirmed|admin|is_?admin|step|stage|phase|status|state|passed|checked|valid|"
+                                  r"success|succeeded|otp_?ok|otp_?verified|captcha_?ok|skip\w*|bypass\w*|role|"
+                                  r"level|grade|trusted|owner|self|done|completed|agree\w*)$")
+SENSITIVE_FIELD_RE = re.compile(
+    r"(?i)^(is_?)?(admin|administrator|role|roles|role_?id|authorit(y|ies)|permissions?|perms?|privileges?|grade|"
+    r"level|tier|rank|owner|owner_?id|user_?id|member_?id|account_?id|customer_?id|writer_?id|author_?id|"
+    r"created_?by|updated_?by|tenant|tenant_?id|org|org_?id|company_?id|group_?id|status|state|approved|"
+    r"approval|verified|email_?verified|phone_?verified|enabled|active|locked|blocked|deleted|del_?yn|use_?yn|"
+    r"point|points|balance|credit|credits|cash|money|price|amount|total|discount|discount_?rate|fee|coupon|"
+    r"coupon_?id|limit|quota|plan|plan_?id|membership|vip|premium|staff|superuser|is_?staff|is_?superuser|"
+    r"password|passwd|pwd|salt|token|api_?key|secret|mfa\w*|otp\w*|expire\w*|expir\w*|paid|paid_?at|"
+    r"approved_?at|verified_?at|ip|type|kind|category|parent_?id|seq|id)$")
+ID_NAME_RE = re.compile(r"(?i)(^id$|^idx$|^no$|^seq$|^key$|^uuid$|^guid$|^num$|id$|_id$|Id$|_no$|No$|_seq$|Seq$|"
+                        r"_idx$|Idx$|_key$|Key$|uuid$|Uuid$|_num$|Num$|code$|Code$)")
+NOT_INPUT_TYPES = {"HttpServletRequest", "HttpServletResponse", "HttpSession", "Model", "ModelMap", "ModelAndView",
+                   "Principal", "Authentication", "BindingResult", "Errors", "Locale", "RedirectAttributes",
+                   "SessionStatus", "UriComponentsBuilder", "WebRequest", "ServerHttpRequest", "ServerHttpResponse",
+                   "ServerWebExchange", "Response", "Request", "NextFunction", "Next", "res", "next", "self", "cls",
+                   "db", "Session", "AsyncSession"}
+INJECTED_ANNOS = {"AuthenticationPrincipal", "CurrentUser", "LoginUser", "AuthUser", "CurrentSecurityContext",
+                  "Autowired", "Inject", "Value", "RequestAttribute", "SessionAttribute"}
+INPUT_ANNOS = {"RequestParam": "query/form", "PathVariable": "path", "RequestBody": "body", "RequestHeader": "header",
+               "CookieValue": "cookie", "ModelAttribute": "form", "RequestPart": "multipart", "MatrixVariable": "path",
+               "Param": "path", "Query": "query", "Body": "body", "Headers": "header", "UploadedFile": "multipart",
+               "UploadedFiles": "multipart", "Req": "request"}
+BIND_ANNOS = {"RequestBody", "ModelAttribute", "Body", "RequestPart"}
+DTO_IGNORE_ANNOS = {"JsonIgnore", "JsonBackReference", "Transient", "JsonIgnoreProperties"}
+SIMPLE_TYPES = {"String", "Integer", "int", "Long", "long", "Boolean", "boolean", "Double", "double", "Float", "float",
+                "BigDecimal", "BigInteger", "Short", "short", "Byte", "byte", "Character", "char", "UUID", "Date",
+                "LocalDate", "LocalDateTime", "Instant", "MultipartFile", "List", "Set", "Map", "Optional", "Object",
+                "str", "int", "float", "bool", "dict", "list", "string", "number", "boolean", "any", "Pageable",
+                "Sort", "array", "mixed", "JsonNode", "ObjectNode"}
+
+# 언어별 '이름이 붙은 외부 입력' 패턴 (함수 본문 텍스트에서)
+NAMED_INPUT_RES = {
+    "java": [(re.compile(r"\.getParameter(?:Values)?\(\s*\"([\w\-.\[\]]+)\""), "query/form"),
+             (re.compile(r"\.getHeader\(\s*\"([\w\-]+)\""), "header"),
+             (re.compile(r"getCookie\w*\(\s*\"([\w\-]+)\""), "cookie")],
+    "js": [(re.compile(r"\b(?:req|request|ctx\.request|ctx)\.(body|query|params|headers|cookies)\.(\w+)"), None),
+           (re.compile(r"\b(?:req|request|ctx\.request|ctx)\.(body|query|params|headers|cookies)\[['\"]([\w\-]+)['\"]\]"), None),
+           (re.compile(r"\bconst\s*\{([^}]+)\}\s*=\s*(?:req|request|ctx\.request)\.(body|query|params)"), "destructure")],
+    "python": [(re.compile(r"\brequest\.(args|form|values|json|data|GET|POST|query_params|headers|cookies|COOKIES|"
+                           r"FILES|files)\s*(?:\.get\(\s*|\[\s*)['\"]([\w\-]+)['\"]"), None),
+               (re.compile(r"\brequest\.get_json\(\)\s*(?:\.get\(\s*|\[\s*)['\"]([\w\-]+)['\"]"), "body")],
+    "php": [(re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\[\s*['\"]([\w\-]+)['\"]"), None),
+            (re.compile(r"\$request->(input|get|query|post|file|cookie|header|json)\(\s*['\"]([\w\-.]+)['\"]"), None),
+            (re.compile(r"\$this->input->(get|post|cookie|get_post)\(\s*['\"]([\w\-]+)['\"]"), None),
+            (re.compile(r"\bRequest::(input|get|query)\(\s*['\"]([\w\-.]+)['\"]"), None)],
+}
+WHOLE_BODY_RE = re.compile(r"^\s*(?:\.\.\.)?\s*(req\.body|request\.body|ctx\.request\.body|\$request->all\(\)|"
+                           r"\$request->input\(\)|\$request->post\(\)|\$_POST|\$_REQUEST|request\.json|request\.data|"
+                           r"request\.POST|request\.get_json\(\)|\*\*request\.json|\*\*request\.data|"
+                           r"\$request->validated\(\)|\$request->except\([^)]*\)|\$this->input->post\(\))\s*$")
+SESSION_WRITE_RES = [re.compile(r"setAttribute\(\s*\"([\w.\-]+)\""), re.compile(r"\$_SESSION\[\s*['\"]([\w.\-]+)['\"]\s*\]\s*="),
+                     re.compile(r"\bsession\.(\w+)\s*=[^=]"), re.compile(r"\bsession\[\s*['\"]([\w.\-]+)['\"]\s*\]\s*=[^=]"),
+                     re.compile(r"session\(\)->put\(\s*['\"]([\w.\-]+)"), re.compile(r"Session::put\(\s*['\"]([\w.\-]+)"),
+                     re.compile(r"session\(\s*\[\s*['\"]([\w.\-]+)['\"]\s*=>")]
+SESSION_READ_RES = [re.compile(r"getAttribute\(\s*\"([\w.\-]+)\""), re.compile(r"\$_SESSION\[\s*['\"]([\w.\-]+)['\"]\s*\](?!\s*=[^=])"),
+                    re.compile(r"\bsession\.(?!get\b|set\b|save\b|destroy\b|regenerate\b)(\w+)\b(?!\s*=[^=])"),
+                    re.compile(r"\bsession\.get\(\s*['\"]([\w.\-]+)"), re.compile(r"\bsession\[\s*['\"]([\w.\-]+)['\"]\s*\](?!\s*=[^=])"),
+                    re.compile(r"session\(\)->get\(\s*['\"]([\w.\-]+)"), re.compile(r"Session::get\(\s*['\"]([\w.\-]+)"),
+                    re.compile(r"session\(\s*['\"]([\w.\-]+)['\"]\s*\)")]
+MAX_REACH = 4
+
+
+def _key(*parts) -> str:
+    return hashlib.sha1("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:12]
+
+
+def _ev(kind, detail, repo="", file="", line=0, code=""):
+    return {"kind": kind, "detail": detail, "repo": repo, "file": file, "line": line, "code": (code or "")[:300]}
+
+
+def _norm_field(s: str) -> str:
+    return re.sub(r"[_\-]", "", s or "").lower()
+
+
+class SourceCache:
+    def __init__(self, root: Path):
+        self.root, self.cache = root, {}
+
+    def lines(self, repo: str, file: str) -> list[str]:
+        k = (repo, file)
+        if k not in self.cache:
+            try:
+                self.cache[k] = (self.root / repo / file).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                self.cache[k] = []
+            if len(self.cache) > 4000:
+                self.cache.pop(next(iter(self.cache)))
+        return self.cache[k]
+
+    def body(self, fn: dict) -> list[tuple[int, str]]:
+        ls = self.lines(fn["repo"], fn["file"])
+        s, e = max(1, fn["line"]), min(len(ls), fn.get("end_line") or fn["line"])
+        if fn.get("kind") == "file":
+            e = min(e, s + 3000)
+        return [(i, ls[i - 1]) for i in range(s, e + 1)]
+
+
+# ----------------------------------------------------------------------------- 본체
+class LogicAnalyzer:
+    def __init__(self, g):
+        self.g = g
+        self.src = SourceCache(g.root)
+        self.call_idx = {id(c): i for i, c in enumerate(g.calls)}
+        self.cls_by_fid = {}
+        for lst in g.classes.values():
+            for c in lst:
+                for m in c["methods"]:
+                    self.cls_by_fid[m] = c
+        self._reach_cache = {}
+        self._scan_cache = {}
+
+    # ------------------------------------------------------------ 공통 도우미
+    def label(self, fid):
+        fn = self.g.funcs.get(fid) or {}
+        return (fn.get("cls") + "." if fn.get("cls") else "") + fn.get("name", fid)
+
+    def reach(self, fid: str) -> list[tuple[str, int, list]]:
+        """진입점에서 호출 엣지로 도달하는 함수 (fid, 깊이, 경로 엣지). 서비스 간 HTTP/이벤트는 제외."""
+        if fid in self._reach_cache:
+            return self._reach_cache[fid]
+        out, seen = [(fid, 0, [])], {fid}
+        dq = deque([(fid, 0, [])])
+        while dq and len(out) < 400:
+            cur, d, path = dq.popleft()
+            if d >= MAX_REACH:
+                continue
+            for e in self.g.fwd.get(cur, []):
+                if e["type"] != "call" or e["dst"] in seen:
+                    continue
+                if e.get("confidence") == "low":
+                    continue
+                seen.add(e["dst"])
+                np = path + [e]
+                out.append((e["dst"], d + 1, np))
+                dq.append((e["dst"], d + 1, np))
+        self._reach_cache[fid] = out
+        return out
+
+    def scan(self, fid: str) -> dict:
+        """함수 하나의 본문 텍스트에서 인가/주체/상태 관련 근거를 모은다."""
+        if fid in self._scan_cache:
+            return self._scan_cache[fid]
+        g, fn = self.g, self.g.funcs[fid]
+        r = {"role": [], "principal": [], "owner_cmp": [], "state_check": [], "sess_w": [], "sess_r": []}
+        if fn.get("kind") == "mybatis":
+            self._scan_cache[fid] = r
+            return r
+        annos = " ".join(f"@{a['name']}({' '.join(map(str, a.get('args', [])))} {' '.join(map(str, a.get('kv', {}).values()))})"
+                         for a in fn.get("annotations", []))
+        if ROLE_RE.search(annos):
+            r["role"].append(_ev("annotation", annos[:200], fn["repo"], fn["file"], fn["line"], annos[:200]))
+        if PRINCIPAL_RE.search(" ".join("@" + a for a in sum(fn.get("param_annos", []), []))):
+            r["principal"].append(_ev("param", "로그인 사용자 주입 파라미터", fn["repo"], fn["file"], fn["line"]))
+        for no, line in self.src.body(fn)[1:] if fn.get("kind") != "file" else self.src.body(fn):
+            st = line.strip()
+            if not st or st.startswith(("//", "#", "*", "/*")):
+                continue
+            if ROLE_RE.search(st):
+                r["role"].append(_ev("code", "권한/역할 검사 코드", fn["repo"], fn["file"], no, st))
+            if PRINCIPAL_RE.search(st):
+                r["principal"].append(_ev("code", "로그인 사용자 값 사용", fn["repo"], fn["file"], no, st))
+                if OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st):
+                    r["owner_cmp"].append(_ev("code", "로그인 사용자와 비교/조건", fn["repo"], fn["file"], no, st))
+            elif OWNER_CMP_RE.search(st) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st):
+                r["owner_cmp"].append(_ev("code", "소유자 비교로 보이는 조건", fn["repo"], fn["file"], no, st))
+            if STATE_CHECK_RE.search(st) and re.search(r"\b(if|unless|switch|case|when|assert|require|abort|throw|raise)\b|\?", st):
+                r["state_check"].append(_ev("code", "상태/세션 값 확인 조건", fn["repo"], fn["file"], no, st))
+            for rx in SESSION_WRITE_RES:
+                for m in rx.finditer(st):
+                    r["sess_w"].append(_ev("session-write", f"세션 '{m.group(1)}' 저장", fn["repo"], fn["file"], no, st) | {"key": m.group(1)})
+            for rx in SESSION_READ_RES:
+                for m in rx.finditer(st):
+                    if m.group(1) in ("id", "user", "getAttribute"):
+                        pass
+                    r["sess_r"].append(_ev("session-read", f"세션 '{m.group(1)}' 읽기", fn["repo"], fn["file"], no, st) | {"key": m.group(1)})
+        # 클래스 단위 어노테이션
+        c = self.cls_by_fid.get(fid)
+        if c:
+            for cc in g._class_chain(c["repo"], c["name"]):
+                ct = " ".join(f"@{a['name']}({' '.join(map(str, a.get('args', [])))})" for a in cc["annotations"])
+                if ROLE_RE.search(ct):
+                    r["role"].append(_ev("class-annotation", f"클래스 {cc['name']} {ct[:150]}", cc["repo"], cc["file"], cc["line"], ct[:200]))
+                pc = (cc.get("attrs") or {}).get("permission_classes", "")
+                if pc and ROLE_RE.search(pc):
+                    r["role"].append(_ev("drf", f"{cc['name']}.permission_classes = {pc}", cc["repo"], cc["file"], cc["line"]))
+        self._scan_cache[fid] = r
+        return r
+
+    def data_calls(self, fid: str) -> list[dict]:
+        g, out = self.g, []
+        for c in g._calls_by_caller.get(fid, []):
+            nm = c["name"].split(".")[-1]
+            idx = self.call_idx.get(id(c))
+            tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["dst"] in g.funcs}
+            dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds
+            if DATA_WRITE_RE.match(nm) and (dao or nm.lower().startswith(("delete", "remove", "destroy", "save", "insert", "upsert"))):
+                out.append({"op": "write", "call": c, "idx": idx})
+            elif DATA_READ_RE.match(nm) and dao:
+                out.append({"op": "read", "call": c, "idx": idx})
+        return out
+
+    # ------------------------------------------------------------ 입력 지점
+    def inputs(self, fid: str) -> list[dict]:
+        g, fn = self.g, self.g.funcs[fid]
+        e = g.entries.get(fid, {})
+        out, seen = [], set()
+
+        def add(name, where, detail, line=None, typ="", whole=False):
+            k = (name, where)
+            if k in seen or not name:
+                return
+            seen.add(k)
+            out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
+                        "id_like": bool(ID_NAME_RE.search(name)) and not whole, "whole": whole,
+                        "state_like": bool(CLIENT_STATE_NAME_RE.match(name))})
+        pvars = set(re.findall(r"\{(\w+)(?::[^}]*)?\}|:(\w+)|<(?:\w+:)?(\w+)>", e.get("path", "")))
+        pvars = {x for t in pvars for x in t if x}
+        for i, p in enumerate(fn.get("params", [])):
+            pn = p.lstrip("$*&").split("=")[0].strip()
+            annos = set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else [])
+            ptype = (fn.get("param_types") or {}).get(p, "") or (fn.get("param_types") or {}).get(pn, "")
+            dv = (fn.get("param_defaults") or {}).get(p, "")
+            if annos & INJECTED_ANNOS or ptype in NOT_INPUT_TYPES:
+                continue
+            if fn["lang"] != "java" and not (annos & set(INPUT_ANNOS)) and (
+                    pn in NOT_INPUT_TYPES or pn in ("req", "res", "request", "response", "ctx", "next", "reply")):
+                continue
+            if "Depends(" in dv:
+                continue
+            hit = [a for a in annos if a in INPUT_ANNOS]
+            if hit:
+                add(pn, INPUT_ANNOS[hit[0]], f"@{hit[0]} {ptype} {pn}", typ=ptype, whole=hit[0] in BIND_ANNOS)
+            elif fn["lang"] == "java" and e.get("framework") == "spring" and ptype:
+                add(pn, "query/form" if ptype in SIMPLE_TYPES else "form(객체 바인딩)", f"{ptype} {pn} (어노테이션 없음: 요청 파라미터로 바인딩)",
+                    typ=ptype, whole=ptype not in SIMPLE_TYPES)
+            elif fn["lang"] == "python" and e:
+                add(pn, "path" if pn in pvars else ("body" if ptype and ptype not in SIMPLE_TYPES else "query"),
+                    f"{pn}: {ptype or '?'}", typ=ptype, whole=bool(ptype) and ptype not in SIMPLE_TYPES)
+            elif pn in pvars:
+                add(pn, "path", f"경로 변수 {pn}", typ=ptype)
+        for v in pvars:
+            add(v, "path", f"경로 변수 {{{v}}} ({e.get('path', '')})")
+        fam = "js" if fn["lang"] in ("typescript", "tsx", "javascript") else fn["lang"]
+        for no, line in self.src.body(fn):
+            for rx, where in NAMED_INPUT_RES.get(fam, []):
+                for m in rx.finditer(line):
+                    if where == "destructure":
+                        for nm in re.split(r"\s*,\s*", m.group(1)):
+                            nm = nm.split(":")[0].split("=")[0].strip()
+                            if re.match(r"^\w+$", nm):
+                                add(nm, m.group(2), line.strip(), no)
+                    elif m.lastindex and m.lastindex >= 2:
+                        add(m.group(2), where or m.group(1).lower(), line.strip(), no)
+                    else:
+                        add(m.group(1), where or "request", line.strip(), no)
+            if WHOLE_BODY_RE.search(re.sub(r"^.*?[=(,]\s*", "", line.strip()).rstrip(");,")) or \
+                    re.search(r"(req\.body|request\.body|\$request->all\(\)|\$_POST\b|request\.json\b|request\.data\b)(?![.\[\w])", line):
+                add("(요청 본문 전체)", "body", line.strip(), no, whole=True)
+        return out
+
+    # ------------------------------------------------------------ 객체 전체가 쓰기까지 가는지
+    def whole_flow(self, fid: str, var: str, depth=0, seen=None) -> list[dict]:
+        """var(요청 객체 전체)가 저장/복사 호출로 그대로 전달되는 경로."""
+        g = self.g
+        seen = seen or set()
+        if (fid, var) in seen or depth > MAX_REACH:
+            return []
+        seen.add((fid, var))
+        fn = g.funcs.get(fid)
+        if not fn:
+            return []
+        names = {var}
+        for _ in range(3):   # 대입 별칭: x = req / Member m = mapper.map(req, Member.class)
+            for v, lst in fn.get("assigns", {}).items():
+                if v in names:
+                    continue
+                for a in lst:
+                    t = a.get("text", "").strip()
+                    if t in names or any(re.search(rf"\b(map|convert\w*|toEntity|to_entity|from\w*|of|copy\w*|"
+                                                   rf"model_validate|parse_obj|create)\s*\(\s*{re.escape(n)}\b", t) for n in names) \
+                            or any(re.match(rf"^{re.escape(n)}\.(to\w*|dict|model_dump|get\w*Entity|build)\(\)$", t) for n in names):
+                        names.add(v)
+        out = []
+        for c in g._calls_by_caller.get(fid, []):
+            idx = self.call_idx.get(id(c))
+            whole_args = [j for j, a in enumerate(c["args"])
+                          if a.get("text", "").strip().lstrip("*.").strip() in names or
+                          re.match(r"^\{\s*\.\.\.(\w+)", a.get("text", "")) and re.match(r"^\{\s*\.\.\.(\w+)", a["text"]).group(1) in names or
+                          any(re.match(rf"^\*\*{re.escape(n)}(\.dict\(\)|\.model_dump\(\))?$", a.get("text", "").strip()) for n in names) or
+                          any(re.match(rf"^{re.escape(n)}\.(dict|model_dump|toEntity|to_entity|toDomain)\(\)$", a.get("text", "").strip()) for n in names)]
+            if not whole_args and c["recv"].strip() in names and re.match(r"(?i)^(save|update|insert|persist|merge|create|fill|forceFill)$", c["name"]):
+                whole_args = [-1]
+            if not whole_args:
+                continue
+            nm = c["name"].split(".")[-1]
+            step = _ev("flow", f"{self.label(fid)}: {c['recv'] + '.' if c['recv'] else ''}{nm}(...)", fn["repo"], fn["file"], c["line"], c["code"])
+            internal = [e for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["type"] == "call"
+                        and g.funcs.get(e["dst"], {}).get("has_body", True) and g.funcs.get(e["dst"], {}).get("kind") != "mybatis"]
+            if internal:
+                for e in internal:
+                    tf = g.funcs[e["dst"]]
+                    for j in whole_args:
+                        if 0 <= j < len(tf["params"]):
+                            for sub in self.whole_flow(e["dst"], tf["params"][j].lstrip("$*&").split("=")[0].strip(), depth + 1, seen):
+                                out.append({"steps": [step] + sub["steps"], "sink": sub["sink"]})
+                continue
+            if re.match(r"(?i)^(copyProperties|copy|map|convertValue|assign|merge|update\w*|save\w*|insert\w*|persist|"
+                        r"create\w*|fill|forceFill|upsert\w*|bulkCreate|insertMany|set\w*All|populate|patch\w*|"
+                        r"model_validate|from_orm|setAttributes|setFromArray|bind)$", nm) or \
+                    (DATA_WRITE_RE.match(nm) and DAO_RECV_RE.search(c["recv"] or "")):
+                out.append({"steps": [step], "sink": f"{c['recv'] + '.' if c['recv'] else ''}{nm}"})
+                continue
+            for e in g.fwd.get(fid, []):
+                if e.get("call_idx") != idx or e["type"] != "call":
+                    continue
+                tf = g.funcs.get(e["dst"])
+                if not tf:
+                    continue
+                for j in whole_args:
+                    if 0 <= j < len(tf["params"]):
+                        for sub in self.whole_flow(e["dst"], tf["params"][j].lstrip("$*&").split("=")[0].strip(), depth + 1, seen):
+                            out.append({"steps": [step] + sub["steps"], "sink": sub["sink"]})
+        return out[:5]
+
+    # ------------------------------------------------------------ DTO 필드
+    def dto_fields(self, repo: str, tname: str) -> tuple[dict, list, dict] | None:
+        """(필드 -> 타입, 제외 필드 [(이름, 이유)], 클래스 정보)"""
+        g = self.g
+        t = re.sub(r"<.*", "", tname or "").split(".")[-1].strip("[]? ")
+        if not t or t in SIMPLE_TYPES:
+            return None
+        c = g._class(repo, t)
+        if c is None:
+            cands = g.classes_by_name.get(t, [])
+            c = cands[0] if len(cands) == 1 else None
+        if c is None:
+            return None
+        fields, excluded = {}, []
+        for cc in reversed(g._class_chain(c["repo"], c["name"])):
+            ign = []
+            for a in cc["annotations"]:
+                if a["name"] == "JsonIgnoreProperties":
+                    ign += re.findall(r"\"(\w+)\"", " ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, a.get("kv", {}).values())))
+            for f, ft in cc["fields"].items():
+                fa = cc.get("field_annos", {}).get(f, [])
+                an = {a["name"] for a in fa}
+                txt = " ".join(" ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, a.get("kv", {}).values())) for a in fa)
+                if an & DTO_IGNORE_ANNOS or "READ_ONLY" in txt or f in ign:
+                    excluded.append((f, ", ".join(sorted(an & DTO_IGNORE_ANNOS)) or ("READ_ONLY" if "READ_ONLY" in txt else "JsonIgnoreProperties")))
+                    continue
+                if re.match(r"^(static|final)\b", ft or "") or f.isupper():
+                    continue
+                fields[f] = ft
+        return fields, excluded, c
+
+    def frontend_fields(self, fid: str) -> list[dict]:
+        """이 진입점을 부르는 프론트(또는 다른 서비스) 호출이 보내는 본문 필드."""
+        g, out = self.g, []
+        for e in g.rev.get(fid, []):
+            if e["type"] != "http" or e.get("call_idx") is None:
+                continue
+            c = g.calls[e["call_idx"]]
+            caller = g.funcs.get(c["caller"], {})
+            keys, spread, texts = set(), False, []
+            for a in c["args"][1:]:
+                texts.append(a.get("text", ""))
+                for ident in a.get("idents", [])[:3]:
+                    for asg in caller.get("assigns", {}).get(ident, [])[:2]:
+                        texts.append(asg.get("text", ""))
+            for t in texts:
+                k, sp = _object_keys(t)
+                keys |= k
+                spread = spread or sp
+            out.append({"repo": caller.get("repo"), "file": caller.get("file"), "line": c["line"], "code": c["code"],
+                        "fields": sorted(keys), "dynamic": spread or not keys, "frontend": bool(e.get("frontend"))})
+        return out
+
+    # ------------------------------------------------------------ 외부 경로
+    def external_paths(self, fid: str) -> list[str]:
+        g = self.g
+        e, ex = g.entries.get(fid, {}), g.exposure.get(fid, {})
+        out = []
+        for m in ex.get("matches", []):
+            rp = re.split(r"\*|\{[^}]*\*\}|\(|\.\*|\$", m["route"]["path"] or "/", maxsplit=1)[0].rstrip("/")
+            bp = (m.get("backend_prefix") or "/").rstrip("/")
+            p = e.get("path", "/")
+            rest = p[len(bp):] if bp and p.startswith(bp) else p
+            out.append((rp + ("/" + rest.lstrip("/") if rest.strip("/") else "")) or "/")
+        return sorted(set(out))[:5]
+
+    # ------------------------------------------------------------ 메인
+    def run(self) -> list[dict]:
+        g = self.g
+        profiles = {}
+        for fid in g.entries:
+            if fid in g.funcs:
+                profiles[fid] = self.profile(fid)
+        self._siblings(profiles)
+        cands = []
+        for fid, p in profiles.items():
+            cands.append(self._authz_candidate(fid, p))
+            cands.extend(self._mass_assign(fid, p))
+            cands.extend(self._state(fid, p, profiles))
+        cands.extend(self._state_flows(profiles))
+        cands = [c for c in cands if c]
+        g.entry_profiles = profiles
+        return cands
+
+    def profile(self, fid: str) -> dict:
+        g = self.g
+        e, fn = g.entries[fid], g.funcs[fid]
+        agg = {"role": [], "principal": [], "owner_cmp": [], "state_check": [], "sess_w": [], "sess_r": []}
+        data, acts, reached = [], [], []
+        for rf, d, path in self.reach(fid):
+            if d <= 2:
+                s = self.scan(rf)
+                for k in agg:
+                    agg[k].extend(s[k][:6])
+            reached.append(rf)
+            rfn = g.funcs[rf]
+            for dc in self.data_calls(rf):
+                c = dc["call"]
+                data.append({"op": dc["op"], "fid": rf, "depth": d,
+                             **_ev("data-" + dc["op"], f"{self.label(rf)}: {c['recv'] + '.' if c['recv'] else ''}{c['name']}()",
+                                   rfn["repo"], rfn["file"], c["line"], c["code"]),
+                             "args": [a.get("text", "")[:80] for a in c["args"]][:4],
+                             "via": [self.label(x["dst"]) for x in path]})
+            for c in g._calls_by_caller.get(rf, []):
+                if STATE_ACT_RE.match(c["name"]):
+                    acts.append({**_ev("state-action", f"{self.label(rf)}: {c['name']}()", rfn["repo"], rfn["file"], c["line"], c["code"]),
+                                 "depth": d})
+            if rfn.get("kind") == "mybatis":
+                data.append({"op": "write" if re.search(r"(?i)\b(insert|update|delete|merge)\b", rfn.get("sql", "") or rfn["name"]) else "read",
+                             "fid": rf, "depth": d, **_ev("mybatis", f"MyBatis {rfn['name']}", rfn["repo"], rfn["file"], rfn["line"]),
+                             "args": [], "via": [self.label(x["dst"]) for x in path]})
+        for k in agg:   # 중복 제거
+            seen, lst = set(), []
+            for x in agg[k]:
+                kk = (x["file"], x["line"], x.get("key"))
+                if kk not in seen:
+                    seen.add(kk)
+                    lst.append(x)
+            agg[k] = lst
+        a = g.auth.get(fid) or {"status": "UNKNOWN", "evidence": []}
+        return {"fid": fid, "entry": e, "inputs": self.inputs(fid), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
+                "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached, **agg}
+
+    # ------------------------------------------------------------ 같은 기능, 다른 보호
+    def _siblings(self, profiles):
+        g = self.g
+        by_cls = defaultdict(list)
+        guard_of = {}
+        for fid, p in profiles.items():
+            fn = g.funcs[fid]
+            guard_of[fid] = bool(p["role"]) or bool(p["owner_cmp"])
+            by_cls[(fn["repo"], fn["file"], fn["cls"])].append(fid)
+        by_target = defaultdict(set)
+        for fid, p in profiles.items():
+            for d in p["data"]:
+                if d["op"] == "write":
+                    by_target[d["fid"]].add(fid)
+            for rf in p["reached"][1:]:
+                by_target[rf].add(fid)
+        for fid, p in profiles.items():
+            p["siblings"] = []
+            if guard_of[fid]:
+                continue
+            fn = g.funcs[fid]
+            for o in by_cls[(fn["repo"], fn["file"], fn["cls"])]:
+                if o != fid and guard_of[o]:
+                    op = profiles[o]
+                    ev = (op["role"] or op["owner_cmp"])[0]
+                    p["siblings"].append({"kind": "same-class", "other": o, "other_label": self.label(o),
+                                          "other_route": f"{op['entry']['method']} {op['entry']['path']}",
+                                          "evidence": ev, "detail": f"같은 클래스의 {self.label(o)} 에는 검사가 있음"})
+            for rf in p["reached"][1:]:
+                others = [o for o in by_target.get(rf, ()) if o != fid and guard_of[o]]
+                if others and (g.funcs[rf].get("kind") != "file"):
+                    o = others[0]
+                    op = profiles[o]
+                    p["siblings"].append({"kind": "shared-callee", "other": o, "other_label": self.label(o),
+                                          "other_route": f"{op['entry']['method']} {op['entry']['path']}",
+                                          "shared": self.label(rf), "evidence": (op["role"] or op["owner_cmp"])[0],
+                                          "detail": f"{self.label(rf)} 을(를) 부르는 {self.label(o)} 에는 검사가 있음"})
+            p["siblings"] = p["siblings"][:6]
+
+    # ------------------------------------------------------------ 후보: 인가
+    def _authz_candidate(self, fid, p) -> dict:
+        g, fn, e = self.g, self.g.funcs[fid], p["entry"]
+        auth = p["auth"]["status"]
+        flags, score = [], 0
+        x = p["exposure"]
+        score += {"EXTERNAL": 3, "FRONTEND_CALLED": 3, "DIRECT_FILE": 3, "NOT_ROUTED": 1, "INTERNAL": 1}.get(x, 1)
+        score += {"PUBLIC": 3, "UNKNOWN": 2, "LIKELY": 1}.get(auth, 0)
+        writes = [d for d in p["data"] if d["op"] == "write"]
+        reads = [d for d in p["data"] if d["op"] == "read"]
+        ids = [i for i in p["inputs"] if i["id_like"]]
+        if auth in ("PUBLIC", "UNKNOWN") and (writes or reads):
+            flags.append(f"인증 {'없음' if auth == 'PUBLIC' else '미확인'} 상태로 데이터 {'변경' if writes else '조회'}까지 도달")
+        if writes:
+            score += 2
+        elif reads:
+            score += 1
+        if ids and (writes or reads) and not p["principal"] and not p["owner_cmp"]:
+            score += 3
+            flags.append(f"식별자 입력({', '.join(i['name'] for i in ids[:4])})이 데이터 접근까지 가는데 로그인 사용자 사용/비교가 보이지 않음 (IDOR 후보)")
+        elif ids and (writes or reads) and p["principal"] and not p["owner_cmp"]:
+            score += 1
+            flags.append("로그인 사용자 값은 쓰지만 식별자 입력과의 소유자 비교는 보이지 않음")
+        admin_like = bool(ADMIN_PATH_RE.search(e.get("path", "")) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
+        if admin_like and not p["role"]:
+            score += 3
+            flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
+        shared = [s for s in p.get("siblings", []) if s["kind"] == "shared-callee"]
+        same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class"]
+        if shared:
+            score += 3
+            flags.append("같은 내부 함수(" + ", ".join(sorted({s['shared'] for s in shared})[:3]) +
+                         ")를 부르는 다른 진입점에는 권한 검사가 있는데 여기에는 없음")
+        elif same_cls and (writes or e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE")):
+            score += 1
+            flags.append("같은 클래스의 다른 진입점(" + ", ".join(s["other_route"] for s in same_cls[:2]) + ")에는 권한 검사가 있음")
+        if p["state_actions"]:
+            score += 1
+        if any(i["state_like"] for i in p["inputs"]):
+            score += 1
+        if e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE", "ANY"):
+            score += 1
+        prio = "P1" if score >= 10 else "P2" if score >= 7 else "P3"
+        ev = []
+        for d in (p["auth"].get("evidence") or [])[:4]:
+            ev.append({**d, "kind": "auth:" + d.get("kind", "")})
+        for k, lab in (("role", "authz"), ("principal", "principal"), ("owner_cmp", "owner")):
+            ev.extend({**x, "kind": lab} for x in p[k][:6])
+        ev.extend({k: v for k, v in d.items() if k not in ("op", "fid", "depth")} for d in p["data"][:12])
+        for s in p.get("siblings", []):
+            ev.append({**s["evidence"], "kind": "sibling", "detail": s["detail"] + f" ({s['other_route']})"})
+        qs = ["이 진입점에 실제로 인증이 강제되는가? (게이트웨이/필터/어노테이션 근거 확인)",
+              "어떤 역할/권한이 있어야 호출할 수 있어야 하는가? 코드에 그 검사가 있는가?"]
+        if ids:
+            qs.append(f"{', '.join(i['name'] for i in ids[:4])} 를 다른 사용자의 값으로 바꾸면 남의 데이터에 접근/변경되는가? "
+                      "조회/수정 쿼리 조건에 로그인 사용자 식별자가 들어가는가?")
+        if p.get("siblings"):
+            qs.append("검사가 있는 다른 진입점과 같은 동작을 검사 없이 할 수 있는가?")
+        return {
+            "key": _key("AUTHZ", fn["repo"], fn["file"], self.label(fid), e.get("method"), e.get("path")),
+            "type": "AUTHZ", "cat": "AUTHZ", "priority": prio, "score": score,
+            "title": f"{e.get('method')} {e.get('path')} — 인가 검토",
+            "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
+            "entry": self._entry_info(fid, p), "flags": flags, "evidence": ev,
+            "facts": {"inputs": p["inputs"], "id_inputs": [i["name"] for i in ids],
+                      "role_checks": len(p["role"]), "principal_uses": len(p["principal"]), "owner_compares": len(p["owner_cmp"]),
+                      "data_writes": len(writes), "data_reads": len(reads), "state_actions": [a["detail"] for a in p["state_actions"]],
+                      "session_reads": sorted({x["key"] for x in p["sess_r"]}), "session_writes": sorted({x["key"] for x in p["sess_w"]}),
+                      "admin_like": admin_like, "siblings": p.get("siblings", [])},
+            "questions": qs,
+            "request_template": self._request(fid, p, mode="idor" if ids else "plain"),
+        }
+
+    def _entry_info(self, fid, p):
+        e = p["entry"]
+        return {"method": e.get("method"), "path": e.get("path"), "framework": e.get("framework"),
+                "file": e.get("file"), "line": e.get("line"), "exposure": p["exposure"], "auth": p["auth"]["status"],
+                "auth_detail": (p["auth"].get("decisive") or {}).get("detail", ""), "external_paths": p["ext_paths"]}
+
+    # ------------------------------------------------------------ 후보: 필드 추가 (mass assignment)
+    def _mass_assign(self, fid, p) -> list[dict]:
+        g, fn, e = self.g, self.g.funcs[fid], p["entry"]
+        out = []
+        fe = self.frontend_fields(fid)
+        for inp in p["inputs"]:
+            if not inp["whole"]:
+                continue
+            info = self.dto_fields(fn["repo"], inp["type"]) if inp["type"] else None
+            var = inp["name"]
+            if var == "(요청 본문 전체)":
+                flows = []
+                for c in g._calls_by_caller.get(fid, []):
+                    for a in c["args"]:
+                        if WHOLE_BODY_RE.search(a.get("text", "")) or re.match(r"^\{\s*\.\.\.(req|request)\.body", a.get("text", "")):
+                            nm = c["name"]
+                            flows.append({"steps": [_ev("flow", f"{c['recv'] + '.' if c['recv'] else ''}{nm}(요청 본문 전체)", fn["repo"], fn["file"], c["line"], c["code"])],
+                                          "sink": nm, "write": bool(DATA_WRITE_RE.match(nm) or re.match(r"(?i)^(assign|merge|fill|forceFill|set\w*|update\w*|create\w*)$", nm))})
+                if not flows:
+                    continue
+                fields, excluded, cls = {}, [], None
+            else:
+                flows = self.whole_flow(fid, var)
+                for f in flows:
+                    f["write"] = True
+                if info is None and not flows:
+                    continue
+                fields, excluded, cls = info if info else ({}, [], None)
+            entity = bool(cls and any(a["name"] in ("Entity", "Document", "Table") for a in cls["annotations"]))
+            setter = bool(cls and (any(a["name"] in ("Data", "Setter", "Value") for a in cls["annotations"]) or
+                                   cls.get("kind") == "record" or
+                                   any(g.funcs.get(m, {}).get("name", "").startswith("set") for m in cls["methods"]) or
+                                   fn["lang"] != "java"))
+            sent = set()
+            fe_known = [f for f in fe if not f["dynamic"]]
+            for f in fe_known:
+                sent |= {_norm_field(x) for x in f["fields"]}
+            unsent = [f for f in fields if fe_known and _norm_field(f) not in sent]
+            sensitive = [f for f in fields if SENSITIVE_FIELD_RE.match(f)]
+            hidden_sensitive = [f for f in sensitive if not fe_known or _norm_field(f) not in sent]
+            score = 2 + (3 if flows else 0) + (3 if hidden_sensitive else 0) + (2 if entity else 0) + \
+                (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED") else 0) + (1 if unsent else 0)
+            if not fields and var == "(요청 본문 전체)":
+                score += 2
+            prio = "P1" if score >= 9 else "P2" if score >= 6 else "P3"
+            flags = []
+            if entity:
+                flags.append(f"요청을 엔티티 {cls['name']} 로 직접 바인딩")
+            if flows:
+                flags.append("요청 객체 전체가 저장/복사 호출로 전달됨: " + ", ".join(sorted({f['sink'] for f in flows})))
+            if hidden_sensitive:
+                flags.append("민감해 보이는 필드를 받을 수 있음" + (" (프론트는 안 보냄)" if fe_known else "") + ": " + ", ".join(hidden_sensitive))
+            if unsent:
+                flags.append("DTO 에는 있지만 프론트 요청에는 없는 필드: " + ", ".join(unsent))
+            if not setter and cls:
+                flags.append("setter/@Data 를 못 찾음 (실제 바인딩 여부 확인 필요)")
+            ev = [_ev("binding", inp["detail"], fn["repo"], fn["file"], inp["line"], inp["detail"])]
+            if cls:
+                ev.append(_ev("dto", f"{cls['name']} 필드 {len(fields)}개" + (f", 제외 {', '.join(f'{a}({b})' for a, b in excluded)}" if excluded else ""),
+                              cls["repo"], cls["file"], cls["line"]))
+            for f in flows[:3]:
+                ev.extend(f["steps"])
+            for f in fe[:3]:
+                ev.append(_ev("frontend-request", f"{'프론트' if f['frontend'] else '호출측'} 전송 필드: {', '.join(f['fields']) or '(동적/알 수 없음)'}",
+                              f["repo"], f["file"], f["line"], f["code"]))
+            extra = {f: _sample_value(f, fields.get(f, "")) for f in (hidden_sensitive or unsent or list(fields))[:8]}
+            base = {f: _sample_value(f, fields.get(f, "")) for f in (sorted(sent) if fe_known else [])}
+            base = {f: v for f, v in base.items() if f in {_norm_field(k): k for k in fields} or True}
+            out.append({
+                "key": _key("MASS_ASSIGN", fn["repo"], fn["file"], self.label(fid), var),
+                "type": "MASS_ASSIGN", "cat": "MASS_ASSIGN", "priority": prio, "score": score,
+                "title": f"{e.get('method')} {e.get('path')} — 요청 객체 {inp['type'] or var} 필드 추가 가능성",
+                "repo": fn["repo"], "file": fn["file"], "line": inp["line"], "fid": fid, "fn": self.label(fid),
+                "entry": self._entry_info(fid, p), "flags": flags, "evidence": ev,
+                "facts": {"bound_var": var, "dto": cls["name"] if cls else None, "fields": fields,
+                          "excluded": [{"field": a, "why": b} for a, b in excluded], "sensitive": sensitive,
+                          "frontend_sends": sorted({x for f in fe_known for x in f["fields"]}), "frontend_known": bool(fe_known),
+                          "not_sent_by_frontend": unsent, "flows_to": sorted({f["sink"] for f in flows}), "entity": entity},
+                "questions": ["추가로 넣은 필드가 실제로 저장되는가? (복사/매핑 과정에서 걸러지는지 확인)",
+                              "저장 전에 이 필드들을 서버 값으로 덮어쓰는가?",
+                              "역할/소유자/금액/상태 필드를 바꾸면 권한이나 금전적 이득이 생기는가?"],
+                "request_template": self._request(fid, p, mode="mass", body={**{k: "..." for k in sorted({x for f in fe_known for x in f['fields']})}, **extra}),
+            })
+        return out
+
+    # ------------------------------------------------------------ 후보: 상태/단계
+    def _state(self, fid, p, profiles) -> list[dict]:
+        g, fn, e = self.g, self.g.funcs[fid], p["entry"]
+        out = []
+        body = self.src.body(fn)
+        for inp in p["inputs"]:
+            if not inp["state_like"]:
+                continue
+            nm = re.escape(inp["name"])
+            conds = [(no, l.strip()) for no, l in body if re.search(rf"\b(if|unless|elif|when|switch|case|while)\b.*\b{nm}\b|\b{nm}\b\s*\?|"
+                                                                     rf"\b{nm}\b\s*(==|!=|===|&&|\|\|)", l)]
+            if not conds:
+                continue
+            score = 6 + (2 if p["state_actions"] else 0) + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED") else 0)
+            out.append({
+                "key": _key("CLIENT_STATE", fn["repo"], fn["file"], self.label(fid), inp["name"]),
+                "type": "CLIENT_STATE", "cat": "STATE", "priority": "P1" if score >= 9 else "P2", "score": score,
+                "title": f"{e.get('method')} {e.get('path')} — 클라이언트가 보낸 '{inp['name']}' 값으로 분기",
+                "repo": fn["repo"], "file": fn["file"], "line": conds[0][0], "fid": fid, "fn": self.label(fid),
+                "entry": self._entry_info(fid, p),
+                "flags": [f"요청 값 {inp['name']}({inp['where']}) 이 조건문에 사용됨"] +
+                         ([f"분기 뒤 상태 변경: {', '.join(a['detail'] for a in p['state_actions'][:3])}"] if p["state_actions"] else []),
+                "evidence": [_ev("input", inp["detail"], fn["repo"], fn["file"], inp["line"], inp["detail"])] +
+                            [_ev("condition", "요청 값으로 분기", fn["repo"], fn["file"], no, l) for no, l in conds[:4]] +
+                            [{k: v for k, v in a.items() if k != "depth"} for a in p["state_actions"][:4]],
+                "facts": {"input": inp, "conditions": len(conds)},
+                "questions": [f"{inp['name']} 를 조작하면(true/다음 단계/관리자) 앞 단계 검증 없이 진행되는가?",
+                              "서버에 저장된 상태(세션/DB)로 다시 확인하는가?"],
+                "request_template": self._request(fid, p, mode="state", override={inp["name"]: _flip(inp["name"])}),
+            })
+        if p["state_actions"] and not p["sess_r"] and not p["state_check"]:
+            score = 4 + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED") else 0) + (1 if p["auth"]["status"] in ("PUBLIC", "UNKNOWN") else 0)
+            same_repo_flow = [o for o, op in profiles.items() if o != fid and op["sess_w"] and g.funcs[o]["repo"] == fn["repo"]]
+            if same_repo_flow:
+                score += 2
+            out.append({
+                "key": _key("STATE_SKIP", fn["repo"], fn["file"], self.label(fid)),
+                "type": "STATE_SKIP", "cat": "STATE", "priority": "P1" if score >= 9 else "P2" if score >= 6 else "P3", "score": score,
+                "title": f"{e.get('method')} {e.get('path')} — 상태 변경 전 선행 단계 확인이 보이지 않음",
+                "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
+                "entry": self._entry_info(fid, p),
+                "flags": [f"상태 변경 호출: {', '.join(a['detail'] for a in p['state_actions'][:3])}",
+                          "세션 값 읽기/상태 조건이 이 진입점과 2단계 안쪽 함수에서 보이지 않음"] +
+                         ([f"같은 레포에 세션 단계 값을 저장하는 진입점 있음: {', '.join(self.label(o) for o in same_repo_flow[:3])}"] if same_repo_flow else []),
+                "evidence": [{k: v for k, v in a.items() if k != "depth"} for a in p["state_actions"][:6]],
+                "facts": {"state_actions": [a["detail"] for a in p["state_actions"]], "related_writers": [self.label(o) for o in same_repo_flow[:5]]},
+                "questions": ["이 요청을 앞 단계(인증/결제/승인 등) 없이 바로 보내면 처리되는가?",
+                              "호출되는 서비스/DB 쪽에서 상태를 확인하는가? (2단계보다 깊은 곳, 다른 레포 포함)"],
+                "request_template": self._request(fid, p, mode="plain"),
+            })
+        return out
+
+    def _state_flows(self, profiles) -> list[dict]:
+        g = self.g
+        writers, readers = defaultdict(list), defaultdict(list)
+        for fid, p in profiles.items():
+            for x in p["sess_w"]:
+                writers[(g.funcs[fid]["repo"], x["key"])].append((fid, x))
+            for x in p["sess_r"]:
+                readers[(g.funcs[fid]["repo"], x["key"])].append((fid, x))
+        out = []
+        for (repo, key), ws in writers.items():
+            rs = [r for r in readers.get((repo, key), []) if r[0] not in {w[0] for w in ws}]
+            if not rs:
+                continue
+            steps = [f"{profiles[w]['entry']['method']} {profiles[w]['entry']['path']}" for w, _ in ws[:4]]
+            nexts = [f"{profiles[r]['entry']['method']} {profiles[r]['entry']['path']}" for r, _ in rs[:6]]
+            fid = rs[0][0]
+            fn = g.funcs[fid]
+            out.append({
+                "key": _key("STATE_FLOW", repo, key, ",".join(sorted(steps)), ",".join(sorted(nexts))),
+                "type": "STATE_FLOW", "cat": "STATE", "priority": "P2", "score": 6,
+                "title": f"세션 '{key}' 로 이어지는 단계: {' / '.join(steps)} → {' / '.join(nexts)}",
+                "repo": repo, "file": fn["file"], "line": rs[0][1]["line"], "fid": fid, "fn": self.label(fid),
+                "entry": self._entry_info(fid, profiles[fid]),
+                "flags": [f"앞 단계 {', '.join(steps)} 에서 세션 '{key}' 저장", f"뒷 단계 {', '.join(nexts)} 에서 읽음"],
+                "evidence": [{**x, "kind": "session-write"} for _, x in ws[:4]] + [{**x, "kind": "session-read"} for _, x in rs[:6]],
+                "facts": {"session_key": key, "writers": steps, "readers": nexts},
+                "questions": [f"뒷 단계가 '{key}' 가 없을 때 모든 분기에서 거부하는가?",
+                              f"'{key}' 를 쓰고 나서 지우는가? (한 번 통과하면 계속 재사용 가능한지)",
+                              "뒷 단계와 같은 동작을 하는 다른 진입점이 이 검사 없이 존재하는가?"],
+                "request_template": "",
+            })
+        return out
+
+    # ------------------------------------------------------------ 요청 템플릿 (Burp 붙여넣기용)
+    def _request(self, fid, p, mode="plain", body=None, override=None) -> str:
+        e = p["entry"]
+        method = (e.get("method") or "GET").upper()
+        method = "POST" if method in ("ANY", "REQUEST", "ALL", "") else method
+        path = (p["ext_paths"] or [e.get("path") or "/"])[0]
+        q, form = [], {}
+        for i in p["inputs"]:
+            if i["whole"] or i["name"].startswith("("):
+                continue
+            v = (override or {}).get(i["name"]) or ("<다른 사용자의 값>" if mode == "idor" and i["id_like"] else _sample_value(i["name"], i["type"]))
+            if i["where"] == "path":
+                path = re.sub(r"\{" + re.escape(i["name"]) + r"(:[^}]*)?\}|:" + re.escape(i["name"]) + r"\b|<(\w+:)?" + re.escape(i["name"]) + ">",
+                              str(v), path)
+            elif i["where"] in ("query/form", "query", "form", "request"):
+                (q if method == "GET" else q).append(f"{i['name']}={v}")
+            elif i["where"] == "body":
+                form[i["name"]] = v
+        if body:
+            form.update(body)
+        url = path + (("?" + "&".join(q)) if q else "")
+        lines = [f"{method} {url} HTTP/1.1", "Host: <대상 호스트>", "Cookie: <본인 계정 세션>"]
+        if form:
+            data = json.dumps(form, ensure_ascii=False, indent=2)
+            lines += ["Content-Type: application/json", "", data]
+        else:
+            lines += ["", ""]
+        return "\n".join(lines)
+
+
+def _object_keys(text: str) -> tuple[set[str], bool]:
+    """객체 리터럴 텍스트의 최상위 키. ({a, b: 1, ...x} → {a, b}, spread=True)"""
+    t = text or ""
+    m = re.search(r"JSON\.stringify\(\s*(\{)", t)
+    i = m.start(1) if m else t.find("{")
+    if i < 0:
+        return set(), False
+    m2 = re.search(r"\b(data|body|json)\s*:\s*(\{)", t)
+    if m2 and not m:
+        i = m2.start(2)
+    depth, cur, parts, q = 0, "", [], ""
+    for ch in t[i:]:
+        if q:
+            cur += ch
+            if ch == q:
+                q = ""
+            continue
+        if ch in "\"'`":
+            q = ch
+            cur += ch
+            continue
+        if ch in "{[(":
+            depth += 1
+            if depth == 1:
+                continue
+        elif ch in "}])":
+            depth -= 1
+            if depth == 0:
+                parts.append(cur)
+                break
+        if ch == "," and depth == 1:
+            parts.append(cur)
+            cur = ""
+            continue
+        if depth >= 1:
+            cur += ch
+    keys, spread = set(), False
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        if p.startswith("..."):
+            spread = True
+            continue
+        km = re.match(r"^[\"']?([\w\-$]+)[\"']?\s*:", p) or re.match(r"^([\w$]+)\s*$", p) or re.match(r"^([\w$]+)\s*\(", p)
+        if km:
+            keys.add(km.group(1))
+    return keys, spread
+
+
+def _sample_value(name: str, typ: str = ""):
+    n = (name or "").lower()
+    t = (typ or "").lower()
+    if re.search(r"role|authorit|grade|level|tier", n):
+        return "ADMIN"
+    if re.search(r"^(is_?)?(admin|staff|superuser|verified|approved|enabled|active|paid|vip|premium)", n) or t in ("boolean", "bool"):
+        return True
+    if re.search(r"point|balance|credit|cash|money|amount|quota|limit", n):
+        return 99999999
+    if re.search(r"price|fee|total", n):
+        return 0
+    if re.search(r"discount", n):
+        return 100
+    if re.search(r"status|state", n):
+        return "APPROVED"
+    if ID_NAME_RE.search(name or "") or t in ("long", "integer", "int", "number"):
+        return 1
+    return "test"
+
+
+def _flip(name: str):
+    n = name.lower()
+    if re.search(r"step|stage|phase", n):
+        return "3"
+    if re.search(r"status|state", n):
+        return "COMPLETED"
+    if re.search(r"role|level|grade", n):
+        return "ADMIN"
+    return "true"
+
+
+def analyze_logic(g) -> list[dict]:
+    la = LogicAnalyzer(g)
+    cands = la.run()
+    cands.sort(key=lambda c: (-c["score"], c["repo"], c["file"], c["line"]))
+    cnt = defaultdict(int)
+    for c in cands:
+        cnt[c["type"]] += 1
+    print(f"[logic] 로직 검토 후보 {len(cands)}개 {dict(cnt)}")
+    return cands

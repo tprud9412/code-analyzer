@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "6"
+CACHE_VERSION = "7"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -156,6 +156,12 @@ def find_mybatis(repo_dir: Path, rel_repo: str) -> list[dict]:
     return out
 
 
+# 파서가 없는 소스 확장자: 사각지대 리포트에 개수로 남긴다
+UNSUPPORTED_SRC = {".kt", ".kts", ".groovy", ".gradle", ".scala", ".go", ".cs", ".vb", ".rb", ".rs", ".c", ".cc",
+                   ".cpp", ".h", ".hpp", ".swift", ".m", ".dart", ".lua", ".pl", ".pm", ".sh", ".bash", ".ps1",
+                   ".jsp", ".jspx", ".jspf", ".asp", ".aspx", ".cfm", ".erl", ".ex", ".exs", ".clj", ".fs", ".r"}
+
+
 def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     sys.setrecursionlimit(20000)
     repo_dir_p, root_p = Path(repo_dir), Path(root)
@@ -169,14 +175,33 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
                 return str(cache)
         except (ValueError, KeyError):
             pass
+    from .templates import SFC_EXT, is_template, scan_template
     facts = {"functions": [], "calls": [], "classes": [], "routes": []}
+    skipped: dict[str, list[str]] = {}
+    unsupported: dict[str, int] = {}
+    templates: list[dict] = []
+    parsed = 0
     for f in walk_files(repo_dir_p):
-        if lang_of(f) is None:
+        ext = f.suffix.lower()
+        if is_template(f):
+            try:
+                txt = f.read_text(encoding="utf-8", errors="replace") if f.stat().st_size < 3_000_000 else ""
+            except OSError:
+                txt = ""
+            templates.extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt))
+        if lang_of(f) is None and ext not in SFC_EXT:
+            if ext in UNSUPPORTED_SRC:
+                unsupported[ext] = unsupported.get(ext, 0) + 1
             continue
-        r = extract_file(rel, repo_dir_p, f)
+        r = extract_file(rel, repo_dir_p, f, skipped)
         if r:
+            parsed += 1
             for k in facts:
                 facts[k].extend(r[k])
+    facts["blind"] = {"skipped": {k: v[:200] for k, v in skipped.items()},
+                      "skipped_count": {k: len(v) for k, v in skipped.items()},
+                      "unsupported": unsupported, "parsed_files": parsed}
+    facts["templates"] = templates[:5000]
     config = load_repo_config(repo_dir_p)
     facts["meta"] = {"repo": rel, "commit": commit, "v": CACHE_VERSION}
     facts["config"] = config
@@ -279,6 +304,9 @@ class Graph:
         self.sinks: list[dict] = []
         self.unresolved: list[dict] = []
         self.exposure: dict[str, dict] = {}
+        self.blind: dict[str, dict] = {}          # repo -> 건너뛴/지원 안 되는 파일
+        self.templates: list[dict] = []           # 템플릿 출력 sink 후보
+        self.http_unlinked: list[dict] = []       # 대상 서비스를 못 찾은 HTTP 호출
 
     # ------------------------------------------------------------- load
     def load(self, cache_files: list[Path]) -> None:
@@ -315,6 +343,8 @@ class Graph:
                     self.alias_to_repo[v].add(repo)
             for d in facts.get("deploy_env", []):
                 self.deploy_env.append({**d, "repo": repo})
+            self.blind[repo] = facts.get("blind", {})
+            self.templates.extend(facts.get("templates", []))
         self._load_manual_aliases()
         self._merge_deploy_env()
         print(f"[graph] 함수 {len(self.funcs):,} / 호출 {len(self.calls):,} / 클래스 {sum(map(len, self.classes.values())):,}")
@@ -718,6 +748,11 @@ class Graph:
         for fid, st in self.http_stubs.items():
             host = st["service"] or self._url_parts(f'"{st["url"]}"')[0]
             tgt, conf, reason = self._match_endpoints(host, st["path"], self.funcs[fid]["repo"])
+            if not tgt:
+                fn = self.funcs[fid]
+                self.http_unlinked.append({"repo": fn["repo"], "file": fn["file"], "line": st["line"], "fid": fid,
+                                           "code": st["code"], "url": f"{host} {st['path']}"[:200],
+                                           "reason": "Feign 대상 서비스/경로를 찾지 못함"})
             for t in tgt:
                 fn = self.funcs[fid]
                 self._add_edge(fid, t, "http", file=fn["file"], line=st["line"], code=st["code"],
@@ -742,8 +777,15 @@ class Graph:
                     text += " " + self._resolve_placeholders(caller["repo"], asg["text"], caller)
             host, path = self._url_parts(text)
             if not path:
+                self.http_unlinked.append({"repo": caller["repo"], "file": caller["file"], "line": call["line"],
+                                           "fid": call["caller"], "code": call["code"], "url": text[:200],
+                                           "reason": "URL 을 정적으로 알 수 없음 (변수/설정값)"})
                 continue
             tgt, conf, reason = self._match_endpoints(host, path, caller["repo"])
+            if not tgt:
+                self.http_unlinked.append({"repo": caller["repo"], "file": caller["file"], "line": call["line"],
+                                           "fid": call["caller"], "code": call["code"], "url": f"{host}{path}"[:200],
+                                           "reason": "일치하는 엔드포인트 없음 (외부 API 이거나 분석 대상 밖 레포)"})
             for t in tgt:
                 self._add_edge(call["caller"], t, "http", call_idx=idx, file=caller["file"], line=call["line"],
                                code=call["code"], confidence=conf, reason=reason, repo=caller["repo"],
@@ -909,12 +951,15 @@ class Graph:
         for c in self.calls:
             self._calls_by_caller[c["caller"]].append(c)
         self.build_call_edges()
+        from ..review import store as RV
+        RV.apply_corrections(self)
         L.add_procedures(self)
         self.link_mybatis()
         L.link_procedures(self)
         L.mybatis_annotations(self)
         self.detect_entries()
         L.xml_entries(self)
+        RV.apply_pending_entries(self)
         L.link_events(self)
         self.link_http()
         L.java_gateway_routes(self)

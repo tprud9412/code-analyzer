@@ -31,6 +31,8 @@ from .code.report import SnippetStore, build_report
 from .code.trace import Tracer, trace_all
 from .repos import find_repos
 from . import inventory as inv_mod
+from .review import store as RV
+from .review import llm as LLM
 
 VIEWER = Path(__file__).resolve().parent / "viewer"
 RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
@@ -74,6 +76,13 @@ class State:
         self.files: list[tuple[str, str]] = []
         self.files_set: set = set()
         self.stats: dict = {}
+        self.candidates: list[dict] = []
+        self.cand_by_key: dict[str, dict] = {}
+        self.blind: dict = {}
+        self.run_dir: Path | None = None
+        self.only: str | None = None
+        self.review = None       # AI 검증 작업 (분석 작업과 별도로 동시에 돌 수 있음)
+        self.review_stop = False
 
     # ------------------------------------------------------------------ jobs
     def start_job(self, kind: str, fn, *args) -> dict:
@@ -132,6 +141,7 @@ class State:
         findings = trace_all(g)
         print("[report] 정적 리포트(report.html) 생성 중...")
         build_report(g, findings, run_dir, root, inventory)
+        self.run_dir, self.only = run_dir, only
         self._activate(run_id, root, g, findings)
         print(f"\n[완료] 분석 '{run_id}' 이(가) 대시보드에 로드됨")
 
@@ -143,6 +153,14 @@ class State:
         g, _ = self._build_graph(root, run_dir, meta.get("only"))
         fpath = run_dir / "findings.json"
         findings = json.loads(fpath.read_text(encoding="utf-8")) if fpath.exists() else trace_all(g)
+        from .code.candidates import blind_spots, build_candidates
+        cpath = run_dir / "candidates.json"
+        # 진입점 프로파일은 AI 도구에서 쓰므로 항상 다시 계산 (빠름). 저장된 후보 key 와 동일하게 나온다.
+        g.candidates = build_candidates(g, findings)
+        if not cpath.exists():
+            cpath.write_text(json.dumps(g.candidates, ensure_ascii=False, indent=1), encoding="utf-8")
+        g.blind_info = blind_spots(g, findings)
+        self.run_dir, self.only = run_dir, meta.get("only")
         self._activate(run_id, root, g, findings)
         print(f"\n[완료] '{run_id}' 로드됨")
 
@@ -174,6 +192,16 @@ class State:
                  "verdicts": {}, "exposure": {}}
         for f in findings:
             stats["verdicts"][f["verdict"]] = stats["verdicts"].get(f["verdict"], 0) + 1
+        cands = getattr(g, "candidates", None) or []
+        blind = getattr(g, "blind_info", None)
+        if blind is None:
+            from .code.candidates import blind_spots
+            blind = blind_spots(g, findings)
+        stats["candidates"] = len(cands)
+        stats["candidate_types"] = {}
+        for c in cands:
+            stats["candidate_types"][c["type"]] = stats["candidate_types"].get(c["type"], 0) + 1
+        stats["blind"] = blind["summary"]
         for v in g.exposure.values():
             stats["exposure"][v["status"]] = stats["exposure"].get(v["status"], 0) + 1
         with self.lock:
@@ -181,6 +209,101 @@ class State:
             self.tracer = Tracer(g)
             self.sinks_by_fid, self.fn_index, self.files, self.stats = sbf, idx, files, stats
             self.files_set = set(files)
+            self.code_candidates, self.blind = cands, blind
+            self._merge_ai_candidates()
+
+    # ------------------------------------------------------------------ AI 작업
+    # 순서: 코드로 전부 추출 → (AI) 추가 후보 찾기 → (AI) 후보 검증·정제 → (AI) 취약 sink 재검증
+    def _merge_ai_candidates(self):
+        """코드 후보 + AI 가 추가로 찾은 후보. 같은 key 는 코드 후보 우선."""
+        code = getattr(self, "code_candidates", []) or []
+        keys = {c["key"] for c in code}
+        extra = [c for c in RV.ai_candidates() if c["key"] not in keys] if RV.REVIEW_DIR else []
+        self.candidates = code + extra
+        self.cand_by_key = {c["key"]: c for c in self.candidates}
+        self.stats["candidates"] = len(self.candidates)
+        self.stats["ai_candidates"] = len(extra)
+
+    def _begin(self, kind: str, total: int):
+        with self.lock:
+            if self.review and self.review["status"] == "running":
+                raise RuntimeError("이미 AI 작업이 실행 중입니다")
+            if self.g is None:
+                raise RuntimeError("로드된 분석이 없습니다")
+            LLM.Client()   # 설정/사용 여부 확인 (꺼져 있으면 예외)
+            if not total:
+                raise RuntimeError("대상이 없습니다")
+            self.review_stop = False
+            self.review = {"status": "running", "kind": kind, "log": [], "total": total, "done": 0, "failed": 0,
+                           "found": 0, "current": "", "started": time.time(), "results": {}}
+        return self.review
+
+    def start_review(self, keys: list[str], mode: str = "verify") -> dict:
+        keys = [k for k in keys if k in self.cand_by_key]
+        self._begin("sink" if mode == "sink" else "verify", len(keys))
+        threading.Thread(target=self._run_review, args=(keys, mode), daemon=True).start()
+        return self.review
+
+    def start_discover(self, repos: list[str]) -> dict:
+        repos = [r for r in repos if r in self.g.aliases] if self.g else []
+        self._begin("discover", len(repos))
+        threading.Thread(target=self._run_discover, args=(repos,), daemon=True).start()
+        return self.review
+
+    def _run_review(self, keys, mode):
+        from .code.candidates import _snippets
+        from .code.logic import SourceCache
+        from .review.agent import review_candidate
+        rv = self.review
+        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
+        log("[" + ("취약 sink 재검증" if mode == "sink" else "후보 검증·정제") + f"] {len(keys)}건")
+        src = SourceCache(self.root)
+        for k in keys:
+            if self.review_stop:
+                log("[중지됨]")
+                break
+            c = self.cand_by_key.get(k)
+            rv["current"] = c["title"] if c else k
+            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {c['type']} {c['title']}")
+            try:
+                rec = review_candidate(self, c, _snippets(src, c), log=log, stop=lambda: self.review_stop, mode=mode)
+                rv["results"][k] = rec["verdict"]
+                rv["done"] += 1
+                extra = (f" · 우선순위 → {rec['priority']}" if rec.get("priority") else "") + \
+                        (f" · 중복: {rec['duplicate_of']}" if rec.get("duplicate_of") else "")
+                log(f"  → {rec['verdict']} ({rec.get('confidence') or '-'}){extra} {rec['reason'][:160]}")
+            except Exception as e:  # noqa: BLE001
+                rv["failed"] += 1
+                log(f"  → 실패: {e}")
+        self._finish_job(rv)
+
+    def _run_discover(self, repos):
+        from .review.agent import discover_repo
+        rv = self.review
+        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
+        log(f"[추가 후보 찾기] 레포 {len(repos)}개")
+        for r in repos:
+            if self.review_stop:
+                log("[중지됨]")
+                break
+            rv["current"] = r
+            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {r}")
+            try:
+                res = discover_repo(self, r, log=log, stop=lambda: self.review_stop)
+                rv["done"] += 1
+                rv["found"] += len(res["found"])
+                log(f"  → 새 후보 {len(res['found'])}개 (도구 {res['steps']}회) {res['summary'][:200]}")
+                with self.lock:
+                    self._merge_ai_candidates()
+            except Exception as e:  # noqa: BLE001
+                rv["failed"] += 1
+                log(f"  → 실패: {e}")
+        self._finish_job(rv)
+
+    def _finish_job(self, rv):
+        rv["status"] = "stopped" if self.review_stop else "done"
+        rv["finished"] = time.time()
+        rv["current"] = ""
 
     # ------------------------------------------------------------------ helpers
     def fn_label(self, fid: str) -> str:
@@ -322,13 +445,16 @@ class Handler(BaseHTTPRequestHandler):
                                for n in ("cytoscape.min.js", "dagre.min.js", "cytoscape-dagre.js"))
             html = html.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script")).replace("__STATIC_DATA__", "")
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
-        m = re.match(r"^/runs/([\w\-]+)/(report\.html|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv)$", path)
+        m = re.match(r"^/runs/([\w\-]+)/(report\.html|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv|"
+                     r"candidates\.csv|ai/(?:candidates|entries|functions|edges|unresolved)\.jsonl|ai/blindspots\.json|ai/AI_GUIDE\.md)$", path)
         if m:
             f = st.out / "runs" / m.group(1) / m.group(2)
             if not f.exists():
                 return self._err("파일 없음", 404)
-            ctype = "text/html; charset=utf-8" if f.suffix == ".html" else "text/csv; charset=utf-8"
-            return self._send(200, f.read_bytes(), ctype)
+            ctype = {".html": "text/html; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".md": "text/markdown; charset=utf-8",
+                     ".json": "application/json; charset=utf-8", ".jsonl": "application/x-ndjson; charset=utf-8"}[f.suffix]
+            extra = {"Content-Disposition": f'attachment; filename="{f.name}"'} if f.suffix in (".jsonl", ".json", ".md", ".csv") else None
+            return self._send(200, f.read_bytes(), ctype, extra)
         if path == "/api/status":
             job = st.job
             off = int(q.get("log_offset", 0))
@@ -341,6 +467,18 @@ class Handler(BaseHTTPRequestHandler):
                                "job": jl, "out": str(st.out.resolve())})
         if path == "/api/ls":
             return self._json(_ls(q.get("path", "")))
+        if path == "/api/settings":
+            return self._json(LLM.masked())
+        if path == "/api/review/status":
+            rv = st.review
+            off = int(q.get("log_offset", 0))
+            if not rv:
+                return self._json({"review": None, "configured": LLM.configured(), "enabled": LLM.enabled()})
+            log = "".join(rv["log"])
+            return self._json({"configured": LLM.configured(), "enabled": LLM.enabled(), "review": {
+                k: rv.get(k) for k in ("status", "kind", "total", "done", "failed", "found", "current", "started")} | {"log": log[off:], "log_len": len(log)}})
+        if path == "/api/review/corrections":
+            return self._json(RV.corrections()[:3000])
         if path == "/api/scan":
             root = Path(q.get("path", ""))
             if not root.is_dir():
@@ -437,6 +575,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(getattr(g, "wrappers", [])[:500])
         if path == "/api/coverage":
             return self._json(getattr(g, "coverage", None) or {})
+        if path == "/api/candidates":
+            return self._json(self._candidates(q))
+        m = re.match(r"^/api/candidates/([0-9a-f]{6,40})$", path)
+        if m:
+            c = st.cand_by_key.get(m.group(1))
+            if not c:
+                return self._err("후보 없음", 404)
+            from .code.candidates import _snippets
+            from .code.logic import SourceCache
+            vd = RV.verdicts().get(c["key"], {})
+            return self._json({**c, "snippets": _snippets(SourceCache(st.root), c, ctx=8, max_blocks=14),
+                               "review": vd.get("current"), "history": vd.get("history", [])[-20:],
+                               "corrections": [x for x in RV.corrections() if x.get("from_key") == c["key"]],
+                               "ai_dir": str((st.run_dir / "ai").resolve()) if st.run_dir else ""})
+        if path == "/api/blind":
+            return self._json(st.blind or {})
         return self._err("not found", 404)
 
     # ---------------------------------------------------------- POST
@@ -459,6 +613,69 @@ class Handler(BaseHTTPRequestHandler):
                     return self._err("분석 결과 없음", 404)
                 st.start_job("load", st.load, rid)
                 return self._json({"ok": True})
+            if u.path == "/api/settings":
+                LLM.save_settings(b)
+                return self._json(LLM.masked())
+            if u.path == "/api/settings/test":
+                if b:
+                    s = {**LLM.load_settings(), **{k: v for k, v in b.items() if k in LLM.KEYS and v not in (None, "")}}
+                    if not b.get("LLM_API_KEY") or "****" in str(b.get("LLM_API_KEY")) or set(str(b.get("LLM_API_KEY"))) <= {"*", "•"}:
+                        s["LLM_API_KEY"] = LLM.load_settings().get("LLM_API_KEY", "")
+                else:
+                    s = LLM.load_settings()
+                try:
+                    return self._json(LLM.Client(s, require_enabled=False).health())
+                except LLM.LLMError as e:
+                    return self._json({"ok": False, "steps": [{"name": "설정", "ok": False, "detail": str(e)}]})
+            if u.path == "/api/review/run":
+                mode = "sink" if b.get("mode") == "sink" else "verify"
+                keys = b.get("keys") or []
+                if b.get("filter") is not None and st.g is not None:
+                    f = dict(b["filter"])
+                    if mode == "sink":   # 재검증: 주입/템플릿 sink 만, 이미 검증한 것도 다시
+                        f.pop("review", None)
+                        f.pop("type", None)
+                        keys = [c["key"] for c in self._candidates({**f, "limit": "100000"}, raw=True)
+                                if c["type"] in ("INJECTION", "TEMPLATE")][:int(b.get("limit", 20))]
+                    else:
+                        keys = [c["key"] for c in self._candidates({**f, "limit": str(b.get("limit", 20))}, raw=True)]
+                st.start_review(keys, mode)
+                return self._json({"ok": True, "total": st.review["total"]})
+            if u.path == "/api/review/discover":
+                if st.g is None:
+                    return self._err("로드된 분석이 없습니다", 409)
+                repos = b.get("repos") or []
+                if not repos:
+                    rx = re.compile(b.get("repo_re") or ".")
+                    blind = (st.blind or {}).get("repos", {})
+                    cand_repos = [r for r in sorted(st.g.aliases) if rx.search(r) and st.g.role(r) not in ("infra",)]
+                    if b.get("blind_first", True):   # 사각지대가 큰 레포 먼저
+                        def weight(r):
+                            x = blind.get(r, {})
+                            return -(sum((x.get("unsupported") or {}).values()) + x.get("unresolved_calls", 0) + x.get("http_unlinked", 0)
+                                     + sum((x.get("skipped") or {}).values()) + x.get("entries", 0))
+                        cand_repos.sort(key=weight)
+                    repos = cand_repos[:int(b.get("limit", 5))]
+                st.start_discover(repos)
+                return self._json({"ok": True, "total": st.review["total"], "repos": repos})
+            if u.path == "/api/review/stop":
+                st.review_stop = True
+                return self._json({"ok": True})
+            if u.path == "/api/review/verdict":
+                rec = RV.add_verdict(b.get("key", ""), b.get("verdict", ""), b.get("reason", ""), "manual", b.get("by", "사람"))
+                return self._json(rec)
+            if u.path == "/api/review/import":
+                return self._json(RV.import_jsonl(b.get("text", ""), b.get("by", "import")))
+            if u.path == "/api/review/correction":
+                if b.get("id"):
+                    RV.set_correction_status(b["id"], b.get("status", ""))
+                    return self._json({"ok": True})
+                return self._json(RV.add_correction(b, by=b.get("by", "사람"), status=b.get("status", "accepted")))
+            if u.path == "/api/reanalyze":
+                if st.root is None:
+                    return self._err("로드된 분석이 없습니다", 409)
+                st.start_job("analyze", st.analyze, st.root, "재분석", st.only)
+                return self._json({"ok": True})
             if u.path == "/api/trace":
                 if st.g is None:
                     return self._err("로드된 분석이 없습니다", 409)
@@ -468,7 +685,50 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"result": st.with_snippets(r)})
         except RuntimeError as e:
             return self._err(str(e), 409)
+        except (ValueError, LLM.LLMError) as e:
+            return self._err(str(e), 400)
         return self._err("not found", 404)
+
+    def _candidates(self, q: dict, raw: bool = False):
+        st = self.state
+        vds = RV.verdicts()
+        ty, pr, repo, qq, rv, cat = (q.get(k, "") for k in ("type", "prio", "repo", "q", "review", "cat"))
+        res = []
+        org = q.get("origin", "")
+        for c in st.candidates:
+            cur = (vds.get(c["key"]) or {}).get("current")
+            eff = (cur or {}).get("priority") or c["priority"]
+            if ty and c["type"] != ty or pr and eff != pr or repo and c["repo"] != repo or cat and c["cat"] != cat:
+                continue
+            if org and (c.get("origin") or "code") != org:
+                continue
+            if rv == "none" and cur or rv and rv not in ("none", "any") and (not cur or cur["verdict"] != rv) or rv == "any" and not cur:
+                continue
+            if qq and qq.lower() not in (c["title"] + " " + c["repo"] + " " + c["file"] + " " + c["fn"] + " " + " ".join(c.get("flags", []))).lower():
+                continue
+            res.append((c, cur))
+        if raw:
+            return [c for c, _ in res[:int(q.get("limit", 20))]]
+        off, lim = int(q.get("offset", 0)), min(int(q.get("limit", 300)), 3000)
+        counts: dict = {}
+        for c, cur in res:
+            counts[c["type"]] = counts.get(c["type"], 0) + 1
+        rstat: dict = {}
+        for c in st.candidates:
+            cur = (vds.get(c["key"]) or {}).get("current")
+            rstat[cur["verdict"] if cur else "미검증"] = rstat.get(cur["verdict"] if cur else "미검증", 0) + 1
+        return {"total": len(res), "counts": counts, "review_stats": rstat,
+                "facets": {"type": sorted({c["type"] for c in st.candidates}), "repo": sorted({c["repo"] for c in st.candidates}),
+                           "cat": sorted({c["cat"] for c in st.candidates})},
+                "items": [{"key": c["key"], "type": c["type"], "cat": c["cat"], "priority": (cur or {}).get("priority") or c["priority"],
+                           "code_priority": c["priority"], "origin": c.get("origin", "code"), "duplicate_of": (cur or {}).get("duplicate_of"),
+                           "score": c["score"],
+                           "title": c["title"], "repo": c["repo"], "file": c["file"], "line": c["line"], "fn": c["fn"],
+                           "flags": c.get("flags", [])[:4], "auth": (c.get("entry") or {}).get("auth"),
+                           "exposure": (c.get("entry") or {}).get("exposure"),
+                           "review": {"verdict": cur["verdict"], "source": cur.get("source"), "confidence": cur.get("confidence"),
+                                      "mode": cur.get("mode")} if cur else None}
+                          for c, cur in res[off:off + lim]]}
 
     # ---------------------------------------------------------- 구현
     def _search(self, q: str, typ: str, limit: int) -> dict:
@@ -620,20 +880,39 @@ class Handler(BaseHTTPRequestHandler):
                 "unmatched": g.unmatched_routes[:2000]}
 
 
+class LocalServer(ThreadingHTTPServer):
+    """같은 포트에 서버가 두 개 뜨지 않게 한다.
+    (Windows 는 SO_REUSEADDR 이면 이미 사용 중인 포트에도 바인딩되어, 엉뚱한 서버가 응답할 수 있음)"""
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+    def server_bind(self):
+        import socket
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def serve(out: Path, port: int, workers: int, open_browser: bool, root: Path | None = None,
           load: str | None = None) -> None:
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    RV.set_dir(out / "review")
     state = State(out, workers)
     Handler.state = state
     Handler.token = secrets.token_urlsafe(18)
     Handler.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        httpd = LocalServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        raise SystemExit(f"포트 {port} 를 열 수 없습니다 (이미 실행 중인 대시보드가 있거나 다른 프로그램이 사용 중): {e}\n"
+                         f"  기존 창을 종료하거나 --port 로 다른 포트를 지정하세요.")
     url = f"http://127.0.0.1:{port}/?t={Handler.token}"
     print("=" * 70)
     print(" Code Path Analyzer 로컬 대시보드 (이 PC에서만 접속 가능)")
     print(f" 접속 URL: {url}")
     print(f" 결과 저장 위치: {out}")
+    print(f" AI 검증: {'설정됨 (' + LLM.load_settings().get('LLM_MODEL', '') + ')' if LLM.configured() else '미설정 → 코드 분석만 (설정 탭에서 지정)'}")
     print(" 종료: Ctrl+C")
     print("=" * 70)
     if root:

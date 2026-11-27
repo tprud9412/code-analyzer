@@ -1,0 +1,197 @@
+"""검토 대상(후보) 통합 + 사각지대 + AI 용 내보내기.
+
+후보 = 주입형 sink 역추적 결과(판정 전부) + 템플릿 출력 + 로직(인가/필드 추가/상태).
+'걸러내기'가 아니라 '우선순위 정렬'만 한다. 낮은 우선순위도 전부 남긴다.
+"""
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from pathlib import Path
+
+from .logic import SourceCache, _ev, _key, analyze_logic
+
+PRIO_BY_VERDICT = {"EXTERNAL": "P1", "FRONTEND_CALLED": "P1", "DIRECT_FILE": "P1", "INTERNAL_ENTRY": "P2",
+                   "NOT_ROUTED": "P2", "LIMIT": "P2", "NO_CALLER": "P3", "SANITIZED": "P3"}
+TYPE_LABEL = {"INJECTION": "주입/위험 함수", "TEMPLATE": "템플릿 출력", "AUTHZ": "인증·인가", "MASS_ASSIGN": "필드 추가 요청",
+              "CLIENT_STATE": "클라이언트 상태값", "STATE_SKIP": "단계 우회", "STATE_FLOW": "단계 흐름"}
+QUESTIONS = {
+    "INJECTION": ["경로의 각 단계가 실제 호출 관계인가? (특히 confidence medium/low 엣지)",
+                  "중간에 검증/이스케이프/타입 변환이 있는가? 우회 가능한가?",
+                  "진입점까지 외부 입력이 실제로 도달하는가? (게이트웨이 라우팅, 인증 포함)"],
+    "TEMPLATE": ["출력되는 값이 사용자 입력에서 오는가? (컨트롤러/모델 속성 추적)",
+                 "서버/프레임워크 수준 이스케이프가 따로 적용되는가?"],
+}
+
+
+def _injection_candidates(g, findings) -> list[dict]:
+    out = []
+    for f in findings:
+        s = f["sink"]
+        prio = PRIO_BY_VERDICT.get(f["verdict"], "P2")
+        if f["verdict"] == "SANITIZED":
+            prio = "P3"
+        steps = []
+        for st in (f["paths"][0]["steps"] if f.get("paths") else []):
+            steps.append({k: st.get(k) for k in ("kind", "label", "repo", "file", "line", "reason", "flow", "confidence", "code")
+                          if st.get(k) not in (None, "")})
+        ev = [_ev("sink", s.get("detail", ""), s["repo"], s["file"], s["line"], s.get("code", ""))]
+        for st in steps:
+            if st.get("file"):
+                ev.append(_ev("path:" + st["kind"], (st.get("label") or "") + (f" — {st['reason']}" if st.get("reason") else ""),
+                              st.get("repo", ""), st["file"], st.get("line") or 0, st.get("code", "")))
+        out.append({
+            "key": _key("INJECTION", s["repo"], s["file"], f.get("fn_label", ""), s["cat"], (s.get("code") or "").strip()),
+            "type": "INJECTION", "cat": s["cat"], "priority": prio, "score": round(f.get("score", 0), 2),
+            "title": f"{s['cat']} — {f.get('fn_label', '')} ({f.get('verdict_label', f['verdict'])})",
+            "repo": s["repo"], "file": s["file"], "line": s["line"], "fid": s.get("fid") or f.get("fid", ""),
+            "fn": f.get("fn_label", ""), "finding_idx": f.get("_idx"),
+            "entry": None, "flags": [f"판정 {f['verdict']}", f"신뢰도 {f['confidence']}", f"경로 {f.get('path_count', 0)}개"] +
+            ([f"인증 {f['auth']}"] if f.get("auth") else []) + ([f"검증 거친 경로 {f['sanitized_paths']}개"] if f.get("sanitized_paths") else []),
+            "evidence": ev, "facts": {"verdict": f["verdict"], "confidence": f["confidence"], "rule": s.get("rule"),
+                                      "sev": s.get("sev"), "source_confirmed": f.get("source_confirmed"), "auth": f.get("auth"),
+                                      "path_count": f.get("path_count"), "path": steps},
+            "questions": QUESTIONS["INJECTION"], "request_template": "",
+        })
+    return out
+
+
+def _template_candidates(g) -> list[dict]:
+    out = []
+    for t in g.templates:
+        prio = "P1" if "request" in t["rule"] or "param" in t["rule"] or t["cat"] == "SSTI" else "P2"
+        if t["rule"] == "jsp-scriptlet":
+            prio = "P3"
+        out.append({
+            "key": _key("TEMPLATE", t["repo"], t["file"], t["rule"], t["code"].strip()),
+            "type": "TEMPLATE", "cat": t["cat"], "priority": prio, "score": 5 if prio == "P1" else 3 if prio == "P2" else 1,
+            "title": f"{t['cat']} — {t['desc']}", "repo": t["repo"], "file": t["file"], "line": t["line"], "fid": "",
+            "fn": t["file"].split("/")[-1], "entry": None, "flags": [t["desc"]],
+            "evidence": [_ev("template", t["desc"], t["repo"], t["file"], t["line"], t["code"])],
+            "facts": {"rule": t["rule"]}, "questions": QUESTIONS["TEMPLATE"], "request_template": "",
+        })
+    return out
+
+
+def build_candidates(g, findings) -> list[dict]:
+    cands = _injection_candidates(g, findings) + _template_candidates(g) + analyze_logic(g)
+    rank = {"P1": 0, "P2": 1, "P3": 2}
+    seen, out = set(), []
+    for c in sorted(cands, key=lambda c: (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])):
+        if c["key"] in seen:
+            continue
+        seen.add(c["key"])
+        out.append(c)
+    g.candidates = out
+    return out
+
+
+# ----------------------------------------------------------------------------- 사각지대
+def blind_spots(g, findings) -> dict:
+    """정적 분석이 '못 본 곳'. AI/사람이 따로 확인해야 하는 목록."""
+    per_repo = defaultdict(lambda: {"parsed_files": 0, "skipped": {}, "unsupported": {}, "unresolved_calls": 0,
+                                    "http_unlinked": 0, "unmatched_routes": 0, "not_routed_entries": 0,
+                                    "limit_findings": 0, "entries": 0, "resolve_rate": None})
+    for repo, b in g.blind.items():
+        r = per_repo[repo]
+        r["parsed_files"] = b.get("parsed_files", 0)
+        r["skipped"] = b.get("skipped_count", {})
+        r["unsupported"] = b.get("unsupported", {})
+    for u in g.unresolved:
+        fn = g.funcs.get(u.get("caller") or u.get("fid") or "", {})
+        per_repo[u.get("repo") or fn.get("repo", "?")]["unresolved_calls"] += 1
+    for h in g.http_unlinked:
+        per_repo[h["repo"]]["http_unlinked"] += 1
+    for u in g.unmatched_routes:
+        per_repo[u["repo"]]["unmatched_routes"] += 1
+    for fid, e in g.entries.items():
+        per_repo[e["repo"]]["entries"] += 1
+        if (g.exposure.get(fid) or {}).get("status") == "NOT_ROUTED":
+            per_repo[e["repo"]]["not_routed_entries"] += 1
+    for f in findings:
+        if f["verdict"] == "LIMIT":
+            per_repo[f["sink"]["repo"]]["limit_findings"] += 1
+    cov = getattr(g, "coverage", None) or {}
+    for row in cov.get("repos", []) if isinstance(cov.get("repos"), list) else []:
+        if row.get("repo") in per_repo:
+            per_repo[row["repo"]]["resolve_rate"] = row.get("rate")
+    notes = []
+    for repo, r in per_repo.items():
+        if r["unsupported"] and not r["parsed_files"]:
+            notes.append({"repo": repo, "level": "high", "msg": f"지원 안 되는 언어만 있음: {r['unsupported']} → 코드 분석 결과 없음"})
+        elif r["unsupported"]:
+            notes.append({"repo": repo, "level": "mid", "msg": f"일부 파일 미지원: {r['unsupported']}"})
+        if r["skipped"]:
+            notes.append({"repo": repo, "level": "mid", "msg": f"건너뛴 파일: {r['skipped']}"})
+        if r["parsed_files"] and not r["entries"] and g.role(repo) not in ("frontend", "gateway", "proxy", "infra", "library"):
+            notes.append({"repo": repo, "level": "low", "msg": "진입점을 못 찾음 (라이브러리이거나 지원 안 되는 프레임워크)"})
+    return {"repos": dict(sorted(per_repo.items())), "notes": notes,
+            "http_unlinked": g.http_unlinked[:5000], "unmatched_routes": g.unmatched_routes[:2000],
+            "unresolved_sample": g.unresolved[:2000],
+            "summary": {"repos": len(per_repo), "unsupported_files": sum(sum(r["unsupported"].values()) for r in per_repo.values()),
+                        "skipped_files": sum(sum(r["skipped"].values()) for r in per_repo.values()),
+                        "unresolved_calls": len(g.unresolved), "http_unlinked": len(g.http_unlinked),
+                        "unmatched_routes": len(g.unmatched_routes),
+                        "not_routed_entries": sum(r["not_routed_entries"] for r in per_repo.values())}}
+
+
+# ----------------------------------------------------------------------------- AI 내보내기
+def _snippets(src: SourceCache, c: dict, ctx=6, max_blocks=10) -> list[dict]:
+    blocks, seen = [], set()
+    locs = [(c["repo"], c["file"], c["line"])] + [(e.get("repo"), e.get("file"), e.get("line")) for e in c.get("evidence", [])]
+    for repo, file, line in locs:
+        if not repo or not file or not line or (repo, file, line // (ctx * 2)) in seen:
+            continue
+        seen.add((repo, file, line // (ctx * 2)))
+        ls = src.lines(repo, file)
+        if not ls:
+            continue
+        s, e = max(1, line - ctx), min(len(ls), line + ctx)
+        blocks.append({"repo": repo, "file": file, "start": s, "focus": line,
+                       "code": "\n".join(f"{i:>5}{'>' if i == line else ' '} {ls[i - 1]}" for i in range(s, e + 1))})
+        if len(blocks) >= max_blocks:
+            break
+    return blocks
+
+
+def write_ai_export(g, cands: list[dict], blind: dict, out: Path) -> None:
+    ai = out / "ai"
+    ai.mkdir(parents=True, exist_ok=True)
+    src = SourceCache(g.root)
+    with open(ai / "candidates.jsonl", "w", encoding="utf-8") as fh:
+        for c in cands:
+            fh.write(json.dumps({**c, "type_label": TYPE_LABEL.get(c["type"], c["type"]), "snippets": _snippets(src, c)},
+                                ensure_ascii=False) + "\n")
+    with open(ai / "entries.jsonl", "w", encoding="utf-8") as fh:
+        for fid, p in (getattr(g, "entry_profiles", None) or {}).items():
+            fh.write(json.dumps({"fid": fid, "method": p["entry"].get("method"), "path": p["entry"].get("path"),
+                                 "repo": p["entry"].get("repo"), "file": p["entry"].get("file"), "line": p["entry"].get("line"),
+                                 "framework": p["entry"].get("framework"), "exposure": p["exposure"], "external_paths": p["ext_paths"],
+                                 "auth": p["auth"]["status"], "auth_evidence": (p["auth"].get("evidence") or [])[:3],
+                                 "inputs": p["inputs"], "role_checks": p["role"][:5], "principal_uses": p["principal"][:5],
+                                 "owner_compares": p["owner_cmp"][:5], "data": [{k: v for k, v in d.items() if k != "fid"} for d in p["data"][:20]],
+                                 "state_actions": p["state_actions"][:10], "session_reads": p["sess_r"][:10],
+                                 "session_writes": p["sess_w"][:10], "siblings": p.get("siblings", [])}, ensure_ascii=False) + "\n")
+    with open(ai / "functions.jsonl", "w", encoding="utf-8") as fh:
+        for fid, fn in g.funcs.items():
+            fh.write(json.dumps({"id": fid, "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "end_line": fn.get("end_line"),
+                                 "name": fn["name"], "cls": fn.get("cls"), "kind": fn["kind"], "lang": fn["lang"],
+                                 "params": fn.get("params"), "entry": bool(g.entries.get(fid))}, ensure_ascii=False) + "\n")
+    with open(ai / "edges.jsonl", "w", encoding="utf-8") as fh:
+        for e in g.edges:
+            fh.write(json.dumps({k: e.get(k) for k in ("src", "dst", "type", "confidence", "reason", "how", "repo", "file", "line", "code")
+                                 if e.get(k) not in (None, "")}, ensure_ascii=False) + "\n")
+    with open(ai / "unresolved.jsonl", "w", encoding="utf-8") as fh:
+        for u in g.unresolved:
+            fh.write(json.dumps(u, ensure_ascii=False, default=str) + "\n")
+    (ai / "blindspots.json").write_text(json.dumps(blind, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    guide = (Path(__file__).resolve().parent.parent / "review" / "AI_GUIDE.md")
+    if guide.exists():
+        (ai / "AI_GUIDE.md").write_text(guide.read_text(encoding="utf-8"), encoding="utf-8")
+    (ai / "verdicts.example.jsonl").write_text(json.dumps({
+        "key": cands[0]["key"] if cands else "<후보 key>", "verdict": "CONFIRMED", "confidence": "high",
+        "reason": "근거 요약", "evidence": [{"repo": "...", "file": "...", "line": 1, "note": "..."}],
+        "corrections": [{"op": "add_edge", "src": "<repo::file::Cls.method>", "dst": "<repo::file::Cls.method>",
+                         "reason": "리플렉션으로 호출됨", "file": "...", "line": 1}], "by": "my-ai"}, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    print(f"[ai] AI 검증용 데이터 → {ai} (후보 {len(cands)}개, 함수 {len(g.funcs):,}, 엣지 {len(g.edges):,})")

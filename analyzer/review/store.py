@@ -1,0 +1,242 @@
+"""검증 결과 저장소 (분석을 다시 돌려도 유지된다).
+
+output/review/verdicts.jsonl     후보 key 별 판정 기록 (AI/사람/가져오기). 마지막 기록이 현재 판정.
+output/review/corrections.jsonl  호출 관계 보정 (엣지 추가/삭제, 진입점 추가). 상태: proposed / accepted / rejected
+  - accepted 인 보정만 다음 분석 때 그래프에 반영된다.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+VERDICTS = {"CONFIRMED": "취약 확인", "LIKELY": "가능성 높음", "NEEDS_DYNAMIC": "동적 확인 필요",
+            "FALSE_POSITIVE": "오탐", "UNSURE": "판단 보류"}
+OPS = {"add_edge", "remove_edge", "add_entry"}
+_lock = threading.Lock()
+REVIEW_DIR: Path | None = None
+
+
+def set_dir(p: Path) -> None:
+    global REVIEW_DIR
+    REVIEW_DIR = Path(p)
+    REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _file(name: str) -> Path | None:
+    return (REVIEW_DIR / name) if REVIEW_DIR else None
+
+
+def _append(name: str, rec: dict) -> None:
+    f = _file(name)
+    if f is None:
+        raise RuntimeError("검증 저장소 위치가 설정되지 않았습니다")
+    with _lock, open(f, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def _read(name: str) -> list[dict]:
+    f = _file(name)
+    if f is None or not f.exists():
+        return []
+    out = []
+    with open(f, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    return out
+
+
+# ----------------------------------------------------------------------------- 판정
+def norm_verdict(v: str) -> str:
+    v = (v or "").strip().upper().replace(" ", "_")
+    alias = {"TRUE_POSITIVE": "CONFIRMED", "VULNERABLE": "CONFIRMED", "TP": "CONFIRMED", "FP": "FALSE_POSITIVE",
+             "NOT_VULNERABLE": "FALSE_POSITIVE", "SAFE": "FALSE_POSITIVE", "DYNAMIC": "NEEDS_DYNAMIC",
+             "NEEDS_TEST": "NEEDS_DYNAMIC", "UNKNOWN": "UNSURE", "POSSIBLE": "LIKELY", "PROBABLE": "LIKELY"}
+    v = alias.get(v, v)
+    if v not in VERDICTS:
+        raise ValueError(f"판정 값 오류: {v} (가능: {', '.join(VERDICTS)})")
+    return v
+
+
+def add_verdict(key: str, verdict: str, reason: str = "", source: str = "manual", by: str = "", confidence: str = "",
+                evidence: list | None = None, extra: dict | None = None) -> dict:
+    if not re.match(r"^[0-9a-f]{6,40}$", key or ""):
+        raise ValueError("후보 key 형식 오류")
+    rec = {"key": key, "verdict": norm_verdict(verdict), "reason": (reason or "")[:8000], "source": source,
+           "by": (by or "")[:80], "confidence": (confidence or "")[:10], "evidence": (evidence or [])[:30],
+           "at": time.time(), **(extra or {})}
+    _append("verdicts.jsonl", rec)
+    return rec
+
+
+def verdicts() -> dict[str, dict]:
+    """key -> {current, history}"""
+    out: dict[str, dict] = {}
+    for r in _read("verdicts.jsonl"):
+        d = out.setdefault(r.get("key", ""), {"history": []})
+        d["history"].append(r)
+        d["current"] = r
+    return out
+
+
+def import_jsonl(text: str, by: str = "import") -> dict:
+    ok, errors, corr = 0, [], 0
+    for n, line in enumerate((text or "").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("//"):
+            continue
+        try:
+            r = json.loads(line)
+            add_verdict(r["key"], r["verdict"], r.get("reason", ""), "import", r.get("by") or by, r.get("confidence", ""),
+                        r.get("evidence"))
+            ok += 1
+            for c in r.get("corrections") or []:
+                add_correction(c, by=r.get("by") or by, from_key=r["key"], status="proposed")
+                corr += 1
+        except (ValueError, KeyError, TypeError) as e:
+            errors.append(f"{n}행: {e}")
+    return {"imported": ok, "corrections": corr, "errors": errors[:50]}
+
+
+# ----------------------------------------------------------------------------- 보정
+def add_correction(c: dict, by: str = "", from_key: str = "", status: str = "proposed") -> dict:
+    op = c.get("op")
+    if op not in OPS:
+        raise ValueError(f"보정 op 오류: {op} (가능: {', '.join(sorted(OPS))})")
+    if op in ("add_edge", "remove_edge") and not (c.get("src") and c.get("dst")):
+        raise ValueError("src, dst 가 필요합니다")
+    if op == "add_entry" and not c.get("fid"):
+        raise ValueError("fid 가 필요합니다")
+    rec = {"id": secrets.token_hex(6), "op": op, "src": c.get("src", ""), "dst": c.get("dst", ""), "fid": c.get("fid", ""),
+           "method": c.get("method", ""), "path": c.get("path", ""), "reason": (c.get("reason") or "")[:2000],
+           "file": c.get("file", ""), "line": int(c.get("line") or 0), "by": by[:80], "from_key": from_key,
+           "status": status, "at": time.time()}
+    _append("corrections.jsonl", rec)
+    return rec
+
+
+def set_correction_status(cid: str, status: str) -> None:
+    if status not in ("proposed", "accepted", "rejected"):
+        raise ValueError("status 오류")
+    _append("corrections.jsonl", {"id": cid, "status": status, "at": time.time(), "update": True})
+
+
+def corrections() -> list[dict]:
+    by_id: dict[str, dict] = {}
+    for r in _read("corrections.jsonl"):
+        if r.get("update"):
+            if r["id"] in by_id:
+                by_id[r["id"]]["status"] = r["status"]
+                by_id[r["id"]]["updated"] = r["at"]
+        else:
+            by_id[r["id"]] = r
+    return sorted(by_id.values(), key=lambda r: -r["at"])
+
+
+def _resolve_fn(g, spec: str, line: int = 0) -> list[str]:
+    spec = (spec or "").strip()
+    if spec in g.funcs:
+        return [spec]
+    base = spec.split("@")[0]
+    hits = [f for f in g.funcs if f.split("@")[0] == base]
+    if not hits and "::" not in base:   # Cls.method 만 준 경우
+        hits = [f for f, fn in g.funcs.items() if ((fn["cls"] + "." if fn["cls"] else "") + fn["name"]) == base]
+    if len(hits) > 1 and line:
+        hits.sort(key=lambda f: abs(g.funcs[f]["line"] - line))
+        hits = hits[:1]
+    return hits
+
+
+def apply_corrections(g) -> int:
+    """accepted 보정을 그래프에 반영. Graph.build 에서 호출 엣지 생성 직후 실행된다."""
+    n = 0
+    for c in corrections():
+        if c.get("status") != "accepted":
+            continue
+        if c["op"] == "add_edge":
+            for s in _resolve_fn(g, c["src"], c.get("line", 0)):
+                for d in _resolve_fn(g, c["dst"]):
+                    fn = g.funcs[s]
+                    g._add_edge(s, d, "call", file=c.get("file") or fn["file"], line=c.get("line") or fn["line"],
+                                code=f"[검증 보정] {c.get('reason', '')}"[:200], confidence="medium",
+                                reason=f"검증 보정({c.get('by') or '수동'}): {c.get('reason', '')}", repo=fn["repo"],
+                                how="correction", correction=c["id"])
+                    n += 1
+        elif c["op"] == "remove_edge":
+            src, dst = set(_resolve_fn(g, c["src"])), set(_resolve_fn(g, c["dst"]))
+            keep = [e for e in g.edges if not (e["src"] in src and e["dst"] in dst)]
+            if len(keep) != len(g.edges):
+                n += len(g.edges) - len(keep)
+                g.edges = keep
+                for k in list(g.fwd):
+                    g.fwd[k] = [e for e in g.fwd[k] if not (e["src"] in src and e["dst"] in dst)]
+                for k in list(g.rev):
+                    g.rev[k] = [e for e in g.rev[k] if not (e["src"] in src and e["dst"] in dst)]
+        elif c["op"] == "add_entry":
+            for f in _resolve_fn(g, c["fid"]):
+                g._pending_entries = getattr(g, "_pending_entries", []) + [(f, c)]
+                n += 1
+    if n:
+        print(f"[review] 검증 보정 {n}건 반영")
+    return n
+
+
+def apply_pending_entries(g) -> None:
+    for fid, c in getattr(g, "_pending_entries", []):
+        if fid not in g.entries:
+            fn = g.funcs[fid]
+            g._add_entry(fid, c.get("method") or "ANY", c.get("path") or "/", "검증 보정", fn["file"], fn["line"],
+                         f"[검증 보정] {c.get('reason', '')}", "medium", "검증 보정으로 추가된 진입점")
+
+
+# ----------------------------------------------------------------------------- AI 가 추가로 찾은 후보
+AI_TYPES = {"INJECTION", "TEMPLATE", "AUTHZ", "MASS_ASSIGN", "CLIENT_STATE", "STATE_SKIP", "STATE_FLOW", "OTHER"}
+
+
+def add_ai_candidate(c: dict, by: str = "") -> dict:
+    import hashlib
+    t = (c.get("type") or "OTHER").upper()
+    if t not in AI_TYPES:
+        t = "OTHER"
+    repo, file = (c.get("repo") or "").strip(), (c.get("file") or "").strip()
+    title = (c.get("title") or "").strip()[:200]
+    if not repo or not file or not title:
+        raise ValueError("repo, file, title 이 필요합니다")
+    key = hashlib.sha1(f"AI|{t}|{repo}|{file}|{title}".encode("utf-8")).hexdigest()[:12]
+    prio = (c.get("priority") or "P2").upper()
+    rec = {"key": key, "type": t, "cat": (c.get("cat") or t)[:30], "priority": prio if prio in ("P1", "P2", "P3") else "P2",
+           "title": title, "repo": repo, "file": file, "line": int(c.get("line") or 0), "fid": c.get("fid", ""),
+           "reason": (c.get("reason") or "")[:4000], "evidence": (c.get("evidence") or [])[:20],
+           "questions": (c.get("questions") or [])[:10], "request_template": (c.get("request_template") or "")[:4000],
+           "by": by[:80], "at": time.time()}
+    _append("ai_candidates.jsonl", rec)
+    return rec
+
+
+def ai_candidates() -> list[dict]:
+    """key 별 마지막 기록. 후보 목록에 합칠 수 있는 형태로 변환."""
+    by_key: dict[str, dict] = {}
+    for r in _read("ai_candidates.jsonl"):
+        by_key[r["key"]] = r
+    out = []
+    for r in by_key.values():
+        out.append({"key": r["key"], "type": r["type"], "cat": r["cat"], "priority": r["priority"],
+                    "score": {"P1": 9, "P2": 6, "P3": 3}.get(r["priority"], 5), "title": r["title"], "repo": r["repo"],
+                    "file": r["file"], "line": r["line"], "fid": r.get("fid", ""), "fn": r["file"].split("/")[-1],
+                    "entry": None, "origin": "ai", "flags": ["AI 가 추가로 찾은 후보 (" + (r.get("by") or "AI") + ")", r["reason"][:300]],
+                    "evidence": [{"kind": "ai", "detail": e.get("note", ""), "repo": e.get("repo", r["repo"]),
+                                  "file": e.get("file", ""), "line": int(e.get("line") or 0), "code": e.get("code", "")}
+                                 for e in r.get("evidence", []) if isinstance(e, dict)] or
+                                [{"kind": "ai", "detail": r["reason"][:300], "repo": r["repo"], "file": r["file"], "line": r["line"], "code": ""}],
+                    "facts": {"reason": r["reason"], "found_by": r.get("by")}, "questions": r.get("questions") or
+                    ["AI 가 제시한 근거가 실제 코드와 맞는가?", "외부 입력이 이 지점까지 도달하는가?"],
+                    "request_template": r.get("request_template", "")})
+    return out

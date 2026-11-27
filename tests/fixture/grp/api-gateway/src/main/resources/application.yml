@@ -14,3 +14,7 @@ spring:
           uri: lb://order-service
           predicates: [ "Path=/api/orders/**" ]
           filters: [ "StripPrefix=1" ]
+        - id: members
+          uri: lb://member-service
+          predicates: [ "Path=/api/members/**" ]
+          filters: [ "StripPrefix=1" ]

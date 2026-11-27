@@ -173,12 +173,35 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
         stats["auth"][e["auth"]] = stats["auth"].get(e["auth"], 0) + 1
     wrappers = getattr(g, "wrappers", [])
 
+    # ---------------- 검토 대상 (주입 + 템플릿 + 로직) / 사각지대 / AI 내보내기
+    from .candidates import blind_spots, build_candidates, write_ai_export
+    cands = build_candidates(g, findings)
+    blind = blind_spots(g, findings)
+    (out_dir / "candidates.json").write_text(json.dumps(cands, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out_dir / "blindspots.json").write_text(json.dumps(blind, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    with open(out_dir / "candidates.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["priority", "score", "type", "category", "title", "repo", "file", "line", "function", "method", "path",
+                    "exposure", "auth", "flags", "key"])
+        for c in cands:
+            en = c.get("entry") or {}
+            w.writerow([c["priority"], c["score"], c["type"], c["cat"], c["title"], c["repo"], c["file"], c["line"], c["fn"],
+                        en.get("method", ""), en.get("path", ""), en.get("exposure", ""), en.get("auth", ""),
+                        " / ".join(c.get("flags", [])), c["key"]])
+    write_ai_export(g, cands, blind, out_dir)
+    stats["candidates"] = len(cands)
+    stats["candidate_types"] = {}
+    for c in cands:
+        stats["candidate_types"][c["type"]] = stats["candidate_types"].get(c["type"], 0) + 1
+    stats["blind"] = blind["summary"]
+
     data = {"stats": stats, "findings": shown, "snippets": {k: sorted(v.items()) for k, v in snip.out.items()},
             "services": {"nodes": svc_nodes, "edges": svc_edges, "systems": g.systems,
                          "unmatched": g.unmatched_routes[:2000]},
             "explorer": {"nodes": ex_nodes, "edges": ex_edges},
             "entries": entries_list[:20000], "unresolved": g.unresolved[:3000], "wrappers": wrappers[:500],
-            "coverage": getattr(g, "coverage", None)}
+            "coverage": getattr(g, "coverage", None),
+            "candidates": cands[:20000], "blind": {k: v for k, v in blind.items() if k != "unresolved_sample"}}
     if getattr(g, "coverage", None):
         from . import coverage as cov_mod
         cov_mod.write(g.coverage, out_dir)

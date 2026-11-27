@@ -147,6 +147,45 @@ def main() -> int:
         ok = "CommonDao.runSql" in wr
         fails += not ok
         print(f"{'OK  ' if ok else 'FAIL'} 래퍼 후보 CommonDao.runSql (결과 {wr})")
+        # ---------------- 로직 후보 (인가 / 필드 추가 / 상태)
+        cands = json.loads((out / "candidates.json").read_text(encoding="utf-8"))
+
+        def cand(t, path=None, file=None):
+            return [c for c in cands if c["type"] == t and (path is None or (c.get("entry") or {}).get("path") == path)
+                    and (file is None or c["file"].endswith(file))]
+
+        def chk(ok, msg):
+            nonlocal_fails[0] += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} {msg}")
+        nonlocal_fails = [0]
+        ma = cand("MASS_ASSIGN", "/members/me")
+        chk(ma and set(ma[0]["facts"]["not_sent_by_frontend"]) == {"role", "point"} and
+            {x["field"] for x in ma[0]["facts"]["excluded"]} == {"internalNote", "ownerId"} and
+            "BeanUtils.copyProperties" in ma[0]["facts"]["flows_to"] and ma[0]["priority"] == "P1",
+            f"필드 추가: PUT /members/me → 프론트가 안 보내는 role, point / @JsonIgnore·READ_ONLY 제외 / copyProperties 까지 추적"
+            f" ({ma[0]['facts'] if ma else None})" if not ma or ma[0]["priority"] != "P1" else
+            "필드 추가: PUT /members/me → 프론트(.ts/.vue)가 안 보내는 role, point / @JsonIgnore·READ_ONLY 제외 / copyProperties 까지 추적")
+        mp = cand("MASS_ASSIGN", "/members/me/profile")
+        chk(mp and not mp[0]["facts"]["flows_to"] and mp[0]["priority"] == "P3", "필드 추가: getter 로 필요한 값만 꺼내 쓰면 P3 (흐름 없음)")
+        chk(bool(cand("MASS_ASSIGN", "/products/:id")), "필드 추가: Express req.body 를 그대로 update 에 전달")
+        ido = cand("AUTHZ", "/members/{id}/orders")
+        chk(ido and any("IDOR" in f for f in ido[0]["flags"]), "인가: /members/{id}/orders 식별자 → 조회, 사용자 비교 없음 (IDOR 후보)")
+        det = cand("AUTHZ", "/members/{id}/detail")
+        chk(det and not any("IDOR" in f for f in det[0]["flags"]) and det[0]["facts"]["owner_compares"] >= 1,
+            "인가: /members/{id}/detail 은 소유자 비교가 있어 IDOR 표시 안 함")
+        adm = cand("AUTHZ", "/admin/members/{id}")
+        chk(adm and any("관리 기능" in f for f in adm[0]["flags"]) and any("MemberService.remove" in f for f in adm[0]["flags"])
+            and adm[0]["priority"] == "P1", "인가: 관리자 경로 역할 검사 없음 + 같은 내부 함수를 부르는 @PreAuthorize 진입점과 비교")
+        chk(bool(cand("CLIENT_STATE", "/pay/complete")), "상태: 클라이언트가 보낸 verified 로 분기 후 markPaid")
+        chk(any(c["facts"]["session_key"] == "PAY_VERIFIED" for c in cand("STATE_FLOW")), "상태: 세션 PAY_VERIFIED 로 이어지는 verify → confirm 단계")
+        chk(bool(cand("STATE_SKIP", "/pay/refund")) and not cand("STATE_SKIP", "/pay/confirm"),
+            "상태: refund 는 선행 확인 없음 / confirm 은 세션 확인이 있어 제외")
+        chk(bool(cand("TEMPLATE", file="hello.jsp")) and bool(cand("TEMPLATE", file="MemberEdit.vue")),
+            "템플릿: JSP request.getParameter 출력, Vue v-html")
+        chk(all(len(cand(t)) for t in ("AUTHZ",)) and len(cand("AUTHZ")) == len(
+            [r for r in csv.DictReader(open(out / "entries.csv", encoding="utf-8-sig"))]), "인가 검토 패킷이 모든 진입점에 하나씩 생성됨")
+        chk((out / "ai" / "candidates.jsonl").exists() and (out / "blindspots.json").exists(), "AI 내보내기 / 사각지대 파일")
+        fails += nonlocal_fails[0]
         print("\n통과" if not fails else f"\n실패 {fails}건")
         return 1 if fails else 0
 

@@ -15,4 +15,8 @@ router.get("/products/price", async (req, res) => {
   const r = await axios.get(process.env.PRICE_API + "/internal/report?name=" + req.query.n);
   res.json(r.data);
 });
+router.put("/products/:id", async (req, res) => {
+  await Product.update(req.body, { where: { id: req.params.id } });
+  res.json({ ok: true });
+});
 export default router;

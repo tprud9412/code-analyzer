@@ -30,6 +30,8 @@ def _inventory(root: Path, out: Path, workers: int) -> dict:
 def _build(root: Path, out: Path, workers: int, only: str | None,
            cache_dir: Path | None = None) -> tuple[Graph, dict]:
     S.load_custom_rules(RULES_DIR)
+    from ..review import store as RV
+    RV.set_dir(out / "review")   # 승인된 호출 관계 보정을 그래프에 반영
     if not root.is_dir():
         raise SystemExit(f"폴더가 없습니다: {root}")
     repos = find_repos(root)

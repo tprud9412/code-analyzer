@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -110,6 +111,25 @@ class Mock(BaseHTTPRequestHandler):
                 return reply({"role": "assistant", "content": None, "tool_calls": [
                     {"id": f"c{used}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]})
             return reply({"role": "assistant", "content": json.dumps({"tool": name, "args": args})})
+        sysm = msgs[0]["content"]
+        if "보안 분석 오케스트레이터" in sysm:            # 파이프라인: 가설 생성
+            keys = re.findall(r"^- ([0-9a-f]{12}) \| ", packet, re.M)
+            return reply({"role": "assistant", "content": json.dumps({"summary": "테스트 모듈", "hypotheses": [
+                {"specialist": "injection", "title": "배치 SQL 문자열 결합", "priority": 9, "candidate_keys": keys[:1],
+                 "targets": [], "rationale": "후보"}]}, ensure_ascii=False)})
+        if "전문 분석가다" in sysm:                       # 스페셜리스트
+            if used == 0:
+                k = re.search(r'"key": "([0-9a-f]{12})"', packet)
+                return act("report_finding", {"candidate_key": k.group(1) if k else "", "cat": "SQLI", "title": "배치 SQL 결합",
+                                              "repo": "grp/legacy-batch", "file": "x", "line": 5, "reason": "문자열 결합",
+                                              "evidence": [{"file": "x", "line": 5, "note": "sink"}]})
+            return act("finish", {"summary": "끝"})
+        if "'증명 담당'" in sysm:
+            return act("submit_verdict", {"verdict": "CONFIRMED", "confidence": "high", "reason": "체크리스트: 결합 확인",
+                                          "evidence": [{"repo": "grp/legacy-batch", "file": "a", "line": 3, "note": "source"},
+                                                       {"repo": "grp/legacy-batch", "file": "x", "line": 5, "note": "sink"}]})
+        if "'반증 담당'" in sysm:                         # 근거 없이 오탐 주장 → 게이트에서 UNSURE
+            return act("submit_verdict", {"verdict": "FALSE_POSITIVE", "confidence": "high", "reason": "아마 안전"})
         if "구조를 정리하는 담당" in msgs[0]["content"]:   # 구조 분석
             repo = packet.split("\n", 1)[0][len("# 레포 "):]
             if used == 0:
@@ -230,6 +250,23 @@ def main() -> int:
               "sink 재검증: 점검 항목(sink_check) + 우선순위 조정 저장")
         lst = Handler_list(st, {"type": "INJECTION", "q": "OldJob"})
         check(lst["items"][0]["priority"] == "P3" and lst["items"][0]["code_priority"] == "P3", "목록에 AI 조정 우선순위 반영")
+
+        # ---- 멀티 에이전트 파이프라인 (오케스트레이터 → 스페셜리스트 → 이중 검증 → 합산)
+        from analyzer.review.pipeline import Pipeline, consensus, normalize_severity, dual_verify_candidate
+        check(consensus({"verdict": "CONFIRMED"}, {"verdict": "LIKELY"})["verdict"] in ("LIKELY", "CONFIRMED") and
+              consensus({"verdict": "FALSE_POSITIVE"}, {"verdict": "FALSE_POSITIVE"})["verdict"] == "FALSE_POSITIVE" and
+              consensus({"verdict": "CONFIRMED"}, {"verdict": "FALSE_POSITIVE"})["verdict"] == "NEEDS_DYNAMIC", "합의 규칙")
+        check(normalize_severity("SQLI", "EXTERNAL", "PUBLIC", "CONFIRMED") == ("critical", "P1") and
+              normalize_severity("CONFIG", "INTERNAL", "REQUIRED", "LIKELY")[1] == "P3", "심각도 정규화")
+        pl = Pipeline(st, log=lambda m: None)
+        res = pl.run_repo(cand["repo"])
+        sv = [x for x in res["saved"] if x["key"] == cand["key"]]
+        check(bool(sv) and sv[0]["source"] == "llm-consensus" and sv[0]["consensus"]["a"] == "CONFIRMED" and
+              sv[0]["consensus"]["b"] == "UNSURE" and sv[0]["verdict"] == "NEEDS_DYNAMIC" and "근거 게이트" in sv[0]["reason"],
+              f"파이프라인: 근거 없는 오탐 주장은 게이트로 UNSURE → 불일치 → 동적 확인 ({sv[0]['verdict'] if sv else '-'})")
+        check(bool(res["coverage"]) and res["coverage"][0]["hypotheses"] >= 1, "모듈별 커버리지 기록")
+        rec4 = dual_verify_candidate(st, cand, sn, log=lambda m: None)
+        check(rec4["source"] == "llm-consensus" and rec4.get("severity"), "검토 대상 검증도 이중 검증 합의로 저장")
 
         # ---- 자유 질문 (채팅)
         import time as _t

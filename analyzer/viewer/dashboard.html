@@ -241,6 +241,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
   #v-findings,#v-explore,#v-services,#v-analyze,#v-review,#v-ai{grid-template-columns:1fr}
   main{height:auto}.view.on{min-height:calc(100vh - 88px)}.graph{min-height:480px}.col{border-right:0;border-bottom:1px solid var(--line)}
   .list,.evidence,.src{max-height:70vh}}
+.backbar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
 </style>
 </head>
 <body>
@@ -369,8 +370,6 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
   <!-- 취약점 -->
   <section class="view" id="v-findings">
     <div class="col">
-      <div class="selbar" style="background:var(--panel)"><button class="btn primary" id="fback">← 뒤로</button>
-        <span class="small">위험 지점(sink)에서 외부 입력까지 거꾸로 따라간 경로와 그래프</span></div>
       <div class="filters">
         <input class="f full" id="fq" placeholder="검색: 함수, 파일, 코드, 레포">
         <select class="f" id="fverdict"><option value="">도달 판정 전체</option></select>
@@ -389,6 +388,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
       <div class="list" id="flist"></div>
     </div>
     <div class="col center">
+      <div class="backbar"><button class="btn primary" id="fback">← 뒤로</button><span class="small">위험 지점까지의 경로 그래프</span></div>
       <div class="chainwrap">
         <div class="pathtabs" id="pathtabs"></div>
         <div class="chain" id="chain"><div class="empty">왼쪽에서 항목을 선택하세요</div></div>
@@ -416,10 +416,10 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
       <div class="list" id="xres"><div class="empty">불러오는 중…</div></div>
     </div>
     <div class="col center">
+      <div class="backbar"><button class="btn primary" id="xback" title="이전 화면으로">← 뒤로</button><span class="small">호출 관계 그래프 · 소스</span></div>
       <div class="graph"><div class="cy" id="cyX"></div>
         <div id="xhome" style="position:absolute;inset:0;overflow:auto;padding:18px 22px;background:var(--bg);z-index:3"></div>
         <div class="gtools">
-          <button class="btn primary" id="xback" title="이전 화면으로 (검토 대상 / 경로 보기)">← 뒤로</button>
           <label>호출자 깊이</label><input type="number" id="xup" value="2" min="0" max="8">
           <label>피호출 깊이</label><input type="number" id="xdown" value="1" min="0" max="8">
           <label>최대</label><input type="number" id="xlim" value="120" min="10" max="600">
@@ -1282,7 +1282,7 @@ async function openCand(key){
   let h = `<div class="ev-head"><span class="badge p-${c.priority}">${c.priority}</span><span class="badge b-cat">${esc(TL[c.type] || c.type)}</span><span class="badge b-cat">${esc(c.cat)}</span>
     ${en.exposure ? `<span class="badge b-${en.exposure}">${VL[en.exposure] || en.exposure}</span>` : ""}${authBadge(en.auth)}${revBadge(c.review)}<span class="score">점수 ${c.score} · key ${c.key} <button class="btn" style="padding:0 6px" data-copy="${c.key}">⧉</button></span></div>`;
   h += `<div class="ev-title">${esc(c.title)}</div>${locLine(c.repo, c.file, c.line)}`;
-  if (c.finding_idx != null) h += `<div class="row"><button class="btn primary" data-finding="${c.finding_idx}">경로 · 그래프 보기 (외부 → … → 위험 지점)</button>${c.fid && LIVE ? `<a class="lnk" data-node="${esc(c.fid)}">이 함수 주변 호출 관계 →</a>` : ""}</div>`;
+  if (c.finding_idx != null) h += `<div class="row"><button class="btn primary" data-finding="${c.finding_idx}">위험 지점까지의 경로 그래프 확인</button>${c.fid && LIVE ? `<a class="lnk" data-node="${esc(c.fid)}">호출 관계 보기</a>` : ""}</div>`;
   else if (c.fid && LIVE) h += `<div class="row"><a class="lnk" data-node="${esc(c.fid)}">이 함수 주변 호출 관계 (탐색) →</a></div>`;
   if (en.method) h += `<dl class="kv"><dt>진입점</dt><dd class="mono">${esc(en.method)} ${esc(en.path)} <span class="small">(${esc(en.framework || "")})</span></dd>
     <dt>외부 경로</dt><dd class="mono">${(en.external_paths || []).map(esc).join("<br>") || "-"}</dd><dt>인증 판정</dt><dd>${authBadge(en.auth)} ${esc(en.auth_detail || "")}</dd></dl>`;
@@ -1344,7 +1344,7 @@ function renderSide(c){
   if (!LIVE) return;
   $("#aiOne").onclick = () => aiRun([c.key], "verify", c.key);
   if ($("#aiSink")) $("#aiSink").onclick = () => aiRun([c.key], "sink", c.key);
-  jget("/api/review/status").then(r => { const el = $("#aiOnOff"); if (el) el.innerHTML = r.enabled ? '<span class="okx">AI 사용 중</span>' : '<span class="ngx">AI 꺼짐 — AI · 검증 관리 탭에서 켜기</span>'; }).catch(() => {});
+  jget("/api/review/status").then(r => { const el = $("#aiOnOff"); if (el) el.innerHTML = r.enabled ? '<span class="okx">AI 사용 중</span>' : '<span class="ngx">AI 꺼짐 (설정 탭에서 켜기)</span>'; }).catch(() => {});
   $("#rside").querySelectorAll("[data-mv]").forEach(b => b.onclick = async () => { try { await jpost("/api/review/verdict", {key:c.key, verdict:b.dataset.mv, reason:$("#mvReason").value}); toast("저장했습니다"); openCand(c.key); loadCands(false); } catch(e) { toast(e.message, 4000); } });
   $("#cpPrompt").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(promptText(c)); toast("복사했습니다"); };
 }
@@ -1363,7 +1363,7 @@ let aiEnabled = null, aiWatch = null;
 async function refreshAIState(){
   if (!LIVE) return;
   try { const r = await jget("/api/review/status"); aiEnabled = !!r.enabled;
-    document.querySelectorAll(".aistate").forEach(el => el.innerHTML = r.enabled ? '<span class="okx">AI 사용 중</span>' : `<a class="lnk" data-gotoai="1">${r.configured ? "AI 꺼짐 — 켜기" : "AI 미설정 — 설정하기"}</a>`);
+    document.querySelectorAll(".aistate").forEach(el => el.innerHTML = r.enabled ? '<span class="okx">AI 사용 중</span>' : `<a class="lnk" data-gotoai="1">${r.configured ? "AI 꺼짐 (켜기)" : "AI 미설정 (설정하기)"}</a>`);
     if (r.review && r.review.status === "running") pollAI(); } catch(e) {}
 }
 document.addEventListener("click", e => {
@@ -1451,7 +1451,7 @@ dropZone($("#chatBtn"), a => { openChat(); attach(a); });
 function renderChatCtx(){
   const cur = currentItem();
   let h = chatAtt.map((a, i) => `<span class="att" title="${esc(a.label)}"><span>📎 ${esc(a.label)}</span><button data-detach="${i}" title="빼기">✕</button></span>`).join("");
-  if (!chatAtt.length) h += `<span>첨부 없음 — 목록 항목을 끌어다 놓거나</span>`;
+  if (!chatAtt.length) h += `<span>첨부 없음 · 목록 항목을 끌어다 놓거나</span>`;
   if (cur && !chatAtt.some(x => attKey(x) === attKey(cur))) h += `<button class="btn" style="padding:0 8px" id="chatAttachCur" title="${esc(cur.label)}">📎 지금 보는 것 첨부</button>`;
   $("#chatCtx").innerHTML = h;
   $("#chatCtx").querySelectorAll("[data-detach]").forEach(b => b.onclick = () => { chatAtt.splice(+b.dataset.detach, 1); renderChatCtx(); });
@@ -1616,12 +1616,12 @@ function savedText(s){
   if (!s.saved_at) return `<span class="ngx">아직 저장 안 됨</span>`;
   return `<span class="okx">✓ 저장됨</span> ${new Date(s.saved_at * 1000).toLocaleString()} · 키 ${s.has_key ? "있음" : "없음"}`;
 }
-function aiStateText(s){ return !s.configured ? `<span class="ngx">미설정 (코드 분석만)</span>` : s.enabled ? `<span class="okx">AI 사용 중</span>` : `<span class="ngx">설정됨 · AI 꺼짐 (코드 분석만)</span>`; }
+function aiStateText(s){ return !s.configured ? `<span class="ngx">미설정 (코드 분석만)</span>` : s.enabled ? `<span class="okx">AI 사용 중</span>` : `<span class="ngx">AI 꺼짐 (코드 분석만)</span>`; }
 async function initAI(){
   if (!LIVE) return;
   try { const s = await jget("/api/settings"); Object.entries(SET).forEach(([k, sel]) => { if (k === "LLM_API_KEY") { $(sel).value = ""; $(sel).placeholder = s[k] ? "저장됨: " + s[k] + " (바꿀 때만 입력)" : "sk-..."; } else if ($(sel).type === "checkbox") $(sel).checked = String(s[k]).toLowerCase() === "true"; else $(sel).value = s[k] ?? ""; });
     $("#envfile").textContent = s.env_file; $("#s_state").innerHTML = aiStateText(s); $("#s_saved").innerHTML = savedText(s);
-    if (s.has_key) $("#s_key").placeholder = "●●●● 저장됨 (" + s.LLM_API_KEY + ") — 바꿀 때만 입력"; } catch(e) { toast(e.message); }
+    if (s.has_key) $("#s_key").placeholder = "●●●● 저장됨 (" + s.LLM_API_KEY + ") (바꿀 때만 입력)"; } catch(e) { toast(e.message); }
   jget("/api/db").then(d => { $("#dbpath").textContent = d.path || "(분석을 불러오면 만들어집니다)";
     const L = {runs:"분석 회차", candidates:"후보(전 회차)", findings:"취약점 경로", verdicts:"판정 기록", corrections:"보정", ai_candidates:"AI 후보", repo_notes:"레포 메모", chats:"대화"};
     $("#dbcounts").innerHTML = Object.entries(d.counts || {}).map(([k, v]) => `<div class="card"><div class="small">${L[k] || k}</div><div class="v">${v.toLocaleString()}</div></div>`).join(""); }).catch(() => {});
@@ -1630,9 +1630,9 @@ async function initAI(){
     $("#ailinks").innerHTML = ["ai/AI_GUIDE.md", "ai/candidates.jsonl", "ai/entries.jsonl", "ai/edges.jsonl", "ai/functions.jsonl", "ai/unresolved.jsonl", "ai/blindspots.json", "candidates.csv"].map(f => `<a class="lnk" href="${base + f}">${f.replace("ai/", "")}</a>`).join(" · "); } } catch(e) {}
   loadCorrections();
   if (aiInit) return; aiInit = true;
-  $("#s_save").onclick = async () => { try { const s = await jpost("/api/settings", formSettings()); $("#s_key").value = ""; $("#s_key").placeholder = s.has_key ? "●●●● 저장됨 (" + s.LLM_API_KEY + ") — 바꿀 때만 입력" : "sk-..."; $("#s_state").innerHTML = aiStateText(s); $("#s_saved").innerHTML = savedText(s); toast("저장했습니다"); } catch(e) { toast(e.message, 4000); } };
-  Object.values(SET).forEach(sel => $(sel).addEventListener("input", () => { $("#s_saved").innerHTML = `<span class="ngx">● 바뀐 내용이 아직 저장되지 않았습니다 — 저장을 누르세요</span>`; }));
-  $("#s_enabled").addEventListener("change", () => { $("#s_saved").innerHTML = `<span class="ngx">● 바뀐 내용이 아직 저장되지 않았습니다 — 저장을 누르세요</span>`; });
+  $("#s_save").onclick = async () => { try { const s = await jpost("/api/settings", formSettings()); $("#s_key").value = ""; $("#s_key").placeholder = s.has_key ? "●●●● 저장됨 (" + s.LLM_API_KEY + ") (바꿀 때만 입력)" : "sk-..."; $("#s_state").innerHTML = aiStateText(s); $("#s_saved").innerHTML = savedText(s); toast("저장했습니다"); } catch(e) { toast(e.message, 4000); } };
+  Object.values(SET).forEach(sel => $(sel).addEventListener("input", () => { $("#s_saved").innerHTML = `<span class="ngx">● 바뀐 내용이 아직 저장되지 않았습니다 (저장을 누르세요)</span>`; }));
+  $("#s_enabled").addEventListener("change", () => { $("#s_saved").innerHTML = `<span class="ngx">● 바뀐 내용이 아직 저장되지 않았습니다 (저장을 누르세요)</span>`; });
   $("#s_test").onclick = async () => {
     $("#s_result").innerHTML = `<div class="small">확인 중… (최대 수십 초)</div>`;
     let r; try { r = await jpost("/api/settings/test", formSettings()); } catch(e) { $("#s_result").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }

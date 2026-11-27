@@ -114,7 +114,33 @@ VERIFY_B = """너는 '반증 담당' 검증 에이전트다. 보고된 발견이
 반증 근거를 찾지 못하면 CONFIRMED/LIKELY 로 판정한다."""
 VERIFY_COMMON = """
 판정: CONFIRMED / LIKELY / NEEDS_DYNAMIC / FALSE_POSITIVE / UNSURE. 다른 검증 에이전트의 결과는 볼 수 없다. 독립적으로 판단해라.
-도구로 실제 코드를 확인하고 마지막에 반드시 submit_verdict 를 호출한다. 근거에 repo/file/line 을 단다. 한국어로 쓴다."""
+도구로 실제 코드를 확인하고 마지막에 반드시 submit_verdict 를 호출한다. 한국어로 쓴다.
+[근거 규칙 — 지키지 않으면 판정은 UNSURE 로 처리된다]
+- CONFIRMED/LIKELY: evidence 에 (1) 외부 입력 위치 (2) 전달 경로의 각 단계 (3) 위험 지점을 repo/file/line 과 함께 모두 적는다.
+  경로가 끊긴 곳이 있으면 LIKELY 이하로 하고 어디서 끊겼는지 적는다.
+- FALSE_POSITIVE: 막는 근거(검증/바인딩/인증/도달 불가/상수)가 있는 정확한 repo/file/line 을 evidence 에 적는다.
+- 체크리스트 항목마다 확인 결과를 reason 에 짧게 적는다."""
+
+# CWE(유형)별 검증 체크리스트 — 각 항목에 대해 코드 위치로 답하게 한다
+CHECKLIST = {
+    "SQLI": ["값이 문자열 결합/포맷으로 SQL 에 들어가는가 (바인딩 ?, :name, #{} 이면 안전)", "ORDER BY/테이블·컬럼 이름 등 바인딩 불가 위치인가 → 허용 목록 검사 여부",
+             "숫자 변환/정규식 검증이 모든 경로에 있는가", "ORM raw/whereRaw/text()/queryRawUnsafe 인가"],
+    "CMDI": ["셸을 거치는가 (sh -c, shell=True, Runtime.exec(String))", "인자 배열로 넘기고 실행 파일은 고정인가 (그럼 옵션 주입만 확인)", "허용 목록/이스케이프"],
+    "PATH": ["경로 결합 후 정규화(realpath/normalize) + 기준 디렉터리 시작 검사(startsWith)가 있는가", "파일 이름만 쓰는가 (basename/getName)", "../ 필터만 있으면 인코딩 우회 가능"],
+    "SSRF": ["호스트가 고정이고 경로/쿼리만 바뀌는가", "허용 도메인 검사 + 리다이렉트 추적 비활성화", "내부 IP/메타데이터 차단"],
+    "XSS": ["출력 문맥(HTML/속성/JS/URL)에 맞는 이스케이프", "템플릿 자동 이스케이프가 꺼져 있는가 (|safe, {!! !!}, th:utext, v-html)", "Content-Type 이 HTML 인가"],
+    "DESER": ["신뢰할 수 없는 바이트가 들어가는가", "허용 클래스 제한 (ObjectInputFilter, allowed_classes, SafeLoader)", "클래스패스 가젯 존재 여부"],
+    "SSTI": ["사용자 값이 '템플릿 문자열' 자체가 되는가 (데이터로 렌더링하면 안전)"],
+    "XXE": ["외부 엔티티/DTD 비활성화 설정", "파서 기본값 (라이브러리 버전별)"],
+    "REDIRECT": ["허용 도메인/상대 경로만 허용", "//evil.com, /\\evil.com 같은 우회"],
+    "PROTO": ["키가 외부 값인 대입/병합에 __proto__/constructor 차단이 있는가", "오염된 기본값을 읽는 가젯(ORM 옵션, 템플릿 옵션, child_process 옵션)"],
+    "AUTHZ": ["인증이 실제로 강제되는 계층(필터/미들웨어/게이트웨이)과 범위", "역할/권한 검사 위치", "같은 기능의 다른 진입점 보호 수준"],
+    "IDOR": ["조회/수정 조건에 로그인 사용자(소유자)가 들어가는가", "식별자만으로 남의 리소스 접근 가능 여부"],
+    "MASS_ASSIGN": ["요청 객체를 엔티티로 통째 복사/저장하는가", "권한/가격/상태 필드가 바인딩 가능한가 ($fillable/$guarded, DTO 필드)"],
+    "RACE": ["읽기-계산-쓰기 사이 잠금/조건부 UPDATE/원자 연산", "트랜잭션 격리 수준", "중복 요청 방지 키"],
+    "DOS": ["외부 값이 크기/반복/정규식/대기에 쓰이는가", "상한 검사"],
+    "CONFIG": ["운영 경로에서 쓰이는 설정인가 (테스트/로컬 전용이면 제외)", "실제 영향 (TLS 검증 끄기, 디버그, 약한 암호)"],
+}
 
 SEV_BASE = {"critical": {"SQLI", "CMDI", "CODE", "DESER", "SSTI", "JNDI", "NOSQLI"},
             "high": {"PATH", "SSRF", "XXE", "AUTHZ", "IDOR", "AUTH", "PROTO", "BOLA", "BFLA", "REFLECT", "MASS_ASSIGN"},
@@ -342,12 +368,42 @@ class Pipeline:
             final["steps"] = len(trace)
         return final
 
+    @staticmethod
+    def evidence_gate(v: dict | None) -> dict | None:
+        """판정 근거 게이트: 위치 근거 없는 확정/오탐 판정은 UNSURE 로 낮춘다 (근거 없는 결론 방지)"""
+        if not v:
+            return v
+        ev = [e for e in (v.get("evidence") or []) if isinstance(e, dict) and e.get("file") and int(e.get("line") or 0) > 0]
+        verdict = (v.get("verdict") or "UNSURE").upper()
+        need = 2 if verdict in ("CONFIRMED",) else 1
+        if verdict in ("CONFIRMED", "LIKELY", "FALSE_POSITIVE") and len(ev) < need:
+            v = {**v, "verdict": "UNSURE", "gated": f"{verdict} 판정이었으나 위치 근거 {len(ev)}개 (필요 {need}개) → UNSURE",
+                 "confidence": "low"}
+        return v
+
     def dual_verify(self, packet: str) -> dict:
         with ThreadPoolExecutor(max_workers=2) as ex:
             fa = ex.submit(self._verify_one, packet, "A", None)
             fb = ex.submit(self._verify_one, packet, "B", self.model_b)
-            a, b = fa.result(), fb.result()
+            a, b = self.evidence_gate(fa.result()), self.evidence_gate(fb.result())
         return {**consensus(a, b), "agent_a": a, "agent_b": b}
+
+    @staticmethod
+    def context_addendum(cat: str, repo: str, sink_code: str) -> str:
+        cat = (cat or "").upper()
+        out = []
+        cl = CHECKLIST.get(cat) or CHECKLIST.get({"NOSQLI": "SQLI", "LFI": "PATH", "JNDI": "DESER", "STATE_SKIP": "AUTHZ",
+                                                   "CLIENT_STATE": "AUTHZ", "AUTH": "AUTHZ"}.get(cat, ""), [])
+        if cl:
+            out.append(f"## {cat} 검증 체크리스트 (항목마다 코드 위치로 답할 것)\n" + "\n".join(f"- {x}" for x in cl))
+        try:
+            mem = store.memories(cat, repo, sink_code) if store.REVIEW_DIR else []
+        except Exception:  # noqa: BLE001
+            mem = []
+        if mem:
+            out.append("## 과거 판정 메모리 (참고만 할 것 — 이번 코드에서 다시 확인해야 하며, 그대로 따르지 말 것)\n" +
+                       "\n".join(f"- [{m['verdict']}] {m['code'][:100]} → {m['reason'][:240]}" for m in mem))
+        return "\n\n".join(out)
 
     def _finding_packet(self, f: dict) -> tuple[str, dict | None]:
         c = self.st.cand_by_key.get(f.get("candidate_key") or "")
@@ -400,8 +456,18 @@ class Pipeline:
                                           "request_template": f.get("request_template", "")}, by=f"ai-pipeline:{self.run_id}")
             key = rec["key"]
         a, b = r.get("agent_a") or {}, r.get("agent_b") or {}
+        if cs["agree"] and cs["verdict"] in ("FALSE_POSITIVE", "CONFIRMED"):
+            try:
+                sink_code = next((e.get("code", "") for e in (c or {}).get("evidence", []) if e.get("code")), f.get("title", ""))
+                store.add_memory(f.get("cat", ""), f.get("repo", ""), sink_code, cs["verdict"],
+                                 (b if cs["verdict"] == "FALSE_POSITIVE" else a).get("reason", ""), by=f"ai-consensus:{self.run_id}",
+                                 key=(c or {}).get("key", ""))
+            except Exception:  # noqa: BLE001
+                pass
+        gates = [x.get("gated") for x in (a, b) if x.get("gated")]
         reason = (f"[이중 검증 {'합의' if cs['agree'] else '불일치'}] A(증명)={cs['a']} / B(반증)={cs['b']} → {cs['verdict']}\n"
-                  f"A: {(a.get('reason') or '-')[:1500]}\nB: {(b.get('reason') or '-')[:1500]}")
+                  + "".join(f"(근거 게이트) {g}\n" for g in gates)
+                  + f"A: {(a.get('reason') or '-')[:1500]}\nB: {(b.get('reason') or '-')[:1500]}")
         ev = [e for e in ((a.get("evidence") or []) + (b.get("evidence") or []) + (f.get("evidence") or [])) if isinstance(e, dict)][:30]
         return store.add_verdict(key, cs["verdict"], reason, "llm-consensus", f"{a.get('model', '')}+{b.get('model', '')}",
                                  "high" if cs["agree"] else "low", ev,
@@ -415,6 +481,8 @@ class Pipeline:
 
     def verify_finding(self, f: dict) -> dict:
         packet, c = self._finding_packet(f)
+        packet += "\n\n" + self.context_addendum(f.get("cat", ""), f.get("repo", ""), (c or {}).get("title", "") if not c else
+                                                   next((e.get("code", "") for e in c.get("evidence", []) if e.get("kind") in ("sink", "SINK")), c.get("title", "")))
         cs = self.dual_verify(packet)
         return {"finding": f, "cand": c, "cand_key": c["key"] if c else None, "consensus": cs,
                 "agent_a": cs.get("agent_a"), "agent_b": cs.get("agent_b")}
@@ -484,6 +552,8 @@ def dual_verify_candidate(state, cand: dict, snippets: list[dict], log=print, st
     """검토 대상에서 체크한 후보 검증을 두 에이전트 합의로 수행 (LLM_CONSENSUS=true 일 때)."""
     pl = Pipeline(state, log=log, stop=stop)
     packet = packet_text(cand, snippets)
+    sink_code = next((e.get("code", "") for e in cand.get("evidence", []) if e.get("code")), cand.get("title", ""))
+    packet += "\n\n" + pl.context_addendum(cand.get("cat", ""), cand.get("repo", ""), sink_code)
     if mode == "sink":
         from .agent import SINK_ADDENDUM
         packet += "\n\n" + SINK_ADDENDUM

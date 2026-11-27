@@ -816,6 +816,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/review/verdict":
                 rec = RV.add_verdict(b.get("key", ""), b.get("verdict", ""), b.get("reason", ""), "manual", b.get("by", "사람"))
+                c0 = st.cand_by_key.get(b.get("key", ""))
+                if c0 and rec["verdict"] in ("FALSE_POSITIVE", "CONFIRMED") and (b.get("reason") or "").strip():
+                    try:
+                        code0 = next((e.get("code", "") for e in c0.get("evidence", []) if e.get("code")), c0["title"])
+                        RV.add_memory(c0["cat"], c0["repo"], code0, rec["verdict"], b.get("reason", ""), by="사람", key=c0["key"])
+                    except Exception:  # noqa: BLE001
+                        pass
                 return self._json(rec)
             if u.path == "/api/review/import":
                 return self._json(RV.import_jsonl(b.get("text", ""), b.get("by", "import")))

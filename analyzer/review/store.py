@@ -269,6 +269,33 @@ def ai_candidates() -> list[dict]:
     return out
 
 
+# ----------------------------------------------------------------------------- 판정 메모리 (과거 오탐/확정 근거, 참고용)
+def _norm_code(code: str) -> str:
+    c = re.sub(r"\s+", "", code or "")
+    c = re.sub(r"\"[^\"]*\"|'[^']*'", "S", c)
+    return re.sub(r"\b\d+\b", "N", c)[:200]
+
+
+def add_memory(cat: str, repo: str, sink_code: str, verdict: str, reason: str, by: str = "", key: str = "",
+               scope: str = "repo") -> dict:
+    """같은 유형·비슷한 코드에 대한 과거 판정. 검증 에이전트에게 '참고'로만 준다 (자동 제외 안 함 → 미탐 방지)."""
+    import hashlib
+    rec = {"cat": (cat or "").upper(), "repo": repo, "scope": scope, "fp": hashlib.sha1(_norm_code(sink_code).encode()).hexdigest()[:12],
+           "code": (sink_code or "")[:200], "verdict": norm_verdict(verdict), "reason": (reason or "")[:1200], "by": by[:80],
+           "key": key, "at": time.time()}
+    _append("memory.jsonl", rec)
+    return rec
+
+
+def memories(cat: str, repo: str, sink_code: str, limit: int = 4) -> list[dict]:
+    import hashlib
+    fp = hashlib.sha1(_norm_code(sink_code).encode()).hexdigest()[:12]
+    cat = (cat or "").upper()
+    rows = [r for r in _read("memory.jsonl") if r.get("cat") == cat and (r.get("scope") == "global" or r.get("repo") == repo)]
+    rows.sort(key=lambda r: (r.get("fp") != fp, -r.get("at", 0)))
+    return rows[:limit]
+
+
 # ----------------------------------------------------------------------------- 레포 구조 메모 (AI 구조 분석 결과)
 def add_repo_note(repo: str, note: dict, by: str = "") -> dict:
     rec = {"repo": repo, "summary": (note.get("summary") or "")[:6000], "role": (note.get("role") or "")[:60],

@@ -101,6 +101,9 @@ def _t(node: Node | None, src: bytes) -> str:
 
 def _strip_quotes(s: str) -> str:
     s = s.strip()
+    m = re.match(r"^[rRbBuU]{1,2}(?=[\"'])", s)      # 파이썬 r"..." / b'...'
+    if m:
+        s = s[m.end():]
     if len(s) >= 2 and s[0] in "\"'`" and s[-1] == s[0]:
         return s[1:-1]
     return s

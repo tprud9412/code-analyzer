@@ -16,9 +16,11 @@ PROC_CALL_LIT = [
     re.compile(r"(?i)\{\s*(?:\?\s*=\s*)?call\s+([\w.\[\]\"`]+)"),
     re.compile(r"(?i)^\s*(?:call|exec(?:ute)?)\s+(?!immediate\b)([\w.\[\]\"`]+)"),
     re.compile(r"(?i)\bBEGIN\s+([\w.]+)\s*\("),
+    re.compile(r"(?i)\bSELECT\s+(?:\*\s+FROM\s+)?([\w.]+)\s*\("),          # PG/Oracle 함수: SELECT * FROM fn_x(?)
 ]
 PROC_CALL_FUNCS = {"withProcedureName", "withFunctionName", "callproc", "callfunc", "callProcedure",
-                   "execProc", "executeProcedure", "procedure"}
+                   "execProc", "executeProcedure", "procedure", "createStoredProcedureQuery",
+                   "createNamedStoredProcedureQuery", "StoredProcedureQuery"}
 
 
 def _strip(s: str) -> str:
@@ -80,7 +82,13 @@ def link_procedures(g) -> None:
         if c["name"] in PROC_CALL_FUNCS and c["args"][0]["literal"]:
             names.append(_strip(c["args"][0]["text"]))
         for a in c["args"]:
-            if a["literal"] or "{}" in a.get("text", ""):
+            t0 = a.get("text", "")
+            # 조립된 호출문: "EXEC sp_x '" + name + "'" / "CALL sp_x(" + id + ")"
+            m0 = re.match(r"""^\s*[`'"]\s*(?:\{\s*)?(?:call|exec(?:ute)?)\s+([\w.\[\]]+)""", t0, re.I)
+            if m0 and not a["literal"]:
+                names.append(m0.group(1))
+                continue
+            if a["literal"] or "{}" in t0:
                 t = _strip(a["text"])
                 for rx in PROC_CALL_LIT:
                     m = rx.search(t)
@@ -101,6 +109,14 @@ def link_procedures(g) -> None:
                                 reason=f"프로시저 '{nm}' 호출 (실행 인자는 이후 체인에서 전달, 함수 파라미터 전체 기준)",
                                 repo=caller["repo"], all_params=True)
                 n += 1
+    for fid, fn in g.funcs.items():
+        for a in fn.get("annotations") or []:
+            if a.get("name") in ("Procedure", "NamedStoredProcedureQuery"):
+                nm = a["kv"].get("procedureName") or a["kv"].get("name") or a["kv"].get("value") or (a["args"][0] if a["args"] else "")
+                for t in _proc_targets(g, _strip(str(nm)), fn["repo"])[0] if nm else []:
+                    g._add_edge(fid, t, "call", file=fn["file"], line=a["line"], code=f"@{a['name']}({nm})", confidence="high",
+                                reason=f"@{a['name']} → 프로시저 {nm}", repo=fn["repo"], all_params=True)
+                    n += 1
     for pid, p in getattr(g, "_proc_raw", []):
         for cl in p["calls"]:
             for t in _proc_targets(g, cl["name"], g.funcs[pid]["repo"])[0]:

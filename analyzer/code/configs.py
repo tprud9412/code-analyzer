@@ -125,15 +125,25 @@ def parse_spring_xml(text: str, rel: str) -> dict:
 _PROC_HEAD = re.compile(
     r"(?im)^[ \t]*(?:CREATE\s+(?:OR\s+(?:REPLACE|ALTER)\s+)?|ALTER\s+)?(?:DEFINER\s*=\s*\S+\s+)?"
     r"(PROCEDURE|PROC|FUNCTION)\s+([\w.\[\]\"`]+)")
+_Q = r"N?'(?:[^']|'')*'"      # SQL 문자열 리터럴 ('' 이스케이프 포함)
 _DYN = [
-    (re.compile(r"(?i)\bEXEC(?:UTE)?\s*\(\s*(@\w+|'[^']*'\s*\+)"), "EXEC(동적 문자열)"),
-    (re.compile(r"(?i)\bsp_executesql\s+(@\w+|N?'[^']*'\s*\+)"), "sp_executesql"),
+    (re.compile(r"(?i)\bEXEC(?:UTE)?\s*\(\s*(@\w+|" + _Q + r"\s*\+)"), "EXEC(동적 문자열)"),
+    (re.compile(r"(?i)\bsp_executesql\s+(@\w+|" + _Q + r"\s*\+)"), "sp_executesql"),
     (re.compile(r"(?i)\bEXECUTE\s+IMMEDIATE\b"), "EXECUTE IMMEDIATE"),
     (re.compile(r"(?i)\bDBMS_SQL\.PARSE\b"), "DBMS_SQL.PARSE"),
-    (re.compile(r"(?i)\bOPEN\s+\w+\s+FOR\s+(?!SELECT\b)[\w@:]+"), "OPEN cursor FOR 변수"),
+    (re.compile(r"(?i)\bOPEN\s+\w+\s+FOR\s+(?!SELECT\b)(?:[\w@:]+|" + _Q + r"\s*\|\|)"), "OPEN cursor FOR 변수"),
     (re.compile(r"(?i)\bPREPARE\s+\w+\s+FROM\s+@?\w+"), "PREPARE FROM 변수"),
-    (re.compile(r"(?i)\bEXECUTE\s+(?:format\s*\(|'[^']*'\s*\|\||[a-z_]\w*\s*(?:;|USING|INTO))"), "EXECUTE 동적 SQL"),
+    (re.compile(r"(?i)\bEXECUTE\s+(?:format\s*\(|" + _Q + r"\s*\|\||[a-z_]\w*\s*(?:;|USING|INTO))"), "EXECUTE 동적 SQL"),
 ]
+# 안전하게 바인딩/인용하는 형태: 동적 SQL 이라도 값이 파라미터로 전달되거나 식별자로 인용됨
+_SAFE_DYN = re.compile(r"(?i)\bUSING\b|sp_executesql\s+@\w+\s*,\s*N?'@|QUOTENAME\s*\(|quote_ident\s*\(|quote_literal\s*\(|"
+                       r"quote_nullable\s*\(|DBMS_ASSERT\.|format\s*\(\s*'[^']*%[IL][^']*'(?![^)]*%s)")
+
+
+def _strip_sql_comments(text: str) -> str:
+    """-- 주석과 /* */ 주석을 같은 길이의 공백으로 (줄 번호 유지)"""
+    text = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    return re.sub(r"--[^\n]*", lambda m: " " * len(m.group(0)), text)
 _PROC_CALL = re.compile(r"(?i)\b(?:EXEC(?:UTE)?|CALL)\s+(?!IMMEDIATE\b)(?!sp_executesql\b)([\w.\[\]\"`]+)")
 
 
@@ -142,6 +152,7 @@ def _norm_proc(name: str) -> str:
 
 
 def parse_procedures(text: str, rel: str) -> list[dict]:
+    text = _strip_sql_comments(text)
     heads = list(_PROC_HEAD.finditer(text))
     out = []
     for i, h in enumerate(heads):
@@ -149,8 +160,11 @@ def parse_procedures(text: str, rel: str) -> list[dict]:
         body = text[h.start():end]
         name = re.sub(r"[\[\]\"`]", "", h.group(2))
         line0 = _line(text, h.start())
-        # 파라미터: MSSQL @p, 그 외 괄호 안 첫 토큰
-        params = list(dict.fromkeys(re.findall(r"@(\w+)", body[:body.find("AS") if "AS" in body[:2000] else 400])))
+        # 헤더(파라미터 선언부): 첫 AS/IS/BEGIN/RETURNS 전까지 (대소문자 무관, 단어 경계)
+        hm = re.search(r"(?i)\b(AS|IS|BEGIN|RETURNS|LANGUAGE)\b", body[len(h.group(0)):2500])
+        header = body[:len(h.group(0)) + (hm.start() if hm else 400)]
+        # 파라미터: MSSQL @p (헤더에서만), 그 외 괄호 안 첫 토큰
+        params = list(dict.fromkeys(re.findall(r"@(\w+)", header)))
         if not params:
             pm = re.search(r"\(([^()]*(?:\([^()]*\)[^()]*)*)\)", body[:1500])
             if pm:
@@ -161,15 +175,35 @@ def parse_procedures(text: str, rel: str) -> list[dict]:
                         params.append(toks[0].strip("\"`"))
         lines = body.splitlines()
         assigns: dict[str, list[str]] = {}
+        # 여러 줄에 걸친 대입(+, || 로 이어짐)을 한 줄로 합쳐서 해석
+        joined, buf = [], ""
         for ln in lines:
-            m = re.match(r"(?i)\s*(?:SET|SELECT)\s+@(\w+)\s*=\s*(.*)", ln) or re.match(r"\s*([a-z_]\w*)\s*:=\s*(.*)", ln, re.I)
+            buf = (buf + " " + ln.strip()) if buf else ln
+            if re.search(r"(\+|\|\||,|\()\s*$", ln.strip()) and len(buf) < 4000:
+                continue
+            joined.append(buf)
+            buf = ""
+        if buf:
+            joined.append(buf)
+        for ln in joined:
+            m = re.match(r"(?i)\s*(?:SET|SELECT)\s+@(\w+)\s*=\s*(.*)", ln) or \
+                re.match(r"(?i)\s*DECLARE\s+@(\w+)\s+[\w()]+(?:\s*\([^)]*\))?\s*=\s*(.*)", ln) or \
+                re.match(r"\s*([a-z_]\w*)\s*:=\s*(.*)", ln, re.I) or \
+                re.match(r"(?i)\s*SET\s+@(\w+)\s*=\s*(.*)", ln)
             if m:
                 assigns.setdefault(m.group(1).lower(), []).append(m.group(2))
         dyn, calls = [], []
         for j, ln in enumerate(lines):
             for rx, label in _DYN:
                 if rx.search(ln):
-                    idents = {x.lower() for x in re.findall(r"@?([a-z_]\w*)", ln, re.I)}
+                    if _SAFE_DYN.search(ln):
+                        break      # 파라미터 바인딩 / 인용 함수 사용
+                    def _ids(e):
+                        # 인용 함수 안의 값은 제외 (QUOTENAME(@c), quote_ident(p), format('%I', p))
+                        e = re.sub(r"(?i)(QUOTENAME|quote_ident|quote_literal|quote_nullable|DBMS_ASSERT\.\w+)\s*\([^)]*\)", "", e)
+                        e = re.sub(r"'(?:[^']|'')*'", "", e)
+                        return {x.lower() for x in re.findall(r"@?([a-z_]\w*)", e, re.I)}
+                    idents = _ids(ln)
                     seen, work, flows = set(), list(idents), set()
                     while work:
                         v = work.pop()
@@ -179,7 +213,9 @@ def parse_procedures(text: str, rel: str) -> list[dict]:
                         if v in {p.lower() for p in params}:
                             flows.add(v)
                         for expr in assigns.get(v, []):
-                            work.extend(x.lower() for x in re.findall(r"@?([a-z_]\w*)", expr, re.I))
+                            work.extend(_ids(expr))
+                    if not flows:
+                        break      # 파라미터 값이 흘러들지 않는 동적 SQL (상수/인용 처리/USING 바인딩)
                     dyn.append({"line": line0 + j, "code": ln.strip()[:200], "kind": label,
                                 "params": [p for p in params if p.lower() in flows]})
                     break

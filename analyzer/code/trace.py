@@ -102,6 +102,16 @@ def _is_const(fn: dict, name: str) -> bool:
     return False
 
 
+def _is_module(fn: dict, name: str) -> bool:
+    """파일에서 import 한 모듈/클래스 이름 (import os / from psycopg2 import sql / const fs = require('fs'))"""
+    if _G is None:
+        return False
+    fs = _G.funcs.get(_G.file_scope.get((fn["repo"], fn["file"]), ""), {})
+    imp = (fs.get("imports") or {}).get(name)
+    return bool(imp) and (imp.get("name") in ("*", None, "default") or bool(imp.get("fqcn")) or
+                          (imp.get("name") or "")[:1].islower() and fn["lang"] == "python")
+
+
 def _safe_param(fn: dict, name: str) -> bool:
     try:
         i = fn["params"].index(name)
@@ -205,7 +215,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                 res["params"].add(pi)
         elif v.startswith("this."):
             res["fields"].add(v)
-        elif base in NON_DATA or base.startswith("__") or _is_const(fn, base):
+        elif base in NON_DATA or base.startswith("__") or _is_const(fn, base) or _is_module(fn, base):
             continue
         elif not (base[:1].isupper()):
             res["unknown"].add(v)

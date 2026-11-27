@@ -69,7 +69,7 @@ rule("java-jpa", "SQLI", "critical", "java", ["createQuery", "createNativeQuery"
      skip_types={"CriteriaQuery", "CriteriaUpdate", "CriteriaDelete", "TypedQuery"})
 rule("java-mybatis-plus", "SQLI", "high", "java", ["apply", "last", "inSql", "notInSql", "having", "exists", "notExists",
                                                    "orderBySql"],
-     recv=r"(?i)wrapper|^(qw|uw|w|lqw|query|queryWrapper)$|Wrappers\.|\)$", concat=True)
+     recv=r"(?i)wrapper|^(qw|uw|w|lqw|query|queryWrapper)$|Wrappers\.|\)$", concat=True, args="all")
 rule("java-hibernate", "SQLI", "critical", "java", ["sqlRestriction", "sqlGroupProjection", "sqlProjection"])
 rule("java-jooq", "SQLI", "critical", "java", ["field", "condition", "table", "fetch", "execute", "resultQuery",
                                                "query", "sql", "fetchOne", "fetchMany"],
@@ -217,7 +217,7 @@ rule("py-execute", "SQLI", "critical", "python", ["execute", "executemany", "exe
           r"get_connection\(|^(Session|Connection|Cursor|Engine|AsyncSession)$")
 rule("py-asyncpg", "SQLI", "critical", "python", ["fetch", "fetchrow", "fetchval", "fetch_all", "fetch_one",
                                                   "fetch_val", "execute_query", "execute_sql", "execute_many"],
-     recv=r"(?i)(conn|connection|pool|db|database|client|session)$")
+     recv=r"(?i)(conn|connection|pool|db|database|client|session)$|get_connection\(.*\)$|connections\.get\(.*\)$")
 rule("py-django-raw", "SQLI", "critical", "python", ["raw"], recv=r"(?i)objects|manager|queryset|\)$", args=[0])
 rule("py-django-extra", "SQLI", "critical", "python", ["extra"], recv=r"(?i)objects|manager|queryset|\)$", args=[],
      kw=["where", "select", "tables", "order_by"])
@@ -227,6 +227,8 @@ rule("py-sqlalchemy-text", "SQLI", "high", "python", ["text", "literal_column", 
 rule("py-peewee", "SQLI", "critical", "python", ["raw", "execute_sql", "SQL"], recv=r"(?i)^(\w+|db|database|)$",
      code=r"(?i)\.raw\(|execute_sql|SQL\(")
 rule("py-pony", "SQLI", "critical", "python", ["select", "execute", "get", "exists"], recv=r"(?i)^db$", concat=True)
+rule("py-sqla-string", "SQLI", "high", "python", ["filter", "order_by", "group_by", "having", "where", "from_statement"],
+     recv=r"(?i)query|\)$|select|stmt|q$", concat=True)
 rule("py-pandas", "SQLI", "high", "python", ["read_sql", "read_sql_query"], recv=r"^(pd|pandas)$")
 rule("py-psycopg-sql", "SQLI", "high", "python", ["SQL"], recv=r"^sql$")
 rule("py-mongo-where", "NOSQLI", "high", "python", ["find", "find_one", "aggregate", "count_documents",
@@ -296,6 +298,8 @@ rule("js-sqlite", "SQLI", "critical", "js", ["all", "get", "run", "exec", "each"
 rule("js-qb-concat", "SQLI", "high", "js", ["where", "andWhere", "orWhere", "having", "andHaving", "orHaving",
                                             "orderBy", "addOrderBy", "groupBy", "select", "addSelect", "innerJoin",
                                             "leftJoin", "from"], concat=True,
+     recv=r"(?i)createQueryBuilder|qb|query|builder|knex|db\(|\)$")
+rule("js-orderby-param", "SQLI", "medium", "js", ["orderBy", "addOrderBy", "groupBy", "addGroupBy"],
      recv=r"(?i)createQueryBuilder|qb|query|builder|knex|db\(|\)$")
 rule("js-mongo-where", "NOSQLI", "high", "js", ["find", "findOne", "aggregate", "countDocuments", "updateOne",
                                                 "updateMany", "deleteOne", "deleteMany", "$where", "where"],
@@ -432,9 +436,12 @@ AUTH_WORDS += [r"auth(?!or)", r"login", r"logon", r"signin", r"sso", r"jwt", r"o
                r"secured?$", r"security(filter|interceptor)", r"guard", r"protect", r"ensure(auth|login|logged)",
                r"islogged", r"verify(user|session)", r"credential", r"^acl", r"acl(check|filter|interceptor)",
                r"member(check|only)", r"admin(check|only|required)", r"passport", r"current_?user",
-               r"get_?(current_?)?user\b", r"require_?(user|login|admin)", r"logged_?in"]
+               r"get_?(current_?)?user\b", r"require_?(user|login|admin)", r"logged_?in", r"current_\w*user",
+               r"verify_?(jwt|token|api_?key|signature)", r"get_token_header", r"api_?key_?(auth|check|header|required)",
+               r"require_\w*(auth|login|user|token|role|admin)", r"is_?authenticated", r"bearer", r"authenticate"]
 PUBLIC_WORDS += [r"^public$", r"permitall", r"allowanonymous", r"anonymous", r"skipauth", r"noauth", r"noLogin",
-                 r"withoutauth", r"ignoreauth", r"allowany"]
+                 r"withoutauth", r"ignoreauth", r"allowany", r"optional_?auth", r"auth_?optional", r"maybe_?auth",
+                 r"try_?auth", r"soft_?auth", r"authenticate\(\s*['\"](local|google|github|facebook|saml|kakao|naver)"]
 
 _COMPILED: dict = {}
 

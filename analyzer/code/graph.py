@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "11"
+CACHE_VERSION = "14"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -133,23 +133,41 @@ def find_mybatis(repo_dir: Path, rel_repo: str) -> list[dict]:
             continue
         ns_m = re.search(r"<(?:mapper|sqlMap)\b[^>]*namespace\s*=\s*\"([^\"]+)\"", text)
         ns = ns_m.group(1) if ns_m else ""
+        lines_all = text.splitlines()
+        # <sql id="x"> 조각의 ${} 위치 (include 로 끼워 넣는 쪽 구문에 합친다)
+        frags, included = {}, set()
+        for m in stmt_re.finditer(text):
+            if m.group(1) != "sql":
+                continue
+            id_m = re.search(r"\bid\s*=\s*\"([^\"]+)\"", m.group(2))
+            if id_m:
+                frags[id_m.group(1)] = [(d, m.start(3)) for d in re.finditer(r"\$\{([^}]+)\}|\$(\w+)\$", m.group(3))]
         for m in stmt_re.finditer(text):
             id_m = re.search(r"\bid\s*=\s*\"([^\"]+)\"", m.group(2))
             if not id_m:
                 continue
             body = m.group(3)
             dollars = list(re.finditer(r"\$\{([^}]+)\}|\$(\w+)\$", body))
+            extra = []
+            if m.group(1) != "sql":
+                for ref in re.findall(r"<include\s+refid\s*=\s*\"([^\"]+)\"", body):
+                    key = ref.split(".")[-1]
+                    if key in frags:
+                        included.add(key)
+                        extra += frags[key]
+            elif re.search(r"refid\s*=\s*\"(?:[\w.]+\.)?" + re.escape(id_m.group(1)) + r"\"", text):
+                continue     # include 되는 조각은 포함하는 구문 쪽에서 보고
             procs = re.findall(r"(?i)\{\s*(?:\?\s*=\s*)?call\s+([\w.]+)", body)
             if not procs and re.search(r"statementType\s*=\s*\"CALLABLE\"", m.group(2)):
                 procs = re.findall(r"(?i)\b(?:call|exec)\s+([\w.]+)", body)
-            if not dollars and not procs:
+            if not dollars and not procs and not extra:
                 continue
             body_start = m.start(3)
             hits = []
-            for d in dollars:
-                line = text.count("\n", 0, body_start + d.start()) + 1
+            for d, st0 in [(d, body_start) for d in dollars] + extra:
+                line = text.count("\n", 0, st0 + d.start()) + 1
                 hits.append({"var": d.group(1) or d.group(2), "line": line,
-                             "code": text.splitlines()[line - 1].strip()[:200]})
+                             "code": lines_all[line - 1].strip()[:200]})
             out.append({"repo": rel_repo, "file": f.relative_to(repo_dir).as_posix(),
                         "namespace": ns, "id": id_m.group(1), "tag": m.group(1),
                         "line": text.count("\n", 0, m.start()) + 1, "hits": hits, "procs": procs})
@@ -579,9 +597,14 @@ class Graph:
             return [""], []
         mi = self._mount_index()
         own = ""
+        parents, mws = [], []
         for d in mi["decl"].get((repo, file, var), [])[:1]:
             own = d.get("prefix") or ""
-        parents, mws = [], []
+            if d.get("deps"):
+                mws.append("dependencies=" + d["deps"])
+        for d in mi["decl"].get((repo, file, "app"), [])[:1] if var != "app" else []:
+            if d.get("deps") and d.get("ctor") in ("FastAPI", "Flask"):
+                mws.append("dependencies=" + d["deps"])
         for m in mi["mount"].get(repo, []):
             for r, f, v in self._target_files(m["repo"], m["file"], m.get("target", "")):
                 if r == repo and f == file and (v is None or v == var or not var):
@@ -766,6 +789,8 @@ class Graph:
                 prefixes, mws_extra = self._router_prefix(r["repo"], r["file"], r.get("recv") or "")
             elif r["framework"] == "django":
                 prefixes = self._django_prefix(r["repo"], r["file"])
+                # re_path 정규식 → 경로 모양으로 (^tpl/(?P<name>\w+)$ → tpl/{name})
+                r["path"] = re.sub(r"\(\?P<(\w+)>[^)]*\)", lambda mm: "{" + mm.group(1) + "}", r["path"]).replace("^", "").replace("$", "")
             elif r["framework"] == "drf":
                 prefixes = self._drf_prefix(r["repo"], r["file"], r.get("recv") or "")
             elif r["framework"] == "laravel":

@@ -132,6 +132,51 @@ class AuthDetector:
                     self.router_mw[(repo, fn["file"], recv)].append((c["line"], ev, path_lit))
                     if recv in ("app", "server") and not path_lit:
                         self.app_mw[repo].append(ev)
+        # Flask/Quart before_request (블루프린트/앱 단위 공통 검사)
+        self.before_req = defaultdict(list)
+        for fid, fn in g.funcs.items():
+            for a in fn.get("annotations") or []:
+                if a.get("name") in ("before_request", "before_app_request") and fn["lang"] == "python":
+                    body = " ".join(c["code"] for c in g._calls_by_caller.get(fid, []))
+                    if S.auth_like(fn["name"]) or re.search(r"(?i)abort\(\s*40[13]|login|session|token|jwt|unauthor|current_user|"
+                                                            r"g\.user|Authorization", body + fn["name"]):
+                        self.before_req[(fn["repo"], a.get("recv") or "app")].append(
+                            _ev("before_request", f"{a.get('recv') or 'app'}.{a['name']} → {fn['name']}()", fn["file"], fn["line"], fn["repo"]))
+        # NestJS 전역 가드 / APP_GUARD
+        self.global_guard = {}
+        for c in g.calls:
+            fn = g.funcs.get(c["caller"])
+            if not fn:
+                continue
+            if c["name"] == "useGlobalGuards" and any(S.auth_like(a["text"]) for a in c["args"]):
+                self.global_guard[fn["repo"]] = _ev("nest-global-guard", c["code"][:120], fn["file"], c["line"], fn["repo"], c["code"])
+            elif "APP_GUARD" in c["code"] or (c["name"] == "useClass" and "APP_GUARD" in c["code"]):
+                self.global_guard[fn["repo"]] = _ev("nest-app-guard", c["code"][:120], fn["file"], c["line"], fn["repo"], c["code"])
+        for fid, fn in g.funcs.items():
+            if fn["kind"] == "file" and fn["lang"] in ("typescript", "tsx", "javascript"):
+                for v, asg in (fn.get("assigns") or {}).items():
+                    for a in asg:
+                        if "APP_GUARD" in a.get("text", "") and S.auth_like(a.get("text", "")):
+                            self.global_guard.setdefault(fn["repo"], _ev("nest-app-guard", a["text"][:120], fn["file"], a["line"], fn["repo"]))
+        # Django REST framework 기본 권한 (settings.py REST_FRAMEWORK) / 로그인 미들웨어
+        self.drf_default = {}
+        for fid, fn in g.funcs.items():
+            if fn["kind"] != "file" or fn["lang"] != "python" or "settings" not in fn["file"]:
+                continue
+            for v in ("REST_FRAMEWORK", "MIDDLEWARE"):
+                for a in (fn.get("assigns") or {}).get(v, []):
+                    t = a.get("text", "")
+                    if v == "REST_FRAMEWORK" and re.search(r"DEFAULT_PERMISSION_CLASSES[^\]]*IsAuthenticated", t):
+                        self.drf_default[fn["repo"]] = _ev("drf-settings", "REST_FRAMEWORK.DEFAULT_PERMISSION_CLASSES = IsAuthenticated",
+                                                           fn["file"], a["line"], fn["repo"])
+                    if v == "MIDDLEWARE" and re.search(r"(?i)LoginRequired\w*Middleware", t):
+                        self.drf_default[fn["repo"]] = _ev("django-middleware", "로그인 필수 미들웨어", fn["file"], a["line"], fn["repo"])
+        # Laravel 라우트 판정용 인덱스 (진입점마다 전체 호출을 훑던 것을 한 번만)
+        self._calls_by_file_line = defaultdict(list)
+        for c in g.calls:
+            cf = g.funcs.get(c["caller"])
+            if cf is not None:
+                self._calls_by_file_line[(cf["repo"], cf["file"], c["line"])].append(c)
         for repo, xc in g.xconf.items():
             for s in xc.get("security", []):
                 self.path_rules[repo].append((s["patterns"], s["decision"], _ev(s["kind"], s["code"], s["file"],
@@ -154,6 +199,16 @@ class AuthDetector:
             argtxt = " ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, a.get("kv", {}).values()))
             if nm in PUB_ANNOS or S.public_like(nm):
                 return "PUBLIC", _ev("annotation", f"{where} @{nm}", fn["file"], a["line"], fn["repo"])
+            if nm in ("PreAuthorize", "Secured", "RolesAllowed") and re.search(r"permitAll|isAnonymous|IS_AUTHENTICATED_ANONYMOUSLY", argtxt):
+                return "PUBLIC", _ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"])
+            if nm in ("permission_classes", "authentication_classes"):
+                inner = argtxt.strip()
+                if not re.search(r"\w", inner.replace("[", "").replace("]", "")) or "AllowAny" in inner or \
+                        (re.search(r"OrReadOnly", inner) and getattr(self, "_cur_method", "") in ("GET", "HEAD", "OPTIONS")):
+                    return "PUBLIC", _ev("drf", f"{where} @{nm}({inner[:60]})", fn["file"], a["line"], fn["repo"])
+                return "REQUIRED", _ev("drf", f"{where} @{nm}({inner[:60]})", fn["file"], a["line"], fn["repo"])
+            if nm in ("method_decorator", "decorator_from_middleware", "apply_decorators", "use") and S.auth_like(argtxt):
+                return "REQUIRED", _ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"])
             if nm == "UseGuards" and not S.auth_like(argtxt):
                 continue
             if nm in REQ_ANNOS or S.auth_like(nm):
@@ -175,13 +230,20 @@ class AuthDetector:
         def result(status, ev, extra=()):
             return {"status": status, "decisive": ev, "evidence": [ev] + [x for x in extra if x is not ev][:5]}
 
-        # 1. 메서드 어노테이션/데코레이터
-        d = self._anno_decision(fn["annotations"], "메서드", fn)
+        self._cur_method = (e.get("method") or "").upper()
+        # 1. 메서드 어노테이션/데코레이터 (인터페이스에서 상속된 매핑이면 인터페이스 쪽도)
+        annos = list(fn["annotations"])
+        if e.get("anno_from") and e["anno_from"] in g.funcs:
+            annos += g.funcs[e["anno_from"]]["annotations"]
+        d = self._anno_decision(annos, "메서드", fn)
         if d:
             return result(*d)
-        for p, dv in (fn.get("param_defaults") or {}).items():
-            if "Depends(" in dv and S.auth_like(dv):
+        for p, dv in list((fn.get("param_defaults") or {}).items()) + list((fn.get("param_types") or {}).items()):
+            dv = str(dv)
+            if re.search(r"\b(Depends|Security)\(", dv) and S.auth_like(re.sub(r"^.*?(Depends|Security)\(", "", dv)):
                 return result("REQUIRED", _ev("fastapi-depends", f"파라미터 {p} = {dv[:60]}", fn["file"], fn["line"], repo))
+            if re.match(r"^(CurrentUser|AuthUser|LoggedInUser|User\w*Dep|TokenDep|CurrentActiveUser)$", dv):
+                return result("REQUIRED", _ev("fastapi-depends", f"파라미터 {p}: {dv} (인증 의존성 별칭)", fn["file"], fn["line"], repo))
         for an in sum(fn.get("param_annos", []), []):
             if an in ("AuthenticationPrincipal", "CurrentUser", "LoginUser") or S.auth_like(an):
                 evid.append(_ev("param", f"파라미터 @{an} (로그인 사용자 주입)", fn["file"], fn["line"], repo))
@@ -194,6 +256,10 @@ class AuthDetector:
                     return result(*d)
                 attrs = cc.get("attrs", {})
                 pc = attrs.get("permission_classes") or attrs.get("authentication_classes")
+                if pc is not None and not re.search(r"[A-Za-z]", pc.replace("[", "").replace("]", "").replace("(", "").replace(")", "")):
+                    return result("PUBLIC", _ev("drf", f"{cc['name']}.permission_classes = {pc} (빈 목록)", cc["file"], cc["line"], repo))
+                if pc and re.search(r"OrReadOnly", pc) and self._cur_method in ("GET", "HEAD", "OPTIONS"):
+                    return result("PUBLIC", _ev("drf", f"{cc['name']}.permission_classes = {pc} (읽기 허용)", cc["file"], cc["line"], repo))
                 if pc:
                     if "AllowAny" in pc:
                         return result("PUBLIC", _ev("drf", f"{cc['name']}.permission_classes = {pc}", cc["file"], cc["line"], repo))
@@ -211,13 +277,28 @@ class AuthDetector:
         note = e.get("note", "")
         if note.startswith("미들웨어:"):
             mws = [m.strip() for m in note[5:].split(",")]
-            am = [m for m in mws if S.auth_like(m.split("(")[0])]
+            pub = [m for m in mws if S.public_like(m)]
+            am = [m for m in mws if not S.public_like(m) and (S.auth_like(m.split("(")[0]) or
+                  any(S.auth_like(t) for t in re.findall(r"[A-Za-z_][\w:]*", m)))]
             if am:
                 return result("REQUIRED", _ev("route-middleware", f"라우트 미들웨어 {', '.join(am)}", e["file"], e["line"], repo, e["code"]))
+            if pub and not am:
+                return result("PUBLIC", _ev("route-middleware", f"선택 인증/로그인 미들웨어 {', '.join(pub)}", e["file"], e["line"], repo, e["code"]))
         if e["framework"] in ("laravel", "php-router"):
             d = self._laravel_route(e, fn)
             if d:
                 return result(*d)
+        # 3-1. 프레임워크 전역 설정
+        if e["framework"] == "nestjs" and repo in self.global_guard:
+            return result("REQUIRED", self.global_guard[repo])
+        if e["framework"] in ("drf", "django") and repo in self.drf_default:
+            return result("REQUIRED", self.drf_default[repo], evid)
+        if fn["lang"] == "python":
+            for a in fn["annotations"]:
+                recv = (a.get("recv") or "").split(".")[-1]
+                br = self.before_req.get((repo, recv)) or (self.before_req.get((repo, "app")) if recv else None)
+                if br:
+                    return result("REQUIRED", br[0], evid)
         # 4. 보안 설정 경로 규칙 (먼저 선언된 규칙 우선)
         for pats, dec, ev in self.path_rules.get(repo, []):
             if any(path_match(p, path) for p in pats):
@@ -270,11 +351,8 @@ class AuthDetector:
     def _laravel_route(self, e, fn):
         g = self.g
         repo, file = e["repo"], e["file"]
-        for c in g.calls:
-            cf = g.funcs.get(c["caller"])
-            if cf is None or cf["repo"] != repo or cf["file"] != file:
-                continue
-            if c["line"] == e["line"] and c["name"] in ("middleware", "withoutMiddleware"):
+        for c in self._calls_by_file_line.get((repo, file, e["line"]), []):
+            if c["name"] in ("middleware", "withoutMiddleware"):
                 if any(S.auth_like(_strip(a["text"])) for a in c["args"]):
                     return ("PUBLIC" if c["name"] == "withoutMiddleware" else "REQUIRED",
                             _ev("laravel", f"라우트 ->{c['name']}(...)", file, c["line"], repo, c["code"]))

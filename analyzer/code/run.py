@@ -32,6 +32,7 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
     S.load_custom_rules(RULES_DIR)
     from ..review import store as RV
     RV.set_dir(out / "review")   # 승인된 호출 관계 보정을 그래프에 반영
+    RV.apply_sanitizers()        # 승인된 프로젝트 고유 검증 함수
     if not root.is_dir():
         raise SystemExit(f"폴더가 없습니다: {root}")
     repos = find_repos(root)

@@ -107,9 +107,6 @@ rule("java-groovy-eval", "CODE", "critical", "java", ["me", "x", "xy", "xyz"], r
 rule("java-mvel", "CODE", "critical", "java", ["eval", "compileExpression", "executeExpression"], recv=r"^MVEL$")
 rule("java-el", "CODE", "critical", "java", ["createValueExpression", "createMethodExpression", "createExpression",
                                              "createScript"], recv=r"(?i)factory|jexl|engine|expression")
-rule("java-velocity", "SSTI", "critical", "java", ["evaluate", "mergeTemplate"], recv=r"(?i)velocity|engine|ve$")
-rule("java-freemarker", "SSTI", "critical", "java", ["Template"], recv="new", kind="new", args=[1, 2],
-     code=r"StringReader")
 rule("java-ser-utils", "DESER", "critical", "java", ["deserialize"], recv=r"(?i)SerializationUtils|serializer|SerialUtil")
 rule("java-kryo", "DESER", "high", "java", ["readObject", "readClassAndObject"], recv=r"(?i)kryo|hessian|input|^in$")
 rule("java-jackson-typing", "DESER", "high", "java", ["enableDefaultTyping", "activateDefaultTyping",
@@ -261,6 +258,19 @@ rule("py-pandas-pickle", "DESER", "high", "python", ["read_pickle"], recv=r"^(pd
 rule("py-np-load", "DESER", "high", "python", ["load"], recv=r"^(np|numpy)$", code=r"allow_pickle\s*=\s*True")
 rule("py-lxml", "XXE", "high", "python", ["fromstring", "parse", "XML"], recv=r"(?i)^lxml", nocode=r"resolve_entities\s*=\s*False")
 rule("py-xml-entities", "XXE", "high", "python", ["fromstring", "parse", "XML", "XMLParser"], code=r"resolve_entities\s*=\s*True|load_dtd\s*=\s*True")
+rule("py-weak-random", "CONFIG", "low", "python", ["random", "randint", "randrange", "choice", "choices", "shuffle", "sample",
+                                                     "uniform", "getrandbits", "normalvariate", "gauss", "triangular", "betavariate",
+                                                     "expovariate", "gammavariate", "lognormvariate", "vonmisesvariate", "paretovariate",
+                                                     "weibullvariate", "randbytes"],
+     recv=r"^(random|rnd|np\.random|numpy\.random)$", nocode=r"SystemRandom|secrets\.", always=True)
+rule("py-cookie-insecure", "CONFIG", "low", "python", ["set_cookie"], ctx=r"secure\s*=\s*False", always=True)
+rule("py-cookie-nosecure", "CONFIG", "low", "python", ["set_cookie"], noctx=r"secure\s*=", always=True)
+rule("py-trust-session", "TRUST", "medium", "python", ["=[]", "setdefault", "update"], recv=r"(?i)(^|\.)session$", kind=None, args="all",
+     require_source=True)
+rule("py-ldap3", "LDAP", "high", "python", ["search", "search_s", "search_st", "search_ext", "search_ext_s"],
+     recv=r"(?i)conn|ldap|^l$|^c$|connection", args=[1], concat=True)
+rule("py-xxe-sax", "XXE", "high", "python", ["parseString", "parse", "make_parser"], recv=r"(?i)minidom|pulldom|sax|xml\.dom|parser",
+     if_file=r"feature_external_ges\s*,\s*True|feature_external_pes\s*,\s*True")
 rule("py-xpath", "XPATH", "high", "python", ["xpath", "find", "findall", "iterfind"], recv=r"(?i)tree|doc|root|etree|\)$",
      concat=True)
 rule("py-archive", "PATH", "high", "python", ["extractall", "extract"], recv=r"(?i)zip|tar|^z$|^t$|archive|^zf$|^tf$|\)$",
@@ -282,11 +292,16 @@ rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request
 rule("py-open", "PATH", "high", "python", ["open"], recv="")
 rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "copy", "copyfile", "move", "listdir",
                                                 "rename"], recv=r"^(os|shutil)$")
+# 존재/속성 확인 (파일 존재 여부 노출 · 경로 탐색) — 낮은 심각도
+rule("py-path-probe", "PATH", "low", "python", ["exists", "isfile", "isdir", "getsize", "getmtime", "stat", "access", "lstat",
+                                                "scandir", "walk", "glob", "mkdir", "makedirs"],
+     recv=r"^(os|os\.path|path|glob|shutil)$", args=[0])
+rule("py-pathlib-probe", "PATH", "low", "python", ["exists", "is_file", "is_dir", "stat", "glob", "rglob", "mkdir",
+                                                   "lstat", "samefile", "chmod", "symlink_to"],
+     recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True)
 rule("py-send-file", "PATH", "high", "python", ["send_file", "FileResponse"], args=[0])
 rule("py-send-from-dir", "PATH", "medium", "python", ["send_from_directory"], args=[0])
 rule("py-redirect", "REDIRECT", "medium", "python", ["redirect", "HttpResponseRedirect", "RedirectResponse"])
-rule("py-ssti", "SSTI", "critical", "python", ["render_template_string", "Template", "from_string"],
-     recv=r"^(?!string$|string\.)")
 
 # ===================================================================== JS / TS
 _JS_DB = (r"(?i)(db|pool|conn|connection|client|knex|sequelize|mysql|pg|repo|repository|manager|queryRunner|"
@@ -322,8 +337,6 @@ rule("js-eval", "CODE", "critical", "js", ["eval"], recv="")
 rule("js-timer-string", "CODE", "high", "js", ["setTimeout", "setInterval", "setImmediate"], recv=r"^(|window|global)$",
      require_source=True)
 rule("js-vm-script", "CODE", "critical", "js", ["Script"], recv="new", kind="new")
-rule("js-ssti", "SSTI", "critical", "js", ["render", "compile", "renderString", "template", "renderFile"],
-     recv=r"(?i)^(ejs|pug|jade|handlebars|hbs|nunjucks|_|lodash|dot|doT|mustache|Mustache|eta|liquid|twig|swig)$")
 rule("js-proto", "PROTO", "medium", "js", ["merge", "mergeWith", "defaultsDeep", "set", "setWith", "zipObjectDeep",
                                            "extend", "deepmerge", "deepMerge"],
      recv=r"^(_|lodash|\$|jQuery|hoek|Hoek|deepmerge|merge|)$", args="all", require_source=True)
@@ -416,6 +429,16 @@ rule("swift-trust-all", "CONFIG", "high", "swift", ["completionHandler"], recv="
      code=r"\.useCredential\s*,\s*URLCredential\(\s*trust:", always=True)
 rule("swift-log-secret", "CONFIG", "low", "swift", ["print", "NSLog", "debugPrint", "os_log"], recv="", code=r"(?i)password|token|secret", always=True)
 rule("swift-redirect", "REDIRECT", "medium", "swift", ["redirect"], recv=r"(?i)req|request|response|Response", require_source=True)
+
+# ============================================================ SSTI: 언어 · 템플릿 엔진별 (ssti_rules.py)
+from .ssti_rules import register as _register_ssti  # noqa: E402
+_register_ssti(rule)
+# 템플릿 자동 이스케이프 끄기 / 안전 표시 (XSS)
+rule("py-jinja-autoescape-off", "CONFIG", "medium", "python", ["Environment"], ctx=r"autoescape\s*=\s*False", always=True)
+rule("py-mark-safe", "XSS", "medium", "python", ["mark_safe", "Markup", "SafeString"], require_source=True)
+rule("java-th-utext-ctx", "XSS", "low", "java", ["setVariable"], recv=r"(?i)context|ctx", code=r"(?i)html|raw", require_source=True)
+rule("php-twig-autoescape-off", "CONFIG", "medium", "php", ["Environment", "Twig_Environment"], recv="new", kind="new",
+     ctx=r"['\"]autoescape['\"]\s*=>\s*false", always=True)
 
 # ============================================================ 서비스 거부 (외부 값이 크기/반복/대기/정규식을 정함)
 rule("java-dos-array", "DOS", "medium", "java", ["new[]"], recv="new", kind="new", args="all", require_source=True)
@@ -666,7 +689,7 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
     fam = family(lang)
     out = []
     for r in _R:
-        if r["fam"] != fam or call["kind"] != r["kind"]:
+        if r["fam"] != fam or (r["kind"] is not None and call["kind"] != r["kind"]):
             continue
         if r.get("name_re"):
             if not _rx(r["name_re"]).search(call["name"]):
@@ -757,17 +780,43 @@ def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> li
     return hits
 
 
+# 사용자 정의 검증 함수 (이름 기반 추정): 프로젝트가 직접 만든 escape/encode/sanitize 함수
+# 확정이 아니라 '추정' 으로 근거에 남기고, AI 검증 단계에서 실제 구현을 확인하게 한다
+CUSTOM_SANITIZER_NAMES = [
+    (re.compile(r"^(escape|encode|sanitiz\w*|clean|purify|strip_?tags|htmlspecialchars|htmlentities)_?(for_?)?_?(html|xml|xss|js|javascript|attr\w*|output|text|content)?$|"
+                r"^(html|xml|xss)_?(escape|encode|sanitiz\w*|clean)$|(escape|encode)(For)?(Html|Xml|JavaScript|Js|HtmlAttribute)\w*$", re.I),
+     {"XSS", "HEADER"}),
+    (re.compile(r"(escape|quote)_?sql|sql_?(escape|quote)|real_escape|escapeSql|quoteIdentifier|sanitiz\w*sql", re.I), {"SQLI"}),
+    (re.compile(r"secure_?filename|safe_?(path|join|filename|file_?name)|sanitiz\w*(path|file)|normaliz\w*_?path|validate_?path|"
+                r"is_?safe_?path|clean_?(path|filename)", re.I), {"PATH", "LFI"}),
+    (re.compile(r"(escape|quote)_?(shell|cmd|command|arg)\w*|sanitiz\w*(cmd|command|shell)", re.I), {"CMDI"}),
+    (re.compile(r"escape_?(ldap|filter|dn)\w*|ldap_?escape\w*|escapeLDAP\w*", re.I), {"LDAP"}),
+    (re.compile(r"escape_?xpath|xpath_?escape|sanitiz\w*xpath", re.I), {"XPATH"}),
+    (re.compile(r"(safe|validate|whitelist|allowlist|sanitiz)\w*_?(url|redirect|host)", re.I), {"REDIRECT", "SSRF"}),
+]
+
+
+def custom_sanitizer(call: dict, cat: str) -> dict | None:
+    nm = call.get("name") or ""
+    if not nm or nm.startswith(("=", "cast:")):
+        return None
+    for rx, cats in CUSTOM_SANITIZER_NAMES:
+        if cat in cats and rx.search(nm):
+            return {"id": "custom-name:" + nm, "fam": "*", "names": {nm}, "cats": cats, "custom": True}
+    return None
+
+
 def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
     fam = family(lang)
     for s in SANITIZERS:
-        if s["fam"] != fam or call["name"] not in s["names"] or cat not in s["cats"]:
+        if s["fam"] not in (fam, "*") or call["name"] not in s["names"] or cat not in s["cats"]:
             continue
         if s["recv"] is not None and not _rx(s["recv"]).search(call.get("recv", "")):
             continue
         if s["text"] and not _rx(s["text"]).search(call.get("text", "")):
             continue
         return s
-    return None
+    return custom_sanitizer(call, cat)
 
 
 def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], list[dict]]:
@@ -782,7 +831,8 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
     for c in calls:
         s = is_sanitizer(c, lang, cat)
         if s:
-            hit.append({"name": c["name"], "rule": s["id"], "text": c["text"], "idents": c["idents"]})
+            hit.append({"name": c["name"] + (" (사용자 정의 검증 · 이름 기반 추정)" if s.get("custom") else ""), "rule": s["id"],
+                        "text": c["text"], "idents": c["idents"]})
             san_texts.append(c["text"])
             text = text.replace(c["text"], "")
     for c in calls:

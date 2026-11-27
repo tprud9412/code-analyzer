@@ -68,6 +68,8 @@ COMMON_RULES = """
 - 목표는 '놓치지 않되 오탐은 줄이는 것'. 확인되면 report_finding 으로 보고하고, 확인해 보니 문제가 아니면 보고하지 않는다
   (기존 후보가 오탐이면 report_finding 에 verdict_hint=FALSE_POSITIVE 와 이유를 적어 보고한다).
 - 기존 후보를 확인한 것이면 candidate_key 를 꼭 적는다.
+- 경로 중간의 사용자 정의 검증 함수/래퍼/라이브러리(validator, filter, sanitize, escape, allowlist, 정규식 검사)는 구현을 열어 실제로 막는지 확인한다.
+  막지 못하면(부분 이스케이프, 정규화 전 검사, ^$ 없는 정규식, 대소문자 우회 등) 우회 방법을 reason 과 payload_hint 에 적는다.
 - 외부 노출 여부(EXTERNAL/INTERNAL)와 인증 필요 여부를 함께 판단해 적는다.
 - DAST 에서 바로 재현할 수 있게 request_template(메서드, URL, 파라미터, 페이로드 예)을 적는다.
 - key_conditions 에 진입점 → 위험 지점 사이 함수 경계마다 통과해야 하는 조건을 적는다
@@ -118,6 +120,8 @@ VERIFY_B = """너는 '반증 담당' 검증 에이전트다. 보고된 발견이
 외부에서 도달 불가(라우팅 없음, 테스트 코드, 죽은 코드), 프레임워크 기본 보호(ORM 바인딩, 템플릿 자동 이스케이프).
 반증 근거를 찾지 못하면 CONFIRMED/LIKELY 로 판정한다."""
 VERIFY_COMMON = """
+- 경로 중간의 프로젝트 고유 검증 함수/라이브러리는 구현을 직접 읽고 판단한다. 실제로 막는다면 submit_verdict 의 custom_sanitizers 로 제안한다
+  (승인되면 다음 분석부터 정적 분석이 그 함수를 검증 함수로 인식한다).
 판정: CONFIRMED / LIKELY / NEEDS_DYNAMIC / FALSE_POSITIVE / UNSURE. 다른 검증 에이전트의 결과는 볼 수 없다. 독립적으로 판단해라.
 도구로 실제 코드를 확인하고 마지막에 반드시 submit_verdict 를 호출한다. 한국어로 쓴다.
 [근거 규칙 — 지키지 않으면 판정은 UNSURE 로 처리된다]
@@ -577,6 +581,13 @@ def dual_verify_candidate(state, cand: dict, snippets: list[dict], log=print, st
          "request_template": cand.get("request_template", "")}
     rec = pl.save({"finding": f, "cand": cand, "consensus": cs, "agent_a": cs.get("agent_a"), "agent_b": cs.get("agent_b")})
     for ag in (cs.get("agent_a") or {}, cs.get("agent_b") or {}):
+        for cz in ag.get("custom_sanitizers") or []:
+            try:
+                store.add_correction({"op": "add_sanitizer", "name": cz.get("name"), "recv": cz.get("recv", ""), "cats": cz.get("cats") or [],
+                                      "file": cz.get("file", ""), "line": cz.get("line", 0), "reason": cz.get("reason", ""),
+                                      "lang": cand.get("lang", "")}, by=f"ai:{ag.get('model', '')}", from_key=cand["key"], status="proposed")
+            except (ValueError, TypeError):
+                pass
         for c in ag.get("corrections") or []:
             try:
                 store.add_correction(c, by=f"ai:{ag.get('model', '')}", from_key=cand["key"], status="proposed")

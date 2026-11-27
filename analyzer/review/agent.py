@@ -31,6 +31,9 @@ SYSTEM = """너는 소스코드 보안 검증 담당이다. 정적 분석 도구
 - 필드 추가(mass assignment) 후보는 요청 객체 → 엔티티 복사/저장 경로에서 그 필드가 실제로 반영되는지 확인해라.
 - 상태/단계 후보는 앞 단계 검증 없이 뒷 단계를 호출할 수 있는지, 서버가 상태를 다시 확인하는지 확인해라.
 - 정적으로 결론을 못 내면 NEEDS_DYNAMIC 으로 하고, test_request 에 실제로 보내볼 요청을 적어라.
+- 경로 중간의 사용자 정의 함수/라이브러리(검증기, validator, 필터, 래퍼, 커스텀 escape, allowlist 검사, 정규식 검사)는
+  반드시 구현을 열어서 실제로 그 유형을 막는지 확인해라 (예: escape 가 & < > " ' 를 모두 처리하는지, 경로 검사가 정규화 후 수행되는지,
+  정규식이 ^...$ 로 고정됐는지). 충분하면 custom_sanitizers 에 등록 제안, 우회 가능하면 이유를 reason 에 적어라.
 
 판정: CONFIRMED(취약 확인) / LIKELY(가능성 높음) / NEEDS_DYNAMIC(동적 확인 필요) / FALSE_POSITIVE(오탐) / UNSURE(판단 보류)
 도구 호출 횟수에 제한이 있으니 필요한 것부터 확인하고, 마지막에는 반드시 submit_verdict 를 호출해라.
@@ -64,6 +67,13 @@ TOOLS = [
          "reason": {"type": "string", "description": "판단 근거 요약 (한국어)"},
          "evidence": {"type": "array", "items": {"type": "object", "properties": {
              "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}},
+         "custom_sanitizers": {"type": "array", "description": "경로 중간에서 발견한 프로젝트 고유 입력 검증/변환 함수 (규칙에 없는 것). 실제 구현을 읽고 확인한 것만",
+                               "items": {"type": "object", "properties": {
+                                   "name": {"type": "string", "description": "함수/메서드 이름"},
+                                   "recv": {"type": "string", "description": "수신자/클래스 이름 정규식 (선택)"},
+                                   "cats": {"type": "array", "items": {"type": "string"}, "description": "실제로 막는 유형: XSS, SQLI, PATH, CMDI, SSRF, ..."},
+                                   "file": {"type": "string"}, "line": {"type": "integer"},
+                                   "reason": {"type": "string", "description": "왜 안전한지 (구현 근거, 우회 가능성)"}}}},
          "corrections": {"type": "array", "items": {"type": "object", "properties": {
              "op": {"type": "string", "enum": ["add_edge", "remove_edge", "add_entry"]},
              "src": {"type": "string"}, "dst": {"type": "string"}, "fid": {"type": "string"},
@@ -391,6 +401,13 @@ def review_candidate(state, cand: dict, snippets: list[dict], log=print, stop=la
                              "priority": prio if prio in ("P1", "P2", "P3") else "",
                              "duplicate_of": (final.get("duplicate_of") or "")[:40],
                              "sink_check": final.get("sink_check") if isinstance(final.get("sink_check"), (dict, list, str)) else None})
+    for cz in final.get("custom_sanitizers") or []:
+        try:
+            store.add_correction({"op": "add_sanitizer", "name": cz.get("name"), "recv": cz.get("recv", ""), "cats": cz.get("cats") or [],
+                                  "file": cz.get("file", ""), "line": cz.get("line", 0), "reason": cz.get("reason", "")},
+                                 by=f"ai:{cl.model}", from_key=cand["key"], status="proposed")
+        except (ValueError, TypeError) as e:
+            log(f"  [ai] 검증 함수 제안 무시: {e}")
     for c in final.get("corrections") or []:
         try:
             store.add_correction(c, by=f"ai:{cl.model}", from_key=cand["key"], status="proposed")

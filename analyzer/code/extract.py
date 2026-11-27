@@ -86,7 +86,8 @@ SOURCE_PATTERNS = {
 }
 SOURCE_PATTERNS["kotlin"] = SOURCE_PATTERNS["java"]     # 같은 JVM API (Spring/Servlet/Android)
 # 수신자 자체가 위험한 값인 호출 (Path(x).read_text(), zipfile.ZipFile(upload).extractall())
-_RECV_SINK_NAMES = {"read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink", "rmdir", "touch",
+_RECV_SINK_NAMES = {"exists", "is_file", "is_dir", "stat", "glob", "rglob", "mkdir", "resolve", "lstat", "samefile", "chmod",
+                    "symlink_to", "format", "format_map", "read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink", "rmdir", "touch",
                     "iterdir", "rename", "replace", "extractall", "extract"}
 
 TEXT_LIMIT = 300
@@ -112,8 +113,20 @@ _CONTROL = {"if_statement", "else_clause", "elif_clause", "switch_expression", "
             "lambda_expression", "arrow_function", "function_expression", "lambda", "conditional_expression",
             "ternary_expression", "if_expression", "when_expression", "when_entry", "guard_statement", "match_statement",
             "case_block", "try_expression", "catch_block", "with_statement", "colon_block", "else_if_clause"}
-_MUTATORS = {"append", "add", "addAll", "push", "unshift", "put", "putAll", "extend", "insert", "update", "setdefault",
+_MUTATORS = {"set", "setAttribute", "append", "add", "addAll", "push", "unshift", "put", "putAll", "extend", "insert", "update", "setdefault",
              "appendLine", "concat_", "addElement", "offer", "addLast", "addFirst", "push_back", "write", "writelines"}
+
+
+def _walk_type(n, ty: str):
+    st = list(n.children)
+    while st:
+        x = st.pop(0)
+        if x.type == ty:
+            yield x
+            continue
+        if x.type in ("match_statement",):
+            continue
+        st.extend(x.children)
 
 
 def lang_of(path: Path) -> str | None:
@@ -333,11 +346,18 @@ class FileExtractor:
                 if obj is not None and obj.type == "this" and fld is not None:
                     add("this." + _t(fld, self.src), owner)
                     continue
+                # obj.field: 필드 이름은 변수가 아니다 (File.separatorChar, Utils.TESTFILES_DIR) → 대상만 본다
+                if obj is not None:
+                    stack.append((obj, owner))
+                    continue
             if ty == "attribute" and self.family == "python":
                 obj = n.child_by_field_name("object")
                 attr = n.child_by_field_name("attribute")
                 if obj is not None and _t(obj, self.src) == "self" and attr is not None:
                     add("this." + _t(attr, self.src), owner)
+                    continue
+                if obj is not None:                 # helpers.utils.DIR → helpers 만 (utils/DIR 는 속성 이름)
+                    stack.append((obj, owner))
                     continue
             cname, parts = self._call_name(n)
             if cname:
@@ -357,7 +377,7 @@ class FileExtractor:
         def clean(lst):
             return [i for i in dict.fromkeys(lst)
                     if i not in ("this", "self", "true", "false", "null", "None", "True", "False", "undefined")
-                    and not _CONST_NAME.match(i)]
+                    and not (_CONST_NAME.match(i) and i not in self._local_upper())]
         idents, free = clean(idents), clean(free)
         for c in calls:
             c["idents"] = clean(c["idents"])
@@ -373,6 +393,12 @@ class FileExtractor:
         sources = [m.group(0) for m in self._source_re.finditer(text)]
         return {"text": text[:TEXT_LIMIT], "idents": idents, "literal": not idents and not sources,
                 "sources": sorted(set(sources)), "calls": calls, "free": free}
+
+    def _local_upper(self) -> set:
+        """현재 함수에서 대입된 대문자 이름 (RESPONSE = "" 같은 지역 변수)"""
+        if not self._fn_stack:
+            return set()
+        return {k for k in self._fn_stack[-1].get("assigns", {}) if _CONST_NAME.match(k)}
 
     def add_call(self, node: Node, name: str, recv: str, arg_nodes: list[Node], kind: str = "call",
                  arg_names: list[str | None] | None = None) -> dict | None:
@@ -469,6 +495,8 @@ class FileExtractor:
                 v = _ce_lit(vv.type, _t(vv, self.src))
                 if v is _CE_UNKNOWN:
                     v = _ce_eval(_t(vv, self.src), lc)
+            if not isinstance(v, (str, int, float, bool)) or isinstance(v, str) and len(v) > 500:
+                v = _CE_UNKNOWN                  # 기본 타입만 상수로 (캐시 JSON 저장 가능해야 함)
             if var in fn["assigns"] or v is _CE_UNKNOWN:
                 lc.pop(var, None)
                 lc[var + "#x"] = True
@@ -516,6 +544,14 @@ class FileExtractor:
         if cond is None or body is None:
             return
         ct, bt = _t(cond, self.src), _t(body, self.src)[:400]
+        if len(ct) <= 300 and self._GUARD_EXIT.search(bt):
+            m = re.search(r"""^\(?\s*['"](\.\./|\.\.\\\\|\.\.|/|\\\\)['"]\s+in\s+([A-Za-z_]\w*)\s*\)?$|"""
+                          r"""^\(?\s*([A-Za-z_$][\w$]*)\.(contains|includes|indexOf|find|startsWith)\(\s*['"](\.\.|\.\./|/)['"]\s*\)""", ct.strip())
+            if m:
+                var = m.group(2) or m.group(3)
+                self._fn_stack[-1].setdefault("guards", []).append({"var": var, "line": node.start_point[0] + 1, "kind": "path",
+                                                                     "text": ct[:120]})
+                return
         if len(ct) > 300 or not self._GUARD_FN.search(ct) or not self._GUARD_EXIT.search(bt):
             return
         negative = bool(re.search(r"^\s*\(?\s*!|\bnot\b|===?\s*(false|-1)|<\s*0|!==?\s*true|==\s*0\b", ct))
@@ -562,6 +598,32 @@ class FileExtractor:
                 dead.append((alt.start_byte, alt.end_byte))
             elif d is False:
                 dead.append((cons.start_byte, cons.end_byte))
+        elif c.type == "match_statement":
+            subj = c.child_by_field_name("subject")
+            if subj is None:
+                return
+            v = _ce_eval(_t(subj, self.src), consts)
+            if v is _CE_UNKNOWN:
+                return
+            clauses = [x for x in _walk_type(c, "case_clause")]
+            live = None
+            for i, cl in enumerate(clauses):
+                pats = [x for x in cl.named_children if x.type != "block"]
+                ptxt = " ".join(_t(x, self.src) for x in pats).strip()
+                if ptxt in ("_", ""):
+                    live = i if live is None else live
+                    break
+                if " if " in ptxt:
+                    return                     # 가드가 있는 case 는 판단하지 않음
+                vals = [_ce_lit("", x.strip()) for x in ptxt.split("|")]
+                if any(x is _CE_UNKNOWN for x in vals):
+                    return
+                if v in vals:
+                    live = i
+                    break
+            for i, cl in enumerate(clauses):
+                if i != live:
+                    dead.append((cl.start_byte, cl.end_byte))
         elif c.type in ("switch_expression", "switch_statement"):
             cond = c.child_by_field_name("condition") or c.child_by_field_name("value")
             body = c.child_by_field_name("body")
@@ -627,7 +689,7 @@ class FileExtractor:
 
     def _visit_child(self, c: Node, visitor):
         if True:
-            if c.type in ("if_statement", "switch_expression", "switch_statement"):
+            if c.type in ("if_statement", "switch_expression", "switch_statement", "match_statement"):
                 self._mark_dead_branches(c)
             if c.type == "return_statement" and c.named_children and self._fn_stack and \
                     self._fn_stack[-1].get("kind") != "file":
@@ -724,7 +786,8 @@ class FileExtractor:
                             pn = pn.child_by_field_name("name") if pn is not None else None
                         pname = _t(pn, self.src)
                         params.append(pname)
-                        ptypes[pname] = self._simple_type(_t(p.child_by_field_name("type"), self.src))
+                        _pt = _t(p.child_by_field_name("type"), self.src)
+                        ptypes[pname] = self._simple_type(_pt) + ("[]" if "[]" in _pt or p.type == "spread_parameter" else "")
                         pm = next((c for c in p.children if c.type == "modifiers"), None)
                         pannos.append([a["name"] for a in self._java_annotations(pm)])
             fn = self.new_function(name, node, params, kind="method", annotations=self._java_annotations(mods),
@@ -895,6 +958,21 @@ class FileExtractor:
                 self.visit_children(body, self.visit_python)
             self._fn_stack.pop()
             return
+        if ty == "assignment":
+            _lft = node.child_by_field_name("left")
+            _rgt = node.child_by_field_name("right")
+            if _lft is not None and _lft.type == "subscript" and _rgt is not None:
+                _obj = _lft.child_by_field_name("value")
+                _key = _lft.child_by_field_name("subscript")
+                if _obj is not None:
+                    self.add_call(node, "=[]", _t(_obj, self.src)[:80], [x for x in (_key, _rgt) if x is not None], kind="assign")
+                    _on = _t(_obj, self.src)
+                    if _key is not None and re.match(r"^[A-Za-z_]\w*$", _on) and self._fn_stack and not self._in_dead(node):
+                        _ki, _vi = self.analyze_expr(_key), self.analyze_expr(_rgt)
+                        self._fn_stack[-1].setdefault("coll_ops", {}).setdefault(_on, []).append(
+                            {"op": "put", "line": node.start_point[0] + 1,
+                             "args": [{k: x.get(k) for k in ("text", "idents", "sources", "literal", "calls")} for x in (_ki, _vi)]})
+
         if ty == "assignment" or ty == "augmented_assignment":
             left = node.child_by_field_name("left")
             right = node.child_by_field_name("right")
@@ -1681,6 +1759,8 @@ def scan_imports(family: str, text: str) -> dict:
                 name, _, alias = part.strip().partition(" as ")
                 name = name.strip()
                 imports[(alias or name).strip()] = {"mod": name, "name": "*"}
+                if not alias and "." in name:
+                    imports.setdefault(name.split(".")[0], {"mod": name.split(".")[0], "name": "*"})
     elif family == "php":
         m = _PHP_NS.search(text)
         pkg = m.group(1) if m else ""

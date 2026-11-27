@@ -113,7 +113,9 @@ def _is_module(fn: dict, name: str) -> bool:
                           (imp.get("name") or "")[:1].islower() and fn["lang"] == "python")
 
 
-def _safe_param(fn: dict, name: str) -> bool:
+def _safe_param(fn: dict, name: str, cat: str = "") -> bool:
+    if cat in ("DOS", "RACE"):
+        return False                      # 숫자여도 크기/반복 횟수를 정할 수 있음
     try:
         i = fn["params"].index(name)
         if set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else []) & SAFE_PARAM_ANNOS:
@@ -162,10 +164,10 @@ def _java_pkg_token(fn: dict, name: str) -> bool:
         texts += [c["code"] for c in _G._calls_by_caller.get(fn["id"], [])][:400]
     seen = pkg = 0
     rx_any = re.compile(r"(?<![\w$])" + re.escape(name) + r"\b")
-    rx_pkg = re.compile(r"(?:[a-z_]\w*\.)*(?<![\w$])" + re.escape(name) + r"(?:\.[a-z_]\w*)*\.[A-Z]")
-    rx_mid = re.compile(r"[a-z_]\w*\." + re.escape(name) + r"\.")
+    rx_pkg = re.compile(r"(?:[a-z_]\w*\s*\.\s*)*(?<![\w$])" + re.escape(name) + r"(?:\s*\.\s*[a-z_]\w*)*\s*\.\s*[A-Z]")
+    rx_mid = re.compile(r"[a-z_]\w*\s*\.\s*" + re.escape(name) + r"\s*\.")
     # 줄바꿈으로 끊긴 완전한 이름 (org.owasp ↵ .benchmark.Utils): 패키지 루트 뒤에 오는 소문자 조각
-    rx_root = re.compile(r"(?<![\w$.])(?:" + "|".join(sorted(_JAVA_PKG_ROOTS)) + r")\.(?:[a-z_]\w*\.)*" + re.escape(name) + r"\b")
+    rx_root = re.compile(r"(?<![\w$.])(?:" + "|".join(sorted(_JAVA_PKG_ROOTS)) + r")\s*\.\s*(?:[a-z_]\w*\s*\.\s*)*" + re.escape(name) + r"\b")
     for t in texts:
         for m in rx_any.finditer(t):
             seen += 1
@@ -292,13 +294,38 @@ def _unq(t: str):
     return None
 
 
+_SUB_RX = re.compile(r"^\s*([A-Za-z_]\w*)\[\s*(['\"][^'\"]*['\"]|-?\d+)\s*\]\s*;?\s*$")
+
+
 def _collection_get(fn: dict, a: dict):
     """bar = map.get("keyA") / bar = list.get(1) 를 같은 함수의 put/add/remove 순서로 계산.
     반환: 실제로 꺼낸 값의 인자 정보 dict, 값 없음이면 {} , 계산 불가면 None"""
     m = _GET_RX.match(a.get("text") or "")
-    if not m:
-        return None
-    var, _, key = m.group(1), m.group(2), _unq(m.group(3))
+    m2 = re.match(r"^\s*\(?\s*(?:\([\w.<>\[\]]+\)\s*)?([A-Za-z_$][\w$]*)\.(get|getint|getboolean|getfloat)\(\s*(['\"][^'\"]*['\"])\s*,\s*(['\"][^'\"]*['\"])\s*\)\s*\)?\s*;?\s*$",
+                  a.get("text") or "")
+    if m2:                                   # configparser: conf.get(section, key) ← conf.set(section, key, value)
+        var, key2 = m2.group(1), (_unq(m2.group(3)), _unq(m2.group(4)))
+        ops = [o for o in (fn.get("coll_ops") or {}).get(var, []) if o["line"] <= a["line"]]
+        if not ops:
+            return None
+        val = None
+        for o in sorted(ops, key=lambda o: o["line"]):
+            if o["op"] == "set" and len(o["args"]) >= 3:
+                k = (_unq(o["args"][0].get("text")), _unq(o["args"][1].get("text")))
+                if None in k:
+                    return None
+                if k == key2:
+                    val = o["args"][2]
+            elif o["op"] not in ("set",):
+                continue
+        return val or {}
+    if m:
+        var, _, key = m.group(1), m.group(2), _unq(m.group(3))
+    else:
+        m = _SUB_RX.match(a.get("text") or "")        # 파이썬/JS m['k'], arr[0]
+        if not m:
+            return None
+        var, key = m.group(1), _unq(m.group(2))
     ops = [o for o in (fn.get("coll_ops") or {}).get(var, []) if o["line"] <= a["line"]]
     if not ops or key is None:
         return None
@@ -463,12 +490,12 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                 work.extend((i, a["line"]) for i in ids)
             pi = _param_index(fn, base)
             all_san = all(S.effective(a, fn["lang"], cat)[2] for a in asg)
-            if pi is not None and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi]):
+            if pi is not None and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi], cat):
                 res["params"].add(pi)
             continue
         pi = _param_index(fn, base)
         if pi is not None:
-            if _safe_param(fn, fn["params"][pi]):
+            if _safe_param(fn, fn["params"][pi], cat):
                 res["sanitized"].append({"var": v, "line": fn["line"], "text": f"{fn['params'][pi]}: "
                                          f"{(fn.get('param_types') or {}).get(fn['params'][pi])}", "names": ["타입 변환"]})
             else:

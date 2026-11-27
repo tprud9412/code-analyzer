@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "22"
+CACHE_VERSION = "30"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1421,7 +1421,7 @@ class Graph:
             name = self._canon_name(call, fn)
             c2 = {**call, "name": name} if name != call["name"] else call
             # 값 문맥: 인자/수신자 변수에 대입된 식 (설정형 규칙이 algorithm 변수 등의 실제 값을 볼 수 있게)
-            ctxv = [a.get("text", "") for a in call["args"][:4] if a.get("literal")]   # 여러 줄 호출의 리터럴 인자
+            ctxv = [(a["name"] + "=" if a.get("name") else "") + a.get("text", "") for a in call["args"][:8] if a.get("literal")]
             for a in call["args"][:3] + ([{"text": call["recv"]}] if call.get("recv") else []):
                 t = (a.get("text") or "").strip()
                 if re.match(r"^[A-Za-z_$][\w$]*$", t):
@@ -1441,6 +1441,15 @@ class Graph:
                             pass
                     if re.search(r["unless_file"], file_code[key]):
                         continue
+                if r.get("if_file"):
+                    key = (fn["repo"], fn["file"])
+                    if key not in file_code:
+                        try:
+                            file_code[key] = (self.root / fn["repo"] / fn["file"]).read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            file_code[key] = ""
+                    if not re.search(r["if_file"], file_code[key]):
+                        continue
                 hits = S.sink_args(c2, r, fn["lang"], fn)
                 if not hits:
                     continue
@@ -1453,6 +1462,9 @@ class Graph:
                 sev = r["sev"]
                 detail = f"{call['recv'] + '.' if call['recv'] and call['recv'] != 'new' else ''}{call['name']}() 인자 " \
                          f"#{','.join('수신자' if i == -2 else str(i) for i in hits)}"
+                if r.get("engine"):
+                    detail += f" · {r['engine']} ({ {'source': '템플릿 문자열', 'name': '템플릿 이름', 'options': '렌더 옵션'}.get(r.get('pattern'), '') })" \
+                              f" · 확인: {r.get('probe', '')}"
                 if r["cat"] == "SSRF" and args and all(self._FIXED_HOST.match(a.get("text", "")) for a in args):
                     sev = "low"
                     detail += " · 호스트 고정 (경로만 조작 가능)"
@@ -1463,7 +1475,7 @@ class Graph:
                 self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": r["cat"], "sev": sev,
                                    "file": fn["file"], "line": call["line"], "code": call["code"],
                                    "repo": fn["repo"], "args": args, "require_source": bool(r.get("require_source")),
-                                   "detail": detail})
+                                   "detail": detail, **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})
                 break
         self._return_sinks(seen_line)
         self._extra_sinks(seen_line)
@@ -1529,6 +1541,34 @@ class Graph:
     _REDIRECT_RET = re.compile(r"""^\s*["']redirect:[^"']*["']\s*\+|^\s*["']forward:[^"']*["']\s*\+""")
     _HTML_RET = re.compile(r"""["'`][^"'`]*<[a-zA-Z/!][^"'`]*["'`]""")
 
+    _PY_NON_HTML_RET = re.compile(r"^\s*(jsonify|json\.|JSONResponse|JsonResponse|redirect|send_file|send_from_directory|render_template\(\s*['\"]|"
+                                  r"Response\(.*mimetype\s*=\s*['\"](?!text/html)|abort|HttpResponseRedirect|FileResponse|\{|\[|None\b|True\b|False\b|\d)")
+    _flask_cache: dict = {}
+
+    _DB_RESULT = re.compile(r"\b(execute|executemany|query|fetch\w*|scalars?|scalar_one\w*|first|one|all|objects|select|"
+                            r"find\w*|get_or_404|filter\w*|aggregate|read_sql\w*|cursor)\s*\(")
+
+    def _from_db(self, fn: dict, text: str) -> bool:
+        """반환값이 DB 조회 결과에서 온 값인지 (반사형 XSS 가 아닌 저장 데이터 출력 → 반환값 sink 에서 제외)"""
+        if self._DB_RESULT.search(text):
+            return True
+        for v in re.findall(r"[A-Za-z_]\w*", text)[:6]:
+            for a in (fn.get("assigns") or {}).get(v, [])[:4]:
+                if self._DB_RESULT.search(a.get("text", "")):
+                    return True
+        return False
+
+    def _flask_like(self, fn: dict) -> bool:
+        k = (fn["repo"], fn["file"])
+        if k not in self._flask_cache:
+            try:
+                txt = (self.root / fn["repo"] / fn["file"]).read_text(encoding="utf-8", errors="replace")[:20000]
+            except OSError:
+                txt = ""
+            self._flask_cache[k] = bool(re.search(r"(?m)^\s*(from\s+flask\b|import\s+flask\b|from\s+django\.http\s+import)", txt))
+        e = self.entries.get(fn["id"]) or {}
+        return self._flask_cache[k] and e.get("framework") not in ("drf", "fastapi")
+
     def _return_sinks(self, seen_line: set) -> None:
         """반환값 sink: Spring "redirect:"+x / 뷰 이름 조립, HTML 문자열을 직접 반환하는 핸들러 (XSS)"""
         for fid, e in self.entries.items():
@@ -1547,6 +1587,9 @@ class Graph:
                     cat, rule, sev = "SSTI", "java-view-name", "medium"
                 elif self._HTML_RET.search(text) and re.search(r"\+|%|\.format\(|\$\{|^[fF][\"']|\{\w+\}", text):
                     cat, rule, sev = "XSS", f"{S.family(fn['lang'])}-return-html", "medium"
+                elif fn["lang"] == "python" and self._flask_like(fn) and not self._PY_NON_HTML_RET.match(text) and                         not self._from_db(fn, text):
+                    # Flask/Django: 핸들러가 돌려준 문자열은 text/html 응답 본문 → 외부 값이 이스케이프 없이 들어가면 XSS
+                    cat, rule, sev = "XSS", "py-return-body", "medium"
                 if not cat or (fid, a["line"], cat) in seen_line:
                     continue
                 seen_line.add((fid, a["line"], cat))

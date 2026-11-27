@@ -129,7 +129,9 @@ class Mock(BaseHTTPRequestHandler):
                                           "evidence": [{"repo": "grp/legacy-batch", "file": "a", "line": 3, "note": "source"},
                                                        {"repo": "grp/legacy-batch", "file": "x", "line": 5, "note": "sink"}]})
         if "'반증 담당'" in sysm:                         # 근거 없이 오탐 주장 → 게이트에서 UNSURE
-            return act("submit_verdict", {"verdict": "FALSE_POSITIVE", "confidence": "high", "reason": "아마 안전"})
+            return act("submit_verdict", {"verdict": "FALSE_POSITIVE", "confidence": "high", "reason": "아마 안전",
+                                          "custom_sanitizers": [{"name": "cleanBatchSql", "cats": ["SQLI"], "file": "x", "line": 2,
+                                                                 "reason": "허용 컬럼만 통과"}]})
         if "구조를 정리하는 담당" in msgs[0]["content"]:   # 구조 분석
             repo = packet.split("\n", 1)[0][len("# 레포 "):]
             if used == 0:
@@ -267,6 +269,14 @@ def main() -> int:
         check(bool(res["coverage"]) and res["coverage"][0]["hypotheses"] >= 1, "모듈별 커버리지 기록")
         rec4 = dual_verify_candidate(st, cand, sn, log=lambda m: None)
         check(rec4["source"] == "llm-consensus" and rec4.get("severity"), "검토 대상 검증도 이중 검증 합의로 저장")
+        sz = [c for c in RV.corrections() if c["op"] == "add_sanitizer" and c["name"] == "cleanBatchSql"]
+        check(bool(sz) and sz[-1]["status"] == "proposed", "AI 가 찾은 프로젝트 검증 함수는 제안(proposed)으로만 저장")
+        from analyzer.code import sinks as S0
+        check(S0.is_sanitizer({"name": "cleanBatchSql", "recv": "", "text": "cleanBatchSql(x)"}, "java", "SQLI") is None, "승인 전에는 반영 안 됨")
+        RV.set_correction_status(sz[-1]["id"], "accepted")
+        RV.apply_sanitizers()
+        check(S0.is_sanitizer({"name": "cleanBatchSql", "recv": "", "text": "cleanBatchSql(x)"}, "java", "SQLI") is not None,
+              "승인 후 다음 분석부터 sanitizer 로 인식")
 
         # ---- 자유 질문 (채팅)
         import time as _t

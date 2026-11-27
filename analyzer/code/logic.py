@@ -274,10 +274,22 @@ class LogicAnalyzer:
             idx = self.call_idx.get(id(c))
             tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["dst"] in g.funcs}
             dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds
-            if DATA_WRITE_RE.match(nm) and (dao or nm.lower().startswith(("delete", "remove", "destroy", "save", "insert", "upsert"))):
+            sqltxt = " ".join(a.get("text", "") for a in c["args"][:2])
+            if nm in ("query", "execute", "exec", "raw", "executeQuery", "executeUpdate", "update", "run", "all", "get",
+                      "fetchone", "fetchall", "prepare", "statement", "select", "insert", "delete") and \
+                    re.search(r"(?i)\b(UPDATE\s+\w+\s+SET|INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|REPLACE\s+INTO)\b", sqltxt):
+                out.append({"op": "write", "call": c, "idx": idx})
+            elif nm in ("query", "execute", "exec", "raw", "executeQuery", "all", "get", "select", "fetchone", "fetchall") and \
+                    re.search(r"(?i)\bSELECT\b[\s\S]*\bFROM\b", sqltxt):
+                out.append({"op": "read", "call": c, "idx": idx})
+            elif DATA_WRITE_RE.match(nm) and (dao or nm.lower().startswith(("delete", "remove", "destroy", "save", "insert", "upsert"))):
                 out.append({"op": "write", "call": c, "idx": idx})
             elif DATA_READ_RE.match(nm) and dao:
                 out.append({"op": "read", "call": c, "idx": idx})
+            elif (nm.startswith(("debit", "credit", "decrease", "increase", "deduct", "withdraw", "deposit", "transfer", "charge",
+                                 "refund", "consume", "reserve", "redeem", "add", "subtract", "minus", "plus", "incr", "decr")) and
+                  re.search(r"(?i)repo|dao|mapper|service|store|db|repository", c["recv"] or "")):
+                out.append({"op": "write", "call": c, "idx": idx})
         return out
 
     # ------------------------------------------------------------ 입력 지점
@@ -847,15 +859,17 @@ class LogicAnalyzer:
                               "DB 조건부 갱신(UPDATE ... WHERE balance >= ?)이나 잠금이 다른 계층에 있는가?"],
                 "request_template": self._request(fid, p, mode="plain") + "\n\n# DAST: 위 요청을 동시에 20~50개 전송 (Turbo Intruder / 병렬 클라이언트)",
             })
-        if len(writers) >= 2 and not tx_ev:
+        write_ops = [d for d in p["data"] if d["op"] == "write" and d.get("depth", 0) <= 2]
+        if (len(writers) >= 2 or len({(d.get("line"), d.get("file")) for d in write_ops}) >= 2) and not tx_ev:
             score = 4 + base_score
             out.append({
                 "key": _key("RACE", fn["repo"], fn["file"], self.label(fid), "tx"),
                 "type": "RACE", "cat": "RACE", "priority": "P2" if score >= 6 else "P3", "score": score,
                 "title": f"{e.get('method')} {e.get('path')} — 여러 쓰기가 하나의 트랜잭션으로 묶이지 않음",
-                "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
+                "repo": fn["repo"], "file": (write_ops[-1].get("file") if write_ops else fn["file"]) or fn["file"],
+                "line": max((d.get("line") or 0) for d in write_ops) if write_ops else fn["line"], "fid": fid, "fn": self.label(fid),
                 "entry": self._entry_info(fid, p),
-                "flags": [f"쓰기 함수 {len(writers)}개: " + ", ".join(self.label(w) for w in list(writers)[:4]),
+                "flags": [f"쓰기 {max(len(writers), len(write_ops))}건: " + ", ".join(self.label(w) for w in list(writers)[:4]),
                           "@Transactional / transaction.atomic / DB::transaction 등이 보이지 않음 (부분 실패·중간 상태 노출·동시성 문제)"],
                 "evidence": [{k: v for k, v in d.items() if k not in ("op", "fid", "depth")} for d in writes[:8]],
                 "facts": {"writers": [self.label(w) for w in writers]},

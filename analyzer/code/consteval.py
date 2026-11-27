@@ -14,6 +14,8 @@ _UNKNOWN = object()
 
 def literal_value(node_type: str, text: str):
     t = text.strip()
+    if not node_type and len(t) >= 2 and t[0] in "\"'" and t[-1] == t[0] and t[0] not in t[1:-1].replace("\\" + t[0], ""):
+        return t[1:-1]                    # 노드 종류 없이 텍스트만 받은 경우 ('A', "x")
     if node_type in ("decimal_integer_literal", "integer", "number", "hex_integer_literal") or re.fullmatch(r"-?\d+[lL]?", t):
         try:
             return int(t.rstrip("lL"), 0)
@@ -43,12 +45,32 @@ _OPS = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lamb
         ast.Mod: lambda a, b: a % b, ast.FloorDiv: lambda a, b: a // b,
         ast.Div: lambda a, b: (a // b if isinstance(a, int) and isinstance(b, int) else a / b)}
 _CMP = {ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b, ast.Lt: lambda a, b: a < b, ast.LtE: lambda a, b: a <= b,
-        ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b}
+        ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b,
+        ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}
 
 
 def _ev(n):
     if isinstance(n, ast.Constant):
         return n.value
+    if isinstance(n, ast.Subscript):
+        v = _ev(n.value)
+        sl = n.slice
+        if v is _UNKNOWN or not isinstance(v, (str, list, tuple)):
+            return _UNKNOWN
+        try:
+            if isinstance(sl, ast.Slice):
+                lo = _ev(sl.lower) if sl.lower is not None else None
+                hi = _ev(sl.upper) if sl.upper is not None else None
+                if lo is _UNKNOWN or hi is _UNKNOWN:
+                    return _UNKNOWN
+                return v[lo:hi]
+            i = _ev(sl)
+            return v[i] if isinstance(i, int) else _UNKNOWN
+        except Exception:  # noqa: BLE001
+            return _UNKNOWN
+    if isinstance(n, (ast.List, ast.Tuple, ast.Set)):
+        vals = [_ev(x) for x in n.elts]
+        return _UNKNOWN if any(x is _UNKNOWN for x in vals) else (set(vals) if isinstance(n, ast.Set) else vals)
     if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
         a, b = _ev(n.left), _ev(n.right)
         if a is _UNKNOWN or b is _UNKNOWN:
@@ -127,9 +149,9 @@ def evaluate(expr: str, consts: dict):
 
     e = re.sub(r"(\"[^\"]*\"|'[^']*'|\$?[A-Za-z_]\w*)\.charAt\(\s*(\d+)\s*\)", charat, e)
     e = re.sub(r"(?:\b(\$?[A-Za-z_]\w*)\.length\(\)|\b(?:len|strlen)\(\s*(\$?[A-Za-z_]\w*)\s*\))", length, e)
-    if "(" in re.sub(r"\(\s*[\d\w'\"+\-*/%<>=!&| .]*\)", "", e) and re.search(r"\w\(", e):
+    if re.search(r"\b(?!in\b|not\b|and\b|or\b)[A-Za-z_]\w*\s*\(", e):
         return _UNKNOWN          # 다른 함수 호출이 남아 있으면 모름
-    if re.search(r"\w\(", e):
+    if re.search(r"(?<!\bin)(?<!\bnot)(?<!\band)(?<!\bor)\b\w+\(", e):
         return _UNKNOWN
     e = e.replace("===", "==").replace("!==", "!=").replace("&&", " and ").replace("||", " or ")
     e = re.sub(r"!(?!=)", " not ", e)

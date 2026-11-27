@@ -15,7 +15,7 @@ from pathlib import Path
 
 VERDICTS = {"CONFIRMED": "취약 확인", "LIKELY": "가능성 높음", "NEEDS_DYNAMIC": "동적 확인 필요",
             "FALSE_POSITIVE": "오탐", "UNSURE": "판단 보류"}
-OPS = {"add_edge", "remove_edge", "add_entry", "add_link", "alias"}
+OPS = {"add_edge", "remove_edge", "add_entry", "add_link", "alias", "add_sanitizer"}
 EDGE_TYPES = {"call", "http", "event"}
 _lock = threading.Lock()
 REVIEW_DIR: Path | None = None
@@ -122,15 +122,41 @@ def add_correction(c: dict, by: str = "", from_key: str = "", status: str = "pro
         raise ValueError("src_repo, dst_repo 가 필요합니다")
     if op == "alias" and not (c.get("name") and c.get("repo")):
         raise ValueError("name(서비스 이름/호스트), repo 가 필요합니다")
+    if op == "add_sanitizer" and not (c.get("name") and c.get("cats")):
+        raise ValueError("name(검증 함수 이름), cats(막는 유형 목록) 가 필요합니다")
     et = (c.get("etype") or ("http" if op == "add_link" else "call")).lower()
     rec = {"id": secrets.token_hex(6), "op": op, "src": c.get("src", ""), "dst": c.get("dst", ""), "fid": c.get("fid", ""),
            "etype": et if et in EDGE_TYPES else "call", "src_repo": c.get("src_repo", ""), "dst_repo": c.get("dst_repo", ""),
            "kind": (c.get("kind") or "")[:30], "name": (c.get("name") or "")[:200], "repo": c.get("repo", ""),
            "method": c.get("method", ""), "path": c.get("path", ""), "reason": (c.get("reason") or "")[:2000],
            "file": c.get("file", ""), "line": int(c.get("line") or 0), "by": by[:80], "from_key": from_key,
+           "cats": [str(x).upper()[:20] for x in (c.get("cats") or [])][:10] if op == "add_sanitizer" else [],
+           "recv": (c.get("recv") or "")[:200] if op == "add_sanitizer" else "",
+           "lang": (c.get("lang") or "")[:20] if op == "add_sanitizer" else "",
            "status": status, "at": time.time()}
     _append("corrections.jsonl", rec)
     return rec
+
+
+def apply_sanitizers() -> int:
+    """승인된 '프로젝트 고유 검증 함수' 를 sanitizer 규칙으로 등록 (분석 시작 시 호출)"""
+    from ..code import sinks as S
+    n = 0
+    have = {x["id"] for x in S.SANITIZERS}
+    for c in corrections():
+        if c.get("op") != "add_sanitizer" or c.get("status") != "accepted":
+            continue
+        sid = f"approved:{c['name']}:{','.join(c.get('cats') or [])}"
+        if sid in have:
+            continue
+        lang = c.get("lang") or "*"
+        fam = S.family(lang) if lang != "*" else "*"
+        S.sanitizer(sid, fam, [c["name"]], set(c.get("cats") or []), recv=c.get("recv") or None)
+        have.add(sid)
+        n += 1
+    if n:
+        print(f"[rules] 승인된 프로젝트 검증 함수 {n}개를 sanitizer 로 반영")
+    return n
 
 
 def set_correction_status(cid: str, status: str) -> None:

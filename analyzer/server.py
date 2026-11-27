@@ -113,6 +113,10 @@ class State:
     # ------------------------------------------------------------------ build
     def _build_graph(self, root: Path, run_dir: Path, only: str | None) -> tuple[Graph, dict]:
         S.load_custom_rules(RULES_DIR)
+        try:
+            RV.apply_sanitizers()
+        except Exception as e:  # noqa: BLE001
+            print(f"[rules] 검증 함수 반영 실패: {e}")
         if not root.is_dir():
             raise SystemExit(f"폴더가 없습니다: {root}")
         repos = find_repos(root)
@@ -1156,7 +1160,8 @@ def _dast_detail(st, c: dict, cur: dict) -> dict:
         "auth_required": (en.get("auth") or "") not in ("PUBLIC", ""),
         "request_template": c.get("request_template") or cur.get("test_request") or "",
         "key_conditions": cur.get("key_conditions") or [],
-        "payload_hint": cur.get("payload_hint") or "",
+        "payload_hint": cur.get("payload_hint") or ((f or {}).get("sink") or {}).get("probe", ""),
+        "template_engine": ((f or {}).get("sink") or {}).get("engine", ""),
         "oracle": {"SQLI": "에러 메시지/응답 길이·시간 차이", "CMDI": "시간 지연/OOB DNS", "SSRF": "OOB 콜백/내부 응답",
                    "XSS": "응답에 페이로드 그대로 반사", "PATH": "/etc/passwd 등 파일 내용", "REDIRECT": "Location 헤더가 외부 도메인",
                    "AUTHZ": "다른 계정/권한 없는 토큰으로도 200", "IDOR": "남의 리소스가 반환", "RACE": "한도 초과 처리/중복 처리",

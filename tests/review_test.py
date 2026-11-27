@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 from analyzer.review import llm as LLM  # noqa: E402
 from analyzer.review import store as RV  # noqa: E402
 
-KEY = "sk-test-1234567890"
+KEY = "fake-test-key-000000"   # 실제 키 아님
 CALLS = {"n": 0, "auth_fail": 0}
 
 
@@ -78,6 +78,16 @@ class Mock(BaseHTTPRequestHandler):
         if "ping tool" in last.get("content", ""):
             return reply({"role": "assistant", "content": None,
                           "tool_calls": [{"id": "t0", "type": "function", "function": {"name": "ping", "arguments": "{\"x\":\"1\"}"}}]})
+        if "보안 분석을 돕는 조수" in msgs[0]["content"]:   # 채팅
+            tools_used = sum(1 for m in msgs if m["role"] == "tool" or (m["role"] == "user" and m["content"].startswith("[")))
+            if tools_used == 0:
+                if tools:
+                    return reply({"role": "assistant", "content": None, "tool_calls": [{"id": "q0", "type": "function", "function": {
+                        "name": "search_candidates", "arguments": json.dumps({"text": "OrderRepository"})}}]})
+                return reply({"role": "assistant", "content": json.dumps({"tool": "search_candidates", "args": {"text": "OrderRepository"}})})
+            found = [m["content"] for m in msgs if m["role"] == "tool" or m["content"].startswith("[search_candidates")][-1]
+            key = json.loads(found.split("\n", 1)[-1] if found.startswith("[") else found)["candidates"][0]["key"]
+            return reply({"role": "assistant", "content": f"GET /orders/public/search 입니다. 위치 grp/order-service/src/main/java/com/ex/order/OrderRepository.java:9 [key:{key}]"})
         packet = msgs[1]["content"]
         used = sum(1 for m in msgs if m["role"] == "tool" or (m["role"] == "user" and m["content"].startswith("[")))
 
@@ -146,11 +156,12 @@ def main() -> int:
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        LLM.ENV_FILE = tmp / ".env"      # 사용자 .env 를 건드리지 않음
+        LLM.ENV_FILE = tmp / "settings.env"      # 사용자 설정을 건드리지 않음
+        LLM.LEGACY_ENV = tmp / "legacy.env"
         # ---- 설정 저장/마스킹
         LLM.save_settings({"LLM_ENABLED": "false", "LLM_BASE_URL": base + "/v1", "LLM_API_KEY": KEY, "LLM_MODEL": "test-model", "LLM_MAX_STEPS": "5"})
         m = LLM.masked()
-        check(m["configured"] and KEY not in json.dumps(m) and m["LLM_API_KEY"].startswith("sk-"), f"설정 저장 + 키 마스킹 ({m['LLM_API_KEY']})")
+        check(m["configured"] and KEY not in json.dumps(m) and m["LLM_API_KEY"].startswith(KEY[:3]), f"설정 저장 + 키 마스킹 ({m['LLM_API_KEY']})")
         LLM.save_settings({"LLM_API_KEY": m["LLM_API_KEY"]})   # 마스킹 값으로 저장해도 키 유지
         check(LLM.load_settings()["LLM_API_KEY"] == KEY, "마스킹 값 저장 시 기존 키 유지")
         # ---- 연결 확인
@@ -205,6 +216,36 @@ def main() -> int:
               "sink 재검증: 점검 항목(sink_check) + 우선순위 조정 저장")
         lst = Handler_list(st, {"type": "INJECTION", "q": "OldJob"})
         check(lst["items"][0]["priority"] == "P3" and lst["items"][0]["code_priority"] == "P3", "목록에 AI 조정 우선순위 반영")
+
+        # ---- 자유 질문 (채팅)
+        import time as _t
+        from analyzer.review.chat import CHATS
+        conv = CHATS.send(st, None, "이 취약점 API 뭐야?", {"candidate": cand["key"], "label": "test"})
+        for _ in range(100):
+            if not conv.running:
+                break
+            _t.sleep(0.05)
+        kinds = [e["kind"] for e in conv.events]
+        ans = next((e["text"] for e in conv.events if e["kind"] == "answer"), "")
+        check(kinds == ["user", "tool", "answer"] and "OrderRepository.java:9" in ans and "[key:" in ans,
+              f"채팅: 맥락(후보) 포함 질문 → 도구로 후보 검색 → 위치·후보 key 포함 답 ({kinds})")
+        check("사용자가 보고 있는 검토 후보" in conv.msgs[0]["content"], "채팅: 보고 있는 후보가 맥락으로 전달됨")
+        conv2 = CHATS.send(st, conv.id, "다른 건?", {})
+        for _ in range(100):
+            if not conv2.running:
+                break
+            _t.sleep(0.05)
+        check(conv2.id == conv.id and len([m for m in conv.msgs if m["role"] == "user"]) == 2, "채팅: 같은 대화에서 이어서 질문")
+        conv3 = CHATS.send(st, None, "둘 관계?", {"items": [
+            {"candidate": cand["key"], "label": "후보"},
+            {"file": ["grp/order-service", "src/main/java/com/ex/order/OrderRepository.java", 9], "label": "코드"}]})
+        for _ in range(100):
+            if not conv3.running:
+                break
+            _t.sleep(0.05)
+        first = conv3.msgs[0]["content"]
+        check("# 첨부 1" in first and "# 첨부 2" in first and "jdbcTemplate" in first and conv3.events[0]["context"] == "후보 · 코드",
+              "채팅: 끌어다 놓은 여러 항목(후보 + 코드 위치)을 함께 맥락으로 전달")
 
         # ---- 추가 후보 찾기
         from analyzer.review.agent import discover_repo

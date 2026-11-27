@@ -1,6 +1,8 @@
 """LLM 연결 (OpenAI 호환 API: LiteLLM 프록시 등).
 
-설정은 도구 폴더의 .env 에 저장한다 (git 에 올라가지 않음, 대시보드 '설정' 탭에서 편집).
+설정(API 키 포함)은 도구 폴더가 아니라 사용자 홈의 ~/.code-analyzer/settings.env 에 저장한다.
+git 작업 폴더 밖이라 커밋에 섞일 수 없다. (CPA_SETTINGS 환경변수로 위치 변경 가능)
+예전 버전이 도구 폴더에 만든 .env 가 있으면 처음 읽을 때 홈으로 옮기고 지운다.
   LLM_BASE_URL   예) http://litellm.internal:4000     (/v1 은 붙여도 되고 안 붙여도 됨)
   LLM_API_KEY    LiteLLM 에서 발급한 키 (sk-...)
   LLM_MODEL      LiteLLM 에 등록된 모델 이름
@@ -24,7 +26,29 @@ import time
 from pathlib import Path
 
 TOOL_ROOT = Path(__file__).resolve().parent.parent.parent
-ENV_FILE = TOOL_ROOT / ".env"
+LEGACY_ENV = TOOL_ROOT / ".env"
+ENV_FILE = Path(os.environ.get("CPA_SETTINGS") or (Path.home() / ".code-analyzer" / "settings.env"))
+
+
+def _migrate_legacy() -> None:
+    """도구 폴더(.git 작업 폴더)의 .env → 홈으로 이동"""
+    try:
+        if LEGACY_ENV.exists() and LEGACY_ENV.resolve() != ENV_FILE.resolve():
+            if not ENV_FILE.exists():
+                ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+                ENV_FILE.write_text(LEGACY_ENV.read_text(encoding="utf-8"), encoding="utf-8")
+                _restrict(ENV_FILE)
+            LEGACY_ENV.unlink()
+    except OSError:
+        pass
+
+
+def _restrict(p: Path) -> None:
+    try:
+        os.chmod(p, 0o600)
+        os.chmod(p.parent, 0o700)
+    except OSError:
+        pass
 KEYS = ["LLM_ENABLED", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_TIMEOUT", "LLM_MAX_STEPS", "LLM_MAX_TOKENS",
         "LLM_TEMPERATURE", "LLM_VERIFY_TLS", "LLM_CA_BUNDLE", "LLM_TOOL_MODE", "LLM_DISCOVER_STEPS"]
 DEFAULTS = {"LLM_ENABLED": "false", "LLM_DISCOVER_STEPS": "30", "LLM_TIMEOUT": "120", "LLM_MAX_STEPS": "15", "LLM_MAX_TOKENS": "2000", "LLM_TEMPERATURE": "0",
@@ -50,6 +74,7 @@ def load_settings() -> dict:
     for k in KEYS:          # 환경변수가 있으면 기본값으로 사용
         if os.environ.get(k):
             s[k] = os.environ[k]
+    _migrate_legacy()
     if ENV_FILE.exists():
         s.update({k: v for k, v in _parse_env(ENV_FILE.read_text(encoding="utf-8")).items() if k in KEYS})
     return s
@@ -66,15 +91,13 @@ def save_settings(new: dict) -> dict:
         if re.search(r"[\r\n\"]", v):
             raise ValueError(f"{k}: 줄바꿈과 큰따옴표는 넣을 수 없습니다")
         cur[k] = v
-    lines = ["# code-analyzer AI 설정 (대시보드에서 저장됨). 이 파일은 git 에 올리지 마세요."]
+    lines = ["# code-analyzer AI 설정 (대시보드에서 저장됨). API 키가 들어 있으니 공유/커밋하지 마세요."]
     for k in KEYS:
         v = cur.get(k, "")
         lines.append(f'{k}="{v}"')
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    try:
-        os.chmod(ENV_FILE, 0o600)
-    except OSError:
-        pass
+    _restrict(ENV_FILE)
     return cur
 
 

@@ -508,6 +508,13 @@ class Handler(BaseHTTPRequestHandler):
             log = "".join(rv["log"])
             return self._json({"configured": LLM.configured(), "enabled": LLM.enabled(), "review": {
                 k: rv.get(k) for k in ("status", "kind", "total", "done", "failed", "found", "current", "started")} | {"log": log[off:], "log_len": len(log)}})
+        if path == "/api/chat":
+            from .review.chat import CHATS
+            conv = CHATS.convs.get(q.get("conv", ""))
+            if not conv:
+                return self._json({"conv": None, "events": [], "running": False})
+            since = int(q.get("since", 0))
+            return self._json({"conv": conv.id, "running": conv.running, "total": len(conv.events), "events": conv.events[since:]})
         if path == "/api/review/corrections":
             return self._json(RV.corrections()[:3000])
         if path == "/api/scan":
@@ -689,6 +696,18 @@ class Handler(BaseHTTPRequestHandler):
                         keys = [c["key"] for c in self._candidates({**f, "limit": str(b.get("limit", 20))}, raw=True)]
                 st.start_review(keys, mode)
                 return self._json({"ok": True, "total": st.review["total"]})
+            if u.path == "/api/chat":
+                if st.g is None:
+                    return self._err("로드된 분석이 없습니다", 409)
+                from .review.chat import CHATS
+                conv = CHATS.send(st, b.get("conv"), b.get("text", ""), b.get("context") or {})
+                return self._json({"conv": conv.id, "total": len(conv.events)})
+            if u.path == "/api/chat/stop":
+                from .review.chat import CHATS
+                c = CHATS.convs.get(b.get("conv", ""))
+                if c:
+                    c.stop = True
+                return self._json({"ok": True})
             if u.path == "/api/review/structure":
                 if st.g is None:
                     return self._err("로드된 분석이 없습니다", 409)

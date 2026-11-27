@@ -25,7 +25,9 @@ if [ -d .venv ] && ! ok_py .venv/bin/python; then rm -rf .venv; fi
 [ -d .venv ] || "$PY" -m venv .venv
 .venv/bin/python -m pip install -q --no-index --find-links vendor/wheels -r requirements.txt
 .venv/bin/python cli.py --help >/dev/null
-chmod +x run.sh 2>/dev/null || true
+chmod +x run.sh .githooks/pre-commit 2>/dev/null || true
+# 커밋 전 키/토큰 검사 켜기 (git 으로 받은 경우)
+[ -d .git ] && command -v git >/dev/null 2>&1 && git config core.hooksPath .githooks
 echo "설치 완료."
 echo "  확인: .venv/bin/python tests/e2e.py   (마지막 줄 '통과')"
 echo "  실행: sh run.sh ~/work/repos"

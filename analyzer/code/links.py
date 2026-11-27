@@ -233,6 +233,8 @@ def compute_systems(g) -> None:
             union(r["repo"], t, "route")
     for a, b in getattr(g, "_deploy_links", []):
         union(a, b, "deploy")
+    for a, b in getattr(g, "_ai_links", []):     # 승인된 AI/수동 레포 연결 보정
+        union(a, b, "보정")
     comps: dict[str, list[str]] = defaultdict(list)
     for r in repos:
         comps[find(r)].append(r)

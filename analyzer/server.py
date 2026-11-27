@@ -252,6 +252,34 @@ class State:
         threading.Thread(target=self._run_discover, args=(repos,), daemon=True).start()
         return self.review
 
+    def start_structure(self, repos: list[str]) -> dict:
+        repos = [r for r in repos if r in self.g.aliases] if self.g else []
+        self._begin("structure", len(repos))
+        threading.Thread(target=self._run_structure, args=(repos,), daemon=True).start()
+        return self.review
+
+    def _run_structure(self, repos):
+        from .review.structure import structure_repo
+        rv = self.review
+        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
+        log(f"[구조 분석] 레포 {len(repos)}개")
+        for r in repos:
+            if self.review_stop:
+                log("[중지됨]")
+                break
+            rv["current"] = r
+            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {r}")
+            try:
+                res = structure_repo(self, r, log=log, stop=lambda: self.review_stop)
+                rv["done"] += 1
+                rv["found"] += len(res["proposals"])
+                log(f"  → 보정 제안 {len(res['proposals'])}개 (도구 {res['steps']}회)\n     " +
+                    (res["note"].get("summary") or "").replace("\n", "\n     "))
+            except Exception as e:  # noqa: BLE001
+                rv["failed"] += 1
+                log(f"  → 실패: {e}")
+        self._finish_job(rv)
+
     def _run_review(self, keys, mode):
         from .code.candidates import _snippets
         from .code.logic import SourceCache
@@ -273,7 +301,8 @@ class State:
                 rv["done"] += 1
                 extra = (f" · 우선순위 → {rec['priority']}" if rec.get("priority") else "") + \
                         (f" · 중복: {rec['duplicate_of']}" if rec.get("duplicate_of") else "")
-                log(f"  → {rec['verdict']} ({rec.get('confidence') or '-'}){extra} {rec['reason'][:160]}")
+                reason = "\n".join("     " + x for x in (rec["reason"] or "").splitlines())
+                log(f"  → {rec['verdict']} ({rec.get('confidence') or '-'}){extra}\n{reason}")
             except Exception as e:  # noqa: BLE001
                 rv["failed"] += 1
                 log(f"  → 실패: {e}")
@@ -294,7 +323,7 @@ class State:
                 res = discover_repo(self, r, log=log, stop=lambda: self.review_stop)
                 rv["done"] += 1
                 rv["found"] += len(res["found"])
-                log(f"  → 새 후보 {len(res['found'])}개 (도구 {res['steps']}회) {res['summary'][:200]}")
+                log(f"  → 새 후보 {len(res['found'])}개 (도구 {res['steps']}회)\n     {res['summary']}")
                 with self.lock:
                     self._merge_ai_candidates()
             except Exception as e:  # noqa: BLE001
@@ -660,6 +689,13 @@ class Handler(BaseHTTPRequestHandler):
                         keys = [c["key"] for c in self._candidates({**f, "limit": str(b.get("limit", 20))}, raw=True)]
                 st.start_review(keys, mode)
                 return self._json({"ok": True, "total": st.review["total"]})
+            if u.path == "/api/review/structure":
+                if st.g is None:
+                    return self._err("로드된 분석이 없습니다", 409)
+                st.start_structure(b.get("repos") or [])
+                return self._json({"ok": True, "total": st.review["total"]})
+            if u.path == "/api/export/candidates":
+                return self._export(b)
             if u.path == "/api/review/discover":
                 if st.g is None:
                     return self._err("로드된 분석이 없습니다", 409)
@@ -707,6 +743,57 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, LLM.LLMError) as e:
             return self._err(str(e), 400)
         return self._err("not found", 404)
+
+    def _export(self, b: dict):
+        """검토 대상 내보내기: keys 가 있으면 그것만, 없으면 현재 필터 전체. format = csv | json"""
+        import csv as _csv
+        st = self.state
+        keys = b.get("keys") or []
+        if keys:
+            cs = [st.cand_by_key[k] for k in keys if k in st.cand_by_key]
+        else:
+            cs = self._candidates({**(b.get("filter") or {}), "limit": "1000000"}, raw=True)
+        vds = RV.verdicts()
+        rows = []
+        for c in cs:
+            cur = (vds.get(c["key"]) or {}).get("current") or {}
+            en = c.get("entry") or {}
+            facts = c.get("facts") or {}
+            inputs = facts.get("inputs") or []
+            rows.append({
+                "key": c["key"], "type": c["type"], "category": c["cat"], "origin": c.get("origin", "code"),
+                "title": c["title"], "repo": c["repo"], "file": c["file"], "line": c["line"], "function": c.get("fn", ""),
+                "method": en.get("method", ""), "path": en.get("path", ""), "external_paths": en.get("external_paths", []),
+                "exposure": en.get("exposure", "") or facts.get("verdict", ""), "auth": en.get("auth", "") or facts.get("auth", ""),
+                "inputs": [{"name": i.get("name"), "where": i.get("where"), "type": i.get("type", ""),
+                            "id_like": i.get("id_like", False), "state_like": i.get("state_like", False)} for i in inputs],
+                "extra_fields": facts.get("not_sent_by_frontend") or [], "sensitive_fields": facts.get("sensitive") or [],
+                "flags": c.get("flags", []), "questions": c.get("questions", []),
+                "request_template": c.get("request_template", ""),
+                "evidence": [{"kind": e.get("kind"), "detail": e.get("detail"), "repo": e.get("repo"), "file": e.get("file"),
+                              "line": e.get("line"), "code": e.get("code")} for e in c.get("evidence", [])[:20]],
+                "review_verdict": cur.get("verdict", ""), "review_confidence": cur.get("confidence", ""),
+                "review_reason": cur.get("reason", ""), "review_by": cur.get("by", ""),
+                "review_test_request": cur.get("test_request", ""), "review_sink_check": cur.get("sink_check") or "",
+            })
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        if b.get("format") == "csv":
+            buf = io.StringIO()
+            cols = ["key", "type", "category", "origin", "title", "repo", "file", "line", "function", "method", "path",
+                    "external_paths", "exposure", "auth", "inputs", "extra_fields", "sensitive_fields", "flags",
+                    "request_template", "review_verdict", "review_confidence", "review_reason", "review_test_request"]
+            w = _csv.writer(buf)
+            w.writerow(cols)
+            for r in rows:
+                w.writerow([("; ".join(f"{i['name']}({i['where']}{',id' if i['id_like'] else ''})" for i in r[k]) if k == "inputs"
+                             else " | ".join(map(str, r[k])) if isinstance(r[k], list) else r[k]) for k in cols])
+            data = ("\ufeff" + buf.getvalue()).encode("utf-8")
+            return self._send(200, data, "text/csv; charset=utf-8",
+                              {"Content-Disposition": f'attachment; filename="candidates-{stamp}.csv"'})
+        data = json.dumps({"exported_at": stamp, "run_id": st.run_id, "count": len(rows), "candidates": rows},
+                          ensure_ascii=False, indent=1).encode("utf-8")
+        return self._send(200, data, "application/json; charset=utf-8",
+                          {"Content-Disposition": f'attachment; filename="candidates-{stamp}.json"'})
 
     def _candidates(self, q: dict, raw: bool = False):
         st = self.state
@@ -895,8 +982,19 @@ class Handler(BaseHTTPRequestHandler):
                 if r["kind"] in ext and src != "__internet__":
                     agg.setdefault(("__internet__", r["repo"], "route"),
                                    {"src": "__internet__", "dst": r["repo"], "type": "route", "count": 1, "samples": []})
-        return {"nodes": nodes, "edges": [a for a in agg.values() if a["src"] != a["dst"]], "systems": g.systems,
-                "unmatched": g.unmatched_routes[:2000]}
+        notes = RV.repo_notes() if RV.REVIEW_DIR else {}
+        for n in nodes:
+            n["ai_note"] = notes.get(n["id"])
+        repo_corr = [c for c in RV.corrections() if c.get("op") in ("add_link", "alias") or str(c.get("from_key", "")).startswith("repo:")] \
+            if RV.REVIEW_DIR else []
+        edges = [a for a in agg.values() if a["src"] != a["dst"]]
+        for c in repo_corr:
+            if c["op"] == "add_link" and c.get("status") != "rejected" and c["src_repo"] in g.aliases and c["dst_repo"] in g.aliases:
+                edges.append({"src": c["src_repo"], "dst": c["dst_repo"], "type": "ai", "status": c["status"], "count": 1,
+                              "samples": [{"file": c.get("file"), "line": c.get("line"), "repo": c["src_repo"], "confidence": "medium",
+                                           "code": f"[{c['status']}] {c.get('kind')}", "reason": c.get("reason")}]})
+        return {"nodes": nodes, "edges": edges, "systems": g.systems, "unmatched": g.unmatched_routes[:2000],
+                "repo_corrections": repo_corr[:2000]}
 
 
 class LocalServer(ThreadingHTTPServer):

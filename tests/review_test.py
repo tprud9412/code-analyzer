@@ -86,6 +86,17 @@ class Mock(BaseHTTPRequestHandler):
                 return reply({"role": "assistant", "content": None, "tool_calls": [
                     {"id": f"c{used}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]})
             return reply({"role": "assistant", "content": json.dumps({"tool": name, "args": args})})
+        if "구조를 정리하는 담당" in msgs[0]["content"]:   # 구조 분석
+            repo = packet.split("\n", 1)[0][len("# 레포 "):]
+            if used == 0:
+                return act("propose_alias", {"name": "ghost-service", "repo": "grp/report-service", "reason": "배포 설정의 서비스 이름",
+                                             "file": "src/main/java/com/ex/gw/RouteConfig.java", "line": 12})
+            if used == 1:
+                return act("propose_link", {"src_repo": repo, "dst_repo": "grp/legacy-batch", "kind": "config", "reason": "배치 트리거 호출"})
+            if used == 2:
+                return act("propose_link", {"src_repo": repo, "dst_repo": "no/such-repo", "kind": "http", "reason": "x"})
+            return act("finish", {"summary": "게이트웨이 역할", "role": "gateway", "call_structure": "RouteConfig -> 라우트",
+                                  "relations": [{"repo": "grp/py-api", "direction": "calls", "kind": "gateway", "certainty": "확인"}]})
         if packet.startswith("# 레포"):          # 추가 후보 찾기
             repo = packet.split("\n", 1)[0][len("# 레포 "):]
             if used == 0:
@@ -206,6 +217,33 @@ def main() -> int:
         st._merge_ai_candidates()
         check(len([c for c in st.candidates if c.get("origin") == "ai"]) == 1, "같은 후보 재보고 시 중복 생성 안 함")
 
+        # ---- 구조 분석 (레포 관계 / 연결 보정)
+        from analyzer.review.structure import structure_repo
+        sres = structure_repo(st, "grp/java-gateway", log=lambda m: None)
+        ops = sorted(c["op"] for c in sres["proposals"])
+        check(ops == ["add_link", "alias"] and sres["note"]["role"] == "gateway",
+              f"구조 분석: 별칭/레포 연결 제안 저장, 없는 레포는 거부, 메모 저장 ({ops})")
+        check(RV.repo_notes()["grp/java-gateway"]["relations"][0]["repo"] == "grp/py-api", "레포 관계 메모 조회")
+        check("ghost-service" in {u["host"] for u in st.g.unmatched_routes}, "보정 승인 전: ghost-service 라우트 대상 미확인")
+        for c in sres["proposals"]:
+            RV.set_correction_status(c["id"], "accepted")
+
+        # ---- 내보내기 (동적 검증 도구용)
+        from analyzer.server import Handler
+        h = Handler.__new__(Handler)
+        h.state = st
+        sent = {}
+        h._send = lambda code, body, ctype, extra=None: sent.update(code=code, body=body, ctype=ctype, extra=extra)
+        h._export({"format": "json", "filter": {"type": "MASS_ASSIGN"}})
+        ex = json.loads(sent["body"])
+        ma = next((c for c in ex["candidates"] if c["path"] == "/members/me"), None)
+        check(ex["count"] >= 1 and ma and set(ma["extra_fields"]) == {"role", "point"} and "PUT /api/members/me" in ma["request_template"]
+              and "attachment" in sent["extra"]["Content-Disposition"], "JSON 내보내기: 필터 결과 + 추가 필드 + 요청 템플릿")
+        h._export({"format": "csv", "keys": [cand["key"]]})
+        txt = sent["body"].decode("utf-8-sig")
+        check(txt.splitlines()[0].startswith("key,type,category") and cand["key"] in txt and len(txt.strip().splitlines()) >= 2,
+              "CSV 내보내기: 선택한 후보만")
+
         # ---- 보정 승인 → 재분석
         RV.set_correction_status(cs[0]["id"], "accepted")
         st.analyze(repos.resolve(), "t2", None)
@@ -214,6 +252,10 @@ def main() -> int:
               f"승인된 보정 반영 후 재분석: NO_CALLER → {c2['facts']['verdict'] if c2 else None} (후보 key 유지)")
         check(RV.verdicts().get(cand["key"]) is not None, "재분석 후에도 판정 유지")
         check(any(c.get("origin") == "ai" for c in st.candidates), "재분석 후에도 AI 후보 유지")
+        check("ghost-service" not in {u["host"] for u in st.g.unmatched_routes}, "승인된 별칭 반영: ghost-service 라우트가 레포에 연결됨")
+        sysmap = st.g.systems.get("by_repo", {})
+        check(sysmap.get("grp/legacy-batch") == sysmap.get("grp/java-gateway") and sysmap.get("grp/legacy-batch") != "독립",
+              "승인된 레포 연결 반영: 독립이던 legacy-batch 가 같은 시스템으로 묶임")
 
         # ---- 가져오기
         other = next(c for c in st.candidates if c["type"] == "AUTHZ")

@@ -15,7 +15,8 @@ from pathlib import Path
 
 VERDICTS = {"CONFIRMED": "취약 확인", "LIKELY": "가능성 높음", "NEEDS_DYNAMIC": "동적 확인 필요",
             "FALSE_POSITIVE": "오탐", "UNSURE": "판단 보류"}
-OPS = {"add_edge", "remove_edge", "add_entry"}
+OPS = {"add_edge", "remove_edge", "add_entry", "add_link", "alias"}
+EDGE_TYPES = {"call", "http", "event"}
 _lock = threading.Lock()
 REVIEW_DIR: Path | None = None
 
@@ -115,7 +116,14 @@ def add_correction(c: dict, by: str = "", from_key: str = "", status: str = "pro
         raise ValueError("src, dst 가 필요합니다")
     if op == "add_entry" and not c.get("fid"):
         raise ValueError("fid 가 필요합니다")
+    if op == "add_link" and not (c.get("src_repo") and c.get("dst_repo")):
+        raise ValueError("src_repo, dst_repo 가 필요합니다")
+    if op == "alias" and not (c.get("name") and c.get("repo")):
+        raise ValueError("name(서비스 이름/호스트), repo 가 필요합니다")
+    et = (c.get("etype") or ("http" if op == "add_link" else "call")).lower()
     rec = {"id": secrets.token_hex(6), "op": op, "src": c.get("src", ""), "dst": c.get("dst", ""), "fid": c.get("fid", ""),
+           "etype": et if et in EDGE_TYPES else "call", "src_repo": c.get("src_repo", ""), "dst_repo": c.get("dst_repo", ""),
+           "kind": (c.get("kind") or "")[:30], "name": (c.get("name") or "")[:200], "repo": c.get("repo", ""),
            "method": c.get("method", ""), "path": c.get("path", ""), "reason": (c.get("reason") or "")[:2000],
            "file": c.get("file", ""), "line": int(c.get("line") or 0), "by": by[:80], "from_key": from_key,
            "status": status, "at": time.time()}
@@ -161,11 +169,28 @@ def apply_corrections(g) -> int:
     for c in corrections():
         if c.get("status") != "accepted":
             continue
-        if c["op"] == "add_edge":
+        if c["op"] == "alias":
+            from ..code.graph import _alias_variants
+            repos = g._match_repo(c["repo"]) if hasattr(g, "_match_repo") else [c["repo"]]
+            for r in repos:
+                g.manual_alias[c["name"].strip()].add(r)
+                g.manual_alias[c["name"].strip().lower()].add(r)
+                for v in _alias_variants(c["name"]):
+                    g.alias_to_repo[v].add(r)
+                g.aliases.setdefault(r, set()).add(c["name"])
+                n += 1
+            continue
+        if c["op"] == "add_link":
+            g._ai_links = getattr(g, "_ai_links", []) + [(c["src_repo"], c["dst_repo"])]
+            n += 1
+            if not (c.get("src") and c.get("dst")):
+                continue
+        if c["op"] in ("add_edge", "add_link"):
+            et = c.get("etype") or "call"
             for s in _resolve_fn(g, c["src"], c.get("line", 0)):
                 for d in _resolve_fn(g, c["dst"]):
                     fn = g.funcs[s]
-                    g._add_edge(s, d, "call", file=c.get("file") or fn["file"], line=c.get("line") or fn["line"],
+                    g._add_edge(s, d, et, file=c.get("file") or fn["file"], line=c.get("line") or fn["line"],
                                 code=f"[검증 보정] {c.get('reason', '')}"[:200], confidence="medium",
                                 reason=f"검증 보정({c.get('by') or '수동'}): {c.get('reason', '')}", repo=fn["repo"],
                                 how="correction", correction=c["id"])
@@ -239,4 +264,21 @@ def ai_candidates() -> list[dict]:
                     "facts": {"reason": r["reason"], "found_by": r.get("by")}, "questions": r.get("questions") or
                     ["AI 가 제시한 근거가 실제 코드와 맞는가?", "외부 입력이 이 지점까지 도달하는가?"],
                     "request_template": r.get("request_template", "")})
+    return out
+
+
+# ----------------------------------------------------------------------------- 레포 구조 메모 (AI 구조 분석 결과)
+def add_repo_note(repo: str, note: dict, by: str = "") -> dict:
+    rec = {"repo": repo, "summary": (note.get("summary") or "")[:6000], "role": (note.get("role") or "")[:60],
+           "relations": [{k: (str(v)[:400] if not isinstance(v, (int, float)) else v) for k, v in r.items()}
+                         for r in (note.get("relations") or [])[:60] if isinstance(r, dict)],
+           "call_structure": (note.get("call_structure") or "")[:6000], "by": by[:80], "at": time.time()}
+    _append("repo_notes.jsonl", rec)
+    return rec
+
+
+def repo_notes() -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for r in _read("repo_notes.jsonl"):
+        out[r.get("repo", "")] = r
     return out

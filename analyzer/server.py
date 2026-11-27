@@ -512,7 +512,9 @@ class Handler(BaseHTTPRequestHandler):
                 k: rv.get(k) for k in ("status", "kind", "total", "done", "failed", "found", "current", "started")} | {"log": log[off:], "log_len": len(log)}})
         if path == "/api/chat":
             from .review.chat import CHATS
-            conv = CHATS.convs.get(q.get("conv", ""))
+            if q.get("list"):
+                return self._json({"convs": CHATS.list()})
+            conv = CHATS.find(q.get("conv", ""))
             if not conv:
                 return self._json({"conv": None, "events": [], "running": False})
             since = int(q.get("since", 0))
@@ -704,6 +706,10 @@ class Handler(BaseHTTPRequestHandler):
                 from .review.chat import CHATS
                 conv = CHATS.send(st, b.get("conv"), b.get("text", ""), b.get("context") or {})
                 return self._json({"conv": conv.id, "total": len(conv.events)})
+            if u.path == "/api/chat/delete":
+                from .review.chat import CHATS
+                CHATS.delete(b.get("conv", ""))
+                return self._json({"ok": True})
             if u.path == "/api/chat/stop":
                 from .review.chat import CHATS
                 c = CHATS.convs.get(b.get("conv", ""))

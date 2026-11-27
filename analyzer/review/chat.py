@@ -218,20 +218,83 @@ class Conversation:
         self.running = False
         self.stop = False
         self.created = time.time()
+        self.updated = self.created
+
+    @property
+    def title(self) -> str:
+        q = next((e["text"] for e in self.events if e["kind"] == "user"), "")
+        return (q[:40] + ("…" if len(q) > 40 else "")) or "새 대화"
+
+    def summary(self) -> dict:
+        return {"conv": self.id, "title": self.title, "running": self.running, "created": self.created,
+                "updated": self.updated, "questions": sum(1 for e in self.events if e["kind"] == "user")}
 
 
 class ChatManager:
+    """대화 여러 개를 탭처럼 유지. output/review/chats/<id>.json 에 저장해서 서버를 다시 켜도 남는다."""
+    MAX = 100
+
     def __init__(self):
         self.convs: dict[str, Conversation] = {}
         self.lock = threading.Lock()
+        self._loaded_from = None
+
+    def _dir(self):
+        return (store.REVIEW_DIR / "chats") if store.REVIEW_DIR else None
+
+    def _load(self):
+        d = self._dir()
+        if d is None or self._loaded_from == d:
+            return
+        self._loaded_from = d
+        if not d.exists():
+            return
+        for f in sorted(d.glob("*.json"), key=lambda x: x.stat().st_mtime)[-self.MAX:]:
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                c = Conversation(data["id"])
+                c.msgs, c.events = data.get("msgs", []), data.get("events", [])
+                c.created, c.updated = data.get("created", time.time()), data.get("updated", time.time())
+                self.convs[c.id] = c
+            except (ValueError, KeyError, OSError):
+                continue
+
+    def save(self, c: Conversation):
+        d = self._dir()
+        if d is None or not c.events:
+            return
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{c.id}.json").write_text(json.dumps({"id": c.id, "created": c.created, "updated": c.updated,
+                                                    "msgs": c.msgs, "events": c.events}, ensure_ascii=False), encoding="utf-8")
+
+    def list(self) -> list[dict]:
+        with self.lock:
+            self._load()
+            return [c.summary() for c in sorted(self.convs.values(), key=lambda c: c.created) if c.events]
+
+    def find(self, cid: str | None):
+        with self.lock:
+            self._load()
+            return self.convs.get(cid or "")
+
+    def delete(self, cid: str):
+        with self.lock:
+            self._load()
+            c = self.convs.pop(cid, None)
+            if c:
+                c.stop = True
+            d = self._dir()
+            if d is not None and (d / f"{cid}.json").exists():
+                (d / f"{cid}.json").unlink()
 
     def get(self, cid: str | None) -> Conversation:
         with self.lock:
+            self._load()
             if cid and cid in self.convs:
                 return self.convs[cid]
             c = Conversation(secrets.token_hex(6))
             self.convs[c.id] = c
-            if len(self.convs) > 50:
+            if len(self.convs) > self.MAX:
                 self.convs.pop(next(iter(self.convs)))
             return c
 
@@ -249,6 +312,8 @@ class ChatManager:
         conv.events.append({"kind": "user", "text": text, "context": label, "at": time.time()})
         conv.msgs.append({"role": "user", "content": (ctxt + "\n\n## 질문\n" + text) if ctxt else text})
         conv.running, conv.stop = True, False
+        conv.updated = time.time()
+        self.save(conv)
         threading.Thread(target=self._run, args=(state, conv), daemon=True).start()
         return conv
 
@@ -315,6 +380,11 @@ class ChatManager:
                 conv.msgs.pop()     # 실패한 질문은 대화 이력에서 뺀다 (다시 물어볼 수 있게)
         finally:
             conv.running = False
+            conv.updated = time.time()
+            try:
+                self.save(conv)
+            except OSError:
+                pass
 
 
 CHATS = ChatManager()

@@ -93,6 +93,14 @@ pre.snip{background:var(--code-bg);border:1px solid var(--line);border-radius:8p
 #chat .hd b{flex:1;font-size:14px}
 #chat .hd .btn{padding:1px 8px}
 #chat .drag{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:ew-resize}
+#chat .ctabs{display:flex;gap:2px;overflow-x:auto;padding:4px 8px 0;border-bottom:1px solid var(--line);background:var(--panel2);flex:0 0 auto}
+#chat .ctab{display:flex;align-items:center;gap:4px;max-width:200px;padding:5px 6px 5px 10px;border:1px solid transparent;border-bottom:0;border-radius:7px 7px 0 0;cursor:pointer;font-size:12px;color:var(--muted);white-space:nowrap}
+#chat .ctab span{overflow:hidden;text-overflow:ellipsis}
+#chat .ctab.on{background:var(--panel);border-color:var(--line);color:var(--text);font-weight:600;margin-bottom:-1px}
+#chat .ctab .x{border:0;background:none;color:var(--muted);cursor:pointer;padding:0 3px;font-size:11px;visibility:hidden}
+#chat .ctab:hover .x,#chat .ctab.on .x{visibility:visible}
+#chat .ctab .dot{width:7px;height:7px;border-radius:50%;background:var(--orange);flex:0 0 auto}
+#chat .ctab.add{color:var(--accent);font-weight:600;padding:5px 10px}
 #chat .msgs{flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
 #chat .m{border-radius:10px;padding:9px 12px;white-space:pre-wrap;word-break:break-word;line-height:1.55;font-size:13px}
 #chat .m.user{align-self:flex-end;background:var(--accent-soft);max-width:88%}
@@ -471,6 +479,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 <div class="toast" id="toast"></div>
 <aside id="chat"><div class="drag" id="chatDrag" title="끌어서 너비 조절"></div>
   <div class="hd"><b>AI에게 질문</b><span class="aistate small"></span><button class="btn" id="chatNew" title="새 대화">새 대화</button><button class="btn" id="chatMax" title="전체 화면 / 원래 크기">⤢</button><button class="btn" id="chatX" title="닫기 (Esc)">✕</button></div>
+  <div class="ctabs" id="chatTabs"></div>
   <div class="msgs" id="chatMsgs"><div class="empty small">목록의 항목을 여기로 끌어다 놓고 질문하세요.<br>"검증해봐"라고 하면 판정이, "찾아봐"라고 하면 새 후보가 검토 대상에 바로 저장됩니다.</div></div>
   <div class="foot">
     <div class="ctxchip" id="chatCtx"></div>
@@ -1415,14 +1424,37 @@ function renderChatCtx(){
 }
 async function openChat(){
   $("#chat").classList.add("open"); document.body.classList.add("chat-open");
-  renderChatCtx(); refreshAIState(); $("#chatIn").focus();
+  renderChatCtx(); refreshAIState(); $("#chatIn").focus(); loadChatTabs();
   if (!repoList) API.services().then(d => repoList = d.nodes.map(n => n.id).sort((a, b) => b.length - a.length)).catch(() => {});
 }
 function closeChat(){ $("#chat").classList.remove("open", "max"); document.body.classList.remove("chat-open"); }
 $("#chatBtn").onclick = () => $("#chat").classList.contains("open") ? closeChat() : openChat();
 $("#chatX").onclick = closeChat;
 $("#chatMax").onclick = () => { $("#chat").classList.toggle("max"); $("#chatMax").textContent = $("#chat").classList.contains("max") ? "⤡" : "⤢"; };
-$("#chatNew").onclick = () => { chatConv = null; chatSince = 0; $("#chatMsgs").innerHTML = ""; renderChatCtx(); toast("새 대화"); };
+const CHAT_EMPTY = $("#chatMsgs").innerHTML;
+let chatTabs = [];
+async function loadChatTabs(){
+  try { chatTabs = (await jget("/api/chat", {list:1})).convs; } catch(e) { chatTabs = []; }
+  renderChatTabs();
+}
+function renderChatTabs(){
+  const tabs = [...chatTabs];
+  if (!chatConv) tabs.push({conv:null, title:"새 대화", running:false});
+  $("#chatTabs").innerHTML = tabs.map(t => `<div class="ctab${t.conv === chatConv ? " on" : ""}" data-conv="${t.conv || ""}" title="${esc(t.title)}">${t.running ? '<i class="dot" title="답 만드는 중"></i>' : ""}<span>${esc(t.title)}</span>${t.conv ? `<button class="x" data-cdel="${t.conv}" title="이 대화 지우기">✕</button>` : ""}</div>`).join("")
+    + `<div class="ctab add" id="chatAdd" title="새 대화">＋</div>`;
+}
+function switchChat(cid){
+  chatConv = cid || null; chatSince = 0; clearTimeout(chatPollH);
+  $("#chatMsgs").innerHTML = CHAT_EMPTY; $("#chatState").textContent = ""; $("#chatStop").style.display = "none"; $("#chatSend").disabled = false;
+  renderChatTabs(); if (chatConv) pollChat(); $("#chatIn").focus();
+}
+$("#chatTabs").addEventListener("click", async e => {
+  const del = e.target.closest("[data-cdel]");
+  if (del) { e.stopPropagation(); await jpost("/api/chat/delete", {conv:del.dataset.cdel}).catch(() => {}); if (chatConv === del.dataset.cdel) chatConv = null; await loadChatTabs(); switchChat(chatConv); return; }
+  if (e.target.closest("#chatAdd")) { switchChat(null); return; }
+  const t = e.target.closest("[data-conv]"); if (t) switchChat(t.dataset.conv || null);
+});
+$("#chatNew").onclick = () => switchChat(null);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#chat").classList.contains("open") && !$("#aijob").classList.contains("max")) { if ($("#chat").classList.contains("max")) $("#chatMax").click(); else closeChat(); } });
 document.addEventListener("click", e => {
   const q = e.target.closest("[data-ask]"); if (q) { openChat(); attach(currentItem()); return; }
@@ -1469,16 +1501,19 @@ async function sendChat(){
   try {
     const r = await jpost("/api/chat", {conv:chatConv, text, context:chatAtt.length ? {items:chatAtt} : {}});
     if (r.conv !== chatConv) chatSince = 0;
-    chatConv = r.conv; $("#chatIn").value = ""; chatAtt = []; renderChatCtx(); pollChat();
+    chatConv = r.conv; $("#chatIn").value = ""; chatAtt = []; renderChatCtx(); loadChatTabs(); pollChat();
   } catch(e) { addChatEvents([{kind:"error", text:e.message}]); if (/꺼져|설정이 없/.test(e.message)) refreshAIState(); }
 }
 async function pollChat(){
   clearTimeout(chatPollH);
-  let r; try { r = await jget("/api/chat", {conv:chatConv, since:chatSince}); } catch(e) { return; }
+  const cid = chatConv;
+  let r; try { r = await jget("/api/chat", {conv:cid, since:chatSince}); } catch(e) { return; }
+  if (cid !== chatConv) return;   // 그 사이 다른 탭으로 바꿈
   if (r.events.length) { addChatEvents(r.events); chatSince += r.events.length; if (r.events.some(e => e.kind === "data")) syncNow(true); }
   $("#chatState").textContent = r.running ? "코드를 확인하며 답을 만드는 중…" : "";
   $("#chatStop").style.display = r.running ? "" : "none"; $("#chatSend").disabled = r.running;
   if (r.running) chatPollH = setTimeout(pollChat, 1000);
+  else if (chatTabs.some(t => t.conv === cid && t.running)) loadChatTabs();
 }
 
 /* ================================================================ 실시간 동기화 */

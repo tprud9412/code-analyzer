@@ -279,6 +279,15 @@ def main() -> int:
         first = conv3.msgs[0]["content"]
         check("# 첨부 1" in first and "# 첨부 2" in first and "jdbcTemplate" in first and conv3.events[0]["context"] == "후보 · 코드",
               "채팅: 끌어다 놓은 여러 항목(후보 + 코드 위치)을 함께 맥락으로 전달")
+        from analyzer.review.chat import ChatManager
+        lst = CHATS.list()
+        check(len(lst) >= 4 and any(x["title"].startswith("이 취약점 API") for x in lst) and conv.id in {x["conv"] for x in lst},
+              f"대화 탭: 대화 {len(lst)}개가 각각 제목과 함께 목록에 유지")
+        fresh = ChatManager()
+        again = fresh.find(conv.id)
+        check(again is not None and len(again.events) == len(conv.events), "대화 탭: 서버를 다시 켜도 대화 내용이 남음 (파일 저장)")
+        CHATS.delete(conv3.id)
+        check(conv3.id not in {x["conv"] for x in CHATS.list()} and ChatManager().find(conv3.id) is None, "대화 탭: 지운 대화는 목록·파일에서 제거")
 
         # ---- 추가 후보 찾기
         from analyzer.review.agent import discover_repo

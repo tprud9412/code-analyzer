@@ -478,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(ql) < 2:
             return out
         if typ in ("all", "function"):
-            hits = [fid for key, fid in st.fn_index if ql in key]
+            hits = [fid for key, fid in st.fn_index if ql in key and g.funcs[fid]["kind"] != "file"]
             hits.sort(key=lambda f: (not st.fn_label(f).lower().endswith(ql), len(st.fn_label(f))))
             out["functions"] = [st.node_info(f) for f in hits[:limit]]
         if typ in ("all", "route"):

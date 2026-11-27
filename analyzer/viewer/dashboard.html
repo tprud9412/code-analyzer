@@ -368,7 +368,7 @@ const S = STATIC && (() => {
     finding: async i => ({...D.findings[i], snippets:D.snippets}),
     search: async (q, type) => {
       q = q.toLowerCase(); const out = {functions:[], routes:[], files:[], code:[]};
-      if (type === "all" || type === "function") out.functions = D.explorer.nodes.filter(n => ((n.cls ? n.cls + "." : "") + n.name + " " + n.file).toLowerCase().includes(q)).slice(0, 60).map(n => info(n.id));
+      if (type === "all" || type === "function") out.functions = D.explorer.nodes.filter(n => n.kind !== "file" && ((n.cls ? n.cls + "." : "") + n.name + " " + n.file).toLowerCase().includes(q)).slice(0, 60).map(n => info(n.id));
       if (type === "all" || type === "route") out.routes = D.entries.filter(e => (e.method + " " + e.path).toLowerCase().includes(q)).slice(0, 60).map(e => ({...e, label:label(e.fid)}));
       if (type === "all" || type === "file") out.files = Object.keys(D.snippets).filter(k => k.toLowerCase().includes(q)).slice(0, 60).map(k => { const i = k.indexOf("/", k.indexOf("/") + 1); return {repo:k.slice(0, i), file:k.slice(i + 1)}; });
       if (type === "all" || type === "code") for (const [k, rows] of Object.entries(D.snippets)) { for (const [n, t] of rows) if (t.toLowerCase().includes(q)) { const i = k.indexOf("/", k.indexOf("/") + 1); out.code.push({repo:k.slice(0, i), file:k.slice(i + 1), line:n, code:t.trim()}); } if (out.code.length > 60) break; }

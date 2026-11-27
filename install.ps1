@@ -1,4 +1,4 @@
-# 오프라인 설치 (Windows). 인터넷 접속 없이 vendor/wheels 만 사용한다.
+﻿# 오프라인 설치 (Windows). 인터넷 접속 없이 vendor/wheels 만 사용한다.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $py = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } else { "python" }

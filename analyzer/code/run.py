@@ -13,6 +13,12 @@ from .report import build_report
 from .trace import Tracer, trace_all
 
 RULES_DIR = Path(__file__).resolve().parent.parent.parent / "rules"
+ALIAS_EXTRA: list[Path] = []   # cli --aliases
+
+
+def alias_files(root: Path) -> list[Path]:
+    """수동 서비스 별칭: rules/aliases.yml, <분석 폴더>/aliases.yml, --aliases 지정 파일"""
+    return [RULES_DIR / "aliases.yml", Path(root) / "aliases.yml", *ALIAS_EXTRA]
 
 
 def _inventory(root: Path, out: Path, workers: int) -> dict:
@@ -37,7 +43,7 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
     print(f"[analyze] 대상 폴더 {root} / 레포 {len(repos)}개")
     inventory = _inventory(root, out, workers)
     caches = extract_all(root, repos, cache_dir or (out / "cache"), workers)
-    g = Graph(root, inventory)
+    g = Graph(root, inventory, alias_files(root))
     g.load(caches)
     g.build()
     return g, inventory

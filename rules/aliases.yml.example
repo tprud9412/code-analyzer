@@ -1,0 +1,13 @@
+# 파일 이름을 aliases.yml 로 바꾸면 적용된다.
+# (또는 분석 폴더 바로 아래에 aliases.yml 을 두거나, --aliases 경로 지정)
+#
+# 서비스 이름(게이트웨이 uri, nginx upstream, 호출 URL 의 호스트) → 레포
+# 레포는 분석 폴더 기준 경로, 또는 레포 폴더 이름만 써도 된다.
+# "대상 미확인 라우트" 목록(unmatched_routes.csv / 대시보드 서비스 맵)에 나온 이름을 여기에 적으면 된다.
+
+inventory-api: py-api                 # lb://inventory-api → py-api 레포
+user-svc: group/backend/user-service
+"10.0.1.15:8080": legacy-web           # IP:포트 로 지정된 라우트 대상
+payment:                               # 여러 레포에 배포되는 이름이면 리스트
+  - payment-api
+  - payment-worker

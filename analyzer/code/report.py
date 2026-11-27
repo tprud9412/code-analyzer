@@ -90,15 +90,16 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     for r in repos:
         inv = inventory.get(r, {})
         svc_nodes.append({"id": r, "role": inv.get("role", ""), "lang": inv.get("primary_language", ""),
+                          "system": (g.systems.get("by_repo") or {}).get(r, ""),
                           "frameworks": inv.get("frameworks", []), "aliases": sorted(g.aliases.get(r, [])),
                           "entries": ecount[r], "findings": dict(fcount[r])})
     agg: dict[tuple, dict] = {}
     for e in g.edges:
-        if e["type"] != "http":
+        if e["type"] not in ("http", "event"):
             continue
         sr, dr = g.funcs[e["src"]]["repo"], g.funcs[e["dst"]]["repo"]
-        k = (sr, dr, "http")
-        a = agg.setdefault(k, {"src": sr, "dst": dr, "type": "http", "count": 0, "samples": []})
+        k = (sr, dr, e["type"])
+        a = agg.setdefault(k, {"src": sr, "dst": dr, "type": e["type"], "count": 0, "samples": []})
         a["count"] += 1
         if len(a["samples"]) < 8:
             a["samples"].append({"file": e["file"], "line": e["line"], "code": e["code"], "reason": e["reason"],
@@ -173,7 +174,8 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     wrappers = getattr(g, "wrappers", [])
 
     data = {"stats": stats, "findings": shown, "snippets": {k: sorted(v.items()) for k, v in snip.out.items()},
-            "services": {"nodes": svc_nodes, "edges": svc_edges},
+            "services": {"nodes": svc_nodes, "edges": svc_edges, "systems": g.systems,
+                         "unmatched": g.unmatched_routes[:2000]},
             "explorer": {"nodes": ex_nodes, "edges": ex_edges},
             "entries": entries_list[:20000], "unresolved": g.unresolved[:3000], "wrappers": wrappers[:500],
             "coverage": getattr(g, "coverage", None)}
@@ -204,6 +206,23 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
         for e in entries_list:
             w.writerow([e["repo"], e["method"], e["path"], e["framework"], e["exposure"], e["auth"], e["auth_detail"],
                         e["route"], e["file"], e["line"], e["confidence"], e["note"]])
+    with open(out_dir / "systems.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["system", "repo", "role", "gateway", "note"])
+        for s in g.systems.get("list", []):
+            for r in s["repos"]:
+                w.writerow([s["name"], r, inventory.get(r, {}).get("role", ""), r in s["gateways"], ""])
+        for x in g.systems.get("isolated", []):
+            w.writerow(["독립", x["repo"], x["role"], False, x["note"]])
+    with open(out_dir / "unmatched_routes.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["repo", "file", "kind", "path", "target", "host", "reason", "suggest", "aliases_yml"])
+        for u in g.unmatched_routes:
+            w.writerow([u["repo"], u["file"], u["kind"], u["path"], u["target"], u["host"], u["reason"],
+                        " ".join(u["suggest"]), f"{u['host']}: <레포 이름>"])
+    stats["systems"] = len(g.systems.get("list", []))
+    stats["isolated"] = len(g.systems.get("isolated", []))
+    stats["unmatched_routes"] = len(g.unmatched_routes)
     with open(out_dir / "wrapper_candidates.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["function", "category", "callers", "repo", "file", "line", "sink_code", "rule_yaml"])

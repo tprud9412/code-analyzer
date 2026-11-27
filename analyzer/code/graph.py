@@ -21,10 +21,10 @@ from . import sinks as S
 from ..repos import find_repos, repo_fingerprint  # noqa: F401
 from . import links as L
 from .auth import detect_auth
-from .configs import scan_configs
+from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "5"
+CACHE_VERSION = "6"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -184,6 +184,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     facts["mybatis"] = find_mybatis(repo_dir_p, rel)
     facts["edge_routes"] = scan_repo_routes(repo_dir_p, root_p)
     facts["configs"] = scan_configs(repo_dir_p)
+    facts["deploy_env"] = scan_deploy_env(repo_dir_p)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
     return str(cache)
@@ -241,9 +242,14 @@ def join_path(*parts: str) -> str:
 
 
 class Graph:
-    def __init__(self, root: Path, inventory: dict[str, dict] | None = None):
+    def __init__(self, root: Path, inventory: dict[str, dict] | None = None, alias_files: list[Path] | None = None):
         self.root = root
         self.inventory = inventory or {}
+        self.alias_files = [p for p in (alias_files or []) if p and Path(p).exists()]
+        self.manual_alias: dict[str, set[str]] = defaultdict(set)   # 원문 이름(호스트:포트 포함) -> 레포
+        self.unmatched_routes: list[dict] = []
+        self.systems: dict = {}
+        self.deploy_env: list[dict] = []
         self.funcs: dict[str, dict] = {}
         self.calls: list[dict] = []
         self.classes: dict[tuple, list[dict]] = defaultdict(list)       # (repo, name) -> classes
@@ -307,7 +313,60 @@ class Graph:
             for a in self.aliases[repo]:
                 for v in _alias_variants(a):
                     self.alias_to_repo[v].add(repo)
+            for d in facts.get("deploy_env", []):
+                self.deploy_env.append({**d, "repo": repo})
+        self._load_manual_aliases()
+        self._merge_deploy_env()
         print(f"[graph] 함수 {len(self.funcs):,} / 호출 {len(self.calls):,} / 클래스 {sum(map(len, self.classes.values())):,}")
+
+    def _match_repo(self, spec: str) -> list[str]:
+        spec = spec.strip().strip("/")
+        repos = list(self.aliases)
+        exact = [r for r in repos if r == spec]
+        return exact or [r for r in repos if r.endswith("/" + spec) or r.split("/")[-1] == spec]
+
+    def _load_manual_aliases(self) -> None:
+        """aliases.yml: 서비스 이름(또는 호스트:포트) → 레포. 자동 매칭이 안 되는 라우트 대상/호출 호스트용."""
+        import yaml
+        n = 0
+        for p in self.alias_files:
+            try:
+                data = yaml.safe_load(Path(p).read_text(encoding="utf-8")) or {}
+            except Exception as e:  # noqa: BLE001
+                print(f"[graph] aliases 파일 오류 {p}: {e}")
+                continue
+            for name, target in (data.items() if isinstance(data, dict) else []):
+                for t in (target if isinstance(target, list) else [target]):
+                    for repo in self._match_repo(str(t)):
+                        self.manual_alias[str(name).lower()].add(repo)
+                        self.aliases.setdefault(repo, set()).add(str(name))
+                        for v in _alias_variants(str(name)):
+                            self.alias_to_repo[v].add(repo)
+                        n += 1
+        if n:
+            print(f"[graph] 수동 별칭 {n}개 적용 ({', '.join(map(str, self.alias_files))})")
+
+    def _merge_deploy_env(self) -> None:
+        """배포 설정(다른 레포일 수 있음)의 워크로드 이름/이미지 → 레포 별칭, 환경변수 → 그 레포 설정값."""
+        n_alias = n_env = 0
+        for d in self.deploy_env:
+            targets = set()
+            for nm in [d["workload"]] + d.get("images", []):
+                for v in _alias_variants(nm):
+                    targets |= self.alias_to_repo.get(v, set())
+            for repo in targets:
+                if repo != d["repo"]:
+                    self._deploy_links = getattr(self, "_deploy_links", []) + [(d["repo"], repo)]
+                if d["workload"] not in self.aliases.get(repo, set()):
+                    self.aliases[repo].add(d["workload"])
+                    n_alias += 1
+                cfg = self.configs.setdefault(repo, {})
+                for k, v in d["env"].items():
+                    if k not in cfg:
+                        cfg[k] = v
+                        n_env += 1
+        if n_env or n_alias:
+            print(f"[graph] 배포 설정 반영: 환경변수 {n_env}개, 서비스 별칭 {n_alias}개")
 
     def role(self, repo: str) -> str:
         return self.inventory.get(repo, {}).get("role", "")
@@ -699,14 +758,19 @@ class Graph:
             hosts += [h.split(":")[0] for h in r["upstream"].split(",")]
         t = r.get("target", "")
         t = re.sub(r"^\w+://", "", t)
+        hostport = t.split("/")[0].lower()
         hosts.append(re.split(r"[:/]", t)[0])
-        out = set()
+        out = set(self.manual_alias.get(hostport, set())) | set(self.manual_alias.get(hosts[-1].lower(), set()))
         for h in hosts:
             h = h.replace(".svc.cluster.local", "").split(".")[0]
             for v in _alias_variants(h):
                 out |= self.alias_to_repo.get(v, set())
         if r["kind"].startswith("k8s-") and not out:
-            out.add(r["repo"])
+            # 서비스 레포 안의 Ingress 가 자기 자신을 가리키는 경우만 (인프라 레포의 Ingress 는 미확인으로 남긴다)
+            if not hasattr(self, "_entry_repos"):
+                self._entry_repos = {e["repo"] for e in self.entries.values()}
+            if r["repo"] in self._entry_repos:
+                out.add(r["repo"])
         return out
 
     @staticmethod
@@ -754,11 +818,26 @@ class Graph:
                     if tr in gateway_repos:
                         gw_exposed[tr].append(r)
         routes_by_target: dict[str, list[dict]] = defaultdict(list)
+        import difflib
+        all_aliases = sorted({a for s in self.aliases.values() for a in s})
         for r in self.edge_routes:
-            for tr in self._route_target_repos(r):
+            trs = self._route_target_repos(r)
+            if not trs:
+                host = re.split(r"[:/]", re.sub(r"^\w+://", "", r.get("target", "")))[0]
+                reason = ("IP 주소라 서비스 이름으로 매칭 불가" if re.match(r"^\d+\.\d+\.\d+\.\d+$", host) else
+                          "변수/템플릿 값" if "$" in host or "HELM:" in host or "{" in host else
+                          f"'{host}' 이름의 레포/서비스 없음")
+                self.unmatched_routes.append({
+                    "repo": r["repo"], "file": r["file"], "kind": r["kind"], "path": r["path"],
+                    "target": r.get("target", ""), "upstream": r.get("upstream", ""), "host": host, "reason": reason,
+                    "suggest": difflib.get_close_matches(host.lower(), [a.lower() for a in all_aliases], n=3, cutoff=0.5),
+                    "line": r.get("line", 0)})
+            for tr in trs:
                 if tr == r["repo"] and r["kind"] in ("spring-cloud-gateway", "zuul"):
                     continue
                 routes_by_target[tr].append(r)
+        if self.unmatched_routes:
+            print(f"[graph] 대상 레포를 못 찾은 라우트 {len(self.unmatched_routes)}개 → unmatched_routes.csv / aliases.yml 로 지정 가능")
         for fid, e in self.entries.items():
             repo = e["repo"]
             matches = []
@@ -838,9 +917,11 @@ class Graph:
         L.xml_entries(self)
         L.link_events(self)
         self.link_http()
+        L.java_gateway_routes(self)
         self.compute_exposure()
         detect_auth(self)
         self.find_sinks()
+        L.compute_systems(self)
         return self
 
 

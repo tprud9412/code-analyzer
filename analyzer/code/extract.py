@@ -283,7 +283,7 @@ class FileExtractor:
             for a, n in zip(args, arg_names):
                 if n:
                     a["name"] = n
-        call = {"caller": fn["id"], "name": name, "recv": recv[:120], "args": args, "line": line,
+        call = {"caller": fn["id"], "name": name, "recv": recv[:240], "args": args, "line": line,
                 "code": self.code_line(line), "kind": kind, "cid": self.cid(node)}
         # 체인 호출: 수신자가 다른 호출의 결과인 경우 그 호출을 가리킨다 (a.getB().doC())
         _, parts = self._call_name(node)

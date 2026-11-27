@@ -1,0 +1,13 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: registry.example.com/team/node-api:1.0
+          env:
+            - name: PRICE_API
+              value: http://report-service:8080

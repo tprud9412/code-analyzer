@@ -39,7 +39,7 @@ sh install.sh                                   # Linux / macOS
 | 분석 실행 | 폴더 탐색 → 인식된 레포 미리보기 → 분석, 진행 로그, 지난 분석 불러오기 |
 | 취약점 경로 | 점수순 목록 (판정/유형/인증/신뢰도/레포 필터). `외부 → 라우트 → 진입점 → … → SINK` 체인 + 그래프 + 근거 코드 |
 | 탐색 · 소스 | 함수·URL·파일·코드 문자열 통합 검색. 호출자/피호출자 깊이 조절 그래프. 소스 보기에서 호출 줄 클릭 → 대상 함수로 이동(다른 레포 포함), **아무 줄이나 "이 줄 역추적"** |
-| 서비스 맵 | 레포 단위 라우팅 / HTTP / 메시지 연결 |
+| 서비스 맵 | 레포 단위 라우팅 / HTTP / 메시지 연결. **시스템별 묶음**, 독립 레포, **대상 미확인 라우트**와 aliases.yml 초안 |
 | 진입점 · 인증 | 모든 엔드포인트의 외부 노출 + 인증 판정 + 근거 |
 | 룰 후보 | 래퍼 함수 후보와 바로 붙여넣을 룰 YAML |
 | 해석률 | 레포/언어별 호출 해석률과 근거 종류, 자주 놓친 이름 |
@@ -57,6 +57,22 @@ python cli.py fetch --gitlab https://gitlab.example.com --group my-group   # GIT
 레포 인식: `.git` 이 있거나 빌드 파일(pom.xml, package.json, composer.json, requirements.txt …)이 있는 폴더,
 그리고 그 형제 폴더(SQL 만 있는 레포, 설정만 있는 레포 등). zip 으로 받은 폴더도 된다.
 레포 하나가 아니라 **레포들이 들어 있는 상위 폴더**를 지정한다.
+
+## 별도 레포로 나뉜 구성 (게이트웨이, 배포 설정, 별개 시스템)
+
+- **게이트웨이/nginx/Ingress 가 별도 레포**여도 된다. 모든 레포에서 라우팅 설정을 찾고, 라우트 대상 이름을 서비스 레포에 연결한다.
+  연결 근거: 레포 이름, `spring.application.name`, package.json 이름, k8s Service/Deployment 이름, helm 차트 이름, 컨테이너 이미지 이름.
+- **Java 코드로 정의한 게이트웨이 라우트**(`RouteLocatorBuilder` 의 `.route(r -> r.path(..).filters(f -> f.stripPrefix(n)).uri(..))`)도 읽는다.
+- **배포 설정 레포**(k8s 매니페스트, helm values, docker-compose)의 워크로드 환경변수는 해당 서비스 레포의 설정값으로 합쳐진다.
+  서비스 코드의 `${X}`, `process.env.X`, `@Value("${x}")` 가 다른 레포에 정의된 URL 로 해석된다.
+- **대상 미확인 라우트**: 대상 레포를 못 찾은 라우트는 조용히 빠지지 않고 `unmatched_routes.csv` 와 서비스 맵 패널에 사유(IP 주소, 템플릿 값, 이름 없음)와 비슷한 이름 후보로 나온다.
+- **수동 매핑** `aliases.yml`: `rules/aliases.yml`, 분석 폴더의 `aliases.yml`, 또는 `--aliases 파일` (`rules/aliases.yml.example` 참고)
+  ```yaml
+  inventory-api: py-api               # lb://inventory-api → py-api 레포
+  "10.0.1.15:8080": legacy-web
+  ```
+- **시스템 묶음**: 라우팅·HTTP·메시지·라이브러리 호출·프로시저·배포 설정으로 연결된 레포끼리 자동으로 묶는다 (`systems.csv`).
+  아무 연결도 없는 레포는 **독립**으로 표시한다 (별도 시스템, 임시/폐기 프로젝트, 또는 아직 못 찾은 연결).
 
 ## 판정
 
@@ -118,7 +134,7 @@ tree-sitter 로 구문 트리를 만들고, 그 위의 해석은 직접 구현�
 - **서비스 간**: Feign, RestTemplate, WebClient, axios/fetch, requests/httpx, curl/Guzzle
   (`@Value("${..}")`, `process.env`, application.yml, .env 로 호스트 해석)
 - **메시지/이벤트**: Kafka, RabbitMQ, JMS, Spring Event, Guava EventBus, Celery, Node EventEmitter, kafkajs, amqplib
-- **외부 경계**: Spring Cloud Gateway(StripPrefix/RewritePath), Zuul, nginx(upstream, proxy_pass URI), Kong, k8s Ingress/LB
+- **외부 경계**: Spring Cloud Gateway(yml/properties/Java DSL, StripPrefix/RewritePath), Zuul, nginx(upstream, proxy_pass URI), Kong, k8s Ingress/LB
 - **SQL**
   - Java: JDBC, JdbcTemplate/JdbcClient, JPA/Hibernate, jOOQ, QueryDSL template, MyBatis XML `${}`·어노테이션 `${}`·Provider, iBatis `$var$`
   - Python: DB-API cursor, SQLAlchemy `text()`, Django `raw/extra/RawSQL`, Peewee, Pony, asyncpg/databases, pandas `read_sql`, psycopg `sql.SQL`

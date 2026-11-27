@@ -116,7 +116,8 @@ class State:
         inv_mod.run_inventory(root, run_dir, self.workers)
         inventory = {r["repo"]: r for r in json.loads((run_dir / "inventory.json").read_text(encoding="utf-8"))}
         caches = extract_all(root, repos, self.out / "cache", self.workers)
-        g = Graph(root, inventory)
+        from .code.run import alias_files
+        g = Graph(root, inventory, alias_files(root))
         g.load(caches)
         g.build()
         return g, inventory
@@ -168,6 +169,8 @@ class State:
                  "sinks": len(g.sinks), "findings": len(findings), "repos": len(g.aliases),
                  "http_edges": sum(1 for e in g.edges if e["type"] == "http"), "files": len(files),
                  "resolve_rate": g.coverage["total"]["rate"],
+                 "systems": len(g.systems.get("list", [])), "isolated": len(g.systems.get("isolated", [])),
+                 "unmatched_routes": len(g.unmatched_routes),
                  "verdicts": {}, "exposure": {}}
         for f in findings:
             stats["verdicts"][f["verdict"]] = stats["verdicts"].get(f["verdict"], 0) + 1
@@ -587,15 +590,16 @@ class Handler(BaseHTTPRequestHandler):
         for e in g.entries.values():
             ecount[e["repo"]] = ecount.get(e["repo"], 0) + 1
         nodes = [{"id": r, "role": g.inventory.get(r, {}).get("role", ""),
+                  "system": (g.systems.get("by_repo") or {}).get(r, ""),
                   "lang": g.inventory.get(r, {}).get("primary_language", ""),
                   "frameworks": g.inventory.get(r, {}).get("frameworks", []), "aliases": sorted(g.aliases.get(r, [])),
                   "entries": ecount.get(r, 0), "findings": fcount.get(r, {})} for r in sorted(g.aliases)]
         agg: dict = {}
         for e in g.edges:
-            if e["type"] != "http":
+            if e["type"] not in ("http", "event"):
                 continue
             sr, dr = g.funcs[e["src"]]["repo"], g.funcs[e["dst"]]["repo"]
-            a = agg.setdefault((sr, dr, "http"), {"src": sr, "dst": dr, "type": "http", "count": 0, "samples": []})
+            a = agg.setdefault((sr, dr, e["type"]), {"src": sr, "dst": dr, "type": e["type"], "count": 0, "samples": []})
             a["count"] += 1
             if len(a["samples"]) < 10:
                 a["samples"].append({**st.edge_info(e), "target": g.entries.get(e["dst"], {}).get("path", ""),
@@ -612,7 +616,8 @@ class Handler(BaseHTTPRequestHandler):
                 if r["kind"] in ext and src != "__internet__":
                     agg.setdefault(("__internet__", r["repo"], "route"),
                                    {"src": "__internet__", "dst": r["repo"], "type": "route", "count": 1, "samples": []})
-        return {"nodes": nodes, "edges": [a for a in agg.values() if a["src"] != a["dst"]]}
+        return {"nodes": nodes, "edges": [a for a in agg.values() if a["src"] != a["dst"]], "systems": g.systems,
+                "unmatched": g.unmatched_routes[:2000]}
 
 
 def serve(out: Path, port: int, workers: int, open_browser: bool, root: Path | None = None,

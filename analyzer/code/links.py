@@ -200,6 +200,137 @@ def xml_entries(g) -> None:
         print(f"[graph] XML 설정 기반 진입점 {n}개")
 
 
+# ============================================================ 시스템 묶음
+
+def compute_systems(g) -> None:
+    """레포 간 연결 근거(라우팅/HTTP/메시지/라이브러리 호출/프로시저/배포설정)로 연결된 레포끼리 시스템으로 묶는다.
+    아무 연결이 없는 레포는 '독립' (별도 시스템, 임시, 폐기, 아직 못 찾은 연결 중 하나)."""
+    repos = sorted(g.aliases)
+    parent = {r: r for r in repos}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    links: dict[tuple, dict] = defaultdict(lambda: defaultdict(int))
+
+    def union(a, b, kind):
+        if a == b or a not in parent or b not in parent:
+            return
+        links[tuple(sorted((a, b)))][kind] += 1
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+    for e in g.edges:
+        s, d = g.funcs.get(e["src"]), g.funcs.get(e["dst"])
+        if s and d and s["repo"] != d["repo"]:
+            kind = e["type"] if e["type"] != "call" else ("procedure" if d["kind"] == "procedure" else "library")
+            union(s["repo"], d["repo"], kind)
+    for r in g.edge_routes:
+        for t in g._route_target_repos(r):
+            union(r["repo"], t, "route")
+    for a, b in getattr(g, "_deploy_links", []):
+        union(a, b, "deploy")
+    comps: dict[str, list[str]] = defaultdict(list)
+    for r in repos:
+        comps[find(r)].append(r)
+    groups = sorted(comps.values(), key=lambda m: (-len(m), m[0]))
+    by_repo, out, isolated = {}, [], []
+    gw_roles = {"gateway", "proxy"}
+    entry_repos = defaultdict(int)
+    for e in g.entries.values():
+        entry_repos[e["repo"]] += 1
+    k = 0
+    for members in groups:
+        if len(members) == 1:
+            r = members[0]
+            role = g.inventory.get(r, {}).get("role", "")
+            isolated.append({"repo": r, "role": role, "entries": entry_repos.get(r, 0),
+                             "note": ("진입점 있음: 별도 시스템이거나, 연결(게이트웨이/호출 설정)을 못 찾음" if entry_repos.get(r)
+                                      else "진입점 없음: 라이브러리/배치/설정/임시 레포 가능성")})
+            by_repo[r] = "독립"
+            continue
+        k += 1
+        gws = [r for r in members if g.inventory.get(r, {}).get("role") in gw_roles or
+               any(x["repo"] == r and x["kind"] in ("spring-cloud-gateway", "zuul", "kong", "nginx") for x in g.edge_routes)]
+        deg = defaultdict(int)
+        kinds = defaultdict(int)
+        for (a, b), kd in links.items():
+            if a in members:
+                deg[a] += sum(kd.values())
+                deg[b] += sum(kd.values())
+                for kk, v in kd.items():
+                    kinds[kk] += v
+        rep = (gws or sorted(members, key=lambda r: -deg[r]))[0]
+        sid = f"S{k}"
+        for r in members:
+            by_repo[r] = sid
+        out.append({"id": sid, "name": f"{sid} · {rep.split('/')[-1]}", "repos": members, "gateways": gws,
+                    "size": len(members), "links": dict(kinds)})
+    g.systems = {"by_repo": by_repo, "list": out, "isolated": isolated,
+                 "links": [{"a": a, "b": b, **dict(kd)} for (a, b), kd in links.items()]}
+    print(f"[graph] 시스템 묶음 {len(out)}개 (레포 {sum(s['size'] for s in out)}개), 독립 레포 {len(isolated)}개")
+
+
+# ============================================================ Java 게이트웨이 DSL
+
+_GW_PATH = re.compile(r"\.?\bpath\(\s*((?:\"[^\"]*\"\s*,?\s*)+)\)")
+_GW_STRIP = re.compile(r"stripPrefix\(\s*(\d+)\s*\)")
+_GW_REWRITE = re.compile(r"rewritePath\(\s*\"([^\"]*)\"\s*,\s*\"([^\"]*)\"\s*\)")
+_GW_HOST = re.compile(r"\bhost\(\s*\"([^\"]*)\"")
+_GW_METHOD = re.compile(r"\bmethod\(\s*(?:HttpMethod\.)?\"?(\w+)")
+_GW_FILTER = re.compile(r"\.(filter|addRequestHeader|tokenRelay|circuitBreaker|requestRateLimiter|"
+                        r"setPath|prefixPath|filters)\(([^()]*)")
+
+
+def java_gateway_routes(g) -> None:
+    """Spring Cloud Gateway 를 Java 코드로 정의한 라우트:
+       builder.routes().route("id", r -> r.path("/api/x/**").filters(f -> f.stripPrefix(1)).uri("lb://svc"))"""
+    from ..gateway import _route
+    n = 0
+    for c in g.calls:
+        if c["name"] != "uri" or not c["args"] or not c["args"][0]["literal"]:
+            continue
+        fn = g.funcs.get(c["caller"])
+        if fn is None or fn["lang"] != "java":
+            continue
+        recv = c["recv"]
+        if "path(" not in recv and "host(" not in recv:
+            continue
+        # recv 는 120자로 잘려 있을 수 있으므로 같은 함수의 path() 호출들에서 보완
+        paths = [p for grp in _GW_PATH.findall(recv) for p in re.findall(r"\"([^\"]*)\"", grp)]
+        if not paths:
+            paths = [_strip(a["text"]) for x in g._calls_by_caller.get(fn["id"], [])
+                     if x["name"] == "path" and x["line"] <= c["line"] for a in x["args"] if a["literal"]][-1:]
+        filters = []
+        m = _GW_STRIP.search(recv)
+        if not m:
+            for x in g._calls_by_caller.get(fn["id"], []):
+                if x["name"] == "stripPrefix" and x["line"] <= c["line"] and x["args"]:
+                    filters.append(f"StripPrefix={_strip(x['args'][0]['text'])}")
+        else:
+            filters.append(f"StripPrefix={m.group(1)}")
+        m = _GW_REWRITE.search(recv)
+        if m:
+            filters.append(f"RewritePath={m.group(1)}, {m.group(2)}")
+        for fm in _GW_FILTER.finditer(recv):
+            if fm.group(1) not in ("filters",):
+                filters.append(fm.group(1) + (f"({fm.group(2)[:40]})" if fm.group(2) else ""))
+        target = _resolve_cfg(g, fn["repo"], _strip(c["args"][0]["text"]))
+        for p in paths or [""]:
+            r = _route(fn["repo"], fn["file"], "spring-cloud-gateway", p, target,
+                       route_id="java-dsl", methods=",".join(_GW_METHOD.findall(recv)),
+                       hosts=",".join(_GW_HOST.findall(recv)), filters=";".join(filters))
+            r["line"] = c["line"]
+            r["code"] = c["code"]
+            g.edge_routes.append(r)
+            n += 1
+    if n:
+        print(f"[graph] Java 코드로 정의된 게이트웨이 라우트 {n}개")
+
+
 # ============================================================ 이벤트 / 메시지
 
 def _lits(args) -> list[str]:

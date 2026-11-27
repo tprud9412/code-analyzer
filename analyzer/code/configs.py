@@ -192,6 +192,90 @@ def parse_procedures(text: str, rel: str) -> list[dict]:
     return out
 
 
+def _env_pairs(obj) -> dict:
+    """k8s env 리스트 [{name, value}] / dict / docker-compose environment 리스트 "K=V" → dict"""
+    out = {}
+    if isinstance(obj, list):
+        for e in obj:
+            if isinstance(e, dict) and "name" in e and "value" in e:
+                out[str(e["name"])] = str(e["value"])
+            elif isinstance(e, str) and "=" in e:
+                k, _, v = e.partition("=")
+                out[k.strip()] = v.strip()
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, (str, int, float)):
+                out[str(k)] = str(v)
+    return out
+
+
+def _find_envs(obj, depth=0) -> dict:
+    out = {}
+    if depth > 8:
+        return out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("env", "extraEnv", "environment", "envVars", "extraEnvVars"):
+                out.update(_env_pairs(v))
+            elif isinstance(v, (dict, list)):
+                out.update(_find_envs(v, depth + 1))
+    elif isinstance(obj, list):
+        for x in obj:
+            out.update(_find_envs(x, depth + 1))
+    return out
+
+
+def scan_deploy_env(repo_dir: Path) -> list[dict]:
+    """배포 설정에서 '워크로드 이름 → 환경변수' 를 모은다.
+    다른 레포(인프라/배포 레포)에 정의된 값이 서비스 코드의 ${X}, process.env.X 해석에 쓰인다."""
+    from ..common import load_yaml_docs
+    out = []
+    chart_names = {}
+    for f in walk_files(repo_dir):
+        if f.name == "Chart.yaml":
+            for d in load_yaml_docs(read_text(f) or ""):
+                if isinstance(d, dict) and d.get("name"):
+                    chart_names[f.parent] = str(d["name"])
+    for f in walk_files(repo_dir):
+        low = f.name.lower()
+        if not low.endswith((".yml", ".yaml")):
+            continue
+        rel = f.relative_to(repo_dir).as_posix()
+        text = read_text(f) or ""
+        if "env" not in text and "environment" not in text and "image" not in text:
+            continue
+        docs = load_yaml_docs(text)
+        for d in docs:
+            if not isinstance(d, dict):
+                continue
+            # k8s 워크로드
+            if d.get("kind") in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Rollout"):
+                name = str((d.get("metadata") or {}).get("name", ""))
+                env = _find_envs(d.get("spec") or {})
+                images = re.findall(r"image:\s*['\"]?([^\s'\"]+)", text)
+                if name and "HELM:" not in name:
+                    out.append({"workload": name, "env": env, "file": rel, "kind": d["kind"],
+                                "images": [i.split("/")[-1].split(":")[0] for i in images]})
+            # docker-compose
+            elif isinstance(d.get("services"), dict) and low.startswith(("docker-compose", "compose")):
+                for sname, s in d["services"].items():
+                    if isinstance(s, dict):
+                        img = str(s.get("image", "")).split("/")[-1].split(":")[0]
+                        out.append({"workload": str(sname), "env": _env_pairs(s.get("environment") or {}),
+                                    "file": rel, "kind": "compose", "images": [img] if img else []})
+            # helm values
+            elif low.startswith("values"):
+                chart = chart_names.get(f.parent) or chart_names.get(f.parent.parent) or ""
+                name = str(d.get("fullnameOverride") or d.get("nameOverride") or chart or
+                           re.sub(r"^values[-_.]?|\.ya?ml$", "", low) or "")
+                img = ((d.get("image") or {}).get("repository") if isinstance(d.get("image"), dict) else "") or ""
+                env = _find_envs(d)
+                if name and (env or img):
+                    out.append({"workload": name, "env": env, "file": rel, "kind": "helm-values",
+                                "images": [str(img).split("/")[-1]] if img else []})
+    return out
+
+
 def _load_jsonc(text: str):
     import json
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)

@@ -38,6 +38,7 @@ def main() -> None:
             p.add_argument("--root", default="./repos", type=Path)
         p.add_argument("--out", default="./output", type=Path)
         p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
+        p.add_argument("--aliases", type=Path, help="서비스 이름 → 레포 수동 매핑 YAML (기본: rules/aliases.yml, <폴더>/aliases.yml)")
 
     p = sub.add_parser("fetch", help="GitLab 그룹 전체 clone/pull")
     add_fetch(p)
@@ -55,6 +56,7 @@ def main() -> None:
     p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
     p.add_argument("--load", help="시작하면서 불러올 지난 분석 id")
     p.add_argument("--no-browser", action="store_true", help="브라우저 자동 열기 안 함")
+    p.add_argument("--aliases", type=Path, help="서비스 이름 → 레포 수동 매핑 YAML")
     p = sub.add_parser("trace", help="지정 위치(repo/file:line)를 sink로 보고 역추적")
     add_scan(p)
     p.add_argument("locations", nargs="+")
@@ -63,6 +65,11 @@ def main() -> None:
     add_scan(p, root_arg=False)
 
     args = ap.parse_args()
+    if getattr(args, "aliases", None):
+        from analyzer.code import run as run_mod
+        if not args.aliases.exists():
+            ap.error(f"--aliases 파일이 없습니다: {args.aliases}")
+        run_mod.ALIAS_EXTRA.append(args.aliases.resolve())
     if args.cmd in ("fetch", "all"):
         if not args.gitlab or not args.group:
             ap.error("--gitlab 과 --group (또는 GITLAB_URL/GITLAB_GROUP) 이 필요합니다")

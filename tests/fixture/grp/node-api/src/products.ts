@@ -1,4 +1,5 @@
 import { Router } from "express";
+import axios from "axios";
 const router = Router();
 
 router.get("/products/one", async (req, res) => {
@@ -9,5 +10,9 @@ router.get("/products/one", async (req, res) => {
 router.get("/products/find", async (req, res) => {
   const rows = await repo.createQueryBuilder("p").where(`p.name = '${req.query.name}'`).getMany();
   res.json(rows);
+});
+router.get("/products/price", async (req, res) => {
+  const r = await axios.get(process.env.PRICE_API + "/internal/report?name=" + req.query.n);
+  res.json(r.data);
 });
 export default router;

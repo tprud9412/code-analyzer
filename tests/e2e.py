@@ -27,14 +27,14 @@ EXPECTED = {
     ("grp/order-service", "OrderRepository.java", "SQLI"): "EXTERNAL",   # search(): permitAll 경로 (아래 인증 검사)
     ("grp/billing-service", "BillingListener.java", "CMDI"): "EXTERNAL",  # Kafka 소비자 ← order-service 생산자
     ("grp/db-scripts", "sp_find_order.sql", "SQLI"): "EXTERNAL",         # 프로시저 내부 EXEC(@sql)
-    ("grp/py-api", "items.py", "SQLI"): "INTERNAL_ENTRY",                # SQLAlchemy text(f"...")
+    ("grp/py-api", "items.py", "SQLI"): "EXTERNAL",                      # Java DSL 게이트웨이 + aliases.yml(inventory-api)
     ("grp/node-api", "products.ts", "SQLI"): "INTERNAL_ENTRY",           # TypeORM where(`${}`)
     ("grp/legacy-web", "DownloadServlet.java", "PATH"): "INTERNAL_ENTRY",  # web.xml 서블릿 매핑
 }
 # 같은 파일에 sink 가 여러 개인 경우: (레포, 파일, 라인) -> 판정
 EXPECTED_LINE = {
     ("grp/order-service", "OrderRepository.java", 13): "SANITIZED",      # Long.parseLong 거친 id
-    ("grp/node-api", "products.ts", 6): "SANITIZED",                      # parseInt 거친 id
+    ("grp/node-api", "products.ts", 7): "SANITIZED",                      # parseInt 거친 id
     # --- 해석 정확도 (resolve-lab: 같은 이름의 미끼 클래스/함수가 있음)
     ("grp/resolve-lab", "Helper.java@a", 5): "INTERNAL_ENTRY",           # import com.ex.a.Helper → a 패키지
     ("grp/resolve-lab", "Helper.java@b", 5): "NO_CALLER",                # 미끼: import 안 된 b 패키지
@@ -48,7 +48,13 @@ EXPECTED_LINE = {
 EXPECTED_PATH_ENTRIES = {
     ("grp/resolve-lab", "Executor.java", 5): {"GET /lab/chain", "GET /lab/local", "GET /lab/lombok"},
     ("grp/resolve-lab", "Helper.java@a", 5): {"GET /lab/a"},
+    ("grp/report-service", "main.py", 8): {"GET /products/price"},   # deploy-config 의 PRICE_API 환경변수로 호스트 해석
 }
+# 시스템 묶음 / 대상 미확인 라우트
+EXPECTED_SAME_SYSTEM = [("grp/user-service", "grp/report-service"), ("grp/java-gateway", "grp/py-api"),
+                        ("grp/order-service", "grp/billing-service"), ("grp/deploy-config", "grp/node-api")]
+EXPECTED_ISOLATED = {"grp/legacy-batch"}
+EXPECTED_UNMATCHED_HOSTS = {"ghost-service"}
 # 최고 신뢰도가 high 여야 하는 결과 (이름 기반 추정이 아니라 import 근거)
 EXPECTED_HIGH = {("grp/resolve-lab", "shell.ts", 4), ("grp/resolve-lab", "cmd.py", 5),
                  ("grp/resolve-lab", "Helper.java@a", 5), ("grp/resolve-lab", "Runner.php@A", 5)}
@@ -121,6 +127,21 @@ def main() -> int:
         if (k := ("grp/user-service", "UserServiceImpl.java", "SQLI")) in got:
             print(f"FAIL 상수만 전달되는 jdbcTemplate 호출이 보고됨: {got[k]}")
             fails += 1
+        with open(out / "systems.csv", encoding="utf-8-sig") as fh:
+            sysmap = {r["repo"]: r["system"] for r in csv.DictReader(fh)}
+        for a, b in EXPECTED_SAME_SYSTEM:
+            ok = sysmap.get(a) and sysmap.get(a) == sysmap.get(b) and sysmap.get(a) != "독립"
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} 같은 시스템 {a} / {b} ({sysmap.get(a)} / {sysmap.get(b)})")
+        for r in EXPECTED_ISOLATED:
+            ok = sysmap.get(r) == "독립"
+            fails += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} 독립 레포 {r} ({sysmap.get(r)})")
+        with open(out / "unmatched_routes.csv", encoding="utf-8-sig") as fh:
+            hosts = {r["host"] for r in csv.DictReader(fh)}
+        ok = EXPECTED_UNMATCHED_HOSTS <= hosts and "inventory-api" not in hosts
+        fails += not ok
+        print(f"{'OK  ' if ok else 'FAIL'} 대상 미확인 라우트 {sorted(hosts)} (inventory-api 는 aliases.yml 로 해결돼야 함)")
         with open(out / "wrapper_candidates.csv", encoding="utf-8-sig") as fh:
             wr = [r["function"] for r in csv.DictReader(fh)]
         ok = "CommonDao.runSql" in wr

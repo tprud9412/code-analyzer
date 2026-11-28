@@ -491,6 +491,31 @@ def _static_route_src(fn: dict, src: str) -> bool:
     return all(p and not re.search(r"[{<*:]|\(", p) for p in paths)
 
 
+_FW_CACHE: dict = {}
+
+
+def _field_writes(fn: dict, fname: str) -> list:
+    """같은 파일·같은 클래스 메서드에서 필드 fname 에 대입한 (함수, 대입) 목록"""
+    if _G is None or not fn.get("cls"):
+        return []
+    key = (id(_G), fn["repo"], fn["file"], fn["cls"])
+    if key not in _FW_CACHE:
+        idx = defaultdict(list)
+        for f in _G.funcs.values():
+            if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("cls") == fn["cls"]:
+                for k, lst in (f.get("assigns") or {}).items():
+                    k2 = k[5:] if k.startswith("this.") else k
+                    if "." in k2 or "[" in k2:
+                        continue
+                    for a in lst:
+                        if k.startswith("this.") or (k2 not in (f.get("params") or []) and k2 not in (f.get("local_types") or {})):
+                            idx[k2].append((f, a))
+        _FW_CACHE[key] = idx
+    ws = _FW_CACHE[key].get(fname, [])
+    # 지역 변수 이름과 겹치면 (그 함수 안에서 선언된 같은 이름) 필드로 보지 않는다
+    return [(f, a) for f, a in ws if f["id"] != fn["id"] or a.get("text") is None]
+
+
 _ENC_CACHE: dict = {}
 
 
@@ -607,6 +632,22 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                                          f"{(fn.get('param_types') or {}).get(fn['params'][pi])}", "names": ["타입 변환"]})
             else:
                 res["params"].add(pi)
+        elif (v.startswith("this.") or (fn["lang"] in ("java", "kotlin", "csharp") and fn.get("cls") and re.match(r"^[a-z_]\w*$", base)
+                                          and base not in (fn.get("params") or []))) and _depth < 3 and _field_writes(fn, base if not v.startswith("this.") else v[5:].split(".")[0]):
+            fname = base if not v.startswith("this.") else v[5:].split(".")[0]
+            writes = _field_writes(fn, fname)
+            lit_only = all(re.match(r"""^\s*(["'].*["']|-?\d+(\.\d+)?|null|None|true|false|"")\s*$""", a.get("text", "")) for _, a in writes)
+            if lit_only:
+                res["sanitized"].append({"var": v, "line": writes[0][1].get("line", 0), "text": writes[0][1].get("text", ""),
+                                         "names": ["상수만 대입되는 필드"]})
+            else:
+                for wf, a in writes[:6]:
+                    c2 = closure(wf, list(a.get("idents") or []), list(a.get("sources") or []), cat, _depth=_depth + 1, use_line=a.get("line", 0) + 1)
+                    res["sources"].update(c2["sources"])
+                    res["sanitized"].extend(c2["sanitized"])
+                    if c2["params"] or c2["unknown"] or c2["fields"]:
+                        res["fields"].add(v)
+                res["via"].append({"var": v, "line": writes[0][1].get("line", 0), "text": f"(필드 {fname} 에 대입된 값)"})
         elif v.startswith("this."):
             res["fields"].add(v)
         elif base in NON_DATA or base.startswith("__") or _is_const(fn, base) or _is_module(fn, base) or                 (fn["lang"] in ("java", "kotlin") and (base in _JAVA_PKG_ROOTS or _java_pkg_token(fn, base))):

@@ -273,6 +273,16 @@ class Resolver:
 
     def var_classes(self, var: str, caller: dict) -> tuple[list[dict], str]:
         g = self.g
+        # 실제로 대입된 구체 클래스가 있으면 선언 타입(추상/인터페이스)보다 우선: Base b = new Impl(); b.run() → Impl.run
+        news = [a for a in caller["assigns"].get(var, []) if not a.get("dead")]
+        if news and all(re.match(r"^\s*new\s+[\w.$]+\s*[(<]", a.get("text", "")) for a in news):
+            out = []
+            for a in news:
+                cn = re.match(r"^\s*new\s+([\w.$]+)", a["text"]).group(1).split(".")[-1]
+                out += self.resolve_type(cn, caller) or []
+            out = list({id(c): c for c in out}.values())
+            if out:
+                return out, "typed"
         t = caller["local_types"].get(var) or caller["param_types"].get(var)
         if t and t not in ("var", "val", "auto", "let", "const"):
             rc = self.resolve_type(t, caller)

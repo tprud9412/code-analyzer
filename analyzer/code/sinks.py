@@ -194,7 +194,9 @@ rule("java-location-entity", "REDIRECT", "medium", "java", ["location"], recv=r"
 rule("java-httpheaders-set", "HEADER", "low", "java", ["set", "add", "setAll"], recv=r"(?i)headers$|^HttpHeaders$",
      args="all", require_source=True, nocode=r"(?i)HttpHeaders\.(LOCATION|CONTENT_TYPE)|Location")
 rule("java-header", "HEADER", "low", "java", ["setHeader", "addHeader"], args=[1],
-     nocode=r"(?i)[\"']Location[\"']|Access-Control-Allow-Origin")
+     nocode=r"(?i)Access-Control-Allow-Origin")
+rule("java-cookie-value", "HEADER", "low", "java", ["Cookie"], recv="new", kind="new", args=[0, 1], require_source=True)
+rule("java-senderror-xss", "XSS", "medium", "java", ["sendError"], recv=r"(?i)resp|response|res$", args=[1], require_source=True)
 rule("java-writer-xss", "XSS", "medium", "java", ["write", "print", "println", "append", "format", "printf"],
      recv=r"getWriter\(\)|^(out|writer|pw|printWriter|resWriter)$", args="all", require_source=True)
 rule("java-ldap-unboundid", "LDAP", "high", "java", ["search", "searchForEntry", "searchForObject", "asyncSearch"],
@@ -417,7 +419,13 @@ rule("js-vm-script", "CODE", "critical", "js", ["Script"], recv="new", kind="new
 rule("js-proto", "PROTO", "medium", "js", ["merge", "mergeWith", "defaultsDeep", "set", "setWith", "zipObjectDeep",
                                            "extend", "deepmerge", "deepMerge"],
      recv=r"^(_|lodash|\$|jQuery|hoek|Hoek|deepmerge|merge|)$", args="all", require_source=True)
-rule("js-regexp", "DOS", "medium", "js", ["RegExp"], recv="new", kind="new", require_source=True)
+rule("js-regexp", "DOS", "medium", "js", ["RegExp"], recv="new", kind="new",
+     nocode=r"(?i)escape\w*Reg|escapeRegExp|_\.escapeRegExp|lodash|\.replace\(\s*/\[\.\*\+")
+rule("js-weak-hash", "CONFIG", "low", "js", ["createHash", "createHmac"], recv=r"(?i)crypto|^$",
+     code=r"""(?i)\(\s*['"`](md5|md4|sha1|sha-1|ripemd\w*)['"`]""", always=True)
+rule("js-weak-cipher", "CONFIG", "medium", "js", ["createCipheriv", "createDecipheriv", "createCipher", "createDecipher"],
+     recv=r"(?i)crypto|^$", code=r"""(?i)createCipher\(|createDecipher\(|['"`](des|des-\w+|des3|3des|rc2|rc4|bf|blowfish|\w+-ecb|aes-\d+-ecb)['"`]""",
+     always=True)
 rule("js-res-send", "XSS", "medium", "js", ["send", "write", "end"], recv=r"(?i)^(res|response|reply|resp)$", args=[0],
      require_source=True)
 rule("js-assign-html", "XSS", "medium", "js", ["=innerHTML", "=outerHTML", "=dangerouslySetInnerHTML", "=srcdoc"],
@@ -741,10 +749,12 @@ sanitizer("java-num", "java", ["parseInt", "parseLong", "parseShort", "parseDoub
 sanitizer("java-cast", "java", ["cast:int", "cast:long", "cast:short", "cast:byte", "cast:double", "cast:float",
                                 "cast:boolean"], NUMERIC)
 sanitizer("java-esapi-sql", "java", ["encodeForSQL"], {"SQLI"})
+sanitizer("java-xml-escape-xpath", "java", ["escapeXml", "escapeXml10", "escapeXml11", "encodeForXPath", "encodeForXML"], {"XPATH", "XSS"})
 sanitizer("java-esapi-os", "java", ["encodeForOS"], {"CMDI"})
 sanitizer("java-html", "java", ["encodeForHTML", "encodeForHTMLAttribute", "escapeHtml4", "escapeHtml", "htmlEscape",
                                 "forHtml", "forHtmlContent", "forHtmlAttribute", "escapeXml"], {"XSS"})
 sanitizer("java-filename", "java", ["getName", "getBaseName"], {"PATH", "LFI"}, recv=r"^FilenameUtils$")
+sanitizer("java-urlencode-header", "java", ["encode"], {"HEADER"}, recv=r"^(java\.net\.)?URLEncoder$")
 sanitizer("java-path-filename", "java", ["getFileName"], {"PATH", "LFI"}, recv=r"(?i)Paths\.get\(|Path\.of\(|path$")
 sanitizer("php-num", "php", ["intval", "floatval", "boolval", "abs", "cast:int", "cast:integer", "cast:float",
                              "cast:double", "cast:bool", "cast:boolean", "settype"], NUMERIC)

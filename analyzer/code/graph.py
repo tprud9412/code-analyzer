@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "87"
+CACHE_VERSION = "93"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1696,7 +1696,8 @@ class Graph:
 
     _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,\d*\})|"
                            r"\((?:[^()]*\|[^()]*)\)[+*]\s*\$?|"
-                           r"\)(?:[+*]|\{\d+,\d*\})\??(?:\\.|[^()\\]){0,3}\)(?:[+*]|\{\d*,\d*\})")
+                           r"\)(?:[+*]|\{\d+,\d*\})\??(?:\\.|[^()\\]){0,3}\)(?:[+*]|\{\d*,\d*\})|"
+                           r"(?:[+*]|\{\d+,\d*\})\)\)+(?:[+*]|\{\d*,\d*\})")
 
     def _file_lines(self, repo: str, file: str) -> list:
         cache = getattr(self, "_src_cache", None)
@@ -1715,6 +1716,82 @@ class Graph:
         if not ls:
             return ""
         return "\n".join(ls[fn["line"] - 1:fn.get("end_line") or len(ls)])
+
+    # 인증/암호 API 의 비밀값 인자 위치 (이름: 인자 번호)
+    _CRED_ARG = {"getConnection": 2, "PasswordAuthentication": 1, "KerberosKey": 1, "setPassword": 0,
+                 "SecretKeySpec": 0, "IvParameterSpec": 0, "PBEKeySpec": 0, "DESKeySpec": 0, "DESedeKeySpec": 0}
+
+    def _literal_value(self, fn: dict, expr: str, line: int, depth: int):
+        """식/변수가 (항상) 문자열 리터럴이면 그 값. 복사 변수, 파라미터(모든 호출자 인자), 반환값, 클래스 필드까지 따라감"""
+        e = re.sub(r"\.(getBytes|toCharArray|toByteArray|trim)\([^)]*\)$", "", (expr or "").strip())
+        if re.match(r'^"[^"]{3,}"$', e):
+            return e
+        if depth > 3:
+            return None
+        m = re.match(r"^(\w+)\(\s*\)$|^this\.(\w+)\(\s*\)$", e)
+        if m:                                                    # data = badSource() → 그 함수의 반환값
+            for fid in self.by_name.get((fn["repo"], m.group(1) or m.group(2)), [])[:3]:
+                rf = self.funcs.get(fid)
+                rets = [(x.get("text") or "").strip() for x in (rf.get("assigns") or {}).get("<return>", [])] if rf else []
+                vals = [self._literal_value(rf, r, 10 ** 9, depth + 1) for r in rets]
+                if vals and all(vals):
+                    return vals[-1]
+            return None
+        if not re.match(r"^[A-Za-z_]\w*$", e):
+            return None
+        asg = [x for x in (fn.get("assigns") or {}).get(e, []) if not x.get("dead") and x.get("line", 0) < line]
+        vals = [(x.get("text") or "").strip() for x in asg]
+        vals = [v for v in vals if v and not re.match(r'^(""|null)$', v)]       # 선언/빈 값 초기화 제외
+        if vals:
+            res = [self._literal_value(fn, v, line, depth + 1) for v in vals]
+            return res[-1] if all(res) else None
+        if e in (fn.get("params") or []):                        # 파라미터 → 호출자들이 넘긴 값이 모두 리터럴
+            i = fn["params"].index(e)
+            outs = []
+            for ed in self.rev.get(fn["id"], [])[:8] if hasattr(self, "rev") else []:
+                cf = self.funcs.get(ed.get("src"))
+                ci = ed.get("call_idx")
+                if cf is None or ci is None or ci >= len(self.calls):
+                    return None
+                ca = self.calls[ci]["args"]
+                if len(ca) <= i:
+                    return None
+                outs.append(self._literal_value(cf, ca[i].get("text", ""), self.calls[ci]["line"], depth + 1))
+            return outs[-1] if outs and all(outs) else None
+        if fn.get("cls"):                                       # 클래스 필드
+            ws = []
+            for f in self.funcs.values():
+                if f["file"] == fn["file"] and f.get("cls") == fn["cls"]:
+                    for k in (e, "this." + e):
+                        ws += [(f, (x.get("text") or "").strip(), x.get("line", 0)) for x in (f.get("assigns") or {}).get(k, [])]
+            ws = [w for w in ws if w[1] and not re.match(r'^(""|null)$', w[1])]
+            if ws:
+                res = [self._literal_value(f, v, ln + 1, depth + 1) for f, v, ln in ws]
+                return res[-1] if all(res) else None
+        return None
+
+    def _hardcoded_cred_args(self, seen_line: set) -> None:
+        """비밀번호/키 인자가 문자열 리터럴이거나, 그 변수에 (빈 값 초기화 외에는) 리터럴만 대입됨 → 하드코딩 자격증명/암호 키"""
+        for call in self.calls:
+            ai = self._CRED_ARG.get(call["name"])
+            fn = self.funcs.get(call["caller"])
+            if ai is None or not fn or fn["lang"] not in ("java", "kotlin") or len(call["args"]) <= ai:
+                continue
+            t = (call["args"][ai].get("text") or "").strip()
+            t0 = re.sub(r"\.(getBytes|toCharArray|toByteArray)\([^)]*\)$", "", t)
+            lit = self._literal_value(fn, t0, call["line"], 0)
+            if not lit:
+                continue
+            k = (fn["id"], call["line"], "CONFIG")
+            if k in seen_line:
+                continue
+            seen_line.add(k)
+            key = call["name"] in ("SecretKeySpec", "IvParameterSpec", "PBEKeySpec", "DESKeySpec", "DESedeKeySpec")
+            self.sinks.append({"fid": fn["id"], "rule": "java-hardcoded-key" if key else "java-hardcoded-password", "cat": "CONFIG",
+                               "sev": "medium", "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"],
+                               "args": [{"text": call["name"], "idents": [], "literal": True, "sources": [], "calls": [], "free": []}],
+                               "require_source": False,
+                               "detail": f"{call['name']}() 의 {'암호 키' if key else '비밀번호'} 인자가 하드코딩된 값 {lit[:30]}"})
 
     def _android_res_url_sinks(self, seen_line: set) -> None:
         """Android: loadUrl(getString(R.string.x)) / URL(getString(R.string.x)) 의 리소스 값이 http:// → 평문 통신"""
@@ -1813,6 +1890,7 @@ class Graph:
         - Jackson @JsonTypeInfo(use = Id.CLASS / MINIMAL_CLASS) → 다형 역직렬화"""
         self._entity_parser_sinks(seen_line)
         self._android_res_url_sinks(seen_line)
+        self._hardcoded_cred_args(seen_line)
         self._kt_literal_compare(seen_line)
         merge_fns = {}
         for fid, fn in self.funcs.items():
@@ -1846,6 +1924,9 @@ class Graph:
             if call["name"] in ("test", "exec", "match", "search", "fullmatch", "matches") and call.get("recv") and \
                     re.match(r"^\w+$", call["recv"]) and call["args"] and not call["args"][0]["literal"]:
                 rv = [x.get("text", "") for x in (fn.get("assigns") or {}).get(call["recv"], [])[:2]]
+                if not rv:                                  # 모듈 상수 정규식: const EMAIL_RE = /.../
+                    fs = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), {})
+                    rv = [x.get("text", "") for x in (fs.get("assigns") or {}).get(call["recv"], [])[:1]]
                 if rv and self._NESTED_Q.search(rv[0]) and (fn["id"], call["line"], "DOS") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "DOS"))
                     self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],

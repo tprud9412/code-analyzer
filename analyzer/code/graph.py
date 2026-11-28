@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "94"
+CACHE_VERSION = "99"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -763,7 +763,7 @@ class Graph:
         except Exception as ex:
             print(f"[graph] OpenAPI 진입점 탐지 건너뜀: {ex}")
         try:
-            k = self._php_superglobal_methods()
+            k = self._php_action_methods() + self._php_superglobal_methods()
             if k:
                 print(f"[graph] PHP 요청 처리 메서드 진입점 {k}개")
         except Exception as ex:
@@ -772,6 +772,23 @@ class Graph:
             self._graphql_py_entries()
         except Exception as ex:                      # 보조 탐지: 실패해도 기본 진입점은 유지
             print(f"[graph] GraphQL 리졸버 탐지 건너뜀: {ex}")
+
+    def _php_action_methods(self) -> int:
+        """PHP MVC 프레임워크 관례: Controller 클래스의 action_xxx (PHPixie/Kohana) / actionXxx (Yii) 공개 메서드 = 요청 처리"""
+        n = 0
+        for lst in self.classes.values():
+            for c in lst:
+                if not re.search(r"(?i)controller", c["name"] + " " + " ".join(map(str, c.get("bases") or [])) + " " +
+                                 ("/".join(c.get("file", "").split("/")[:-1]) if c.get("file") else "")):
+                    continue
+                for mid in c.get("methods") or []:
+                    fn = self.funcs.get(mid)
+                    if fn and fn["lang"] == "php" and mid not in self.entries and re.match(r"^action(_\w+|[A-Z]\w*)$", fn["name"]):
+                        act = re.sub(r"^action_?", "", fn["name"])
+                        self._add_entry(mid, "ANY", f"/{re.sub(r'(?i)controller$', '', c['name']).lower()}/{act[:1].lower() + act[1:]}",
+                                        "php-mvc", fn["file"], fn["line"], f"{c['name']}::{fn['name']}", confidence="medium")
+                        n += 1
+        return n
 
     def _php_superglobal_methods(self) -> int:
         """PHP 클래스 메서드가 $_GET/$_POST/$_REQUEST/$_COOKIE 를 직접 읽으면 요청 처리 코드 (프레임워크가 호출하는 lesson/controller)"""
@@ -1730,7 +1747,9 @@ class Graph:
             return None
         m = re.match(r"^(\w+)\(\s*\)$|^this\.(\w+)\(\s*\)$", e)
         if m:                                                    # data = badSource() → 그 함수의 반환값
-            for fid in self.by_name.get((fn["repo"], m.group(1) or m.group(2)), [])[:3]:
+            cands = self.by_name.get((fn["repo"], m.group(1) or m.group(2)), [])
+            same = [f for f in cands if self.funcs.get(f, {}).get("file") == fn["file"]]
+            for fid in (same or cands)[:3]:
                 rf = self.funcs.get(fid)
                 rets = [(x.get("text") or "").strip() for x in (rf.get("assigns") or {}).get("<return>", [])] if rf else []
                 vals = [self._literal_value(rf, r, 10 ** 9, depth + 1) for r in rets]
@@ -1744,11 +1763,14 @@ class Graph:
         vals = [v for v in vals if v and not re.match(r'^(""|null)$', v)]       # 선언/빈 값 초기화 제외
         if vals:
             res = [self._literal_value(fn, v, line, depth + 1) for v in vals]
-            return res[-1] if all(res) else None
+            hit = [r for r in res if r]
+            return hit[-1] if hit else None
         if e in (fn.get("params") or []):                        # 파라미터 → 호출자들이 넘긴 값이 모두 리터럴
             i = fn["params"].index(e)
             outs = []
-            for ed in self.rev.get(fn["id"], [])[:8] if hasattr(self, "rev") else []:
+            eds = self.rev.get(fn["id"], []) if hasattr(self, "rev") else []
+            same = [e for e in eds if self.funcs.get(e.get("src"), {}).get("file") == fn["file"]]
+            for ed in (same or eds)[:8]:
                 cf = self.funcs.get(ed.get("src"))
                 ci = ed.get("call_idx")
                 if cf is None or ci is None or ci >= len(self.calls):
@@ -1757,7 +1779,8 @@ class Graph:
                 if len(ca) <= i:
                     return None
                 outs.append(self._literal_value(cf, ca[i].get("text", ""), self.calls[ci]["line"], depth + 1))
-            return outs[-1] if outs and all(outs) else None
+            hit = [o for o in outs if o]
+            return hit[-1] if hit else None
         if fn.get("cls"):                                       # 클래스 필드
             ws = []
             for f in self.funcs.values():
@@ -1767,8 +1790,48 @@ class Graph:
             ws = [w for w in ws if w[1] and not re.match(r'^(""|null)$', w[1])]
             if ws:
                 res = [self._literal_value(f, v, ln + 1, depth + 1) for f, v, ln in ws]
-                return res[-1] if all(res) else None
+                hit = [r for r in res if r]
+                return hit[-1] if hit else None
         return None
+
+    def _php_view_var_sinks(self, seen_line: set) -> None:
+        """PHP MVC: 컨트롤러가 $this->view->x / $view->x / $this->data['x'] 에 넣은 값을 뷰 파일이 이스케이프 없이 echo $x
+        → 컨트롤러의 그 대입이 XSS sink (외부 입력이 닿을 때만 보고)"""
+        raw = defaultdict(list)                    # repo → 이스케이프 없이 출력되는 뷰 변수 이름
+        for repo in {f["repo"] for f in self.funcs.values() if f["lang"] == "php"}:
+            rp = self.root / repo
+            for vp in list(rp.glob("**/views/**/*.php"))[:800] + list(rp.glob("**/templates/**/*.php"))[:400]:
+                if "vendor" in vp.parts:
+                    continue
+                try:
+                    txt = vp.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for m in re.finditer(r"<\?(?:php\s+echo|=)\s*\$(\w+)\s*;?\s*\?>|<\?php\s+print\s+\$(\w+)", txt):
+                    raw[repo].append((m.group(1) or m.group(2), vp.relative_to(rp).as_posix(), txt.count("\n", 0, m.start()) + 1))
+        if not raw:
+            return
+        for fid, fn in self.funcs.items():
+            if fn["lang"] != "php" or not raw.get(fn["repo"]):
+                continue
+            ctl = re.sub(r"(?i)controller$", "", fn.get("cls") or Path(fn["file"]).stem).lower()
+            names = {n: (f, ln) for n, f, ln in raw[fn["repo"]] if ctl and ("/" + ctl + "/") in ("/" + f.lower())}
+            for k, lst in (fn.get("assigns") or {}).items():
+                m = re.match(r"^(?:this\.view|view|this\.data|data|this\.vars)(?:->|\.|\[['\"]?)(\w+)", k)
+                if not m or m.group(1) not in names:
+                    continue
+                for a in lst:
+                    if not (a.get("idents") or a.get("sources")) or self._HTML_ESC.search(a.get("text", "")):
+                        continue
+                    key = (fid, a["line"], "XSS")
+                    if key in seen_line:
+                        continue
+                    seen_line.add(key)
+                    vf, vl = names[m.group(1)]
+                    self.sinks.append({"fid": fid, "rule": "php-view-raw-echo", "cat": "XSS", "sev": "medium", "file": fn["file"],
+                                       "line": a["line"], "code": a.get("text", "")[:200], "repo": fn["repo"],
+                                       "args": [{**a, "literal": False}], "require_source": True,
+                                       "detail": f"뷰 변수 {m.group(1)} 를 {vf}:{vl} 에서 이스케이프 없이 출력"})
 
     def _hardcoded_cred_args(self, seen_line: set) -> None:
         """비밀번호/키 인자가 문자열 리터럴이거나, 그 변수에 (빈 값 초기화 외에는) 리터럴만 대입됨 → 하드코딩 자격증명/암호 키"""
@@ -1891,6 +1954,7 @@ class Graph:
         self._entity_parser_sinks(seen_line)
         self._android_res_url_sinks(seen_line)
         self._hardcoded_cred_args(seen_line)
+        self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)
         merge_fns = {}
         for fid, fn in self.funcs.items():
@@ -2469,7 +2533,7 @@ class Graph:
                                        "line": a["line"], "code": t[:200], "repo": fn["repo"], "args": [{**a, "literal": False}],
                                        "require_source": True, "detail": f"HTML 문자열 {var} 에 값을 이어 붙임 (나중에 그대로 출력)"})
 
-    _COPY_FNS = {"copy", "copyLarge", "transferTo", "transfer", "pipe", "copyStream", "copyInputStreamToFile", "copyToFile",
+    _COPY_FNS = {"exec", "copy", "copyLarge", "transferTo", "transfer", "pipe", "copyStream", "copyInputStreamToFile", "copyToFile",
                  "write", "writeTo", "readFully", "read", "readAll", "readLine", "load", "loadFromStream", "putAll", "addAll", "update"}
 
     def _outparam_assigns(self) -> None:
@@ -2484,7 +2548,9 @@ class Graph:
                 continue
             args = c["args"]
             pairs = []
-            if len(args) >= 2 and c["name"] in ("copy", "copyLarge", "copyStream", "copyInputStreamToFile", "copyToFile", "pipe", "transfer"):
+            if fn["lang"] == "php" and c["name"] == "exec" and len(args) >= 2:
+                pairs.append((args[0], args[1]))                 # exec($cmd, $output): 명령 출력은 명령 문자열에 좌우됨
+            elif len(args) >= 2 and c["name"] in ("copy", "copyLarge", "copyStream", "copyInputStreamToFile", "copyToFile", "pipe", "transfer"):
                 pairs.append((args[0], args[1]))                 # copy(src, dst)
             elif c.get("recv") and re.match(r"^\w+$", c["recv"]) and args and \
                     c["name"] in ("read", "readFully", "readAll", "transferTo", "writeTo", "pipe"):
@@ -2493,6 +2559,8 @@ class Graph:
                 pairs.append((args[0], {"text": c["recv"]}))       # props.load(in) / sb.write(x) → recv 가 x 를 담음
             for src, dst in pairs:
                 d = (dst.get("text") or "").strip()
+                if fn["lang"] == "php":
+                    d = d.lstrip("&$")                              # exec($cmd, $out) / exec($cmd, &$out) → 키는 $ 없이
                 if not re.match(r"^[A-Za-z_$][\w$]*$", d) or not (src.get("idents") or src.get("sources")):
                     continue
                 fn["assigns"].setdefault(d, []).append({"text": f"{src.get('text', '')[:80]} (→ {c['name']})", "line": c["line"],

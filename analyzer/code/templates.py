@@ -43,6 +43,18 @@ TEMPLATE_RULES = [
     ({".kt", ".java", ".swift"}, "XSS", "embedded-html-dom-sink",
      re.compile(r"[\"][^\"]*(document\.write\s*\(|\.innerHTML\s*=|\.outerHTML\s*=)"),
      "앱/서버 코드 문자열에 담긴 HTML 의 DOM sink (WebView/응답으로 로드 시 DOM XSS)"),
+    ({".java"}, "CONFIG", "jsonp-endpoint",
+     re.compile(r"(?i)produces\s*=\s*\"application/(x-)?javascript|AbstractJsonpResponseBodyAdvice|setJsonpParameterNames|json2Jsonp\("),
+     "JSONP 응답 (Referer/Origin 검증이 없으면 다른 사이트가 사용자 정보를 읽음: JSONP 하이재킹)"),
+    ({".java", ".kt"}, "CONFIG", "hardcoded-secret-const",
+     re.compile(r"(?i)(static\s+final\s+String|const\s+val|private\s+val|val)\s+"
+                r"(?!\w*(HEADER|PARAM|NAME|FIELD|PREFIX|ATTR|COOKIE|URL|PATH|LABEL|HINT|ERROR|MSG|MESSAGE|TYPE|EXPIRE|KEY_ID))"
+                r"\w*(SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|SIGNING_?KEY|JWT_?KEY|HMAC_?KEY)\w*\s*(:\s*String\s*)?=\s*"
+                r"\"(?!(password|passwd|secret|token|key|pwd|changeme)\w*\")[^\"\s]{4,}\""),
+     "코드에 하드코딩된 비밀값/서명 키 (유출 시 토큰 위조·복호화)"),
+    ({".kt", ".java", ".swift"}, "CONFIG", "hardcoded-cred-map",
+     re.compile(r"(?i)\b\w*(cred|password|passwd|pwd|secret|account|login)\w*\s*\[\s*\"[^\"]+\"\s*\]\s*=\s*\"[^\"]{4,}\""),
+     "코드에 하드코딩된 계정/비밀번호"),
     ({".swift", ".kt", ".java", ".m"}, "CONFIG", "credential-plist",
      re.compile(r"(?i)[\"'][^\"']*(credential|password|secret|token)s?\.plist[\"']"), "자격증명을 평문 plist 파일로 저장/사용"),
     ({".kt", ".swift"}, "CONFIG", "cleartext-http-const",

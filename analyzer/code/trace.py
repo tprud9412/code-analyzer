@@ -844,7 +844,7 @@ class Tracer:
                     "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
                     "paths": [{"verdict": verdict, "confidence": "medium", "source": bool(ent), "steps": steps}], "path_count": 1,
                     "pruned": [], "pruned_count": 0, "states": 0, "fn_label": self._fn_label(sink["fid"]), "lang": fn["lang"]}
-        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" or sink.get("rule") == "client-token-check" or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new",
+        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" and not sink.get("require_source") or sink.get("rule") == "client-token-check" or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new",
                                                                         "java-rmi-invoker", "java-jackson-typing")) and \
                 S.CATEGORIES.get(sink["cat"]):
             step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],

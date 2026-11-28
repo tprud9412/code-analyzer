@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "56"
+CACHE_VERSION = "64"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1514,8 +1514,10 @@ class Graph:
                             file_code[key] = (self.root / fn["repo"] / fn["file"]).read_text(encoding="utf-8", errors="replace")
                         except OSError:
                             pass
-                    if re.search(r["unless_file"], file_code[key]):
+                    if re.search(r["unless_file"], file_code[key]) and self._guard_applies(fn, call, r["unless_file"], file_code[key]):
                         continue
+                if r.get("if_repo") and not self._repo_build_match(fn["repo"], r["if_repo"]):
+                    continue
                 if r.get("if_file"):
                     key = (fn["repo"], fn["file"])
                     if key not in file_code:
@@ -1567,11 +1569,87 @@ class Graph:
 
     _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\((?:[^()]*\|[^()]*)\)[+*]\s*\$?")
 
+    def _file_lines(self, repo: str, file: str) -> list:
+        cache = getattr(self, "_src_cache", None)
+        if cache is None:
+            cache = self._src_cache = {}
+        k = (repo, file)
+        if k not in cache:
+            try:
+                cache[k] = (self.root / repo / file).read_text(encoding="utf-8", errors="replace").split("\n")
+            except OSError:
+                cache[k] = []
+        return cache[k]
+
+    def _fn_src(self, fn: dict) -> str:
+        ls = self._file_lines(fn["repo"], fn["file"])
+        if not ls:
+            return ""
+        return "\n".join(ls[fn["line"] - 1:fn.get("end_line") or len(ls)])
+
+    def _entity_parser_sinks(self, seen_line: set) -> None:
+        """XML 외부 엔티티(<!ENTITY ... SYSTEM)를 직접 해석해 파일/URL 을 읽는 함수 → 그 함수를 부르는 곳이 XXE sink"""
+        targets = {}
+        for fid, fn in self.funcs.items():
+            if fn.get("kind") == "file" or fn["lang"] not in ("javascript", "typescript", "tsx", "python", "php"):
+                continue
+            if "/node_modules/" in "/" + fn["file"] or "/vendor/" in "/" + fn["file"]:
+                continue
+            if not any("ENTITY" in ln for ln in self._file_lines(fn["repo"], fn["file"])):
+                continue
+            body = self._fn_src(fn)
+            if "ENTITY" in body and re.search(r"readFileSync|readFile\(|fs\.read|open\(|fopen|file_get_contents|fetch\(|urlopen|requests\.get", body):
+                targets[(fn["repo"], fn["name"])] = fn
+        if not targets:
+            return
+        for call in self.calls:
+            caller = self.funcs.get(call["caller"])
+            if not caller or not call["args"]:
+                continue
+            t = targets.get((caller["repo"], call["name"]))
+            if not t or t["id"] == caller["id"]:
+                continue
+            k = (caller["id"], call["line"], "XXE")
+            if k in seen_line:
+                continue
+            seen_line.add(k)
+            self.sinks.append({"fid": caller["id"], "rule": "xml-entity-resolver", "cat": "XXE", "sev": "high",
+                               "file": caller["file"], "line": call["line"], "code": call["code"], "repo": caller["repo"],
+                               "args": [call["args"][0]], "require_source": True,
+                               "detail": f"{call['name']}() 가 외부 엔티티를 직접 해석 ({t['file']}:{t['line']})"})
+
+    def _kt_literal_compare(self, seen_line: set) -> None:
+        """Kotlin/Swift: 화면 입력값(EditText.text 등)을 문자열 리터럴과 == 비교 → 하드코딩된 비밀번호/플래그"""
+        for fid, fn in self.funcs.items():
+            if fn["lang"] not in ("kotlin", "swift") or fn.get("kind") == "file":
+                continue
+            ins = [k for k, lst in (fn.get("assigns") or {}).items()
+                   if any(re.search(r"\.text\b|getText\(\)|\.text\?|textField|editText", x.get("text", "")) for x in lst)]
+            if not ins:
+                continue
+            body = self._fn_src(fn)
+            for i, ln in enumerate(body.split("\n")):
+                m = re.search(r"\b(" + "|".join(re.escape(v) for v in ins) + r")\s*==\s*\"([^\"]{4,})\"", ln)
+                if not m:
+                    continue
+                line = fn["line"] + i
+                k = (fid, line, "CONFIG")
+                if k in seen_line:
+                    continue
+                seen_line.add(k)
+                self.sinks.append({"fid": fid, "rule": "mobile-hardcoded-compare", "cat": "CONFIG", "sev": "medium",
+                                   "file": fn["file"], "line": line, "code": ln.strip()[:200], "repo": fn["repo"],
+                                   "args": [{"text": m.group(1), "idents": [m.group(1)], "literal": False, "sources": [],
+                                             "calls": [], "free": [m.group(1)]}], "require_source": False,
+                                   "detail": "입력값을 하드코딩 문자열과 비교 (앱 내부에 비밀값 노출)"})
+
     def _extra_sinks(self, seen_line: set) -> None:
         """규칙 테이블로 표현하기 어려운 sink:
         - 직접 만든 재귀 merge/extend 함수 (for-in + target[key] = ..., __proto__ 차단 없음) 호출 → 프로토타입 오염
         - 중첩 수량자 정규식 리터럴 (catastrophic backtracking) → ReDoS
         - Jackson @JsonTypeInfo(use = Id.CLASS / MINIMAL_CLASS) → 다형 역직렬화"""
+        self._entity_parser_sinks(seen_line)
+        self._kt_literal_compare(seen_line)
         merge_fns = {}
         for fid, fn in self.funcs.items():
             if fn["lang"] not in ("typescript", "tsx", "javascript") or fn["kind"] == "file":
@@ -1698,6 +1776,50 @@ class Graph:
         e = self.entries.get(fn["id"]) or {}
         return self._flask_cache[k] and e.get("framework") not in ("drf", "fastapi")
 
+    def _guard_applies(self, fn: dict, call: dict, pat: str, text: str) -> bool:
+        """unless_file 가드가 이 호출을 막는가. 가드 문구가 같은 sink 를 따로 부르는 다른 함수(안전한 형제 핸들러)
+        안에만 있으면 이 함수는 막지 않는다. 생성자/필드/헬퍼 등에 있으면 파일 전체 설정으로 본다."""
+        if fn.get("kind") == "file" or not fn.get("end_line"):
+            return True
+        idx = getattr(self, "_file_fns", None)
+        if idx is None:
+            idx = self._file_fns = defaultdict(list)
+            for f in self.funcs.values():
+                if f.get("kind") != "file" and f.get("end_line"):
+                    idx[(f["repo"], f["file"])].append(f)
+        lines = text.split("\n")
+        pos = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(pat, text)]
+        sib = idx.get((fn["repo"], fn["file"]), [])
+        for ln in pos:
+            if fn["line"] <= ln <= fn["end_line"]:
+                return True
+            owners = [f for f in sib if f["line"] <= ln <= f["end_line"]]
+            owner = min(owners, key=lambda f: f["end_line"] - f["line"]) if owners else None
+            if owner is None:
+                return True                      # 필드/정적 블록 등 함수 밖 설정
+            if owner["id"] in self.entries:
+                continue                         # 다른 요청 핸들러 안의 설정 (안전한 버전의 형제 핸들러)
+            if not any(c["name"] == call["name"] for c in self._calls_by_caller.get(owner["id"], [])):
+                return True                      # 헬퍼/팩토리에서 설정 (이 호출도 그 설정을 쓸 수 있음)
+        del lines
+        return False
+
+    def _repo_build_match(self, repo: str, pat: str) -> bool:
+        cache = getattr(self, "_build_txt", None)
+        if cache is None:
+            cache = self._build_txt = {}
+        if repo not in cache:
+            txt = []
+            rp = self.root / repo
+            for name in ("pom.xml", "build.gradle", "build.gradle.kts", "gradle/libs.versions.toml"):
+                for p in [rp / name] + list(rp.glob("*/" + name))[:20]:
+                    try:
+                        txt.append(p.read_text(encoding="utf-8", errors="replace")[:400000])
+                    except OSError:
+                        pass
+            cache[repo] = "\n".join(txt)
+        return bool(re.search(pat, cache[repo]))
+
     def _return_sinks(self, seen_line: set) -> None:
         """반환값 sink: Spring "redirect:"+x / 뷰 이름 조립, HTML 문자열을 직접 반환하는 핸들러 (XSS)"""
         for fid, e in self.entries.items():
@@ -1716,6 +1838,10 @@ class Graph:
                     cat, rule, sev = "SSTI", "java-view-name", "medium"
                 elif self._HTML_RET.search(text) and re.search(r"\+|%|\.format\(|\$\{|^[fF][\"']|\{\w+\}", text):
                     cat, rule, sev = "XSS", f"{S.family(fn['lang'])}-return-html", "medium"
+                elif fn["lang"] in ("java", "kotlin") and self._returns_string(fn) and \
+                        re.match(r"^\s*[\w.$]+(\s*\+\s*[\w.$\"' ()]+)*\s*$", text) and a.get("idents") and \
+                        self._java_body_handler(fn):
+                    cat, rule, sev = "XSS", "java-return-param", "medium"
                 elif fn["lang"] == "python" and self._flask_like(fn) and not self._PY_NON_HTML_RET.match(text) and                         not self._from_db(fn, text):
                     # Flask/Django: 핸들러가 돌려준 문자열은 text/html 응답 본문 → 외부 값이 이스케이프 없이 들어가면 XSS
                     cat, rule, sev = "XSS", "py-return-body", "medium"
@@ -1736,6 +1862,23 @@ class Graph:
                 self.sinks.append({"fid": fid, "rule": rule, "cat": cat, "sev": sev, "file": fn["file"], "line": sline,
                                    "code": scode, "repo": fn["repo"], "args": [arg], "require_source": cat == "XSS",
                                    "detail": f"반환값 {text[:80]}"})
+
+    def _returns_string(self, fn: dict) -> bool:
+        if (fn.get("ret") or "") in ("String", "String?", "CharSequence"):
+            return True
+        head = "\n".join(self._fn_src(fn).split("\n")[:12])
+        return bool(re.search(r"\b(String|CharSequence)\s+" + re.escape(fn["name"]) + r"\s*\(", head) or
+                    re.search(r"fun\s+" + re.escape(fn["name"]) + r"\s*\([^)]*\)\s*:\s*String\b", head))
+
+    def _java_body_handler(self, fn: dict) -> bool:
+        """응답 본문으로 문자열을 쓰는 Spring 핸들러 (@ResponseBody 또는 @RestController), JSON/텍스트 전용 produces 제외"""
+        annos = fn.get("annotations") or []
+        txt = " ".join(str(x.get("args") or "") + str(x.get("kv") or "") for x in annos)
+        if re.search(r"(?i)json|text/plain|application/xml", txt):
+            return False
+        if any(x.get("name") == "ResponseBody" for x in annos):
+            return True
+        return any("@RestController" in ln for ln in self._file_lines(fn["repo"], fn["file"]))
 
     def _php_include_inline(self) -> None:
         """PHP: include/require 한 파일의 최상위 대입을 포함한 쪽 파일 최상위로 합친다
@@ -1795,7 +1938,7 @@ class Graph:
 
     _SQL_WRITE = re.compile(r"(?i)\b(?:INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE)\s+[`\"\[]?(\w+)[`\"\]]?")
     _SQL_READ = re.compile(r"(?i)\bSELECT\b[\s\S]{0,300}?\bFROM\s+[`\"\[]?(\w+)")
-    _HTML_ESC = re.compile(r"(?i)htmlspecialchars|htmlentities|escape|encodeFor|sanitiz|strip_tags|bleach|DOMPurify|xss\(|h\(|e\(")
+    _HTML_ESC = re.compile(r"(?i)htmlspecialchars|htmlentities|escape|encodeFor|sanitiz|strip_tags|bleach|DOMPurify|\bxss\(|\bh\(|\be\(")
     _OUT_CALLS = {"echo", "print", "printf", "send", "write", "end", "render", "html", "append", "innerHTML", "=innerHTML",
                   "println", "print_r", "jsonify"}
 
@@ -1841,8 +1984,12 @@ class Graph:
                 if m and not (has_src or ids & tainted) and re.search(r"\?\s*[,)]|:\w+\s*[,)]|%s|\$\d", t):
                     has_src = True                  # VALUES (?, ?) / :name 바인딩: 같은 함수의 외부 값이 들어감
                 if m and (has_src or ids & tainted):
+                    cols = self._write_cols(t, ids & tainted)
+                    if not cols and not (ids & tainted):
+                        cm = re.search(r"(?is)INTO\s+[`\"\[]?\w+[`\"\]]?\s*\(([^)]*)\)", t)
+                        cols = {c.strip(" `\"[]").lower() for c in cm.group(1).split(",")} if cm else None
                     written[m.group(1).lower()].append({"repo": fn["repo"], "file": fn["file"], "line": line, "code": t[:160], "fid": fid,
-                                                        "cols": self._write_cols(t, ids & tainted)})
+                                                        "cols": cols})
         if not written:
             return
         n = 0
@@ -1883,7 +2030,7 @@ class Graph:
             keys = set()
             for v in derived:
                 for a in asg.get(v, []):
-                    for rv, k1, k2 in re.findall(r"""\$?(\w+)\s*(?:\[\s*['"](\w+)['"]\s*\]|(?:->|\.)(\w+)\b)""", a.get("text", "")):
+                    for rv, k1, k2 in re.findall(r"""\$?(\w+)\s*(?:\[\s*['"](\w+)['"]\s*\]|(?:->|\.)(\w+)\b(?!\s*\())""", a.get("text", "")):
                         if rv in derived and (k1 or k2):
                             keys.add((k1 or k2).lower())
             if keys and wcols and not (keys & wcols) and not any(w["cols"] is None for t in tables for w in written[t]):

@@ -165,8 +165,27 @@ rule("java-encoding-as-crypto", "CONFIG", "medium", "java", ["encodeBase64", "en
                                                              "caesarCipher", "caesar", "rot13", "xorEncrypt", "xor"],
      recv=r"(?i)base64|encoder|EncodingUtils|EncryptionUtils|CryptoUtils|^$", code=r"(?i)password|passwd|pwd|secret|caesar|rot13|xor",
      always=True)
+rule("java-fastjson", "DESER", "critical", "java", ["parseObject", "parse", "parseArray"],
+     recv=r"^(JSON|JSONObject|JSONArray|com\.alibaba\.fastjson\.JSON)$", require_source=True,
+     if_file=r"com\.alibaba\.fastjson", unless_file=r"setSafeMode\(\s*true|safeMode")
+rule("java-qlexpress", "CODE", "critical", "java", ["execute"], ctx=r"ExpressRunner", require_source=True,
+     unless_file=r"setForbiddenInvokeSecurityRiskMethods\(\s*true|QLExpressRunStrategy\.setSandBoxMode")
+rule("java-log4j-jndi", "JNDI", "high", "java", ["error", "warn", "info", "debug", "fatal", "trace", "log"],
+     recv=r"(?i)log", args="all", require_source=True, if_file=r"org\.apache\.logging\.log4j",
+     if_repo=r"log4j-core[\s\S]{0,200}?2\.(?:[0-9]|1[0-4])(?:\.\d+)*\b|log4j-core:2\.(?:[0-9]|1[0-4])\b")
+rule("java-defineclass", "CODE", "critical", "java", ["defineClass"], args="all", require_source=True)
+rule("java-defineclass-reflect", "CODE", "critical", "java", ["invoke"], ctx=r"[\"']defineClass[\"']", args="all",
+     require_source=True)
+rule("java-cors-reflect", "CONFIG", "medium", "java", ["setHeader", "addHeader", "header", "add", "set"], args=[1],
+     code=r"(?i)Access-Control-Allow-Origin|ACCESS_CONTROL_ALLOW_ORIGIN", require_source=True)
+rule("java-xxe-jdom", "XXE", "high", "java", ["build"], ctx=r"SAXBuilder", require_source=True,
+     unless_file=r"disallow-doctype-decl|external-general-entities|setExpandEntities\(\s*false")
+rule("java-xxe-poi", "XXE", "medium", "java", ["XSSFWorkbook", "OPCPackage"], recv="new", kind="new", require_source=True)
+rule("java-xxe-poi-open", "XXE", "medium", "java", ["open", "create"], recv=r"StreamingReader|WorkbookFactory|OPCPackage",
+     require_source=True)
 rule("java-location-entity", "REDIRECT", "medium", "java", ["location"], recv=r"(?i)found|status|ResponseEntity|header|^r$|\)$")
-rule("java-header", "HEADER", "low", "java", ["setHeader", "addHeader"], args=[1], nocode=r"(?i)[\"']Location[\"']")
+rule("java-header", "HEADER", "low", "java", ["setHeader", "addHeader"], args=[1],
+     nocode=r"(?i)[\"']Location[\"']|Access-Control-Allow-Origin")
 rule("java-writer-xss", "XSS", "medium", "java", ["write", "print", "println", "append", "format", "printf"],
      recv=r"getWriter\(\)|^(out|writer|pw|printWriter|resWriter)$", args="all", require_source=True)
 rule("java-ldap-unboundid", "LDAP", "high", "java", ["search", "searchForEntry", "searchForObject", "asyncSearch"],
@@ -225,6 +244,11 @@ rule("php-file", "PATH", "high", "php", ["file_get_contents", "fopen", "readfile
                                           "mkdir", "simplexml_load_file"], recv="", nocode=r"php://input")
 rule("php-upload", "PATH", "high", "php", ["move_uploaded_file"], recv="", args=[1])
 rule("php-curl", "SSRF", "high", "php", ["curl_init"], recv="")
+rule("php-fgc-url", "SSRF", "high", "php", ["file_get_contents", "fopen", "readfile", "get_headers", "getimagesize"], recv="",
+     code=r"(?i)\$\w*(url|uri|link|host|remote|src|endpoint)\w*|\[\s*['\"]\w*(url|uri|link|host|src|endpoint)\w*['\"]\s*\]",
+     require_source=True)
+rule("php-mcrypt", "CONFIG", "low", "php", ["mcrypt_encrypt", "mcrypt_decrypt", "mcrypt_create_iv", "mcrypt_module_open"],
+     recv="", always=True)
 rule("php-curlopt", "SSRF", "high", "php", ["curl_setopt"], recv="", args=[2], code=r"CURLOPT_URL")
 rule("php-fsock", "SSRF", "high", "php", ["fsockopen", "pfsockopen", "get_headers"], recv="")
 rule("php-guzzle", "SSRF", "high", "php", ["get", "post", "put", "delete", "patch", "request", "getAsync",
@@ -391,6 +415,8 @@ rule("js-require", "REFLECT", "medium", "js", ["require", "import"], recv="")
 rule("js-axios", "SSRF", "high", "js", ["get", "post", "put", "delete", "patch", "head", "request", "options"],
      recv=r"(?i)(axios|http|https|httpService|client|api|request|got|superagent|needle|instance|undici|fetch)\w*$|"
           r"^(api|http|svc|client)[A-Z0-9_]\w*$")
+rule("js-jwt-jku-fetch", "SSRF", "high", "js", ["fetch", "get", "request", "axios", "got"], kind=None,
+     ctx=r"(?i)\.(jku|x5u)\b", always=True)
 rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="")
 rule("js-fs2", "PATH", "high", "js", ["copyFile", "copyFileSync", "rename", "renameSync", "link", "symlink", "cp", "cpSync"],
      recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1])
@@ -629,6 +655,10 @@ rule("js-jwt-secret", "AUTH", "medium", "js", ["verify", "sign"], recv=r"^(jwt|j
      always=True)
 rule("js-cookie-flags", "CONFIG", "low", "js", ["cookie"], recv=r"(?i)^(res|response|reply|ctx\.cookies?)$",
      nocode=r"httpOnly\s*:\s*true", always=True)
+rule("js-xpath", "XPATH", "high", "js", ["evaluate", "select", "select1", "selectNodes", "find"],
+     recv=r"(?i)^xpath$|xpath$", concat=True)
+rule("js-cors-reflect", "CONFIG", "medium", "js", ["header", "setHeader", "set", "append"], args=[1],
+     code=r"(?i)Access-Control-Allow-Origin", require_source=True)
 rule("js-cors-any", "CONFIG", "medium", "js", ["cors"], recv="", code=r"origin\s*:\s*(['\"]\*['\"]|true)", always=True)
 rule("js-postmessage-star", "CONFIG", "low", "js", ["postMessage"], code=r",\s*['\"]\*['\"]\s*\)", always=True)
 rule("js-storage-token", "CONFIG", "low", "js", ["setItem"], recv=r"(?i)localStorage|sessionStorage", code=r"(?i)token|jwt|auth|session",
@@ -837,7 +867,7 @@ def _concat_via_assign(fn: dict | None, a: dict, cre) -> bool:
     t = a.get("text", "").strip()
     if not re.match(r"^[\w$.]+$", t):
         return False
-    for asg in (fn.get("assigns", {}).get(t) or [])[:6]:
+    for asg in (fn.get("assigns", {}).get(t) or fn.get("assigns", {}).get(t.lstrip("$")) or [])[:6]:
         if cre.search(asg.get("text", "")) and asg.get("idents"):
             return True
         # 빌더로 조립: q = sb.toString() / strIO.getvalue() / "".join(parts) ← sb.append(x) / strIO.write(x)

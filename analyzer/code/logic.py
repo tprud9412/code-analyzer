@@ -275,13 +275,30 @@ class LogicAnalyzer:
             tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["dst"] in g.funcs}
             dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds
             sqltxt = " ".join(a.get("text", "") for a in c["args"][:2])
-            if not c["args"] and c.get("recv") and re.match(r"^\w+$", c["recv"] or ""):
-                sqltxt = " ".join(x.get("text", "") for x in (g.funcs.get(fid, {}).get("assigns") or {}).get(c["recv"], [])[:2])
+            asg = g.funcs.get(fid, {}).get("assigns") or {}
+
+            def _var(v, depth=0):
+                v = (v or "").strip()
+                if depth > 2 or not re.match(r"^\$?\w+$", v):
+                    return ""
+                xs = asg.get(v) or asg.get(v.lstrip("$")) or []
+                out = []
+                for x in xs[:3]:
+                    t = x.get("text", "")
+                    out.append(t)
+                    m = re.search(r"\(\s*(\$?\w+)\s*[,)]", t)       # $conn->prepare($sql) → $sql 의 값
+                    if m and not re.search(r"(?i)\bSELECT\b|\bINSERT\b|\bUPDATE\b|\bDELETE\b", t):
+                        out.append(_var(m.group(1), depth + 1))
+                return " ".join(out)
+            if c["args"] and re.match(r"^\$?\w+$", c["args"][0].get("text", "").strip()):
+                sqltxt += " " + _var(c["args"][0].get("text", ""))
+            if not c["args"] and c.get("recv"):
+                sqltxt = _var(c["recv"])
             if nm in ("query", "execute", "exec", "raw", "executeQuery", "executeUpdate", "executeLargeUpdate", "update", "run", "all", "get",
                       "fetchone", "fetchall", "prepare", "statement", "select", "insert", "delete") and \
                     re.search(r"(?i)\b(UPDATE\s+\w+\s+SET|INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|REPLACE\s+INTO)\b", sqltxt):
                 out.append({"op": "write", "call": c, "idx": idx})
-            elif nm in ("query", "execute", "exec", "raw", "executeQuery", "all", "get", "select", "fetchone", "fetchall") and \
+            elif nm in ("query", "execute", "exec", "raw", "executeQuery", "all", "get", "select", "fetchone", "fetchall", "prepare") and \
                     re.search(r"(?i)\bSELECT\b[\s\S]*\bFROM\b", sqltxt):
                 out.append({"op": "read", "call": c, "idx": idx})
             elif DATA_WRITE_RE.match(nm) and (dao or nm.lower().startswith(("delete", "remove", "destroy", "save", "insert", "upsert"))):

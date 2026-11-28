@@ -128,11 +128,12 @@ def _guarded(fn: dict, var: str, cat: str, use_line=None):
               (use_line is not None and g["scope"][0] <= use_line <= g["scope"][1])]
     guards = [g for g in guards if not _weak_guard(fn, g, cat)]
     for gd in guards:
-        if gd["var"] == var and (gd["kind"] == "any" or cat in ("PATH", "LFI")):
+        if gd["var"] == var and (gd["kind"] == "any" or cat in ("PATH", "LFI") and gd["kind"] == "path" or
+                                 cat == "REDIRECT" and gd["kind"] == "redirect"):
             return gd
     # 파생 변수 검사: u = urlparse(x); if u.netloc not in ALLOWED: return → x 도 검증된 값
     for gd in guards:
-        if not (gd["kind"] == "any" or cat in ("PATH", "LFI")):
+        if not (gd["kind"] == "any" or cat in ("PATH", "LFI") and gd["kind"] == "path" or cat == "REDIRECT" and gd["kind"] == "redirect"):
             continue
         for a in (fn.get("assigns") or {}).get(gd["var"], [])[:3]:
             if var in (a.get("idents") or []) and _DERIVE_RX.search(a.get("text", "")) and a.get("line", 0) <= gd.get("line", 0):

@@ -668,7 +668,9 @@ class FileExtractor:
         # 따옴표로 시작·끝나는지 확인하는 '문자열 리터럴만 허용' 검사는 모든 유형에 대한 검증 (eval/exec 등)
         quote_literal = bool(re.search(r"""(starts?[Ww]ith|endswith|endsWith)\(\s*(['"])(\\?['"])\2\s*\)""", ct)) or \
             bool(re.search(r"""(starts?[Ww]ith|ends?[Ww]ith)\(\s*(\"'\"|'\\''|'"'|"\\"")\s*\)""", ct))
-        kind = "any" if quote_literal else \
+        same_origin = bool(re.search(r"""starts?[Ww]ith\(\s*['"]/['"]\s*\)""", ct)) and \
+            bool(re.search(r"""starts?[Ww]ith\(\s*['"](//|\\\\)['"]|\.indexOf\(\s*['"]//['"]|includes\(\s*['"]//['"]|['"]//['"]\s+in\b""", ct))
+        kind = "any" if quote_literal else "redirect" if same_origin else \
             "path" if re.search(r"(?i)startsWith|startswith|realpath|normalize|commonpath|is_relative_to", ct) else "any"
         names = set()
         for m in re.finditer(r"\$?\b([a-z_][\w]*)\b", ct_names):

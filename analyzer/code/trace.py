@@ -99,6 +99,11 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
     - 경로를 정규화하지 않은 채 접두사만 확인 (startsWith("/tmp/files/") → /tmp/files/../../etc/passwd)
     - 끝 앵커 없는 정규식 / Matcher.find() / re.search 로 '포함' 여부만 확인하는 검증 함수 (뒤에 ;id 를 붙이면 통과)"""
     t = gd.get("text", "")
+    # 검증 뒤 같은 변수를 디코딩해 다시 대입: if not validate(x): ...; x = unquote(x) → 검증 무효
+    for a in (fn.get("assigns") or {}).get(gd["var"], []):
+        if a.get("line", 0) > gd.get("line", 0) and re.search(r"(?i)unquote|urldecode|rawurldecode|decodeURI|b64decode|base64_decode|"
+                                                              r"URLDecoder\.decode|html_entity_decode|unescape", a.get("text", "")):
+            return True
     if cat in ("PATH", "LFI") and re.search(r"(?i)starts?with", t) and not _NORM_RX.search(t):
         if not any(_NORM_RX.search(a.get("text", "")) for a in (fn.get("assigns") or {}).get(gd["var"], [])):
             return True

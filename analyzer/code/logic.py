@@ -632,6 +632,10 @@ class LogicAnalyzer:
         elif ids and (writes or reads) and p["principal"] and not p["owner_cmp"]:
             score += 1
             flags.append("로그인 사용자 값은 쓰지만 식별자 입력과의 소유자 비교는 보이지 않음")
+        if re.search(r"(?i)(^|[/_.\-])(debug|dump|internal|test|dev|backdoor|_?all_?users|actuator|phpinfo)([/_.\-]|$)",
+                     e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN"):
+            score += 3
+            flags.append("디버그/내부용으로 보이는 진입점이 인증 없이 노출")
         admin_like = bool(ADMIN_PATH_RE.search(e.get("path", "")) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
         if admin_like and not p["role"]:
             score += 3

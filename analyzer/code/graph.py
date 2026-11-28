@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "73"
+CACHE_VERSION = "83"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -757,9 +757,73 @@ class Graph:
     def detect_entries(self) -> None:
         self._detect_entries_main()
         try:
+            k = self._openapi_operation_entries()
+            if k:
+                print(f"[graph] OpenAPI operationId 진입점 {k}개")
+        except Exception as ex:
+            print(f"[graph] OpenAPI 진입점 탐지 건너뜀: {ex}")
+        try:
+            k = self._php_superglobal_methods()
+            if k:
+                print(f"[graph] PHP 요청 처리 메서드 진입점 {k}개")
+        except Exception as ex:
+            print(f"[graph] PHP 메서드 진입점 탐지 건너뜀: {ex}")
+        try:
             self._graphql_py_entries()
         except Exception as ex:                      # 보조 탐지: 실패해도 기본 진입점은 유지
             print(f"[graph] GraphQL 리졸버 탐지 건너뜀: {ex}")
+
+    def _php_superglobal_methods(self) -> int:
+        """PHP 클래스 메서드가 $_GET/$_POST/$_REQUEST/$_COOKIE 를 직접 읽으면 요청 처리 코드 (프레임워크가 호출하는 lesson/controller)"""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn["lang"] != "php" or fn.get("kind") == "file" or fid in self.entries or not fn.get("cls"):
+                continue
+            if any(re.search(r"\$_(GET|POST|REQUEST|COOKIE|FILES)\b", a.get("text", ""))
+                   for lst in (fn.get("assigns") or {}).values() for a in lst) or \
+                    any(re.search(r"\$_(GET|POST|REQUEST|COOKIE|FILES)\b", c.get("code", "")) for c in (getattr(self, "_calls_by_caller", None) or {}).get(fid, [])):
+                self._add_entry(fid, "ANY", f"(요청 처리 메서드 {fn['cls']}.{fn['name']})", "php-method", fn["file"], fn["line"],
+                                f"{fn['cls']}::{fn['name']}", confidence="medium", note="슈퍼글로벌을 직접 읽는 메서드")
+                n += 1
+        return n
+
+    def _openapi_operation_entries(self) -> int:
+        """connexion / OpenAPI 스펙: paths./x.get.operationId: pkg.module.func → 그 함수가 진입점"""
+        n = 0
+        repos = {fn["repo"] for fn in self.funcs.values() if fn["lang"] == "python"}
+        for repo in repos:
+            rp = self.root / repo
+            specs = [p for p in list(rp.glob("**/*.y*ml"))[:400] + list(rp.glob("**/*.json"))[:200]
+                     if "node_modules" not in p.parts and p.stat().st_size < 2_000_000]
+            for sp in specs:
+                try:
+                    txt = sp.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                if "operationId" not in txt or not re.search(r"(?m)^\s*(openapi|swagger)\s*:|\"(openapi|swagger)\"\s*:", txt):
+                    continue
+                cur_path, cur_m = "/", "ANY"
+                for ln in txt.splitlines():
+                    mp = re.match(r"^\s{0,6}[\"']?(/[^\"':]*)[\"']?\s*:\s*$", ln)
+                    if mp:
+                        cur_path = mp.group(1)
+                        continue
+                    mm = re.match(r"^\s+(get|post|put|delete|patch|head|options)\s*:\s*$", ln)
+                    if mm:
+                        cur_m = mm.group(1).upper()
+                        continue
+                    mo = re.search(r"operationId[\"']?\s*:\s*[\"']?([\w.]+)", ln)
+                    if not mo or "." not in mo.group(1):
+                        continue
+                    mod, func = mo.group(1).rsplit(".", 1)
+                    rel_end = mod.replace(".", "/")
+                    for fid in self.by_name.get((repo, func), [])[:4]:
+                        fn = self.funcs.get(fid)
+                        if fn and fn["lang"] == "python" and re.search(r"(^|/)" + re.escape(rel_end) + r"(\.py|/__init__\.py)$", fn["file"]) \
+                                and fid not in self.entries:
+                            self._add_entry(fid, cur_m, cur_path, "openapi", fn["file"], fn["line"], f"operationId: {mo.group(1)}")
+                            n += 1
+        return n
 
     def _graphql_py_entries(self) -> None:
         """graphene: class X(graphene.Mutation).mutate / ObjectType.resolve_*; strawberry @strawberry.mutation/field;
@@ -781,6 +845,11 @@ class Graph:
                         self._add_entry(mid, "POST", f"/graphql ({'mutation' if fn['name'] == 'mutate' else 'query'} {op})",
                                         "graphql", fn["file"], fn["line"], f"{c['name']}.{fn['name']}")
                         n += 1
+        for fid, fn in self.funcs.items():
+            ps = fn.get("params") or []
+            if fn["lang"] == "python" and fid not in self.entries and len(ps) >= 2 and ps[-2:] == ["environ", "start_response"]:
+                self._add_entry(fid, "ANY", "/*", "wsgi", fn["file"], fn["line"], f"WSGI app {fn['name']}(environ, start_response)")
+                n += 1
         # http.server / socketserver 핸들러: class H(BaseHTTPRequestHandler): def do_GET(self)
         for lst in self.classes.values():
             for c in lst:
@@ -874,6 +943,10 @@ class Graph:
             elif lang == "python":
                 for a in fn["annotations"]:
                     p0 = str(a["args"][0]) if a["args"] else str(a["kv"].get("path", a["kv"].get("rule", "")))
+                    if a["name"] in PY_ROUTE_DECOS and a.get("recv") and not (p0.startswith("/") or p0 == "") and \
+                            re.match(r"^([A-Za-z_][\w.]*|f[\"'].*)$", p0) and \
+                            re.search(r"(?i)router|app|api|bp|blueprint|route", a["recv"]):
+                        p0 = "/{" + re.sub(r"^f[\"']|[\"']$", "", p0)[:40] + "}"      # 실행 시 정해지는 경로
                     if a["name"] in PY_ROUTE_DECOS and a.get("recv") and (p0.startswith("/") or p0 == ""):
                         method = PY_ROUTE_DECOS[a["name"]]
                         if a["name"] in ("route", "api_route") and a["kv"].get("methods"):
@@ -1621,7 +1694,7 @@ class Graph:
         self._const_token_sinks()
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
 
-    _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\((?:[^()]*\|[^()]*)\)[+*]\s*\$?")
+    _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\((?:[^()]*\|[^()]*)\)[+*]\s*\$?|\)[+*]\??\s*\)[+*{]")
 
     def _file_lines(self, repo: str, file: str) -> list:
         cache = getattr(self, "_src_cache", None)
@@ -1778,6 +1851,12 @@ class Graph:
                                        "detail": f"중첩 수량자 정규식 {call['recv']} = {rv[0][:60]} (입력 길이에 따라 역추적 폭증)"})
             if call["name"] in ("compile", "RegExp", "matches", "match", "search", "test", "preg_match", "fullmatch") and call["args"]:
                 a0 = call["args"][0]
+                if re.match(r"^[A-Za-z_]\w*$", a0.get("text", "")):
+                    fs = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), {})
+                    cv = [x.get("text", "") for x in ((fn.get("assigns") or {}).get(a0["text"]) or
+                                                      (fs.get("assigns") or {}).get(a0["text"]) or [])[:1]]
+                    if cv and re.match(r"""^[rbuRBU]*['"/`]""", cv[0]) and len(call["args"]) > 1 and not call["args"][1]["literal"]:
+                        a0 = {**a0, "literal": True, "text": cv[0]}
                 if a0["literal"] and self._NESTED_Q.search(a0["text"]) and (fn["id"], call["line"], "DOS") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "DOS"))
                     self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],
@@ -2031,6 +2110,12 @@ class Graph:
     _OUT_CALLS = {"echo", "print", "printf", "send", "write", "end", "render", "html", "append", "innerHTML", "=innerHTML",
                   "println", "print_r", "jsonify"}
 
+    @staticmethod
+    def _sql_norm(t: str, cls: str) -> str:
+        """\"INSERT INTO \".self::TABLE_NAME.\"(...)\" → INSERT INTO Cls_TABLE_NAME (...) (클래스별로 구분)"""
+        return re.sub(r"""["']\s*\.\s*(?:self|static|[A-Z]\w*)::([A-Z_][A-Z0-9_]*)\s*(?:\.\s*["'])?""",
+                      lambda m: f" {cls or 'X'}_{m.group(1)} ", t)
+
     def _stored_xss_sinks(self) -> None:
         """저장형 XSS: 외부 값이 INSERT/UPDATE 되는 테이블 → 다른 곳에서 SELECT 한 값을 이스케이프 없이 HTML 출력"""
         written: dict[str, list] = defaultdict(list)
@@ -2061,11 +2146,13 @@ class Graph:
             for v, lst in asg.items():
                 if v in tainted and lst and _hashed.search(max(lst, key=lambda a: a.get("line", 0)).get("text", "")):
                     tainted.discard(v)
+            if not tainted and fn.get("params") and fn.get("kind") != "file":
+                tainted = set(fn["params"])       # 저장 헬퍼: 호출하는 쪽에서 외부 값을 넘김 (바인딩 쓰기만 해당)
             if not tainted:
                 continue
-            texts = [(a.get("line", 0), a.get("text", ""), set(a.get("idents") or []), bool(a.get("sources")))
+            texts = [(a.get("line", 0), self._sql_norm(a.get("text", ""), fn.get("cls", "")), set(a.get("idents") or []), bool(a.get("sources")))
                      for lst in asg.values() for a in lst if not a.get("from_include")]
-            texts += [(c["line"], " ".join(x.get("text", "") for x in c["args"][:3]),
+            texts += [(c["line"], self._sql_norm(" ".join(x.get("text", "") for x in c["args"][:3]), fn.get("cls", "")),
                        {i for x in c["args"][:3] for i in (x.get("idents") or [])}, any(x.get("sources") for x in c["args"][:3]))
                       for c in self._calls_by_caller.get(fid, [])]
             for line, t, ids, has_src in texts:
@@ -2087,10 +2174,18 @@ class Graph:
             rvars, tables = set(), set()
             for v, lst in asg.items():
                 for a in lst:
-                    m = self._SQL_READ.search(a.get("text", ""))
+                    rtext = self._sql_norm(a.get("text", ""), fn.get("cls", ""))
+                    hm = re.match(r"^\s*\$?(?:this|self)(?:->|\.)(\w+)\(\s*\)\s*$", a.get("text", ""))
+                    if hm and fn.get("cls"):            # $rows = $this->getMessages() → 그 메서드가 반환하는 SELECT
+                        for hid in self.by_name.get((fn["repo"], hm.group(1)), [])[:3]:
+                            h = self.funcs.get(hid)
+                            if h and h.get("cls") == fn["cls"]:
+                                rtext = " ".join(self._sql_norm(x.get("text", ""), h.get("cls", "")) for x in (h.get("assigns") or {}).get("<return>", [])[:2])
+                                break
+                    m = self._SQL_READ.search(rtext)
                     if not m or m.group(1).lower() not in written:
                         continue
-                    rc = self._read_cols(a.get("text", ""))
+                    rc = self._read_cols(rtext)
                     # 외부 값이 저장된 컬럼을 실제로 읽는 경우만 (password 저장 ↔ first_name 출력 은 제외)
                     # 저장 컬럼을 모르면(컬럼 목록 없는 INSERT) 조회도 SELECT * 일 때만 연결 (설치 스크립트 오탐 방지)
                     if any((w["cols"] is None and rc is None) or (w["cols"] and (rc is None or w["cols"] & rc))
@@ -2221,7 +2316,8 @@ class Graph:
                                    "line": ck["line"], "code": ck["text"], "repo": fn["repo"], "args": [],
                                    "detail": "요청 값을 고정 토큰(상수의 해시/인코딩)과 비교: 브라우저 스크립트로 같은 값을 계산해 우회 가능"})
 
-    _HTML_ACC_VAR = re.compile(r"^\$?(html|out|output|body|content|page|markup|result|response|str|text|msg|message)$", re.I)
+    _HTML_ACC_VAR = re.compile(r"^\$?(html|out|output|body|content|page|markup|result|response|str|text|msg|message)$|"
+                               r"^(this|self)\.\w*(html|content|output|body|markup|page)\w*$", re.I)
 
     _HTML_OUT_CALL = {"output", "body", "write", "print", "println", "send", "render", "ok", "entity", "setContent", "html", "feedback",
                       "end", "respond", "response", "setBody", "status", "make_response", "Response", "HttpResponse", "jsonify"}
@@ -2239,7 +2335,8 @@ class Graph:
                     if re.search(r"<\s*[a-zA-Z/][^<>]{0,40}>?", t) and (a.get("idents") or a.get("sources")) and \
                             not re.search(r"(?i)escape|encode|sanitiz|htmlspecialchars|textContent", t):
                         built.setdefault(v, a)
-            if not built:
+            calls_here = self._calls_by_caller.get(fid, [])
+            if not built and not any(c["name"] in ("append", "write", "extend", "push") for c in calls_here):
                 continue
             outv = set()
             for c in self._calls_by_caller.get(fid, []):
@@ -2248,6 +2345,16 @@ class Graph:
                         outv |= {re.split(r"[\[.(]", i, 1)[0] for i in (x.get("idents") or [])}
             for a in asg.get("<return>", []):
                 outv |= {re.split(r"[\[.(]", i, 1)[0] for i in (a.get("idents") or [])}
+            for c in self._calls_by_caller.get(fid, []):
+                if c["name"] in ("append", "write", "extend", "push") and re.match(r"^\w+$", c.get("recv") or "") and \
+                        c["recv"] in outv and c["args"] and re.search(r"<\s*[a-zA-Z/]", c["args"][0].get("text", "")) and \
+                        c["args"][0].get("idents") and not re.search(r"(?i)escape|encode|sanitiz|textContent", c["code"]) and \
+                        (fid, c["line"], "XSS") not in seen_line:
+                    seen_line.add((fid, c["line"], "XSS"))
+                    self.sinks.append({"fid": fid, "rule": "html-build-response", "cat": "XSS", "sev": "medium", "file": fn["file"],
+                                       "line": c["line"], "code": c["code"][:200], "repo": fn["repo"],
+                                       "args": [{**c["args"][0], "literal": False}], "require_source": True,
+                                       "detail": f"HTML 조각을 {c['recv']} 에 쌓아 응답으로 반환"})
             for v, a in built.items():
                 if v not in outv or (fid, a["line"], "XSS") in seen_line:
                     continue
@@ -2267,7 +2374,10 @@ class Graph:
                     continue
                 for a in lst:
                     t = a.get("text", "")
-                    if a.get("from_include") or not re.search(r"<\s*[a-zA-Z/]", t) or not (a.get("idents") or a.get("sources")):
+                    html_prop = bool(re.match(r"^(this|self)\.\w*(html|output|markup)\w*$", var, re.I))
+                    if a.get("from_include") or not (html_prop or re.search(r"<\s*[a-zA-Z/]", t)) or not (a.get("idents") or a.get("sources")):
+                        continue
+                    if html_prop and re.search(r"(?i)htmlspecialchars|htmlentities|escape|strip_tags|encode", t):
                         continue
                     if (fid, a["line"], "XSS") in seen_line:
                         continue

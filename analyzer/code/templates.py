@@ -41,11 +41,25 @@ TEMPLATE_EXT |= CONFIG_EXT
 # 일반 소스/설정 파일: SRC_RULE_IDS 에 든 설정 점검 규칙만 적용 (코드 sink 는 추출기가 따로 본다)
 SRC_SCAN_EXT = {".js", ".mjs", ".cjs", ".ts", ".py", ".json", ".yml", ".yaml", ".rb"}
 TEMPLATE_EXT |= SRC_SCAN_EXT
+_YML_CFG = re.compile(r"(?i)(^|/)(application|bootstrap|config|settings|secrets?|credentials?|values|docker-compose|compose|"
+                      r"database|db|\.?env)[\w.-]*\.ya?ml$|(^|/)(config|conf|settings|helm|k8s|deploy\w*)/[^/]*\.ya?ml$")
 _JSON_CFG = re.compile(r"(?i)(^|/)([\w.-]*(config|settings|secret|credential|appsettings|database|db)[\w.-]*\.json)$")
 _CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\.|www\.w3\.org|xml\.|ns\.|java\.sun|xmlpull|purl\.org)"
-_NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min|max|regex|pattern|reset|confirm|input|column|key_?id))"
-_NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
+_NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min_?len\w*|max_?len\w*|minimum|maximum|regex|pattern|reset|confirm|input|column|key_?id))"
+_NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|true|false|null|none|undefined|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
 SRC_RULES = [
+    ({".js", ".mjs", ".cjs", ".ts", ".py"}, "MASS_ASSIGN", "request-privileged-field",
+     re.compile(r"(?i)(\b(req\.body|request\.(json|form|data|POST|get_json\(\)))\s*(\[\s*[\"']|\.get\(\s*[\"']|\.)|"
+                r"\b(request_?data|req_?data|payload|body|data|params|form_?data|json_?data)\s*(\[\s*[\"']|\.get\(\s*[\"']))"
+                r"(is_?admin|admin|role|roles|is_?staff|is_?superuser|permissions?|user_?type|account_?type|"
+                r"balance|credit|is_?verified|verified|plan|tier|vip)[\"']?\b|"
+                r"\bObject\.assign\(\s*\w+\s*,\s*req\.body\s*\)|\b\w+\.(create|update|build|insertOne|findByIdAndUpdate|updateOne)\(\s*(\{\s*\.\.\.)?req\.body\s*[,)}]|"
+                r"\b[A-Z]\w*\(\s*\*\*\s*(request\.(json|form|data|get_json\(\))|request_?data|data|payload)\s*\)"),
+     "권한/금액/상태 필드나 객체 전체를 요청 값에서 받음 (대량 할당 → 권한 상승)"),
+    ({".js", ".mjs", ".cjs", ".ts", ".py"}, "TRUST", "client-price",
+     re.compile(r"(?i)\b(req|request|ctx\.request)\.(body|query|params|form|json|args|data|POST|GET)(\.|\[\s*['\"]|\.get\(\s*['\"])"
+                r"\w*(price|amount|total|cost|discount|balance|fee)\w*"),
+     "가격/금액을 클라이언트 값 그대로 사용 (변조 가능)"),
     # Ruby/Rails: 파서가 없으므로 패턴 점검만 (진입점/값 추적 없음)
     ({".rb"}, "CONFIG", "rb-hardcoded-secret",
      re.compile(r"(?i)\b\w*(secret|password|passwd|api_?key|private_?key|jwt_?key|hmac_?key)\w*\s*=\s*(ENV\.fetch\([^)]*,\s*|ENV\[[^\]]+\]\s*\|\|\s*)?"
@@ -54,30 +68,36 @@ SRC_RULES = [
     ({".rb"}, "AUTHZ", "rb-find-param-id",
      re.compile(r"\b[A-Z]\w*\.find(_by)?\(\s*(id:\s*)?params\[:\w*id\]"), "params[:id] 로 바로 조회 (현재 사용자 범위 제한 없음 → IDOR 후보)"),
     ({".rb"}, "SQLI", "rb-sql-interp",
-     re.compile(r"\.(where|find_by_sql|order|group|having|joins|select|pluck|exec_query|execute)\(\s*[\"'][^\"']*#\{"), "SQL 문자열에 #{} 보간"),
+     re.compile(r"\.(where|find_by_sql|order|group|having|joins|select|pluck|exec_query|execute)\(\s*(\"[^\"]*#\{|'[^']*#\{)"), "SQL 문자열에 #{} 보간"),
     ({".rb"}, "CMDI", "rb-exec-interp", re.compile(r"(`[^`]*#\{|\b(system|exec|spawn|IO\.popen|Open3\.\w+)\(\s*[\"'][^\"']*#\{)"),
      "셸 명령에 #{} 보간"),
     ({".rb"}, "CODE", "rb-eval", re.compile(r"\b(eval|instance_eval|class_eval|send|public_send|constantize)\(\s*params"), "요청 값으로 코드/메서드 실행"),
     ({".rb"}, "DESER", "rb-unsafe-load", re.compile(r"\b(Marshal\.load|YAML\.load(?!_file)|Psych\.load)\("), "안전하지 않은 역직렬화 (Marshal/YAML.load)"),
     ({".rb"}, "XSS", "rb-html-safe", re.compile(r"\.html_safe\b|\braw\(\s*(params|@)"), "이스케이프 해제 출력 (html_safe/raw)"),
     ({".rb"}, "REDIRECT", "rb-redirect-param", re.compile(r"redirect_to\s*\(?\s*params\["), "요청 값으로 리다이렉트"),
+    ({".yml", ".yaml"}, "CONFIG", "yml-secret",
+     re.compile(r"(?i)^\s*[\w.-]*(password|passwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key)\s*:\s*"
+                r"(?![\"']?\$\{)(?![\"']?\{\{)(?![\"']?(true|false|null|~)?[\"']?\s*$)[\"']?[^\s#\"'{][^\s#\"']{3,}[\"']?\s*$"),
+     "설정 파일에 하드코딩된 비밀번호/키"),
     ({".yml", ".yaml"}, "CONFIG", "spring-actuator-exposed",
      re.compile(r"^\s*include\s*:\s*[\"']?\*[\"']?\s*$"), "Spring Actuator 엔드포인트 전체 노출 (exposure.include: *)"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-secret-default",
-     re.compile(r"(?i)\b" + _NOT_SECRET_NAME + r"\w*(secret|passw(or)?d|api_?key|private_?key|jwt_?key|signing_?key|session_?key)\w*[\"']?\s*[:=]\s*"
+     re.compile(r"(?i)\b" + _NOT_SECRET_NAME + r"\w*(secret|passw(or)?d|(?-i:(?<![a-z])pass(?![a-z])|Pass(?![a-z])|PASS(?![A-Z]))|pwd|Pwd|api_?key|apiKey|private_?key|jwt_?key|signing_?key|session_?key|client_?secret)\w*[\"']?\s*[:=]\s*"
                 r"(process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*)?[\"'`]" + _NOT_PLACEHOLDER + r"[^\"'`\s$]{4,}[\"'`]"),
      "코드에 하드코딩된 비밀값/세션·JWT 시크릿 (환경변수 기본값 포함)"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-debug-default-on",
-     re.compile(r"(?i)debug\w*\s*[:=]\s*\(?\s*process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*[\"']?(1|true|on)[\"']?"),
+     re.compile(r"(?i)debug\w*\s*[:=]\s*\(?\s*process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*[\"']?(1|true|on)[\"']?|"
+                r"debug\w*\s*[:=][^,;\n]*\|\|\s*true\b"),
      "디버그/상세 오류 기본값이 켜짐 (스택트레이스·SQL 오류 노출)"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-cookie-insecure",
-     re.compile(r"(?i)cookie\s*:\s*\{[^}]*(secure\s*:\s*false|httpOnly\s*:\s*false)"), "세션 쿠키 secure/httpOnly 꺼짐"),
+     re.compile(r"(?i)cookie\s*:\s*\{[^}]*(secure\s*:\s*false|httpOnly\s*:\s*false)|\bres\.cookie\(\s*[^,()]+,\s*[^,()]+(\([^()]*\))?\s*\)|"
+                r"\bres\.cookie\([^;]*httpOnly\s*:\s*false"), "쿠키 secure/httpOnly 꺼짐 또는 옵션 없이 설정"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-log-secret",
      re.compile(r"(?i)\b(console|logger|log|winston)\.\w+\(.*(\b(password|passwd|pwd|secret)\w*\s*[=:]?\s*\$\{|"
-                r"\+\s*\w*(password|passwd|pwd)\w*\b|,\s*\w*(password|passwd|pwd)\w*\s*\))"),
+                r"\+\s*\w*(password|passwd|pwd|pass|Pass|pw)\w*\b|,\s*\w*(password|passwd|pwd|pass|pw)\w*\s*\))"),
      "비밀번호/비밀값을 로그로 출력"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-weak-random-token",
-     re.compile(r"(?i)\b\w*(token|account_?(no|num\w*)?|otp|pin|passw\w*|secret|nonce|session\w*|reset\w*|verif\w*code|code)\s*=\s*[^;\n]*Math\.random\(\)"),
+     re.compile(r"(?i)\b\w*(token|account_?(no|num\w*)?|otp|pin|passw\w*|secret|nonce|session\w*|reset\w*|verif\w*code|code|key|salt|uuid|guid|coupon\w*|invite\w*)\s*[:=]\s*[^;\n]*Math\.random\(\)"),
      "Math.random 으로 토큰/계좌번호/OTP 생성 (예측 가능)"),
     ({".js", ".mjs", ".cjs", ".ts", ".py", ".json"}, "CONFIG", "url-embedded-cred",
      re.compile(r"(?i)[\"'`][a-z][a-z0-9+.-]*://(?!user(name)?:pass(word)?@)[^/\s:@\"'`$]+:[^/\s@\"'`${]{3,}@"),
@@ -89,6 +109,25 @@ SRC_RULES = [
      re.compile(r"(\[\s*[\"']\w*(SECRET|PASSWORD|API_KEY|PRIVATE_KEY|TOKEN)\w*[\"']\s*\]|^\s*[A-Z_]*(SECRET|PASSWORD|API_KEY|PRIVATE_KEY)[A-Z_]*)"
                 r"\s*=\s*[\"']" + _NOT_PLACEHOLDER + r"[^\"'\s]{3,}[\"']"),
      "코드에 하드코딩된 비밀값 (SECRET_KEY / JWT 키 / 비밀번호)"),
+    ({".py"}, "CONFIG", "py-env-default-secret",
+     re.compile(r"(?i)\b\w*(PASSWORD|PASSWD|SECRET|API_?KEY|TOKEN|PRIVATE_?KEY)\w*\s*=\s*os\.(getenv|environ\.get)\(\s*[\"'][^\"']+[\"']\s*,\s*"
+                r"[\"'](?!(password|secret|changeme)[\"'])[^\"'\s]{4,}[\"']\s*\)"),
+     "환경변수 기본값으로 비밀번호/키 하드코딩"),
+    ({".py"}, "AUTH", "py-jwt-unverified",
+     re.compile(r"(?i)jwt\.decode\([^)]*(verify_signature[\"']\s*:\s*False|verify\s*=\s*False|algorithms\s*=\s*\[[^\]]*[\"']none[\"'])|"
+                r"jwt\.get_unverified_claims|jws\.verify\([^)]*verify\s*=\s*False"),
+     "JWT 서명 검증을 끄거나 alg none 허용"),
+    ({".py"}, "CONFIG", "py-app-run-debug",
+     re.compile(r"\.run\([^)]*\bdebug\s*=\s*True|\b\w+\.debug\s*=\s*True\b|config\[\s*[\"']DEBUG[\"']\s*\]\s*=\s*True"),
+     "디버그 모드로 서버 실행 (Werkzeug 디버거 원격 코드 실행)"),
+    ({".py", ".js", ".ts"}, "CONFIG", "security-header-off",
+     re.compile(r"(?i)[\"']X-XSS-Protection[\"']\s*(\]\s*=|[,:])\s*[\"']0[\"']|[\"']Strict-Transport-Security[\"']\s*(\]\s*=|[,:])\s*[\"']max-age=0|"
+                r"helmet\([^)]*(contentSecurityPolicy|frameguard|hsts|xssFilter|noSniff)\s*:\s*false"),
+     "보안 헤더를 끄는 설정 (X-XSS-Protection 0 / HSTS max-age=0)"),
+    ({".py"}, "CONFIG", "py-secret-literal-lower",
+     re.compile(r"^\s*(self\.|cls\.)?" + _NOT_SECRET_NAME + r"\w*(secret|password|passwd|pwd|api_key|apikey|private_key|signing_key|jwt_key|client_secret)\w*"
+                r"\s*(:\s*str\s*)?=\s*[\"']" + _NOT_PLACEHOLDER + r"[^\"'\s]{4,}[\"']"),
+     "코드에 하드코딩된 비밀값"),
     ({".py"}, "CONFIG", "py-debug-default-on",
      re.compile(r"(?i)\w*DEBUG\w*\s*=\s*os\.(environ\.get|getenv)\([^)]*,\s*(True|[\"'](1|true|on)[\"'])\s*\)"),
      "디버그 기본값이 켜짐"),
@@ -124,6 +163,29 @@ TEMPLATE_RULES = [
      re.compile(r"(?i)[\"'](password|passwd|pwd|secret|pin)[\"']\s*:\s*[\"'](?!(password|passwd)[\"'])[^\"'\s]{3,}[\"']|"
                 r"setValue\(\s*\"[^\"]{3,}\"\s*,\s*forKey:\s*\"(password|passwd|pin|secret)\""),
      "코드에 하드코딩된 비밀번호 값 (사전/저장 리터럴)"),
+    ({".php"}, "CONFIG", "php-cookie-no-httponly",
+     re.compile(r"\bsetcookie\s*\((?![^;]*,\s*true\s*\)\s*;)(?![^;]*['\"]httponly['\"]\s*=>\s*true)[^;]*\)\s*;"),
+     "HttpOnly 없이 쿠키 설정 (스크립트로 탈취 가능)"),
+    ({".php"}, "AUTH", "php-session-id-param",
+     re.compile(r"(?i)\$_(GET|REQUEST|POST)\[\s*['\"](SID|PHPSESSID|session_?id|sessid|jsessionid)['\"]\s*\]|session_id\(\s*\$_(GET|POST|REQUEST|COOKIE)"),
+     "요청 파라미터로 세션 ID 를 받음 (세션 고정)"),
+    ({".php"}, "AUTH", "php-weak-auth-cookie",
+     re.compile(r"\bsetcookie\s*\([^,]+,\s*[^;]*(strrev|base64_encode|str_rot13|md5|sha1|->encode|::encode)\s*\("),
+     "예측/복원 가능한 값으로 인증 쿠키 생성"),
+    ({".php"}, "TRUST", "php-client-price",
+     re.compile(r"(?i)\$_(POST|GET|REQUEST)\[\s*['\"]\w*(price|amount|total|cost|discount|balance|fee)\w*['\"]\s*\]"),
+     "가격/금액을 클라이언트 값 그대로 사용 (변조 가능)"),
+    ({".java", ".kt"}, "AUTH", "java-jwt-unverified",
+     re.compile(r"JWTParser\.parse\([^)]*\)\s*\.\s*getJWTClaimsSet|\bPlainJWT\.parse\(|\bJWT\.decode\([^)]*\)\s*\.\s*get(Subject|Claim)|"
+                r"parseUnsecuredClaims|Jwts\.parser\(\)\s*\.\s*parse\((?!Claims)|\.parseClaimsJwt\(|\.parsePlaintextJwt\(|"
+                r"\bDecodedJWT\s+\w+\s*=\s*JWT\.decode\("),
+     "서명 검증 없이 JWT 를 파싱해 클레임 사용 (토큰 위조 / alg none)"),
+    ({".java", ".kt"}, "SSRF", "java-jwt-jku",
+     re.compile(r"\.getJWKURL\(\)|\bjku\w*\s*\.\s*toURL\(\)|JWKSet\.load\(\s*new\s+URL\("),
+     "JWT 헤더의 jku URL 에서 키를 받아옴 (SSRF / 공격자 키로 서명 위조)"),
+    ({".properties"}, "CONFIG", "properties-password",
+     re.compile(r"(?i)^\s*[\w.-]*(password|passwd|secret|api[_-]?key|access[_-]?key|token)\s*[=:]\s*(?!\$\{)(?!\s*$)[^\s#]{4,}\s*$"),
+     "설정 파일에 하드코딩된 비밀번호/키"),
     ({".xml"}, "CONFIG", "struts-devmode", re.compile(r"struts\.devMode\"\s+value=\"true\""), "Struts devMode 켜짐 (OGNL 디버그 기능 노출)"),
     ({".xml"}, "REDIRECT", "struts-redirect-param", re.compile(r"<result[^>]*type=\"redirect(Action)?\"[^>]*>\s*\$\{"),
      "Struts redirect 결과에 요청 파라미터(${...}) 사용 → 오픈 리다이렉트"),
@@ -263,6 +325,13 @@ def is_template(path: Path) -> bool:
 
 
 _MULTI = [
+    ({".java", ".kt"}, "MASS_ASSIGN", "java-internal-field-from-request",
+     re.compile(r"\.set_?(Role|Roles|Admin|IsAdmin|Is_admin|Conversion_?[Pp]arams|Balance|Credit|Available_?[Cc]redit|\w*Price|\w*Amount|Status|"
+                r"Permissions?|Authorities|Verified|Enabled|Owner\w*|Level|Grade|Point\w*|Discount\w*)\(\s*\(?\s*"
+                r"(?i:\w*(form|dto|request|req|body|input|params?|cmd|command|payload|vo|model|data))\s*\.\s*(get|is)\w*\(|"
+                r"BeanUtils\.copyProperties\(\s*(?i:\w*(form|dto|request|req|body|input|params?|cmd|command|payload|vo))\b|"
+                r"\b(modelMapper|mapper)\.map\(\s*(?i:\w*(form|dto|request|req|body|input|payload))\b", re.S),
+     "내부 관리 필드(권한/금액/상태/변환 옵션)를 요청 객체 값으로 그대로 설정 (대량 할당)"),
     ({".py"}, "AUTHZ", "drf-permission-allow-unsafe",
      re.compile(r"request\.method\s*(==\s*['\"](DELETE|PUT|POST|PATCH)['\"]|in\s*\(\s*['\"](DELETE|PUT|POST|PATCH)['\"][^)]*\))\s*:\s*\n\s*return\s+True"),
      "권한 클래스가 변경 메서드(DELETE/PUT 등)를 무조건 허용"),
@@ -352,6 +421,8 @@ def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
     out = []
     if ext == ".json" and not _JSON_CFG.search(rel):
         return out
+    if ext in (".yml", ".yaml") and not _YML_CFG.search(rel):
+        return out                      # 시드/테스트 데이터·CI 정의 yml 은 설정 점검 대상 아님
     if ext in (".xml", ".gradle", ".kts") and re.search(r"(^|/)(pom\.xml|build\.gradle(\.kts)?)$", rel):
         out += _dep_scan(repo, rel, text)
     if ext == ".xml" and "<action" in text and "struts" in text:

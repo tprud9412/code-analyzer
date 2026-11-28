@@ -253,6 +253,12 @@ rule("php-file", "PATH", "high", "php", ["file_get_contents", "fopen", "readfile
 rule("php-upload", "PATH", "high", "php", ["move_uploaded_file"], recv="", args=[1])
 rule("py-send-header-location", "REDIRECT", "medium", "python", ["send_header"], args=[1], code=r"(?i)[\"']Location[\"']")
 rule("py-send-header", "HEADER", "low", "python", ["send_header"], args=[1], require_source=True)
+rule("php-static-sql", "SQLI", "critical", "php", ["SQL", "sql", "rawQuery", "raw", "query", "select", "exec"],
+     recv=r"(?i)^\\?(jf|db|DB|Db|database|sql)$", concat=True)
+rule("php-write-code-file", "CODE", "critical", "php", ["file_put_contents"], recv="", args=[1],
+     code=r"(?i)\.(php\d?|phtml|inc)[\"']|config|settings", require_source=True)
+rule("php-fwrite-code-file", "CODE", "critical", "php", ["fwrite", "fputs"], recv="", args=[1],
+     if_file=r"(?i)fopen\([^)]*\.(php\d?|phtml|inc)[\"']", require_source=True)
 rule("php-curl", "SSRF", "high", "php", ["curl_init"], recv="")
 rule("php-fgc-url", "SSRF", "high", "php", ["file_get_contents", "fopen", "readfile", "get_headers", "getimagesize"], recv="",
      code=r"(?i)\$\w*(url|uri|link|host|remote|src|endpoint)\w*|\[\s*['\"]\w*(url|uri|link|host|src|endpoint)\w*['\"]\s*\]",
@@ -332,6 +338,8 @@ rule("py-ldap3", "LDAP", "high", "python", ["search", "search_s", "search_st", "
      recv=r"(?i)conn|ldap|^l$|^c$|connection", args=[1], concat=True)
 rule("py-xxe-sax", "XXE", "high", "python", ["parseString", "parse", "make_parser"], recv=r"(?i)minidom|pulldom|sax|xml\.dom|parser",
      if_file=r"feature_external_ges\s*,\s*True|feature_external_pes\s*,\s*True")
+rule("py-xpath-expr", "XPATH", "high", "python", ["xpath", "findall", "findtext", "iterfind", "find", "XPath"],
+     recv=r"(?i)tree|root|node|doc|etree|xml|\)$", code=r"\(\s*(user_?input|\w*(query|expr|xpath|search|filter|param|input)\w*)\s*[,)]")
 rule("py-xpath", "XPATH", "high", "python", ["xpath", "find", "findall", "iterfind"], recv=r"(?i)tree|doc|root|etree|\)$",
      concat=True)
 rule("py-xpath-compile", "XPATH", "high", "python", ["XPath", "ETXPath", "XPathEvaluator", "XPathDocumentEvaluator"],

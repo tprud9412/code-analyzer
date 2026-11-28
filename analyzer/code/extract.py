@@ -77,7 +77,8 @@ SOURCE_PATTERNS = {
                          r"environ|get_data|stream|query_string|match_info|rel_url)\b|\binput\s*\(|"
                          r"\bself\.(kwargs|request\.(GET|POST|data|query_params|FILES))\b|"
                          r"\bself\.path\.(split|partition|find|startswith|replace)\b|\b(urlparse|urlsplit)\(\s*self\.path\b|"
-                         r"\bself\.rfile\.read|\bself\.headers(\[|\.get\()"),
+                         r"\bself\.rfile\.read|\bself\.headers(\[|\.get\()|"
+                         r"\benviron(\[\s*|\.get\(\s*)[\"'](QUERY_STRING|PATH_INFO|REQUEST_URI|HTTP_\w+|wsgi\.input|CONTENT_\w+)[\"']"),
     "js": re.compile(r"\b(req|request|ctx\.request|ctx)\.(query|body|params|headers|cookies|files|file|url|"
                      r"originalUrl|path|get|param|hostname|ip)\b|location\.(search|hash|href|pathname)|"
                      r"document\.(URL|cookie|referrer|documentURI)|window\.location|URLSearchParams|process\.argv|"

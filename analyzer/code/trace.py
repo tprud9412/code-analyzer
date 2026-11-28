@@ -91,9 +91,37 @@ _DERIVE_RX = re.compile(r"(?i)\b(urlparse|urlsplit|urlparse\w*|URL|URI|parse|Pat
                         r"basename|unquote\w*|create|of|valueOf|toURI|getHost|netloc)\s*\(")
 
 
+_NORM_RX = re.compile(r"(?i)realpath|normalize|normpath|commonpath|getCanonical\w*|toRealPath|abspath|is_relative_to|resolve\(")
+
+
+def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
+    """검증처럼 보이지만 우회되는 검사:
+    - 경로를 정규화하지 않은 채 접두사만 확인 (startsWith("/tmp/files/") → /tmp/files/../../etc/passwd)
+    - 끝 앵커 없는 정규식 / Matcher.find() / re.search 로 '포함' 여부만 확인하는 검증 함수 (뒤에 ;id 를 붙이면 통과)"""
+    t = gd.get("text", "")
+    if cat in ("PATH", "LFI") and re.search(r"(?i)starts?with", t) and not _NORM_RX.search(t):
+        if not any(_NORM_RX.search(a.get("text", "")) for a in (fn.get("assigns") or {}).get(gd["var"], [])):
+            return True
+    if _G is None:
+        return False
+    for m in re.finditer(r"\b(is[A-Z]\w*|isValid\w*|is_valid\w*|validate\w*|check\w*|verify\w*)\s*\(", t):
+        for fid in (_G.by_name.get((fn["repo"], m.group(1))) or [])[:2]:
+            h = _G.funcs.get(fid)
+            if not h:
+                continue
+            body = _G._fn_src(h) if hasattr(_G, "_fn_src") else ""
+            if re.search(r"\.find\(\s*\)", body) and not re.search(r"\.matches\(", body):
+                return True
+            for pm in re.finditer(r"""re\.(search|match)\(\s*r?(['"])(.*?)\2""", body):
+                if not re.search(r"\$|\\Z|\\z", pm.group(3)):
+                    return True
+    return False
+
+
 def _guarded(fn: dict, var: str, cat: str, use_line=None):
     guards = [g for g in (fn.get("guards") or []) if not g.get("scope") or
               (use_line is not None and g["scope"][0] <= use_line <= g["scope"][1])]
+    guards = [g for g in guards if not _weak_guard(fn, g, cat)]
     for gd in guards:
         if gd["var"] == var and (gd["kind"] == "any" or cat in ("PATH", "LFI")):
             return gd

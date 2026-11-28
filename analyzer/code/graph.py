@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "68"
+CACHE_VERSION = "73"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -780,6 +780,19 @@ class Graph:
                         op = c["name"] if fn["name"] == "mutate" else fn["name"][8:]
                         self._add_entry(mid, "POST", f"/graphql ({'mutation' if fn['name'] == 'mutate' else 'query'} {op})",
                                         "graphql", fn["file"], fn["line"], f"{c['name']}.{fn['name']}")
+                        n += 1
+        # http.server / socketserver 핸들러: class H(BaseHTTPRequestHandler): def do_GET(self)
+        for lst in self.classes.values():
+            for c in lst:
+                bases = " ".join(map(str, c.get("bases") or []))
+                if not re.search(r"(Base|Simple|CGI)HTTPRequestHandler|StreamRequestHandler|BaseRequestHandler", bases):
+                    continue
+                for mid in c.get("methods") or []:
+                    fn = self.funcs.get(mid)
+                    if fn and fn["lang"] == "python" and mid not in self.entries and \
+                            re.match(r"^do_(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)$|^handle$", fn["name"]):
+                        self._add_entry(mid, fn["name"][3:] if fn["name"].startswith("do_") else "ANY", "/*", "http.server",
+                                        fn["file"], fn["line"], f"{c['name']}.{fn['name']}")
                         n += 1
         for fid, fn in self.funcs.items():
             if fn["lang"] != "python" or fid in self.entries:
@@ -1628,6 +1641,40 @@ class Graph:
             return ""
         return "\n".join(ls[fn["line"] - 1:fn.get("end_line") or len(ls)])
 
+    def _android_res_url_sinks(self, seen_line: set) -> None:
+        """Android: loadUrl(getString(R.string.x)) / URL(getString(R.string.x)) 의 리소스 값이 http:// → 평문 통신"""
+        res = {}
+        for call in self.calls:
+            if call["name"] not in ("loadUrl", "URL", "openConnection", "HttpGet", "HttpPost", "url", "get", "newCall"):
+                continue
+            t = " ".join(a.get("text", "") for a in call["args"][:2])
+            m = re.search(r"R\.string\.(\w+)", t)
+            if not m:
+                continue
+            fn = self.funcs.get(call["caller"])
+            if not fn:
+                continue
+            if fn["repo"] not in res:
+                vals = {}
+                for p in list((self.root / fn["repo"]).glob("**/res/values*/strings.xml"))[:20]:
+                    try:
+                        for k, v in re.findall(r"<string\s+name=\"(\w+)\"[^>]*>([^<]*)</string>", p.read_text(encoding="utf-8", errors="replace")):
+                            vals.setdefault(k, v)
+                    except OSError:
+                        pass
+                res[fn["repo"]] = vals
+            v = res[fn["repo"]].get(m.group(1), "")
+            if not re.match(r"(?i)http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2)", v):
+                continue
+            k = (fn["id"], call["line"], "CONFIG")
+            if k in seen_line:
+                continue
+            seen_line.add(k)
+            self.sinks.append({"fid": fn["id"], "rule": "android-res-cleartext-url", "cat": "CONFIG", "sev": "medium",
+                               "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"],
+                               "args": [{"text": call["name"], "idents": [], "literal": True, "sources": [], "calls": [], "free": []}],
+                               "require_source": False, "detail": f"R.string.{m.group(1)} = {v[:80]} (평문 HTTP)"})
+
     def _entity_parser_sinks(self, seen_line: set) -> None:
         """XML 외부 엔티티(<!ENTITY ... SYSTEM)를 직접 해석해 파일/URL 을 읽는 함수 → 그 함수를 부르는 곳이 XXE sink"""
         targets = {}
@@ -1690,6 +1737,7 @@ class Graph:
         - 중첩 수량자 정규식 리터럴 (catastrophic backtracking) → ReDoS
         - Jackson @JsonTypeInfo(use = Id.CLASS / MINIMAL_CLASS) → 다형 역직렬화"""
         self._entity_parser_sinks(seen_line)
+        self._android_res_url_sinks(seen_line)
         self._kt_literal_compare(seen_line)
         merge_fns = {}
         for fid, fn in self.funcs.items():

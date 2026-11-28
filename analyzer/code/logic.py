@@ -305,6 +305,8 @@ class LogicAnalyzer:
                 out.append({"op": "write", "call": c, "idx": idx})
             elif DATA_READ_RE.match(nm) and dao:
                 out.append({"op": "read", "call": c, "idx": idx})
+            elif nm in ("get", "get_or_create", "in_bulk") and re.search(r"(^|\.)objects$|\.objects\.\w+\(.*\)$", c["recv"] or ""):
+                out.append({"op": "read", "call": c, "idx": idx})        # Django Model.objects.get(pk=x)
             elif (nm.startswith(("debit", "credit", "decrease", "increase", "deduct", "withdraw", "deposit", "transfer", "charge",
                                  "refund", "consume", "reserve", "redeem", "add", "subtract", "minus", "plus", "incr", "decr")) and
                   re.search(r"(?i)repo|dao|mapper|service|store|db|repository", c["recv"] or "")):
@@ -317,13 +319,23 @@ class LogicAnalyzer:
         e = g.entries.get(fid, {})
         out, seen = [], set()
 
+        _src = []
+
+        def _pk_use(name):
+            """ORM/DAO 기본키 조회에 그대로 쓰인 값 (objects.get(pk=x), findById(x), get_object_or_404(M, id=x))"""
+            if not _src:
+                _src.append(g._fn_src(fn) if hasattr(g, "_fn_src") else "")
+            n = re.escape(name)
+            return bool(re.search(r"\b(pk|id|\w+_id)\s*=\s*" + n + r"\b|\b(findById|findOne|getById|getOne|find|find_by_id|get_object_or_404)\("
+                                  r"[^)]*\b" + n + r"\b", _src[0]))
+
         def add(name, where, detail, line=None, typ="", whole=False):
             k = (name, where)
             if k in seen or not name:
                 return
             seen.add(k)
             out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
-                        "id_like": bool(ID_NAME_RE.search(name)) and not whole, "whole": whole,
+                        "id_like": (bool(ID_NAME_RE.search(name)) or _pk_use(name)) and not whole, "whole": whole,
                         "state_like": bool(CLIENT_STATE_NAME_RE.match(name))})
         pvars = set(re.findall(r"\{(\w+)(?::[^}]*)?\}|:(\w+)|<(?:\w+:)?(\w+)>", e.get("path", "")))
         pvars = {x for t in pvars for x in t if x}

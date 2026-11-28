@@ -75,7 +75,9 @@ SOURCE_PATTERNS = {
     "python": re.compile(r"\brequest\.(args|form|values|json|data|files|cookies|headers|GET|POST|body|"
                          r"query_params|path_params|get_json|COOKIES|META|FILES|view_args|full_path|path|url|referrer|"
                          r"environ|get_data|stream|query_string|match_info|rel_url)\b|\binput\s*\(|"
-                         r"\bself\.(kwargs|request\.(GET|POST|data|query_params|FILES))\b"),
+                         r"\bself\.(kwargs|request\.(GET|POST|data|query_params|FILES))\b|"
+                         r"\bself\.path\.(split|partition|find|startswith|replace)\b|\b(urlparse|urlsplit)\(\s*self\.path\b|"
+                         r"\bself\.rfile\.read|\bself\.headers(\[|\.get\()"),
     "js": re.compile(r"\b(req|request|ctx\.request|ctx)\.(query|body|params|headers|cookies|files|file|url|"
                      r"originalUrl|path|get|param|hostname|ip)\b|location\.(search|hash|href|pathname)|"
                      r"document\.(URL|cookie|referrer|documentURI)|window\.location|URLSearchParams|process\.argv|"
@@ -607,7 +609,7 @@ class FileExtractor:
                            r"in_array|array_key_exists|preg_match|isValid\w*|isInteger|isNumeric|is_numeric|ctype_\w+|"
                            r"isdigit|isalnum|isalpha|isnumeric|isUUID|isNaN|isFinite|isSafeInteger|validate\w*|"
                            r"is_valid\w*|allowed\w*|whitelist\w*|allowlist\w*|Pattern\.matches|isMatch)\b|\bnot\s+in\b|"
-                           r"\bin\s+\(|\bin\s+[A-Z_]{2,}|\bin\s+\{|\bin\s+\[")
+                           r"\bin\s+\(|\bin\s+(?-i:[A-Z_][A-Z0-9_]+)\b(?!\.)|\bin\s+\{|\bin\s+\[")
     _GUARD_EXIT = re.compile(r"\b(throw|return|raise|abort|exit|die|continue|break|reject)\b|res\.status\(|response\.status|"
                              r"next\(\s*\w|sendError|BadRequest|Forbidden|HttpException|ResponseStatusException|"
                              r"IllegalArgument|ValidationError|Http404|PermissionDenied")

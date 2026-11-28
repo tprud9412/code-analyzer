@@ -39,13 +39,30 @@ TEMPLATE_EXT = {".component.ts", ".jsp", ".jspx", ".jspf", ".tag", ".html", ".ht
 CONFIG_EXT = {"makefile", ".mk", ".gradle", ".kts", ".sh", ".bash", ".properties", ".plist", ".xml", ".swift", ".kt", ".java"}
 TEMPLATE_EXT |= CONFIG_EXT
 # 일반 소스/설정 파일: SRC_RULE_IDS 에 든 설정 점검 규칙만 적용 (코드 sink 는 추출기가 따로 본다)
-SRC_SCAN_EXT = {".js", ".mjs", ".cjs", ".ts", ".py", ".json"}
+SRC_SCAN_EXT = {".js", ".mjs", ".cjs", ".ts", ".py", ".json", ".yml", ".yaml", ".rb"}
 TEMPLATE_EXT |= SRC_SCAN_EXT
 _JSON_CFG = re.compile(r"(?i)(^|/)([\w.-]*(config|settings|secret|credential|appsettings|database|db)[\w.-]*\.json)$")
 _CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\.|www\.w3\.org|xml\.|ns\.|java\.sun|xmlpull|purl\.org)"
 _NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min|max|regex|pattern|reset|confirm|input|column|key_?id))"
 _NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
 SRC_RULES = [
+    # Ruby/Rails: 파서가 없으므로 패턴 점검만 (진입점/값 추적 없음)
+    ({".rb"}, "CONFIG", "rb-hardcoded-secret",
+     re.compile(r"(?i)\b\w*(secret|password|passwd|api_?key|private_?key|jwt_?key|hmac_?key)\w*\s*=\s*(ENV\.fetch\([^)]*,\s*|ENV\[[^\]]+\]\s*\|\|\s*)?"
+                r"['\"](?!(password|secret|changeme)['\"])[^'\"\s#]{4,}['\"]|"
+                r"^\s*(?-i:[A-Z_]*(SECRET|KEY|PASSWORD|TOKEN)[A-Z_]*)\s*=\s*['\"][^'\"\s#]{4,}['\"]"), "코드에 하드코딩된 비밀값/JWT 키"),
+    ({".rb"}, "AUTHZ", "rb-find-param-id",
+     re.compile(r"\b[A-Z]\w*\.find(_by)?\(\s*(id:\s*)?params\[:\w*id\]"), "params[:id] 로 바로 조회 (현재 사용자 범위 제한 없음 → IDOR 후보)"),
+    ({".rb"}, "SQLI", "rb-sql-interp",
+     re.compile(r"\.(where|find_by_sql|order|group|having|joins|select|pluck|exec_query|execute)\(\s*[\"'][^\"']*#\{"), "SQL 문자열에 #{} 보간"),
+    ({".rb"}, "CMDI", "rb-exec-interp", re.compile(r"(`[^`]*#\{|\b(system|exec|spawn|IO\.popen|Open3\.\w+)\(\s*[\"'][^\"']*#\{)"),
+     "셸 명령에 #{} 보간"),
+    ({".rb"}, "CODE", "rb-eval", re.compile(r"\b(eval|instance_eval|class_eval|send|public_send|constantize)\(\s*params"), "요청 값으로 코드/메서드 실행"),
+    ({".rb"}, "DESER", "rb-unsafe-load", re.compile(r"\b(Marshal\.load|YAML\.load(?!_file)|Psych\.load)\("), "안전하지 않은 역직렬화 (Marshal/YAML.load)"),
+    ({".rb"}, "XSS", "rb-html-safe", re.compile(r"\.html_safe\b|\braw\(\s*(params|@)"), "이스케이프 해제 출력 (html_safe/raw)"),
+    ({".rb"}, "REDIRECT", "rb-redirect-param", re.compile(r"redirect_to\s*\(?\s*params\["), "요청 값으로 리다이렉트"),
+    ({".yml", ".yaml"}, "CONFIG", "spring-actuator-exposed",
+     re.compile(r"^\s*include\s*:\s*[\"']?\*[\"']?\s*$"), "Spring Actuator 엔드포인트 전체 노출 (exposure.include: *)"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-secret-default",
      re.compile(r"(?i)\b" + _NOT_SECRET_NAME + r"\w*(secret|passw(or)?d|api_?key|private_?key|jwt_?key|signing_?key|session_?key)\w*[\"']?\s*[:=]\s*"
                 r"(process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*)?[\"'`]" + _NOT_PLACEHOLDER + r"[^\"'`\s$]{4,}[\"'`]"),
@@ -94,6 +111,19 @@ TEMPLATE_RULES = [
     ({".kt", ".java", ".swift"}, "XSS", "embedded-html-dom-sink",
      re.compile(r"[\"][^\"]*(document\.write\s*\(|\.innerHTML\s*=|\.outerHTML\s*=)"),
      "앱/서버 코드 문자열에 담긴 HTML 의 DOM sink (WebView/응답으로 로드 시 DOM XSS)"),
+    ({".properties"}, "CONFIG", "spring-actuator-exposed",
+     re.compile(r"management\.endpoints\.web\.exposure\.include\s*[=:]\s*\*|management\.security\.enabled\s*[=:]\s*false|"
+                r"endpoints\.sensitive\s*[=:]\s*false"), "Spring Actuator 엔드포인트 전체 노출 (env/heapdump 로 비밀값 유출)"),
+    ({".java", ".kt"}, "CONFIG", "xor-homemade-crypto",
+     re.compile(r"\(\s*byte\s*\)\s*\(\s*\w+\[\s*\w+\s*\]\s*\^\s*(0x[0-9a-fA-F]+|\d+|\w*(key|secret|KEY|SECRET)\w*(\[[^\]]*\])?)\s*\)|"
+                r"\bxor\b\s*\(?\s*(0x[0-9a-fA-F]+|\d+)"), "자체 XOR 암호화 (고정 키, 복호화 쉬움)"),
+    ({".java", ".kt"}, "CONFIG", "hardcoded-password-attr",
+     re.compile(r"(?i)\b\w*(password|passwd|secret|apikey|api_key|authtoken)\s*=\s*\"(?!(password|passwd|secret|changeme)\")[^\"\s]{6,}\""),
+     "코드/어노테이션 속성에 하드코딩된 비밀번호·키"),
+    ({".swift", ".kt", ".java", ".m"}, "CONFIG", "dict-literal-password",
+     re.compile(r"(?i)[\"'](password|passwd|pwd|secret|pin)[\"']\s*:\s*[\"'](?!(password|passwd)[\"'])[^\"'\s]{3,}[\"']|"
+                r"setValue\(\s*\"[^\"]{3,}\"\s*,\s*forKey:\s*\"(password|passwd|pin|secret)\""),
+     "코드에 하드코딩된 비밀번호 값 (사전/저장 리터럴)"),
     ({".xml"}, "CONFIG", "struts-devmode", re.compile(r"struts\.devMode\"\s+value=\"true\""), "Struts devMode 켜짐 (OGNL 디버그 기능 노출)"),
     ({".xml"}, "REDIRECT", "struts-redirect-param", re.compile(r"<result[^>]*type=\"redirect(Action)?\"[^>]*>\s*\$\{"),
      "Struts redirect 결과에 요청 파라미터(${...}) 사용 → 오픈 리다이렉트"),
@@ -233,6 +263,9 @@ def is_template(path: Path) -> bool:
 
 
 _MULTI = [
+    ({".py"}, "AUTHZ", "drf-permission-allow-unsafe",
+     re.compile(r"request\.method\s*(==\s*['\"](DELETE|PUT|POST|PATCH)['\"]|in\s*\(\s*['\"](DELETE|PUT|POST|PATCH)['\"][^)]*\))\s*:\s*\n\s*return\s+True"),
+     "권한 클래스가 변경 메서드(DELETE/PUT 등)를 무조건 허용"),
     ({".html", ".htm", ".ejs", ".hbs", ".jsp", ".js", ".ts", ".vue", ".php", ".twig", ".j2", ".jinja", ".jinja2"}, "XSS", "jquery-template-html",
      re.compile(r"\.(append|prepend|html|after|before|replaceWith)\(\s*`[^`]{0,600}?<[a-zA-Z][^`]{0,600}?\$\{\s*(?!(\w+\.)?(escape|encode|sanitize|DOMPurify|_\.escape|he\.encode)\b)[\w.\[\]'\"]+\s*\}", re.S),
      "jQuery 로 템플릿 리터럴 HTML(${값}) 삽입 → 값이 저장/외부 데이터면 DOM XSS"),

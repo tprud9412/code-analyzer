@@ -190,6 +190,8 @@ rule("java-log-secret", "CONFIG", "low", "java", ["info", "debug", "warn", "erro
 rule("java-weak-hash-util", "CONFIG", "low", "java", ["md5DigestAsHex", "md5Digest", "md5Hex", "md5", "sha1Hex", "sha1", "shaHex",
                                                      "md5Crypt"], recv=r"(?i)DigestUtils|Hashing|Md5Crypt", always=True)
 rule("java-location-entity", "REDIRECT", "medium", "java", ["location"], recv=r"(?i)found|status|ResponseEntity|header|^r$|\)$")
+rule("java-httpheaders-set", "HEADER", "low", "java", ["set", "add", "setAll"], recv=r"(?i)headers$|^HttpHeaders$",
+     args="all", require_source=True, nocode=r"(?i)HttpHeaders\.(LOCATION|CONTENT_TYPE)|Location")
 rule("java-header", "HEADER", "low", "java", ["setHeader", "addHeader"], args=[1],
      nocode=r"(?i)[\"']Location[\"']|Access-Control-Allow-Origin")
 rule("java-writer-xss", "XSS", "medium", "java", ["write", "print", "println", "append", "format", "printf"],
@@ -249,6 +251,8 @@ rule("php-file", "PATH", "high", "php", ["file_get_contents", "fopen", "readfile
                                           "highlight_file", "show_source", "parse_ini_file", "fpassthru", "rmdir",
                                           "mkdir", "simplexml_load_file"], recv="", nocode=r"php://input")
 rule("php-upload", "PATH", "high", "php", ["move_uploaded_file"], recv="", args=[1])
+rule("py-send-header-location", "REDIRECT", "medium", "python", ["send_header"], args=[1], code=r"(?i)[\"']Location[\"']")
+rule("py-send-header", "HEADER", "low", "python", ["send_header"], args=[1], require_source=True)
 rule("php-curl", "SSRF", "high", "php", ["curl_init"], recv="")
 rule("php-fgc-url", "SSRF", "high", "php", ["file_get_contents", "fopen", "readfile", "get_headers", "getimagesize"], recv="",
      code=r"(?i)\$\w*(url|uri|link|host|remote|src|endpoint)\w*|\[\s*['\"]\w*(url|uri|link|host|src|endpoint)\w*['\"]\s*\]",

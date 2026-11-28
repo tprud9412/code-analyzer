@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ..common import expand_dotted, load_yaml_docs, parse_properties, read_text, walk_files
 from ..gateway import scan_repo_routes
+from . import redos as _redos
 from . import sinks as S
 from ..repos import find_repos, repo_fingerprint  # noqa: F401
 from . import links as L
@@ -24,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "103"
+CACHE_VERSION = "112"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1709,12 +1710,25 @@ class Graph:
         self._config_decl_sinks()
         self._stored_xss_sinks()
         self._const_token_sinks()
+        before = len(self.sinks)
+        self.sinks = [s for s in self.sinks if not self._NONPROD_PATH.search(s.get("file") or "")]
+        if before != len(self.sinks):
+            print(f"[graph] 테스트/벤치마크/예제 경로 sink {before - len(self.sinks):,}개 제외")
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
 
     _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,\d*\})|"
                            r"\((?:[^()]*\|[^()]*)\)[+*]\s*\$?|"
                            r"\)(?:[+*]|\{\d+,\d*\})\??(?:\\.|[^()\\]){0,3}\)(?:[+*]|\{\d*,\d*\})|"
                            r"(?:[+*]|\{\d+,\d*\})\)\)+(?:[+*]|\{\d*,\d*\})")
+
+    # 운영 코드가 아닌 경로 (테스트·벤치마크·예제·문서·압축본). 소스 탐지 일관 제외 — Semgrep/CodeQL 기본 제외 경로와 같은 취지
+    # src/main/ (Java·Kotlin 운영 소스) 아래의 패키지 이름(spec, coverage …)은 테스트 폴더가 아님 → 제외하지 않음
+    _NONPROD_PATH = re.compile(r"(?i)^(?!(?:.*/)?src/main/).*?(?:"
+                               r"(^|/)(tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|__mocks__|testdata|test_data)/|"
+                               r"(^|^packages/[^/]+/)(benchmarks?|bench|perf|examples?|demos?|samples?|docs?|coverage)/|"
+                               r"(^|/)(test|tests|benchmark|bench|perf|example)\.(js|ts|mjs|cjs)$|"
+                               r"\.(test|spec|e2e|cy|bench)\.(js|ts|mjs|cjs|jsx|tsx)$|(^|/)test_\w+\.py$|_tests?\.py$|(^|/)conftest\.py$|"
+                               r"\.min\.js$|[.-]bundle\.js$)")
 
     def _file_lines(self, repo: str, file: str) -> list:
         cache = getattr(self, "_src_cache", None)
@@ -1835,80 +1849,286 @@ class Graph:
 
     _MERGE_NAME = re.compile(r"(?i)merge|extend|mixin|assign|defaults|deep|clone|copy|set(?:Value|Path|In|Prop)?$|^set|put|unflatten|"
                              r"expand|parse(?:Query|Nested)|dot|path|apply|update|patch")
+    _PP_NAMES = ("__proto__", "constructor", "prototype")
+
+    def _pp_keyvars(self, fn: dict, body: str) -> tuple[set, set]:
+        """키 변수 (파라미터 / 객체 키 순회 변수 / 경로 분할 원소 / toKey 결과) 와 열거되는 소스 객체 이름"""
+        kv = set(fn.get("params") or [])
+        enum_src = set()
+        for m in re.finditer(r"for\s*\(\s*(?:const|let|var)?\s*(\w+)\s+in\s+([\w$.]+)", body):
+            kv.add(m.group(1))
+            enum_src.add(m.group(2))
+        for m in re.finditer(r"(?:Object\.keys|Object\.entries|Reflect\.ownKeys|Object\.getOwnPropertyNames|\bkeys)\(\s*([\w$.]+)[^)]*\)\s*\."
+                             r"(?:forEach|map|reduce|some|every|filter)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\[\s*)?(\w+)", body):
+            enum_src.add(m.group(1))
+            kv.add(m.group(2))
+        kv |= set(re.findall(r"\b\w*[kK]eys\w*\s*\.(?:forEach|map|some|every)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(\w+)", body))
+        kv |= set(re.findall(r"for\s*\(\s*(?:const|let|var)\s+(?:\[\s*)?(\w+)\s+of\s+[\w$.]*(?:[kK]eys|[pP]ath|[pP]arts|[sS]eg|split|entries)", body))
+        # 여러 줄 선언 (let a = x,\n parts = key\n .replace(..)\n .split('.')) 도 잡도록 ; 까지 최대 300자
+        arrs = set(re.findall(r"\b(\w+)\s*=\s*(?:[^;=]|[=!]==?){0,300}?\.split\(", body)) | \
+            set(re.findall(r"\b(\w+)\s*=\s*[^;=]{0,300}?\b(?:castPath|toPath|stringToPath|getPathSegments|splitPath|parsePath|split\w*)\(", body)) | \
+            set(re.findall(r"\b(\w+)\s*=\s*(?:Object\.keys|Object\.getOwnPropertyNames|Reflect\.ownKeys|Object\.entries)\(", body)) | \
+            {p for p in (fn.get("params") or []) if re.search(r"(?i)path|keys|parts|segments", p)}
+        for a in arrs:
+            kv |= set(re.findall(rf"\b(\w+)\s*=\s*[^;\n]*?\b{re.escape(a)}\s*\[", body))
+            kv |= set(re.findall(rf"for\s*\(\s*(?:const|let|var)\s+(\w+)\s+of\s+{re.escape(a)}\b", body))
+            kv |= set(re.findall(rf"\b{re.escape(a)}\s*\.\s*(?:forEach|map|reduce)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\w+\s*,\s*)?(\w+)", body))
+            kv |= set(re.findall(rf"\b(\w+)\s*=\s*{re.escape(a)}\s*\.\s*(?:shift|pop)\(", body))
+        kv |= set(re.findall(r"\b(\w+)\s*=\s*(?:toKey|String|toString|\w+\.trim)\(", body))
+        return kv, enum_src
+
+    def _pp_guards(self, text: str, file_text: str, repo: str) -> set:
+        """텍스트에서 위험 키 이름 차단 집합 G (CodeQL DenyListEqualityGuard/InclusionGuard/HasOwnPropertyGuard 대응, 키 변수 구분 없는 근사)"""
+        G = set()
+        nm = r"['\"`](__proto__|constructor|prototype)['\"`]"
+        for m in re.finditer(rf"[\w$.\]\)]\s*[!=]==?\s*{nm}|{nm}\s*[!=]==?\s*[\w$]", text):
+            G.add(m.group(1) or m.group(2))
+        for m in re.finditer(r"\[\s*((?:['\"`]\w+['\"`]\s*,?\s*)+)\]\s*\.\s*(?:includes|indexOf)\(", text):
+            G |= set(re.findall(r"__proto__|constructor|prototype", m.group(1)))
+        for m in re.finditer(r"\b(\w+)\s*\.\s*(?:includes|indexOf|has)\(", text):        # BL.includes(k) — BL 정의를 파일에서
+            d = re.search(rf"\b{re.escape(m.group(1))}\s*=\s*(?:new\s+Set\(\s*)?\[([^\]]*)\]", file_text)
+            if d:
+                G |= set(re.findall(r"__proto__|constructor|prototype", d.group(1)))
+        for m in re.finditer(r"\b(is\w*Key\w*|isSafe\w*|isUnsafe\w*|isValid\w*|isPrototypePolluted|isPolluting\w*|safe\w*|isProto\w*|"
+                             r"validKey\w*|\w*[dD]isallow\w*|\w*[bB]lack[lL]ist\w*|\w*[dD]eny\w*)\s*\(", text):
+            body = self._pp_fn_text(repo, m.group(1), file_text)
+            got = set(re.findall(r"__proto__|constructor|prototype", body))
+            if not got and re.search(r"(?i)^(isSafe|isValid|safe)", m.group(1)):
+                got = {"__proto__", "constructor", "prototype"}          # 본문을 못 찾은 이름 휴리스틱 (보조)
+            G |= got
+        if re.search(r"\.filter\(\s*(is\w*Key\w*|isSafe\w*|isValid\w*)", text):
+            G |= set(self._PP_NAMES)
+        if re.search(r"Object\.getPrototypeOf\(|Object\.freeze\(\s*Object\.prototype|Object\.prototype\.hasOwnProperty\.call\(\s*Object\.prototype", text):
+            G |= set(self._PP_NAMES)
+        return G
+
+    def _pp_fn_text(self, repo: str, name: str, file_text: str) -> str:
+        m = re.search(rf"function\s+{re.escape(name)}\s*\([^)]*\)\s*\{{(.{{0,600}}?)\n\}}|{re.escape(name)}\s*=\s*(?:function\s*)?\([^)]*\)\s*(?:=>)?\s*([^\n]{{0,300}})",
+                      file_text, re.S)
+        if m:
+            return m.group(1) or m.group(2) or ""
+        for fid in self.by_name.get((repo, name), [])[:2]:
+            f = self.funcs.get(fid)
+            if f:
+                return self._fn_src(f)[:800]
+        return ""
 
     def _proto_assign_sinks(self, seen_line: set) -> None:
-        """target[key] = value 에서 key 가 파라미터이거나 객체 키 순회/경로 분할로 얻은 값이고, 함수가 병합/경로 설정 성격
-        (이름 또는 재귀/병합 함수 호출)이며 파일에 __proto__/constructor 차단이 없으면 → 그 대입 줄이 프로토타입 오염 지점"""
-        file_guard = {}
+        """프로토타입 오염 (CodeQL js/prototype-pollution-utility 축소판, research_lib §4.2):
+        쓰기 B[k] = v (k = 키 변수) 가 '위험 기원' 에 닿을 때만 보고.
+          A 재귀 병합: X[k] 조회 결과(또는 그 파생 변수)를 다음 병합/재귀 호출의 대상으로 넘김 → 대상이 Object.prototype 이 될 수 있음
+          B 경로 걷기: cur = cur[k] 루프
+        기원 함수는 쓰기 함수 자신 또는 같은 파일의 호출자(깊이 3). 차단 집합 G 는 쓰기 함수 + 기원 함수에서 계산.
+        판정: __proto__ 미차단, 또는 (is*Object 류가 함수를 명시 허용하고) constructor/prototype 미차단 → 오염"""
+        proto_idx = None
+        ftext_cache: dict = {}
+        by_file = defaultdict(list)
         for fid, fn in self.funcs.items():
-            if fn["lang"] not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
+            if fn["lang"] in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
+                by_file[(fn["repo"], fn["file"])].append(fid)
+        for (repo, file), fids in by_file.items():
+            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file):
                 continue
-            if "/node_modules/" in "/" + fn["file"] or re.search(r"(?i)(^|/)(test|tests|spec|__tests__)/|\.min\.js$", fn["file"]):
+            cand = []
+            for fid in fids:
+                fn = self.funcs[fid]
+                keyed = [(re.sub(r"\s+", "", k), a) for k, lst in (fn.get("assigns") or {}).items() for a in lst
+                         if re.match(r"^[\w$.]+\[(?!['\"\d])([\w$.]+)\]$", re.sub(r"\s+", "", k))]
+                if keyed:
+                    cand.append((fid, keyed))
+            if not cand:
                 continue
-            asg = fn.get("assigns") or {}
-            keyed = [(k, a) for k, lst in asg.items() for a in lst
-                     if re.match(r"^[\w$.]+\[(?!['\"\d])([\w$.]+)\]$", k)]
-            if not keyed:
-                continue
-            calls = self._calls_by_caller.get(fid, [])
-            mergey = bool(self._MERGE_NAME.search(fn["name"])) or any(c["name"] == fn["name"] or self._MERGE_NAME.search(c["name"]) for c in calls)
-            if not mergey:
-                continue
-            key = (fn["repo"], fn["file"])
-            if key not in file_guard:
-                src = "\n".join(self._file_lines(fn["repo"], fn["file"]))
-                file_guard[key] = bool(re.search(r"__proto__|['\"]constructor['\"]|['\"]prototype['\"]|hasOwnProperty\.call|Object\.create\(\s*null\s*\)|"
-                                                 r"isPrototypePolluted|isSafeKey|isUnsafeKey|safeKey|blacklist|denylist", src))
-            if file_guard[key]:
-                continue
-            body = self._fn_src(fn)
-            iter_keys = set(re.findall(r"for\s*\(\s*(?:const|let|var)?\s*(\w+)\s+in\b", body)) | \
-                set(re.findall(r"(?:Object\.keys|Object\.entries|Reflect\.ownKeys|keys)\([^)]*\)\s*\.(?:forEach|map|reduce|some|every)\(\s*(?:function\s*\(\s*)?\(?\s*(\w+)", body)) | \
-                set(re.findall(r"\b(\w+)\s*=\s*\w+\.split\(", body)) | set(re.findall(r"\b(\w+)\s*=\s*\w+\[\s*\w+\s*\]\s*;", body))
-            for k, a in keyed:
-                kv = re.match(r"^[\w$.]+\[([\w$.]+)\]$", k).group(1)
-                if not (kv in (fn.get("params") or []) or kv in iter_keys):
+            ftext = ftext_cache.setdefault((repo, file), "\n".join(self._file_lines(repo, file)))
+            names_here = {self.funcs[f]["name"] for f in fids}
+            fn_allow = bool(re.search(r"(?:function\s+|\b)(is\w*Obj\w*|isExtendable|isMergeable|isCloneable)\s*(?:=\s*(?:function)?\s*)?\([^)]*\)"
+                                      r"\s*(?:=>)?\s*\{?[^}]{0,300}?['\"]function['\"]", ftext))
+            origin_cache: dict = {}
+
+            def origin(ofid):
+                """ofid 함수가 위험 기원이면 (종류, 본문) — A: 키 조회 결과를 재귀/병합 대상으로, B: cur = cur[k]"""
+                if ofid in origin_cache:
+                    return origin_cache[ofid]
+                of = self.funcs[ofid]
+                body = self._fn_src(of)
+                kv, enum_src = self._pp_keyvars(of, body)
+                res = None
+                if re.search(r"\b(\w+)\s*=\s*\1\s*\[\s*(\w+)\s*\]", body) and \
+                        any(m.group(2) in kv for m in re.finditer(r"\b(\w+)\s*=\s*\1\s*\[\s*(\w+)\s*\]", body)):
+                    res = "B"
+                else:
+                    rv = set()
+                    lookups = [m for m in re.finditer(r"\b([\w$.]+)\s*\[\s*(\w+)\s*\]", body)
+                               if m.group(2) in kv and m.group(1) not in enum_src and m.group(1).split(".")[-1] not in ("arguments",)]
+                    lk = {f"{m.group(1)}[{m.group(2)}]" for m in lookups}
+                    if lk:
+                        for _ in range(3):
+                            for m in re.finditer(r"\b(\w+)\s*=\s*([^;\n]+)", body):
+                                rhs = re.sub(r"\s+", "", m.group(2))
+                                if any(x.replace(" ", "") in rhs for x in lk) or any(re.search(rf"\b{re.escape(v)}\b", rhs) for v in rv):
+                                    if not re.match(r"^(safeGet|getOwn|Object\.getOwnPropertyDescriptor)", rhs):
+                                        rv.add(m.group(1))
+                        for m in re.finditer(r"\b([\w$]+)\s*\(([^;{]*)\)", body):
+                            nm = m.group(1)
+                            if nm not in names_here and not self._MERGE_NAME.search(nm):
+                                continue
+                            args = [a.strip() for a in re.split(r",(?![^()]*\))", m.group(2))]
+                            args = [a for a in args if a not in ("true", "false", "deep", "!0", "!1")]
+                            if not args:
+                                continue
+                            tgt = re.sub(r"\s+", "", args[0])           # result[key] || base, src ? src : {} 등 파생식 포함
+                            if any(x.replace(" ", "") in tgt for x in lk) or set(re.findall(r"[\w$]+", tgt)) & rv:
+                                res = "A"
+                                break
+                origin_cache[ofid] = (res, body) if res else None
+                return origin_cache[ofid]
+
+            for fid, keyed in cand:
+                fn = self.funcs[fid]
+                body = self._fn_src(fn)
+                kv, _enum = self._pp_keyvars(fn, body)
+                orgs = []
+                seen_f, frontier = {fid}, [fid]
+                for _depth in range(4):
+                    nxt = []
+                    for f in frontier:
+                        o = origin(f)
+                        if o:
+                            orgs.append((f, o))
+                        for ed in self.rev.get(f, []) if hasattr(self, "rev") else []:
+                            s = ed.get("src")
+                            if s and s not in seen_f and self.funcs.get(s, {}).get("file") == file and self.funcs[s]["repo"] == repo:
+                                seen_f.add(s)
+                                nxt.append(s)
+                    frontier = nxt[:12]
+                    if orgs or not frontier:
+                        break
+                if not orgs:
                     continue
-                line = a.get("line", 0)
-                sk = (fid, line, "PROTO")
-                if sk in seen_line:
+                G_fn = self._pp_guards(body, ftext, repo)
+                hits = []
+                for ofid, (kind, obody) in orgs:
+                    G = G_fn | self._pp_guards(obody, ftext, repo)
+                    if "__proto__" not in G or (fn_allow and not ({"constructor", "prototype"} & G)):
+                        hits.append((ofid, kind, G))
+                if not hits:
                     continue
-                seen_line.add(sk)
-                self.sinks.append({"fid": fid, "rule": "js-proto-assign", "cat": "PROTO", "sev": "high", "file": fn["file"], "line": line,
-                                   "code": f"{k} = {a.get('text', '')[:120]}", "repo": fn["repo"],
-                                   "args": [{"text": kv, "idents": [kv], "literal": False, "sources": [], "calls": [], "free": [kv]}],
-                                   "require_source": False,
-                                   "detail": f"{fn['name']}() 가 키 {kv} 로 객체에 대입 (__proto__/constructor 차단 없음 → 프로토타입 오염)"})
+                ofid, kind, G = hits[0]
+                for k, a in keyed:
+                    kvar = re.match(r"^[\w$.]+\[([\w$.]+)\]$", k).group(1)
+                    if kvar not in kv:
+                        continue
+                    rhs = (a.get("text") or "").strip()
+                    if re.match(r"^(\{\s*\}|\[\s*\]|['\"`\d]|true|false|null|undefined)", rhs):
+                        continue                                   # 빈 객체/리터럴 초기화는 오염 값이 아님
+                    line = a.get("line", 0)
+                    sk = (fid, line, "PROTO")
+                    how = "재귀 병합" if kind == "A" else "경로 걷기"
+                    miss = [n for n in ("__proto__", "constructor") if n not in G and (n == "__proto__" or fn_allow)]
+                    new = {"fid": fid, "rule": "js-proto-key-assign", "cat": "PROTO", "sev": "high", "file": fn["file"], "line": line,
+                           "code": f"{k} = {rhs[:120]}", "repo": fn["repo"],
+                           "args": [{"text": kvar, "idents": [kvar], "literal": False, "sources": [], "calls": [], "free": [kvar]}],
+                           "require_source": False, "lib_fallback": True,
+                           "detail": f"{fn['name']}() 가 키 {kvar} 로 대입 · {how} 기원 {self.funcs[ofid]['name']}() · "
+                                     f"차단 없음: {', '.join(miss) or '?'} → 프로토타입 오염"}
+                    if sk in seen_line:
+                        if proto_idx is None:
+                            proto_idx = {(s["fid"], s["line"]): i for i, s in enumerate(self.sinks) if s.get("cat") == "PROTO"}
+                        i = proto_idx.get((fid, line))
+                        if i is not None and self.sinks[i].get("rule") == "js-proto-assign":
+                            self.sinks[i] = new
+                        continue
+                    seen_line.add(sk)
+                    self.sinks.append(new)
 
     _RX_LIT = re.compile(r"""(?:^|[=(,:!&|?;{}\[]|return|\btest\b|\bmatch\b)\s*/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+)/[dgimsuy]*""")
     _RX_STR = re.compile(r"""(?:new\s+RegExp|re\.(?:compile|match|search|fullmatch|findall|sub|split))\(\s*[rbu]*(['"])((?:\\.|(?!\1).)+)\1""")
 
+    _rx_cache: dict = {}
+
+    def _rx_kind(self, pat: str, flags: str = "") -> dict:
+        k = (pat, flags)
+        r = self._rx_cache.get(k)
+        if r is None:
+            r = self._rx_cache[k] = _redos.analyze(pat, flags)
+        return r
+
+    def _rx_text_kind(self, text: str, lang: str, full: bool = False):
+        """정규식을 담은 코드 조각 (/../g, new RegExp('..'), re.compile(r'..'), '..' 문자열) → 가장 나쁜 판정 (없으면 None).
+        full=True: 전체 일치 API (Python re.fullmatch, Java String.matches/Matcher.matches) — 끝 앵커가 암묵적으로 붙음"""
+        text = (text or "").strip()
+        if lang == "python":
+            pats = _redos.extract_py(text)
+            m = re.match(r"""^([rRbBuU]{0,2})(['"])(.*)\2$""", text, re.S)
+            if not pats and m:
+                pats = [(m.group(3) if "r" in m.group(1).lower() else _redos.js_unescape(m.group(3)), "")]
+        else:
+            pats = _redos.extract_js("=" + text)
+            m = re.match(r"""^(['"`])(.*)\1$""", text, re.S)
+            if not pats and m and "${" not in m.group(2):
+                pats = [(_redos.js_unescape(m.group(2)), "")]
+        best = None
+        for p, f in pats:
+            r = self._rx_kind(f"^(?:{p})$" if full else p, f)
+            if r["kind"] == "EXP":
+                return r
+            if r["kind"] == "POLY":
+                best = r
+        return best
+
+    @staticmethod
+    def _rx_detail(r: dict, pat: str) -> str:
+        kind = "지수 시간(EXP)" if r["kind"] == "EXP" else "다항 시간(POLY)"
+        return (f"ReDoS {kind}: /{pat[:60]}/ — 공격 문자열 '{r.get('prefix', '')[:10]}' + '{r.get('pump', '')[:10]}'×N + "
+                f"'{r.get('suffix', '')}' 에서 역추적 폭증 (NFA 모호성 분석)")
+
     def _regex_literal_sinks(self, seen_line: set) -> None:
-        """정규식 리터럴 자체가 중첩/겹치는 수량자 → ReDoS 후보 (입력에 쓰이는지와 무관하게 위치를 알려 DAST 페이로드 대상으로)"""
+        """정규식 리터럴 ReDoS (Glushkov NFA EDA/IDA, analyzer/code/redos.py).
+        EXP(지수형): 입력 사용 여부와 무관하게 정의 줄 보고 (CodeQL js/redos 정책).
+        POLY(다항형): 같은 줄에서 함수 파라미터에 적용되거나(x.split(/../), /../.test(p)), 정규식 테이블 모듈일 때만."""
         done = set()
         for fn in self.funcs.values():
             if fn["lang"] not in ("javascript", "typescript", "tsx", "python") or (fn["repo"], fn["file"]) in done:
                 continue
             done.add((fn["repo"], fn["file"]))
-            if "/node_modules/" in "/" + fn["file"] or re.search(r"(?i)(^|/)(test|tests|spec|__tests__|dist|vendor)/|\.min\.js$", fn["file"]):
+            if "/node_modules/" in "/" + fn["file"] or self._NONPROD_PATH.search(fn["file"]):
                 continue
             fs = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), fn)
-            for i, ln in enumerate(self._file_lines(fn["repo"], fn["file"]), 1):
-                if len(ln) > 2000 or re.match(r"^\s*(//|\*|#)", ln):
+            lines = self._file_lines(fn["repo"], fn["file"])
+            spans = sorted(((f["line"], f.get("end_line") or f["line"], f) for f in self.funcs.values()
+                            if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("kind") != "file"), key=lambda x: x[1] - x[0])
+            found = []
+            for i, ln in enumerate(lines, 1):
+                if len(ln) > 3000:
                     continue
-                pats = [m.group(1) for m in self._RX_LIT.finditer(ln)] if fn["lang"] != "python" else []
-                pats += [m.group(2) for m in self._RX_STR.finditer(ln)]
-                for p in pats:
-                    if not self._NESTED_Q.search(p):
+                pats = _redos.extract_py(ln) if fn["lang"] == "python" else _redos.extract_js(ln)
+                for p, fl in pats:
+                    r = self._rx_kind(p, fl)
+                    if r["kind"] in ("EXP", "POLY"):
+                        found.append((i, ln, p, r))
+            table = len(found) >= 30 and sum(1 for ln in lines if "RegExp(" in ln or re.search(r"[=:]\s*/[^/*]", ln)) >= 0.3 * max(1, len(lines))
+            for i, ln, p, r in found:
+                if r["kind"] == "POLY" and not table:
+                    enc = next((f for a, b, f in spans if a <= i <= b), None)
+                    params = set((enc or {}).get("params") or [])
+                    m = re.search(r"\.\s*(?:match|matchAll|split|replace|replaceAll|search)\(\s*/", ln)
+                    used = ""
+                    if m:
+                        used = ln[max(0, m.start() - 80):m.start()]          # 적용 대상 식 (x.split / (req.headers[h] || '').split)
+                    else:
+                        m = re.search(r"/[dgimsuvy]*\s*\.\s*(?:test|exec)\(([^)]*)", ln) or re.search(r"\bre\.\w+\([^,]+,([^)]*)", ln)
+                        used = m.group(1) if m else ""
+                    words = set(re.findall(r"[A-Za-z_$][\w$]*", used))
+                    if not (words & params or re.search(r"\b(req|request|ctx|headers|query|body|params|argv|cookies)\b", used)):
                         continue
-                    k = (fs.get("id", fn["id"]), i, "DOS")
-                    if k in seen_line:
-                        break
-                    seen_line.add(k)
-                    self.sinks.append({"fid": fs.get("id", fn["id"]), "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],
-                                       "line": i, "code": ln.strip()[:200], "repo": fn["repo"], "args": [],
-                                       "detail": f"중첩 수량자 정규식 /{p[:60]}/ (입력 길이에 따라 역추적 폭증)"})
-                    break
+                k = (fs.get("id", fn["id"]), i, "DOS")
+                if k in seen_line:
+                    continue
+                seen_line.add(k)
+                self.sinks.append({"fid": fs.get("id", fn["id"]), "rule": "redos-pattern", "cat": "DOS",
+                                   "sev": "medium" if r["kind"] == "EXP" else "low", "file": fn["file"],
+                                   "line": i, "code": ln.strip()[:200], "repo": fn["repo"], "args": [],
+                                   "redos": r["kind"], "payload": r.get("prefix", "") + r.get("pump", "") * 20 + r.get("suffix", ""),
+                                   "detail": self._rx_detail(r, p)})
 
     def _hardcoded_cred_args(self, seen_line: set) -> None:
         """비밀번호/키 인자가 문자열 리터럴이거나, 그 변수에 (빈 값 초기화 외에는) 리터럴만 대입됨 → 하드코딩 자격증명/암호 키"""
@@ -2070,11 +2290,12 @@ class Graph:
                 if not rv:                                  # 모듈 상수 정규식: const EMAIL_RE = /.../
                     fs = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), {})
                     rv = [x.get("text", "") for x in (fs.get("assigns") or {}).get(call["recv"], [])[:1]]
-                if rv and self._NESTED_Q.search(rv[0]) and (fn["id"], call["line"], "DOS") not in seen_line:
+                rk = self._rx_text_kind(rv[0], fn["lang"], full=call["name"] in ("fullmatch", "matches")) if rv else None
+                if rk and (fn["id"], call["line"], "DOS") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "DOS"))
-                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],
-                                       "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
-                                       "detail": f"중첩 수량자 정규식 {call['recv']} = {rv[0][:60]} (입력 길이에 따라 역추적 폭증)"})
+                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "medium" if rk["kind"] == "EXP" else "low",
+                                       "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
+                                       "redos": rk["kind"], "detail": self._rx_detail(rk, f"{call['recv']} = {rv[0][:50]}")})
             if call["name"] in ("compile", "RegExp", "matches", "match", "search", "test", "preg_match", "fullmatch") and call["args"]:
                 a0 = call["args"][0]
                 if re.match(r"^[A-Za-z_]\w*$", a0.get("text", "")):
@@ -2083,11 +2304,12 @@ class Graph:
                                                       (fs.get("assigns") or {}).get(a0["text"]) or [])[:1]]
                     if cv and re.match(r"""^[rbuRBU]*['"/`]""", cv[0]) and len(call["args"]) > 1 and not call["args"][1]["literal"]:
                         a0 = {**a0, "literal": True, "text": cv[0]}
-                if a0["literal"] and self._NESTED_Q.search(a0["text"]) and (fn["id"], call["line"], "DOS") not in seen_line:
+                rk = self._rx_text_kind(a0["text"], fn["lang"], full=call["name"] in ("fullmatch", "matches")) if a0["literal"] else None
+                if rk and (fn["id"], call["line"], "DOS") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "DOS"))
-                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],
-                                       "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
-                                       "detail": f"중첩 수량자 정규식 {a0['text'][:60]} (입력 길이에 따라 역추적 폭증)"})
+                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "medium" if rk["kind"] == "EXP" else "low",
+                                       "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
+                                       "redos": rk["kind"], "detail": self._rx_detail(rk, a0["text"][:60])})
         for lst in self.classes.values():
             for c in lst:
                 for where, annos in [("클래스", c["annotations"])] + [(f"필드 {k}", v) for k, v in (c.get("field_annos") or {}).items()]:

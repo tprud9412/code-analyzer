@@ -1120,7 +1120,6 @@ def _proto_gadgets(g, findings):
                 f["score"] = round(f["score"] * 1.4, 2)
 
 
-_LIB_FALLBACK_RULES = {"js-proto-assign", "js-proto-merge", "js-proto"}
 
 
 def _no_caller_result(t, sink: dict) -> dict:
@@ -1141,9 +1140,9 @@ def trace_all(g: Graph) -> list[dict]:
     out = []
     for i, s in enumerate(g.sinks):
         r = t.trace_sink(s)
-        if r is None and s.get("rule") in _LIB_FALLBACK_RULES:
+        if r is None and s.get("lib_fallback"):
             r = _no_caller_result(t, s)          # 라이브러리 내부 함수: 호출자가 없어도 위치를 남김 (공개 함수가 곧 입력 지점)
-        if r and s.get("require_source") and not r.get("source_confirmed") and                 not (s.get("rule") in _LIB_FALLBACK_RULES and r.get("verdict") == "NO_CALLER"):
+        if r and s.get("require_source") and not r.get("source_confirmed") and                 not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER"):
             r = None     # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지)
         if r:
             out.append(r)

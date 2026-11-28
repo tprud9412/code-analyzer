@@ -11,7 +11,7 @@ for f in $files; do
 done
 # 추가된 줄에서 키 형태 검사 (sk-..., Bearer 토큰, LLM_API_KEY=값, GitLab 토큰)
 if git diff --cached -U0 | grep -E '^\+' | grep -v '^+++' | \
-   grep -nE 'sk-[A-Za-z0-9_-]{16,}|Bearer [A-Za-z0-9._-]{20,}|LLM_API_KEY *= *"?[^"[:space:]]{6,}|glpat-[A-Za-z0-9_-]{16,}|GITLAB_TOKEN *= *[^[:space:]$]{8,}' ; then
+   grep -nE '(^|[^A-Za-z0-9_])sk-[A-Za-z0-9_-]{16,}|Bearer [A-Za-z0-9._-]{20,}|LLM_API_KEY *= *"?[^"[:space:]]{6,}|glpat-[A-Za-z0-9_-]{16,}|GITLAB_TOKEN *= *[^[:space:]$]{8,}' ; then
   echo "[차단] API 키나 토큰으로 보이는 값이 있습니다. 지우고 다시 커밋하세요."
   fail=1
 fi

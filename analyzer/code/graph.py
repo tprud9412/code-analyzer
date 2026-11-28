@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "112"
+CACHE_VERSION = "114"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1693,7 +1693,14 @@ class Graph:
                     detail += " · 호스트 고정 (경로/쿼리만 조작 가능: 내부 API 경로 조작)"
                 k = (fn["id"], call["line"], cat2)
                 if k in seen_line:
-                    break
+                    # 같은 줄을 가져온 규칙(cq-/sg-)이 먼저 차지했으면 내장 규칙으로 교체 (내장 규칙이 문맥 판정이 더 정확)
+                    if r["id"].startswith(S.IMPORTED_PREFIXES):
+                        break
+                    j = next((j for j in range(len(self.sinks) - 1, -1, -1) if self.sinks[j]["fid"] == fn["id"] and
+                              self.sinks[j]["line"] == call["line"] and self.sinks[j]["cat"] == cat2), None)
+                    if j is None or not self.sinks[j]["rule"].startswith(S.IMPORTED_PREFIXES):
+                        break
+                    del self.sinks[j]
                 seen_line.add(k)
                 self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": cat2, "sev": sev,
                                    "file": fn["file"], "line": call["line"], "code": call["code"],

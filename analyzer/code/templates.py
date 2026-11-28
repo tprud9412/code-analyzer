@@ -480,3 +480,11 @@ def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
                             "code": line.strip()[:300]})
                 break
     return out
+
+
+# Semgrep 줄 단위 규칙 (비밀키 패턴, Ruby, K8s YAML 등)과 템플릿 파일 규칙 (생성 파일)
+from .templates_semgrep import SRC_RULES_EXTRA, TEMPLATE_RULES_EXTRA  # noqa: E402
+
+SRC_RULES = SRC_RULES + SRC_RULES_EXTRA
+TEMPLATE_RULES = TEMPLATE_RULES + TEMPLATE_RULES_EXTRA
+SRC_RULE_IDS = {r[2] for r in SRC_RULES}

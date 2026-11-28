@@ -1068,12 +1068,18 @@ def family(lang: str) -> str:
     return "js" if lang in ("typescript", "tsx", "javascript") else lang
 
 
+IMPORTED_PREFIXES = ("cq-", "sg-")
+
+
 def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> list[dict]:
     """recv_alts: 수신자의 다른 이름들 (변수 타입, import 된 모듈, FQN 축약). 하나라도 맞으면 매칭."""
     if recv_alts:
         seen, out = set(), []
         for rv in [call["recv"]] + [x for x in recv_alts if x and x != call["recv"]]:
+            chained = rv != call["recv"] and not re.match(r"^[\w$.]+$", call["recv"] or "")
             for r in match_rules({**call, "recv": rv}, lang):
+                if chained and r["id"].startswith(IMPORTED_PREFIXES):
+                    continue          # x.compile(e).evaluate(d): 루트 변수 타입은 체인 결과 타입이 아님 (가져온 규칙만)
                 if r["id"] not in seen:
                     seen.add(r["id"])
                     out.append(r)
@@ -1255,3 +1261,12 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
     keep = [i for i in dict.fromkeys(keep)]
     sources = [s for s in expr.get("sources", []) if s in text] if hit else list(expr.get("sources", []))
     return keep, sources, hit
+
+
+# ======================================================================== 공개 룰셋 일괄 변환 규칙 (생성 파일)
+# CodeQL models-as-data / .qll sink 모델 → sinks_codeql.py, Semgrep security 규칙 → sinks_semgrep.py (기존 규칙 뒤에 등록: 같은 줄은 기존 규칙 우선)
+from .sinks_codeql import register as _register_codeql  # noqa: E402
+from .sinks_semgrep import register as _register_semgrep  # noqa: E402
+
+_register_codeql(rule, sanitizer)
+_register_semgrep(rule, sanitizer)

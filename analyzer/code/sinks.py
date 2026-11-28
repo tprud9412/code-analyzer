@@ -453,6 +453,9 @@ rule("js-ssh-exec", "CMDI", "critical", "js", ["exec", "execCommand", "shell", "
 rule("js-weak-hash-fn", "CONFIG", "low", "js", ["md5", "sha1", "MD5", "SHA1"], recv="", code=r"(?i)pass|pwd|secret", always=True)
 rule("js-shell-file-read", "PATH", "high", "js", ["exec", "execSync", "spawn", "execFile"], code=r"""['"`]\s*(cat|type|more|head|tail)\s""",
      require_source=True)
+rule("js-shell-wrapper", "CMDI", "critical", "js", ["sh", "shell", "shellExec", "execSh", "execa", "execaSync", "execaCommand",
+                                                   "execaCommandSync", "exec_sh", "runCommand", "cmd", "spawnSync"], args=[0], concat=True)
+rule("js-shelljs", "CMDI", "critical", "js", ["exec"], recv=r"(?i)^(shell|shelljs|sh|\$)$", args=[0], concat=True)
 rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="")
 rule("js-fs2", "PATH", "high", "js", ["copyFile", "copyFileSync", "rename", "renameSync", "link", "symlink", "cp", "cpSync"],
      recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1])
@@ -786,6 +789,9 @@ sanitizer("js-sql-escape", "js", ["escape", "escapeId", "format"], {"SQLI"},
           recv=r"(?i)^(mysql|connection|conn|pool|db|SqlString|sqlstring|pgFormat)$")
 sanitizer("js-shell", "js", ["quote"], {"CMDI"}, recv=r"(?i)shell|shellQuote|^$")
 sanitizer("js-basename", "js", ["basename"], {"PATH", "LFI"}, recv=r"^(path|)$")
+sanitizer("js-dotdot-strip", "js", ["replace", "replaceAll"], {"PATH", "LFI"},
+          text=r"normalize\([^)]*\)\s*\.\s*replace(All)?\(\s*/[^/]*\\.\\.")
+sanitizer("js-nosql-string", "js", ["toString", "String"], {"NOSQLI"})
 sanitizer("js-nest-pipe", "js", ["ParseIntPipe", "ParseFloatPipe", "ParseBoolPipe", "ParseUUIDPipe", "ParseEnumPipe"],
           NUMERIC)
 

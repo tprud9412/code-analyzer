@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "99"
+CACHE_VERSION = "103"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1833,6 +1833,83 @@ class Graph:
                                        "args": [{**a, "literal": False}], "require_source": True,
                                        "detail": f"뷰 변수 {m.group(1)} 를 {vf}:{vl} 에서 이스케이프 없이 출력"})
 
+    _MERGE_NAME = re.compile(r"(?i)merge|extend|mixin|assign|defaults|deep|clone|copy|set(?:Value|Path|In|Prop)?$|^set|put|unflatten|"
+                             r"expand|parse(?:Query|Nested)|dot|path|apply|update|patch")
+
+    def _proto_assign_sinks(self, seen_line: set) -> None:
+        """target[key] = value 에서 key 가 파라미터이거나 객체 키 순회/경로 분할로 얻은 값이고, 함수가 병합/경로 설정 성격
+        (이름 또는 재귀/병합 함수 호출)이며 파일에 __proto__/constructor 차단이 없으면 → 그 대입 줄이 프로토타입 오염 지점"""
+        file_guard = {}
+        for fid, fn in self.funcs.items():
+            if fn["lang"] not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
+                continue
+            if "/node_modules/" in "/" + fn["file"] or re.search(r"(?i)(^|/)(test|tests|spec|__tests__)/|\.min\.js$", fn["file"]):
+                continue
+            asg = fn.get("assigns") or {}
+            keyed = [(k, a) for k, lst in asg.items() for a in lst
+                     if re.match(r"^[\w$.]+\[(?!['\"\d])([\w$.]+)\]$", k)]
+            if not keyed:
+                continue
+            calls = self._calls_by_caller.get(fid, [])
+            mergey = bool(self._MERGE_NAME.search(fn["name"])) or any(c["name"] == fn["name"] or self._MERGE_NAME.search(c["name"]) for c in calls)
+            if not mergey:
+                continue
+            key = (fn["repo"], fn["file"])
+            if key not in file_guard:
+                src = "\n".join(self._file_lines(fn["repo"], fn["file"]))
+                file_guard[key] = bool(re.search(r"__proto__|['\"]constructor['\"]|['\"]prototype['\"]|hasOwnProperty\.call|Object\.create\(\s*null\s*\)|"
+                                                 r"isPrototypePolluted|isSafeKey|isUnsafeKey|safeKey|blacklist|denylist", src))
+            if file_guard[key]:
+                continue
+            body = self._fn_src(fn)
+            iter_keys = set(re.findall(r"for\s*\(\s*(?:const|let|var)?\s*(\w+)\s+in\b", body)) | \
+                set(re.findall(r"(?:Object\.keys|Object\.entries|Reflect\.ownKeys|keys)\([^)]*\)\s*\.(?:forEach|map|reduce|some|every)\(\s*(?:function\s*\(\s*)?\(?\s*(\w+)", body)) | \
+                set(re.findall(r"\b(\w+)\s*=\s*\w+\.split\(", body)) | set(re.findall(r"\b(\w+)\s*=\s*\w+\[\s*\w+\s*\]\s*;", body))
+            for k, a in keyed:
+                kv = re.match(r"^[\w$.]+\[([\w$.]+)\]$", k).group(1)
+                if not (kv in (fn.get("params") or []) or kv in iter_keys):
+                    continue
+                line = a.get("line", 0)
+                sk = (fid, line, "PROTO")
+                if sk in seen_line:
+                    continue
+                seen_line.add(sk)
+                self.sinks.append({"fid": fid, "rule": "js-proto-assign", "cat": "PROTO", "sev": "high", "file": fn["file"], "line": line,
+                                   "code": f"{k} = {a.get('text', '')[:120]}", "repo": fn["repo"],
+                                   "args": [{"text": kv, "idents": [kv], "literal": False, "sources": [], "calls": [], "free": [kv]}],
+                                   "require_source": False,
+                                   "detail": f"{fn['name']}() 가 키 {kv} 로 객체에 대입 (__proto__/constructor 차단 없음 → 프로토타입 오염)"})
+
+    _RX_LIT = re.compile(r"""(?:^|[=(,:!&|?;{}\[]|return|\btest\b|\bmatch\b)\s*/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+)/[dgimsuy]*""")
+    _RX_STR = re.compile(r"""(?:new\s+RegExp|re\.(?:compile|match|search|fullmatch|findall|sub|split))\(\s*[rbu]*(['"])((?:\\.|(?!\1).)+)\1""")
+
+    def _regex_literal_sinks(self, seen_line: set) -> None:
+        """정규식 리터럴 자체가 중첩/겹치는 수량자 → ReDoS 후보 (입력에 쓰이는지와 무관하게 위치를 알려 DAST 페이로드 대상으로)"""
+        done = set()
+        for fn in self.funcs.values():
+            if fn["lang"] not in ("javascript", "typescript", "tsx", "python") or (fn["repo"], fn["file"]) in done:
+                continue
+            done.add((fn["repo"], fn["file"]))
+            if "/node_modules/" in "/" + fn["file"] or re.search(r"(?i)(^|/)(test|tests|spec|__tests__|dist|vendor)/|\.min\.js$", fn["file"]):
+                continue
+            fs = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), fn)
+            for i, ln in enumerate(self._file_lines(fn["repo"], fn["file"]), 1):
+                if len(ln) > 2000 or re.match(r"^\s*(//|\*|#)", ln):
+                    continue
+                pats = [m.group(1) for m in self._RX_LIT.finditer(ln)] if fn["lang"] != "python" else []
+                pats += [m.group(2) for m in self._RX_STR.finditer(ln)]
+                for p in pats:
+                    if not self._NESTED_Q.search(p):
+                        continue
+                    k = (fs.get("id", fn["id"]), i, "DOS")
+                    if k in seen_line:
+                        break
+                    seen_line.add(k)
+                    self.sinks.append({"fid": fs.get("id", fn["id"]), "rule": "redos-pattern", "cat": "DOS", "sev": "low", "file": fn["file"],
+                                       "line": i, "code": ln.strip()[:200], "repo": fn["repo"], "args": [],
+                                       "detail": f"중첩 수량자 정규식 /{p[:60]}/ (입력 길이에 따라 역추적 폭증)"})
+                    break
+
     def _hardcoded_cred_args(self, seen_line: set) -> None:
         """비밀번호/키 인자가 문자열 리터럴이거나, 그 변수에 (빈 값 초기화 외에는) 리터럴만 대입됨 → 하드코딩 자격증명/암호 키"""
         for call in self.calls:
@@ -1954,6 +2031,8 @@ class Graph:
         self._entity_parser_sinks(seen_line)
         self._android_res_url_sinks(seen_line)
         self._hardcoded_cred_args(seen_line)
+        self._proto_assign_sinks(seen_line)
+        self._regex_literal_sinks(seen_line)
         self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)
         merge_fns = {}
@@ -1967,7 +2046,7 @@ class Graph:
             calls = self._calls_by_caller.get(fid, [])
             recursive = any(c["name"] == fn["name"] for c in calls)
             guard = any(re.search(r"__proto__|constructor|prototype|hasOwnProperty|Object\.create\(null\)", a.get("text", ""))
-                        for v in asg.values() for a in v) or any("__proto__" in c["code"] for c in calls)
+                        for v in asg.values() for a in v) or any("__proto__" in c["code"] for c in calls) or                 bool(re.search(r"__proto__|['\"]constructor['\"]|['\"]prototype['\"]", self._fn_src(fn)))      # if (key !== '__proto__') 조건 검사
             looped = any(re.search(r"(for\s*\(|forEach|Object\.(keys|entries))", c["code"]) for c in calls) or \
                 any(v for v in asg if v not in keyed and not v.startswith("<"))
             if (recursive or looped) and not guard:

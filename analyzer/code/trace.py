@@ -1120,12 +1120,30 @@ def _proto_gadgets(g, findings):
                 f["score"] = round(f["score"] * 1.4, 2)
 
 
+_LIB_FALLBACK_RULES = {"js-proto-assign", "js-proto-merge", "js-proto"}
+
+
+def _no_caller_result(t, sink: dict) -> dict:
+    fn = t.g.funcs[sink["fid"]]
+    step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
+            "code": sink["code"], "confidence": "medium", "label": f"[{sink['cat']}] {t._fn_label(sink['fid'])}",
+            "detail": sink["detail"] + " · 호출자 없음 (라이브러리 공개 함수라면 호출하는 쪽 입력이 곧 출처)"}
+    return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:{sink['rule']}", "sink": sink,
+            "category": S.CATEGORIES.get(sink["cat"], sink["cat"]), "score": round(S.SEV_WEIGHT.get(sink["sev"], 1) * VERDICT_WEIGHT["NO_CALLER"], 2),
+            "verdict": "NO_CALLER", "verdict_label": VERDICT_LABEL["NO_CALLER"], "confidence": "medium", "source_confirmed": False,
+            "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
+            "paths": [{"verdict": "NO_CALLER", "confidence": "medium", "source": False, "steps": [step]}], "path_count": 1,
+            "pruned": [], "pruned_count": 0, "states": 0, "fn_label": t._fn_label(sink["fid"]), "lang": fn["lang"]}
+
+
 def trace_all(g: Graph) -> list[dict]:
     t = Tracer(g)
     out = []
     for i, s in enumerate(g.sinks):
         r = t.trace_sink(s)
-        if r and s.get("require_source") and not r.get("source_confirmed"):
+        if r is None and s.get("rule") in _LIB_FALLBACK_RULES:
+            r = _no_caller_result(t, s)          # 라이브러리 내부 함수: 호출자가 없어도 위치를 남김 (공개 함수가 곧 입력 지점)
+        if r and s.get("require_source") and not r.get("source_confirmed") and                 not (s.get("rule") in _LIB_FALLBACK_RULES and r.get("verdict") == "NO_CALLER"):
             r = None     # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지)
         if r:
             out.append(r)

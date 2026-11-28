@@ -132,6 +132,8 @@ rule("java-paths", "PATH", "high", "java", ["get", "of"], recv=r"^(Paths|Path)$"
 rule("java-files", "PATH", "high", "java",
      ["readAllBytes", "readAllLines", "readString", "lines", "newInputStream", "newOutputStream", "newBufferedReader",
       "write", "writeString", "copy", "move", "delete", "deleteIfExists"], recv=r"^Files$", args="all")
+rule("java-ois-external", "DESER", "high", "java", ["ObjectInputStream"], recv="new", kind="new", always=True,
+     if_file=r"getExternal(FilesDir|StorageDirectory|CacheDir|StoragePublicDirectory)|/sdcard|Environment\.getExternalStorage")
 rule("java-ois", "DESER", "critical", "java", ["ObjectInputStream", "XMLDecoder"], recv="new", kind="new")
 rule("java-xstream", "DESER", "critical", "java", ["fromXML"], recv=r"(?i)xstream")
 rule("java-snakeyaml", "DESER", "high", "java", ["load", "loadAll"], recv=r"(?i)yaml")
@@ -183,6 +185,10 @@ rule("java-xxe-jdom", "XXE", "high", "java", ["build"], ctx=r"SAXBuilder", requi
 rule("java-xxe-poi", "XXE", "medium", "java", ["XSSFWorkbook", "OPCPackage"], recv="new", kind="new", require_source=True)
 rule("java-xxe-poi-open", "XXE", "medium", "java", ["open", "create"], recv=r"StreamingReader|WorkbookFactory|OPCPackage",
      require_source=True)
+rule("java-log-secret", "CONFIG", "low", "java", ["info", "debug", "warn", "error", "trace", "fine", "log"], recv=r"(?i)log",
+     code=r"(?i)\"[^\"]*(password|passwd|secret|token|card)[^\"]*\"\s*\+\s*\w", always=True)
+rule("java-weak-hash-util", "CONFIG", "low", "java", ["md5DigestAsHex", "md5Digest", "md5Hex", "md5", "sha1Hex", "sha1", "shaHex",
+                                                     "md5Crypt"], recv=r"(?i)DigestUtils|Hashing|Md5Crypt", always=True)
 rule("java-location-entity", "REDIRECT", "medium", "java", ["location"], recv=r"(?i)found|status|ResponseEntity|header|^r$|\)$")
 rule("java-header", "HEADER", "low", "java", ["setHeader", "addHeader"], args=[1],
      nocode=r"(?i)[\"']Location[\"']|Access-Control-Allow-Origin")
@@ -417,6 +423,8 @@ rule("js-axios", "SSRF", "high", "js", ["get", "post", "put", "delete", "patch",
           r"^(api|http|svc|client)[A-Z0-9_]\w*$")
 rule("js-jwt-jku-fetch", "SSRF", "high", "js", ["fetch", "get", "request", "axios", "got"], kind=None,
      ctx=r"(?i)\.(jku|x5u)\b", always=True)
+rule("js-jwt-literal-secret", "CONFIG", "medium", "js", ["sign", "verify"], recv=r"(?i)^jwt$|jsonwebtoken|^jws$",
+     ctx=r"(?m)^\s*[\"'`][^\"'`\s]{1,}[\"'`]\s*$", always=True)
 rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="")
 rule("js-fs2", "PATH", "high", "js", ["copyFile", "copyFileSync", "rename", "renameSync", "link", "symlink", "cp", "cpSync"],
      recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1])
@@ -449,7 +457,7 @@ rule("android-world-mode", "CONFIG", "medium", "java", ["openFileOutput", "getSh
      code=r"MODE_WORLD_(READ|WRIT)ABLE", always=True)
 rule("android-intent-redirect", "REDIRECT", "medium", "java", ["startActivity", "startService", "sendBroadcast", "startActivityForResult"],
      require_source=True)
-rule("android-log-secret", "CONFIG", "low", "java", ["d", "i", "v", "w", "e"], recv=r"^Log$", code=r"(?i)pass(word|wd)?|token|secret|card|ssn",
+rule("android-log-secret", "CONFIG", "low", "java", ["d", "i", "v", "w", "e"], recv=r"^Log$", code=r"(?i)pass(word|wd)?|token|secret|card|ssn|decrypt|plain",
      always=True)
 rule("android-trust-all", "CONFIG", "high", "java", ["onReceivedSslError"], code=r"proceed\(", always=True)
 rule("android-handler-proceed", "CONFIG", "high", "java", ["proceed"], recv=r"(?i)handler", always=True)

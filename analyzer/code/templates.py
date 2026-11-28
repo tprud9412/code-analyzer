@@ -38,16 +38,79 @@ TEMPLATE_EXT = {".component.ts", ".jsp", ".jspx", ".jspf", ".tag", ".html", ".ht
 # 빌드/설정/모바일 파일: 아래 전용 규칙만 적용 (템플릿 공통 규칙 제외)
 CONFIG_EXT = {"makefile", ".mk", ".gradle", ".kts", ".sh", ".bash", ".properties", ".plist", ".xml", ".swift", ".kt", ".java"}
 TEMPLATE_EXT |= CONFIG_EXT
+# 일반 소스/설정 파일: SRC_RULE_IDS 에 든 설정 점검 규칙만 적용 (코드 sink 는 추출기가 따로 본다)
+SRC_SCAN_EXT = {".js", ".mjs", ".cjs", ".ts", ".py", ".json"}
+TEMPLATE_EXT |= SRC_SCAN_EXT
+_JSON_CFG = re.compile(r"(?i)(^|/)([\w.-]*(config|settings|secret|credential|appsettings|database|db)[\w.-]*\.json)$")
 _CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\.|www\.w3\.org|xml\.|ns\.|java\.sun|xmlpull|purl\.org)"
+_NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min|max|regex|pattern|reset|confirm|input|column|key_?id))"
+_NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
+SRC_RULES = [
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-secret-default",
+     re.compile(r"(?i)\b" + _NOT_SECRET_NAME + r"\w*(secret|passw(or)?d|api_?key|private_?key|jwt_?key|signing_?key|session_?key)\w*[\"']?\s*[:=]\s*"
+                r"(process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*)?[\"'`]" + _NOT_PLACEHOLDER + r"[^\"'`\s$]{4,}[\"'`]"),
+     "코드에 하드코딩된 비밀값/세션·JWT 시크릿 (환경변수 기본값 포함)"),
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-debug-default-on",
+     re.compile(r"(?i)debug\w*\s*[:=]\s*\(?\s*process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*[\"']?(1|true|on)[\"']?"),
+     "디버그/상세 오류 기본값이 켜짐 (스택트레이스·SQL 오류 노출)"),
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-cookie-insecure",
+     re.compile(r"(?i)cookie\s*:\s*\{[^}]*(secure\s*:\s*false|httpOnly\s*:\s*false)"), "세션 쿠키 secure/httpOnly 꺼짐"),
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-log-secret",
+     re.compile(r"(?i)\b(console|logger|log|winston)\.\w+\(.*(\b(password|passwd|pwd|secret)\w*\s*[=:]?\s*\$\{|"
+                r"\+\s*\w*(password|passwd|pwd)\w*\b|,\s*\w*(password|passwd|pwd)\w*\s*\))"),
+     "비밀번호/비밀값을 로그로 출력"),
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-weak-random-token",
+     re.compile(r"(?i)\b\w*(token|account_?(no|num\w*)?|otp|pin|passw\w*|secret|nonce|session\w*|reset\w*|verif\w*code|code)\s*=\s*[^;\n]*Math\.random\(\)"),
+     "Math.random 으로 토큰/계좌번호/OTP 생성 (예측 가능)"),
+    ({".js", ".mjs", ".cjs", ".ts", ".py", ".json"}, "CONFIG", "url-embedded-cred",
+     re.compile(r"(?i)[\"'`][a-z][a-z0-9+.-]*://(?!user(name)?:pass(word)?@)[^/\s:@\"'`$]+:[^/\s@\"'`${]{3,}@"),
+     "URL 에 계정/비밀번호 포함"),
+    ({".js", ".mjs", ".cjs", ".ts"}, "XSS", "js-markdown-html",
+     re.compile(r"\.(html|append|innerHTML\s*=)\(?\s*[\w.]*(makeHtml|marked(\.parse)?|markdown(It)?\.render|md\.render)\("),
+     "마크다운 변환 결과를 HTML 로 바로 삽입 (raw HTML/스크립트 통과)"),
+    ({".py"}, "CONFIG", "py-secret-literal",
+     re.compile(r"(\[\s*[\"']\w*(SECRET|PASSWORD|API_KEY|PRIVATE_KEY|TOKEN)\w*[\"']\s*\]|^\s*[A-Z_]*(SECRET|PASSWORD|API_KEY|PRIVATE_KEY)[A-Z_]*)"
+                r"\s*=\s*[\"']" + _NOT_PLACEHOLDER + r"[^\"'\s]{3,}[\"']"),
+     "코드에 하드코딩된 비밀값 (SECRET_KEY / JWT 키 / 비밀번호)"),
+    ({".py"}, "CONFIG", "py-debug-default-on",
+     re.compile(r"(?i)\w*DEBUG\w*\s*=\s*os\.(environ\.get|getenv)\([^)]*,\s*(True|[\"'](1|true|on)[\"'])\s*\)"),
+     "디버그 기본값이 켜짐"),
+    ({".py"}, "CONFIG", "py-traceback-response",
+     re.compile(r"\[\s*[\"']\w+[\"']\s*\]\s*=\s*traceback\.format_\w+\(|(jsonify|Response|HttpResponse|make_response)\(.*traceback\.format_"),
+     "스택트레이스를 응답에 포함 (내부 경로/코드 노출)"),
+    ({".py"}, "CONFIG", "py-log-secret",
+     re.compile(r"(?i)\b(print|logging\.\w+|logger\.\w+|log\.\w+)\(.*(\{\w*(password|passwd|pwd)\w*\}|\+\s*\w*(password|passwd|pwd)\w*\b|"
+                r",\s*\w*(password|passwd|pwd)\w*\s*\)|%\s*\(?\w*(password|passwd|pwd)\w*)"),
+     "비밀번호를 로그/출력에 기록"),
+    ({".json"}, "CONFIG", "json-secret",
+     re.compile(r"(?i)\"\w*(password|passwd|pwd|secret|api_?key|private_?key|access_?key|client_?secret)\w*\"\s*:\s*\"[^\"$%{]{3,}\""),
+     "설정 파일에 하드코딩된 비밀번호/키"),
+]
+SRC_RULE_IDS = {r[2] for r in SRC_RULES}
+_TEST_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|mocks?|__mocks__|testdata|test_data)/|"
+                        r"\.(test|spec|e2e|cy)\.(js|ts|mjs|cjs|jsx|tsx)$|(^|/)test_\w+\.py$|_tests?\.py$|(^|/)conftest\.py$")
+
 TEMPLATE_RULES = [
     ({".kt", ".java", ".swift"}, "XSS", "embedded-html-dom-sink",
      re.compile(r"[\"][^\"]*(document\.write\s*\(|\.innerHTML\s*=|\.outerHTML\s*=)"),
      "앱/서버 코드 문자열에 담긴 HTML 의 DOM sink (WebView/응답으로 로드 시 DOM XSS)"),
+    ({".xml"}, "CONFIG", "struts-devmode", re.compile(r"struts\.devMode\"\s+value=\"true\""), "Struts devMode 켜짐 (OGNL 디버그 기능 노출)"),
+    ({".xml"}, "REDIRECT", "struts-redirect-param", re.compile(r"<result[^>]*type=\"redirect(Action)?\"[^>]*>\s*\$\{"),
+     "Struts redirect 결과에 요청 파라미터(${...}) 사용 → 오픈 리다이렉트"),
+    ({".xml", ".kt", ".java", ".swift"}, "CONFIG", "xml-password-elem",
+     re.compile(r"(?i)<\w*(password|passwd|pwd|secret)\w*(\s[^>]*)?>[^<${]{4,}</"), "XML/SOAP 본문에 하드코딩된 비밀번호"),
+    ({".xml"}, "CONFIG", "android-strings-secret",
+     re.compile(r"(?i)<string\s+name=\"\w*(key|secret|token|password|passwd|api|credential)\w*\"[^>]*>[^<@]{8,}</string>|"
+                r"<string[^>]*>[a-z][a-z0-9+.-]*://[^/\s:@<]+:[^/\s@<]{3,}@"),
+     "리소스 문자열에 하드코딩된 키/자격증명"),
+    ({".xml"}, "CONFIG", "fileprovider-broad",
+     re.compile(r"<root-path\b|^\s*(<(files|external|cache|external-files)-path\b[^>]*)?\s*path\s*=\s*\"(\.|/)?\"\s*/?>"),
+     "FileProvider 가 앱 저장소 전체를 공유 (임의 파일 노출)"),
     ({".java"}, "CONFIG", "jsonp-endpoint",
      re.compile(r"(?i)produces\s*=\s*\"application/(x-)?javascript|AbstractJsonpResponseBodyAdvice|setJsonpParameterNames|json2Jsonp\("),
      "JSONP 응답 (Referer/Origin 검증이 없으면 다른 사이트가 사용자 정보를 읽음: JSONP 하이재킹)"),
     ({".java", ".kt"}, "CONFIG", "hardcoded-secret-const",
-     re.compile(r"(?i)(static\s+final\s+String|const\s+val|private\s+val|val)\s+"
+     re.compile(r"(?i)(((public|private|protected|static|final)\s+)+String|\bString|const\s+val|private\s+val|val)\s+"
                 r"(?!\w*(HEADER|PARAM|NAME|FIELD|PREFIX|ATTR|COOKIE|URL|PATH|LABEL|HINT|ERROR|MSG|MESSAGE|TYPE|EXPIRE|KEY_ID))"
                 r"\w*(SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|SIGNING_?KEY|JWT_?KEY|HMAC_?KEY)\w*\s*(:\s*String\s*)?=\s*"
                 r"\"(?!(password|passwd|secret|token|key|pwd|changeme)\w*\")[^\"\s]{4,}\""),
@@ -62,6 +125,9 @@ TEMPLATE_RULES = [
     ({".java"}, "CONFIG", "cleartext-http-const",
      re.compile(r"(?i)\b(static\s+final\s+String|String)\s+\w*(url|host|endpoint|server|base|api)\w*\s*=\s*" + _CLEAR),
      "평문 HTTP 주소 상수 (TLS 없이 전송)"),
+    ({".html", ".htm", ".jsp", ".jspf", ".ejs", ".hbs", ".twig"}, "XSS", "markdown-html-insert",
+     re.compile(r"\.(html|append)\(\s*[\w.]*(makeHtml|marked(\.parse)?|markdown(It)?\.render|md\.render)\("),
+     "마크다운 변환 결과를 jQuery .html() 로 삽입 (DOM XSS)"),
     ({".html", ".htm", ".njk", ".swig", ".ejs", ".hbs", ".twig", ".j2", ".jinja", ".jinja2"}, "XSS", "markdown-raw-output",
      re.compile(r"\{\{\s*(marked|markdown|md|markdownify)\s*\(|\|\s*(markdown|marked)\b(?!.*\|\s*(e|escape)\b)"),
      "마크다운을 HTML 로 변환해 그대로 출력 (raw HTML/스크립트 통과)"),
@@ -166,9 +232,114 @@ def is_template(path: Path) -> bool:
     return template_ext(path) in TEMPLATE_EXT
 
 
+_MULTI = [
+    ({".html", ".htm", ".ejs", ".hbs", ".jsp", ".js", ".ts", ".vue", ".php", ".twig", ".j2", ".jinja", ".jinja2"}, "XSS", "jquery-template-html",
+     re.compile(r"\.(append|prepend|html|after|before|replaceWith)\(\s*`[^`]{0,600}?<[a-zA-Z][^`]{0,600}?\$\{\s*(?!(\w+\.)?(escape|encode|sanitize|DOMPurify|_\.escape|he\.encode)\b)[\w.\[\]'\"]+\s*\}", re.S),
+     "jQuery 로 템플릿 리터럴 HTML(${값}) 삽입 → 값이 저장/외부 데이터면 DOM XSS"),
+]
+
+# 알려진 취약 버전 (이 버전 미만이면 취약)
+_VULN_LIBS = {
+    "struts2-core": ((2, 5, 33), "Struts2 원격 코드 실행 다수 (S2-045/S2-057 등)"),
+    "log4j-core": ((2, 17, 1), "Log4Shell (CVE-2021-44228 계열)"),
+    "commons-collections": ((3, 2, 2), "역직렬화 가젯 (InvokerTransformer)"),
+    "commons-collections4": ((4, 1), "역직렬화 가젯"),
+    "fastjson": ((1, 2, 83), "fastjson autoType 원격 코드 실행"),
+    "xstream": ((1, 4, 18), "XStream 역직렬화 원격 코드 실행"),
+    "jackson-databind": ((2, 10, 0), "Jackson 다형 역직렬화 가젯"),
+    "spring-core": ((5, 3, 18), "Spring4Shell 등 (CVE-2022-22965)"),
+    "spring-beans": ((5, 3, 18), "Spring4Shell (CVE-2022-22965)"),
+    "commons-fileupload": ((1, 3, 3), "역직렬화/DoS (CVE-2016-1000031)"),
+    "snakeyaml": ((2, 0), "SnakeYAML 생성자 원격 코드 실행 (CVE-2022-1471)"),
+    "shiro-core": ((1, 9, 1), "Shiro 인증 우회/RememberMe 역직렬화"),
+}
+
+
+def _ver(v: str):
+    nums = re.findall(r"\d+", v)
+    return tuple(int(x) for x in nums[:3]) if nums else None
+
+
+def _dep_scan(repo: str, rel: str, text: str) -> list[dict]:
+    out = []
+    props = dict(re.findall(r"<([\w.\-]+)>\s*([^<\s]+)\s*</\1>", text))
+    for m in re.finditer(r"<artifactId>\s*([\w.\-]+)\s*</artifactId>\s*<version>\s*([^<\s]+)\s*</version>", text):
+        art, ver = m.group(1), m.group(2)
+        pm = re.match(r"^\$\{([^}]+)\}$", ver)
+        if pm:
+            ver = props.get(pm.group(1), "")
+        out += _dep_hit(repo, rel, text, m.start(), art, ver)
+    for m in re.finditer(r"[\"']([\w.\-]+):([\w.\-]+):([\w.\-]+)[\"']", text):
+        out += _dep_hit(repo, rel, text, m.start(), m.group(2), m.group(3))
+    return out
+
+
+def _dep_hit(repo, rel, text, pos, art, ver):
+    info = _VULN_LIBS.get(art)
+    v = _ver(ver or "")
+    if not info or not v or v >= info[0]:
+        return []
+    line = text.count("\n", 0, pos) + 1
+    return [{"repo": repo, "file": rel, "line": line, "cat": "CONFIG", "rule": "vulnerable-dependency",
+             "desc": f"취약 버전 라이브러리 {art} {ver}: {info[1]}", "code": f"{art} {ver}"}]
+
+
+def _struts_actions(repo: str, rel: str, path: Path, text: str) -> list[dict]:
+    """struts.xml: redirect 결과에 ${prop} 를 쓰는 action → 그 action 클래스 파일에도 후보를 남긴다"""
+    out = []
+    root = path
+    for _ in rel.split("/"):
+        root = root.parent
+    for m in re.finditer(r"<action\b[^>]*class=\"([\w.$]+)\"[^>]*>(.*?)</action>", text, re.S):
+        body = m.group(2)
+        rm = re.search(r"<result[^>]*type=\"redirect(Action)?\"[^>]*>\s*\$\{\s*(\w+)", body)
+        if not rm:
+            continue
+        cls = m.group(1).replace(".", "/") + ".java"
+        hits = list(root.glob("**/" + cls))[:1]
+        if not hits:
+            continue
+        crel = hits[0].relative_to(root).as_posix()
+        line = 1
+        try:
+            for i, ln in enumerate(hits[0].read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if re.search(r"\bset" + re.escape(rm.group(2)[:1].upper() + rm.group(2)[1:]) + r"\s*\(", ln):
+                    line = i
+                    break
+        except OSError:
+            pass
+        out.append({"repo": repo, "file": crel, "line": line, "cat": "REDIRECT", "rule": "struts-redirect-param",
+                    "desc": f"요청 파라미터 {rm.group(2)} 가 struts.xml redirect 결과(${{{rm.group(2)}}})로 그대로 이동 → 오픈 리다이렉트",
+                    "code": rm.group(0)[:200]})
+    return out
+
+
 def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
     ext = template_ext(path)
     out = []
+    if ext == ".json" and not _JSON_CFG.search(rel):
+        return out
+    if ext in (".xml", ".gradle", ".kts") and re.search(r"(^|/)(pom\.xml|build\.gradle(\.kts)?)$", rel):
+        out += _dep_scan(repo, rel, text)
+    if ext == ".xml" and "<action" in text and "struts" in text:
+        out += _struts_actions(repo, rel, path, text)
+    for exts, cat, rid, rx, desc in _MULTI:
+        if ext in exts:
+            for m in rx.finditer(text):
+                out.append({"repo": repo, "file": rel, "line": text.count("\n", 0, m.start()) + 1, "cat": cat, "rule": rid,
+                            "desc": desc, "code": m.group(0)[:300]})
+    if ext in SRC_SCAN_EXT and _TEST_PATH.search(rel):
+        return out                      # 테스트/목업 코드의 계정·비밀값은 실제 설정이 아님
+    if ext in SRC_SCAN_EXT:
+        for no, line in enumerate(text.splitlines(), 1):
+            if len(line) > 4000 or SKIP_LINE.match(line):
+                continue
+            for exts, cat, rid, rx, desc in SRC_RULES:
+                if ext in exts and rx.search(line):
+                    out.append({"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,
+                                "code": line.strip()[:300]})
+                    break
+        return out
     is_php = ext in (".php", ".phtml")
     for no, line in enumerate(text.splitlines(), 1):
         if len(line) > 4000 or SKIP_LINE.match(line):

@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "64"
+CACHE_VERSION = "68"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -755,6 +755,47 @@ class Graph:
         return out or [""]
 
     def detect_entries(self) -> None:
+        self._detect_entries_main()
+        try:
+            self._graphql_py_entries()
+        except Exception as ex:                      # 보조 탐지: 실패해도 기본 진입점은 유지
+            print(f"[graph] GraphQL 리졸버 탐지 건너뜀: {ex}")
+
+    def _graphql_py_entries(self) -> None:
+        """graphene: class X(graphene.Mutation).mutate / ObjectType.resolve_*; strawberry @strawberry.mutation/field;
+        ariadne @mutation.field("x") / @query.field("x") → POST /graphql 진입점"""
+        n = 0
+        for lst in self.classes.values():
+            for c in lst:
+                bases = " ".join(map(str, c.get("bases") or []))
+                is_mut = re.search(r"(^|\.|\s)(Mutation|ClientIDMutation|DjangoModelFormMutation|SerializerMutation)\b", bases)
+                is_obj = re.search(r"(^|\.|\s)(ObjectType)\b", bases) and re.search(r"graphene|ObjectType", bases)
+                if not (is_mut or is_obj):
+                    continue
+                for mid in c.get("methods") or []:
+                    fn = self.funcs.get(mid)
+                    if not fn or fn["lang"] != "python" or mid in self.entries:
+                        continue
+                    if (is_mut and fn["name"] == "mutate") or (fn["name"].startswith("resolve_") and len(fn.get("params") or []) >= 2):
+                        op = c["name"] if fn["name"] == "mutate" else fn["name"][8:]
+                        self._add_entry(mid, "POST", f"/graphql ({'mutation' if fn['name'] == 'mutate' else 'query'} {op})",
+                                        "graphql", fn["file"], fn["line"], f"{c['name']}.{fn['name']}")
+                        n += 1
+        for fid, fn in self.funcs.items():
+            if fn["lang"] != "python" or fid in self.entries:
+                continue
+            for a in fn.get("annotations") or []:
+                nm = str(a.get("name", ""))
+                txt = nm + " " + " ".join(map(str, a.get("args") or []))
+                if re.match(r"^(strawberry\.(mutation|field)|(mutation|query|subscription)\.field)$", nm) or \
+                        re.search(r"\b(strawberry\.(mutation|field)|(mutation|query)\.field)\b", txt):
+                    self._add_entry(fid, "POST", f"/graphql ({fn['name']})", "graphql", fn["file"], fn["line"], nm)
+                    n += 1
+                    break
+        if n:
+            print(f"[graph] GraphQL 리졸버 진입점 {n}개")
+
+    def _detect_entries_main(self) -> None:
         classes_by_fid = {}
         for lst in self.classes.values():
             for c in lst:

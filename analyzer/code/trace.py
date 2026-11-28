@@ -491,6 +491,26 @@ def _static_route_src(fn: dict, src: str) -> bool:
     return all(p and not re.search(r"[{<*:]|\(", p) for p in paths)
 
 
+_ENC_CACHE: dict = {}
+
+
+def _enclosing(fn: dict):
+    """같은 파일에서 이 함수(콜백/중첩 함수)를 감싸는 가장 가까운 함수"""
+    if _G is None or fn.get("kind") == "file" or fn["lang"] not in ("javascript", "typescript", "tsx", "python", "php", "kotlin", "swift"):
+        return None
+    key = (id(_G), fn["repo"], fn["file"])
+    if key not in _ENC_CACHE:
+        _ENC_CACHE[key] = [f for f in _G.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("end_line")]
+    best = None
+    for f in _ENC_CACHE[key]:
+        if f["id"] == fn["id"] or f.get("kind") == "file":
+            continue
+        if f["line"] <= fn["line"] and fn.get("end_line", fn["line"]) <= f["end_line"] and (f["line"], f["end_line"]) != (fn["line"], fn.get("end_line")):
+            if best is None or (f["end_line"] - f["line"]) < (best["end_line"] - best["line"]):
+                best = f
+    return best
+
+
 def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0, use_line: int | None = None,
             use_ctl=None) -> dict:
     """함수 안에서 식별자들이 어디서 왔는지 (파라미터/외부입력/필드/미확인) 대입식을 따라 계산.
@@ -540,7 +560,9 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
             # 마지막 대입이 sanitizer 를 거친 재대입이면 (p = basename(p)) 그 이전 값은 덮어쓴 것으로 본다
             last = max(asg, key=lambda a: a["line"])
             ids_l, srcs_l, san_l = S.effective(last, fn["lang"], cat)
-            only_last = bool(san_l) and len(asg) > 1
+            lc = list(last.get("ctl") or [])
+            dominates = uctl is None or list(uctl)[:len(lc)] == lc      # 그 재대입이 사용 위치로 가는 모든 경로에 있음
+            only_last = bool(san_l) and len(asg) > 1 and dominates
             for a in ([last] if only_last else asg):
                 cg = _collection_get(fn, a)
                 if cg is not None:
@@ -590,7 +612,17 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
         elif base in NON_DATA or base.startswith("__") or _is_const(fn, base) or _is_module(fn, base) or                 (fn["lang"] in ("java", "kotlin") and (base in _JAVA_PKG_ROOTS or _java_pkg_token(fn, base))):
             continue
         elif not (base[:1].isupper()):
-            res["unknown"].add(v)
+            enc = _enclosing(fn) if _depth < 3 else None
+            if enc is not None and (base in (enc.get("assigns") or {}) or base in (enc.get("params") or [])):
+                c2 = closure(enc, [v], [], cat, _depth=_depth + 1, use_line=fn["line"])     # 바깥 함수의 변수 (클로저)
+                res["sources"].update(c2["sources"])
+                res["sanitized"].extend(c2["sanitized"])
+                res["via"].append({"var": v, "line": fn["line"], "text": f"(바깥 함수 {enc['name']} 의 변수)"})
+                res["via"].extend(c2["via"][:4])
+                if c2["params"] or c2["unknown"]:
+                    res["unknown"].add(v)
+            else:
+                res["unknown"].add(v)
     if res["sources"] and any(_static_route_src(fn, x) for x in res["sources"]):
         res["sources"] = {x for x in res["sources"] if not _static_route_src(fn, x)}
     return res

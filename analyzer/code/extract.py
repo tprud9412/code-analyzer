@@ -71,7 +71,9 @@ SOURCE_PATTERNS = {
                       r"\$this->input->(get|post|cookie|get_post|post_get|server)\s*\(|"
                       r"\bRequest::(input|get|query|all)\s*\(|\binput\s*\(|\brequest\(\s*['\"]|\brequest\(\)->|"
                       r"->request->(getGet|getPost|getVar|getJSON|getRawInput|getPostGet|getGetPost|getFile|getCookie)\s*\(|"
-                      r"->(query|request|files|cookies|headers|attributes)->(get|all)\s*\(|\$request->getContent\("),
+                      r"->(query|request|files|cookies|headers|attributes)->(get|all)\s*\(|\$request->getContent\(|"
+                      r"->request->(get|post|param|params|query|getWrap|getParam|getParams|getQuery|getPost|cookie|header|data|input|file|files)\s*\(|"
+                      r"\$(req|request)->(param|params|getParam|getParams|getQuery|getPost|getParsedBody|getQueryParams|getUploadedFiles)\s*\("),
     "python": re.compile(r"\brequest\.(args|form|values|json|data|files|cookies|headers|GET|POST|body|"
                          r"query_params|path_params|get_json|COOKIES|META|FILES|view_args|full_path|path|url|referrer|"
                          r"environ|get_data|stream|query_string|match_info|rel_url)\b|\binput\s*\(|"

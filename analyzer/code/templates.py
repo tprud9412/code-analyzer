@@ -48,6 +48,10 @@ _CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\
 _NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min_?len\w*|max_?len\w*|minimum|maximum|regex|pattern|reset|confirm|input|column|key_?id))"
 _NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|true|false|null|none|undefined|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
 SRC_RULES = [
+    ({".js", ".mjs", ".cjs", ".ts", ".py"}, "CONFIG", "secret-in-error-message",
+     re.compile(r"(?i)(throw\s+new\s+\w*(Exception|Error)|raise\s+\w+|new\s+Error|die|exit)\s*\([^;]*(password=|passwd=|pwd=|jdbc:\w+://|mongodb(\+srv)?://|"
+                r"postgres(ql)?://|mysql://|secret=|api_?key=)"),
+     "오류 메시지에 비밀번호/연결 문자열 포함 (사용자에게 노출)"),
     ({".js", ".mjs", ".cjs", ".ts", ".py"}, "MASS_ASSIGN", "request-privileged-field",
      re.compile(r"(?i)(\b(req\.body|request\.(json|form|data|POST|get_json\(\)))\s*(\[\s*[\"']|\.get\(\s*[\"']|\.)|"
                 r"\b(request_?data|req_?data|payload|body|data|params|form_?data|json_?data)\s*(\[\s*[\"']|\.get\(\s*[\"']))"
@@ -83,7 +87,7 @@ SRC_RULES = [
      re.compile(r"^\s*include\s*:\s*[\"']?\*[\"']?\s*$"), "Spring Actuator 엔드포인트 전체 노출 (exposure.include: *)"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-secret-default",
      re.compile(r"(?i)\b" + _NOT_SECRET_NAME + r"\w*(secret|passw(or)?d|(?-i:(?<![a-z])pass(?![a-z])|Pass(?![a-z])|PASS(?![A-Z]))|pwd|Pwd|api_?key|apiKey|private_?key|jwt_?key|signing_?key|session_?key|client_?secret)\w*[\"']?\s*[:=]\s*"
-                r"(process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*)?[\"'`]" + _NOT_PLACEHOLDER + r"[^\"'`\s$]{4,}[\"'`]"),
+                r"(process\.env(\.\w+|\[[^\]]+\])\s*(\|\|?|\?\?)\s*)?[\"'`]" + _NOT_PLACEHOLDER + r"[^\"'`\s$]{4,}[\"'`]"),
      "코드에 하드코딩된 비밀값/세션·JWT 시크릿 (환경변수 기본값 포함)"),
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-debug-default-on",
      re.compile(r"(?i)debug\w*\s*[:=]\s*\(?\s*process\.env(\.\w+|\[[^\]]+\])\s*(\|\||\?\?)\s*[\"']?(1|true|on)[\"']?|"
@@ -163,6 +167,13 @@ TEMPLATE_RULES = [
      re.compile(r"(?i)[\"'](password|passwd|pwd|secret|pin)[\"']\s*:\s*[\"'](?!(password|passwd)[\"'])[^\"'\s]{3,}[\"']|"
                 r"setValue\(\s*\"[^\"]{3,}\"\s*,\s*forKey:\s*\"(password|passwd|pin|secret)\""),
      "코드에 하드코딩된 비밀번호 값 (사전/저장 리터럴)"),
+    ({".php"}, "CONFIG", "php-config-secret",
+     re.compile(r"(?i)['\"]\w*(secret|password|passwd|pwd|api_?key|private_?key|access_?key|auth_?key|salt)\w*['\"]\s*=>\s*['\"]"
+                r"(?!(password|secret|changeme|your\w*|xxx+)['\"])[^'\"\s$]{6,}['\"]|define\(\s*['\"]\w*(SECRET|PASSWORD|PASS|KEY|SALT)\w*['\"]\s*,\s*['\"][^'\"\s]{6,}['\"]"),
+     "설정 배열/상수에 하드코딩된 비밀값"),
+    ({".php"}, "XXE", "php-xxe-enabled",
+     re.compile(r"libxml_disable_entity_loader\(\s*false\s*\)|LIBXML_NOENT|LIBXML_DTDLOAD|->substituteEntities\s*=\s*true"),
+     "XML 외부 엔티티 해석을 켬 (XXE)"),
     ({".php"}, "CONFIG", "php-cookie-no-httponly",
      re.compile(r"\bsetcookie\s*\((?![^;]*,\s*true\s*\)\s*;)(?![^;]*['\"]httponly['\"]\s*=>\s*true)[^;]*\)\s*;"),
      "HttpOnly 없이 쿠키 설정 (스크립트로 탈취 가능)"),
@@ -186,6 +197,14 @@ TEMPLATE_RULES = [
     ({".properties"}, "CONFIG", "properties-password",
      re.compile(r"(?i)^\s*[\w.-]*(password|passwd|secret|api[_-]?key|access[_-]?key|token)\s*[=:]\s*(?!\$\{)(?!\s*$)[^\s#]{4,}\s*$"),
      "설정 파일에 하드코딩된 비밀번호/키"),
+    ({".java", ".kt", ".jsp"}, "AUTHZ", "privilege-from-request-param",
+     re.compile(r"(?i)get(Parameter|Header)\(\s*\"(is_?admin|admin|role|is_?administrator|user_?type|privilege|access_?level|is_?staff|is_?super\w*)\"|"
+                r"getCookies\(\)[^;]*\b(role|admin)\b"),
+     "권한/역할을 요청 파라미터·헤더 값으로 판단 (조작해 권한 상승)"),
+    ({".java", ".kt", ".jsp", ".js", ".ts", ".py", ".php"}, "CONFIG", "secret-in-error-message",
+     re.compile(r"(?i)(throw\s+new\s+\w*(Exception|Error)|raise\s+\w+|new\s+Error|die|exit)\s*\([^;]*(password=|passwd=|pwd=|jdbc:\w+://|mongodb(\+srv)?://|"
+                r"postgres(ql)?://|mysql://|secret=|api_?key=)"),
+     "오류 메시지에 비밀번호/연결 문자열 포함 (사용자에게 노출)"),
     ({".xml"}, "CONFIG", "struts-devmode", re.compile(r"struts\.devMode\"\s+value=\"true\""), "Struts devMode 켜짐 (OGNL 디버그 기능 노출)"),
     ({".xml"}, "REDIRECT", "struts-redirect-param", re.compile(r"<result[^>]*type=\"redirect(Action)?\"[^>]*>\s*\$\{"),
      "Struts redirect 결과에 요청 파라미터(${...}) 사용 → 오픈 리다이렉트"),
@@ -452,7 +471,7 @@ def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
             e2 = ".ts" if ext == ".component.ts" else ext
             if ext == ".component.ts" and rid != "angular-innerhtml":
                 continue
-            if exts is not None and e2 not in exts:
+            if exts is not None and e2 not in exts and not (e2 in (".jsp", ".jspx", ".jspf", ".tag") and ".java" in exts):
                 continue
             if exts is None and (is_php or ext in CONFIG_EXT):
                 continue

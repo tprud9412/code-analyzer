@@ -99,7 +99,8 @@ rule("java-jsoup", "SSRF", "high", "java", ["connect"], recv=r"^Jsoup$")
 rule("java-webclient-create", "SSRF", "high", "java", ["create"], recv=r"^WebClient$")
 rule("java-resource", "PATH", "high", "java", ["FileSystemResource", "UrlResource", "PathResource", "FileUrlResource"],
      recv="new", kind="new", args="all")
-rule("java-resourceloader", "PATH", "high", "java", ["getResource"], recv=r"(?i)resourceloader|loader|context|^ctx$")
+rule("java-resourceloader", "PATH", "high", "java", ["getResource", "getResourceAsStream", "getRealPath", "getResourcePaths"],
+     recv=r"(?i)resourceloader|loader|context|^ctx$|getServletContext\(\)|servletContext|application", require_source=True)
 rule("java-dispatcher", "REDIRECT", "medium", "java", ["getRequestDispatcher"])
 rule("java-jndi", "JNDI", "critical", "java", ["lookup"], recv=r"(?i)context|ctx|jndi|InitialContext|initial")
 rule("java-xpath", "XPATH", "high", "java", ["evaluate", "compile", "selectNodes", "selectSingleNode"],
@@ -259,6 +260,8 @@ rule("php-write-code-file", "CODE", "critical", "php", ["file_put_contents"], re
      code=r"(?i)\.(php\d?|phtml|inc)[\"']|config|settings", require_source=True)
 rule("php-fwrite-code-file", "CODE", "critical", "php", ["fwrite", "fputs"], recv="", args=[1],
      if_file=r"(?i)fopen\([^)]*\.(php\d?|phtml|inc)[\"']", require_source=True)
+rule("php-shell-file-read", "PATH", "high", "php", ["exec", "system", "shell_exec", "passthru", "popen", "proc_open"], recv="",
+     code=r"""['"`]\s*(cat|type|more|less|head|tail|nl|strings|xxd|od)\s""", require_source=True)
 rule("php-curl", "SSRF", "high", "php", ["curl_init"], recv="")
 rule("php-fgc-url", "SSRF", "high", "php", ["file_get_contents", "fopen", "readfile", "get_headers", "getimagesize"], recv="",
      code=r"(?i)\$\w*(url|uri|link|host|remote|src|endpoint)\w*|\[\s*['\"]\w*(url|uri|link|host|src|endpoint)\w*['\"]\s*\]",
@@ -437,6 +440,11 @@ rule("js-jwt-jku-fetch", "SSRF", "high", "js", ["fetch", "get", "request", "axio
      ctx=r"(?i)\.(jku|x5u)\b", always=True)
 rule("js-jwt-literal-secret", "CONFIG", "medium", "js", ["sign", "verify"], recv=r"(?i)^jwt$|jsonwebtoken|^jws$",
      ctx=r"(?m)^\s*[\"'`][^\"'`\s]{1,}[\"'`]\s*$", always=True)
+rule("js-ssh-exec", "CMDI", "critical", "js", ["exec", "execCommand", "shell", "spawn"],
+     recv=r"(?i)ssh|conn|client|session|remote", args=[0], require_source=True)
+rule("js-weak-hash-fn", "CONFIG", "low", "js", ["md5", "sha1", "MD5", "SHA1"], recv="", code=r"(?i)pass|pwd|secret", always=True)
+rule("js-shell-file-read", "PATH", "high", "js", ["exec", "execSync", "spawn", "execFile"], code=r"""['"`]\s*(cat|type|more|head|tail)\s""",
+     require_source=True)
 rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="")
 rule("js-fs2", "PATH", "high", "js", ["copyFile", "copyFileSync", "rename", "renameSync", "link", "symlink", "cp", "cpSync"],
      recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1])
@@ -444,7 +452,7 @@ rule("js-fs", "PATH", "high", "js", ["readFile", "readFileSync", "createReadStre
                                       "createWriteStream", "appendFile", "appendFileSync", "unlink", "unlinkSync",
                                       "readdir", "readdirSync", "rm", "rmSync", "access", "stat", "open", "openSync",
                                       "readJson", "readJSON", "outputFile", "remove", "rmdir", "rmdirSync", "existsSync"],
-     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0])
+     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|file_?system|fsModule|nodeFs|)$", args=[0])
 rule("js-sendfile", "PATH", "high", "js", ["sendFile", "download", "attachment"], recv=r"(?i)^(res|response|reply|ctx)$",
      args=[0], nocode=r"root\s*:")
 rule("js-unserialize", "DESER", "critical", "js", ["unserialize", "deserialize"], recv=r"(?i)serial|^$")
@@ -487,7 +495,7 @@ rule("android-temp-external", "CONFIG", "low", "java", ["createTempFile", "getEx
 rule("android-sql-secret", "CONFIG", "low", "java", ["execSQL", "insert", "rawQuery"], code=r"(?i)password|passwd|pwd|credit_?card|pin\b",
      always=True)
 rule("java-hardcoded-compare", "CONFIG", "medium", "java", ["equals", "equalsIgnoreCase", "contentEquals"],
-     code=r"(?i)\(\s*\"[^\"]{4,}\"\s*\)", ctx=r"(?i)getText|key|secret|pass|pin|token|admin|user|code", always=True)
+     code=r"(?i)\(\s*\"[^\"]{4,}\"\s*\)", ctx=r"(?i)getText|key|secret|pass|pwd|pin|token|admin|user|usr|cred|code", always=True)
 rule("java-hardcoded-cred", "CONFIG", "medium", "java", ["setText", "append", "println", "print", "put", "setProperty", "addHeader",
                                                          "setRequestProperty", "header"],
      ctx=r"(?i)(api[ _-]?key|password|passwd|secret|token|client[ _-]?secret)\s*[:=]\s*\S{4,}", always=True)

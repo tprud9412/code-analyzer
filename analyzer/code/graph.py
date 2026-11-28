@@ -24,7 +24,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "83"
+CACHE_VERSION = "87"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1694,7 +1694,9 @@ class Graph:
         self._const_token_sinks()
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
 
-    _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\((?:[^()]*\|[^()]*)\)[+*]\s*\$?|\)[+*]\??\s*\)[+*{]")
+    _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,\d*\})|"
+                           r"\((?:[^()]*\|[^()]*)\)[+*]\s*\$?|"
+                           r"\)(?:[+*]|\{\d+,\d*\})\??(?:\\.|[^()\\]){0,3}\)(?:[+*]|\{\d*,\d*\})")
 
     def _file_lines(self, repo: str, file: str) -> list:
         cache = getattr(self, "_src_cache", None)
@@ -2386,10 +2388,44 @@ class Graph:
                                        "line": a["line"], "code": t[:200], "repo": fn["repo"], "args": [{**a, "literal": False}],
                                        "require_source": True, "detail": f"HTML 문자열 {var} 에 값을 이어 붙임 (나중에 그대로 출력)"})
 
+    _COPY_FNS = {"copy", "copyLarge", "transferTo", "transfer", "pipe", "copyStream", "copyInputStreamToFile", "copyToFile",
+                 "write", "writeTo", "readFully", "read", "readAll", "readLine", "load", "loadFromStream", "putAll", "addAll", "update"}
+
+    def _outparam_assigns(self) -> None:
+        """출력 파라미터로 값을 옮기는 호출: IOUtils.copy(in, writer) / in.read(buf) / src.transferTo(out) / props.load(in)
+        → 받는 쪽 변수에 보내는 쪽 값이 들어간 것으로 대입을 추가 (오염 전파가 끊기지 않게)"""
+        n = 0
+        for c in self.calls:
+            if c["name"] not in self._COPY_FNS:
+                continue
+            fn = self.funcs.get(c["caller"])
+            if not fn:
+                continue
+            args = c["args"]
+            pairs = []
+            if len(args) >= 2 and c["name"] in ("copy", "copyLarge", "copyStream", "copyInputStreamToFile", "copyToFile", "pipe", "transfer"):
+                pairs.append((args[0], args[1]))                 # copy(src, dst)
+            elif c.get("recv") and re.match(r"^\w+$", c["recv"]) and args and \
+                    c["name"] in ("read", "readFully", "readAll", "transferTo", "writeTo", "pipe"):
+                pairs.append(({"text": c["recv"], "idents": [c["recv"]], "sources": [], "calls": [], "free": [c["recv"]]}, args[0]))
+            elif c.get("recv") and re.match(r"^\w+$", c["recv"]) and args and c["name"] in ("load", "loadFromStream", "putAll", "addAll", "update", "write"):
+                pairs.append((args[0], {"text": c["recv"]}))       # props.load(in) / sb.write(x) → recv 가 x 를 담음
+            for src, dst in pairs:
+                d = (dst.get("text") or "").strip()
+                if not re.match(r"^[A-Za-z_$][\w$]*$", d) or not (src.get("idents") or src.get("sources")):
+                    continue
+                fn["assigns"].setdefault(d, []).append({"text": f"{src.get('text', '')[:80]} (→ {c['name']})", "line": c["line"],
+                                                       "idents": list(src.get("idents") or [])[:6], "sources": list(src.get("sources") or []),
+                                                       "calls": [], "free": [], "acc": True})
+                n += 1
+        if n:
+            print(f"[graph] 출력 파라미터 복사로 이어지는 값 {n}건 연결")
+
     def build(self) -> "Graph":
         self._calls_by_caller = defaultdict(list)
         for c in self.calls:
             self._calls_by_caller[c["caller"]].append(c)
+        self._outparam_assigns()
         self._php_include_inline()
         self.build_call_edges()
         from ..review import store as RV

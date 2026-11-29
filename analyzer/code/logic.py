@@ -66,6 +66,26 @@ CHECK_NAME_RE = re.compile(
     r"manage|own|level|scope|acl|policy|hide)\w*$|^(can|may)[A-Z_]\w+$|^access_\w+$")
 ADMIN_PATH_RE = re.compile(r"(?i)(^|/)(admin|adm|manage|manager|management|mgmt|mgr|backoffice|back-office|bo|ops|"
                            r"console|sys|system|internal|staff|operator|super)(/|$|-|_)")
+OBJ_PERM_RE = re.compile(
+    r"""(?i)\b(is_granted|isGranted|denyAccessUnlessGranted|authorize|authorizeResource|can|cannot|allows|denies|"""
+    r"""has_perm|has_object_permission|check_object_permissions|has_permission|checkPermission|hasPermission|"""
+    r"""authorize!|can\?|policy)\s*\(\s*['":][\w.:-]+['"]?\s*,\s*[$@]?[a-z_]\w*(\.\w+)?\s*[,)]""")
+_CMP_RX = re.compile(r"([$@\w.\[\]'\"()>-]+)\s*(===?|!==?|\bis\s+not\b|\bis\b)\s*([$@\w.\[\]'\"()>-]+)")
+_LIT = {"true", "false", "null", "nil", "none", "undefined"}
+
+
+class _LiteralCmp:
+    """비교식이 모두 null/불리언 상수와의 비교인 줄 (로그인 여부·플래그 확인 → 소유자 비교 아님).
+    다른 값과의 비교(== $id 등)가 하나라도 있으면 해당 없음."""
+    @staticmethod
+    def search(st: str) -> bool:
+        cmps = _CMP_RX.findall(st)
+        return bool(cmps) and all(a.lower().strip("()") in _LIT or b.lower().strip("()") in _LIT for a, _op, b in cmps)
+
+
+_LITERAL_CMP_RE = _LiteralCmp
+_ERR_HELPER_RE = re.compile(r"(?i)(error|err|fail|failure|exception|problem|fault)\w*$|^(send|handle|render|respond|reply|return|"
+                            r"make|build|to)_?(http)?_?(error|err|fail|exception|problem|status|response)")
 # 원래 비로그인으로 열려 있어야 하는 인증 흐름 경로 (마지막 경로 조각 기준)
 AUTH_FLOW_RE = re.compile(r"(?i)(^|/)(log_?in|log_?out|sign_?in|sign_?up|sign_?out|register|registration|forgot[\w-]*|"
                           r"reset[\w-]*password|password[/_-]?(reset|forgot|recover)\w*|recover\w*|verify[\w-]*email|"
@@ -316,6 +336,9 @@ class LogicAnalyzer:
                          for a in fn.get("annotations", []))
         if ROLE_RE.search(annos):
             r["role"].append(_ev("annotation", annos[:200], fn["repo"], fn["file"], fn["line"], annos[:200]))
+        if OBJ_PERM_RE.search(annos):
+            r["owner_cmp"].append(_ev("annotation", "객체 단위 권한 검사(voter/policy): " + annos[:150], fn["repo"], fn["file"],
+                                      fn["line"], annos[:200]))
         elif self.learned and any(a["name"] in self.learned for a in fn.get("annotations", [])):
             nm = next(a["name"] for a in fn.get("annotations", []) if a["name"] in self.learned)
             r["role"].append(_ev("learned", f"프로젝트 권한 데코레이터 @{nm} ({self.learned[nm][3]}에서 학습)",
@@ -328,13 +351,19 @@ class LogicAnalyzer:
             st = line.strip()
             if not st or st.startswith(("//", "#", "*", "/*")):
                 continue
+            if OBJ_PERM_RE.search(st):
+                # 객체를 넘기는 권한 검사 = 객체 단위(소유/접근) 검사: denyAccessUnlessGranted('access', $customer),
+                # $this->authorize('update', $post), has_perm('x', obj), can?(:update, @ticket), policy.allows(user, obj)
+                r["owner_cmp"].append(_ev("code", "객체 단위 권한 검사(voter/policy)", fn["repo"], fn["file"], no, st))
             if ROLE_RE.search(st):
                 r["role"].append(_ev("code", "권한/역할 검사 코드", fn["repo"], fn["file"], no, st))
             elif self.learned and any(m in self.learned for m in re.findall(r"(\w+)\s*\(", st)):
                 nm = next(m for m in re.findall(r"(\w+)\s*\(", st) if m in self.learned)
                 r["role"].append(_ev("learned", f"프로젝트 권한 검사 함수 {nm}() ({self.learned[nm][3]}에서 학습)",
                                      fn["repo"], fn["file"], no, st))
-            elif DENY_RE.search(st) and not re.search(r"(?i)40[1]|Unauthori|login|authenticat", st):
+            elif DENY_RE.search(st) and not re.search(r"(?i)40[1]|Unauthori|login|authenticat", st) and \
+                    not _ERR_HELPER_RE.search(fn["name"]):
+                # sendHttpError / handleError / errorResponse 같은 공통 오류 응답 함수의 403 은 권한 검사가 아님 (uptime-kuma)
                 r["role"].append(_ev("deny", "권한 거부(403/권한 예외) 분기", fn["repo"], fn["file"], no, st))
             if PRINCIPAL_RE.search(st):
                 r["principal"].append(_ev("code", "로그인 사용자 값 사용", fn["repo"], fn["file"], no, st))
@@ -346,13 +375,22 @@ class LogicAnalyzer:
                                   r"""company|member|customer|clinic|author|creator)\w*['"]\s*,""", st):
                     # Eloquent/Knex/Doctrine: ->where('user_id', Auth::id())
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한", fn["repo"], fn["file"], no, st))
+                elif re.search(r"(@?current_(user|account|member|org\w*)|request\.user|req\.user|auth\(\)->user\(\)|"
+                               r"\$request->user\(\)|Auth::user\(\))(\.|->)\w+(\(\))?(\.|->)(find|find_by!?|where|first|get|filter|all|"
+                               r"exists\?|findOrFail|firstOrFail|find_or_create_by)\b", st):
+                    # 연관 범위 조회: current_user.tickets.find(id) / $request->user()->tickets()->findOrFail($id)
+                    r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한", fn["repo"], fn["file"], no, st))
                 # obj.user_id = current_user.id 같은 소유자 '대입'(생성 시 소유자 지정)은 비교가 아니다
                 # (CVE-2021-3987 calibre-web create_shelf: 대입을 소유자 비교로 오인해 권한 검사 누락을 놓침)
                 owner_assign = (re.match(r"^[\w.\[\]'\"$>-]+\s*(?<![=!<>])=(?!=)", st)
                                 and not re.search(r"==|!=|\b(filter|filter_by|where|find|get|query|if)\b", st))
-                if not owner_assign and (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)):
+                # null/true/false 와의 비교(로그인 여부·플래그 확인)는 소유자 비교가 아니다
+                # (kimai: if (null !== $query->getCurrentUser()) / if ($this->initializedFromUser === false))
+                if not owner_assign and not _LITERAL_CMP_RE.search(st) and \
+                        (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)):
                     r["owner_cmp"].append(_ev("code", "로그인 사용자와 비교/조건", fn["repo"], fn["file"], no, st))
-            elif OWNER_CMP_RE.search(st) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st):
+            elif OWNER_CMP_RE.search(st) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
+                    not _LITERAL_CMP_RE.search(st):
                 r["owner_cmp"].append(_ev("code", "소유자 비교로 보이는 조건", fn["repo"], fn["file"], no, st))
             if STATE_CHECK_RE.search(st) and re.search(r"\b(if|unless|switch|case|when|assert|require|abort|throw|raise)\b|\?", st):
                 r["state_check"].append(_ev("code", "상태/세션 값 확인 조건", fn["repo"], fn["file"], no, st))
@@ -385,7 +423,11 @@ class LogicAnalyzer:
             tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["dst"] in g.funcs}
             dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds or \
                 bool(re.match(r"^[A-Z]\w*$", c["recv"] or "") and g.funcs[fid]["lang"] == "php" and
-                     self._is_model_class(g.funcs[fid]["repo"], c["recv"]))      # Eloquent: Ticket::findOrFail($id)
+                     self._is_model_class(g.funcs[fid]["repo"], c["recv"])) or \
+                bool(g.funcs[fid]["lang"] == "ruby" and re.match(r"^(?:[A-Z]\w*::)*[A-Z]\w*$|^@?current_\w+\.\w+$", c["recv"] or "") and
+                     nm in ("find", "find_by", "find_by!", "where", "all", "first", "last", "destroy", "destroy_all", "delete",
+                            "delete_all", "update", "update_all", "create", "create!", "find_or_create_by", "pluck", "exists?"))
+            # Eloquent: Ticket::findOrFail($id) / ActiveRecord: Ticket.find(params[:id]), current_user.tickets.find(id)
             sqltxt = " ".join(a.get("text", "") for a in c["args"][:2])
             asg = g.funcs.get(fid, {}).get("assigns") or {}
 
@@ -450,7 +492,10 @@ class LogicAnalyzer:
                 return
             seen.add(k)
             out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
-                        "id_like": (bool(ID_NAME_RE.search(name)) or _pk_use(name)) and not whole, "whole": whole,
+                        # 엔티티 타입에 바인딩된 경로 변수({customer} → Customer $customer)도 객체 식별자
+                        "id_like": (bool(ID_NAME_RE.search(name)) or _pk_use(name) or
+                                    (where == "path" and bool(re.match(r"^[A-Z]\w*$", typ or "")) and typ not in SIMPLE_TYPES))
+                        and not whole, "whole": whole,
                         "state_like": bool(CLIENT_STATE_NAME_RE.match(name))})
         pvars = set(re.findall(r"\{(\w+)(?::[^}]*)?\}|:(\w+)|<(?:\w+:)?(\w+)>", e.get("path", "")))
         pvars = {x for t in pvars for x in t if x}
@@ -676,6 +721,20 @@ class LogicAnalyzer:
                 data.append({"op": "write" if re.search(r"(?i)\b(insert|update|delete|merge)\b", rfn.get("sql", "") or rfn["name"]) else "read",
                              "fid": rf, "depth": d, **_ev("mybatis", f"MyBatis {rfn['name']}", rfn["repo"], rfn["file"], rfn["line"]),
                              "args": [], "via": [self.label(x["dst"]) for x in path]})
+        # 프레임워크가 경로 값으로 엔티티를 자동 조회: Symfony ParamConverter downloadAction(Entry $entry) + /export/{id},
+        # Laravel 라우트 모델 바인딩 show(Ticket $ticket) + /tickets/{ticket} → 데이터 조회로 본다
+        if fn["lang"] == "php" and "{" in (e.get("path") or ""):
+            for pn, pt in (fn.get("param_types") or {}).items():
+                pt = str(pt or "").split("\\")[-1]
+                if re.match(r"^[A-Z]\w*$", pt) and not re.search(r"(?i)(Request|Response|Interface|Service|Repository|Manager|"
+                                                                    r"Factory|Configuration|Config|Logger|Session|Helper|"
+                                                                    r"Translator|Router|Container|Kernel|Form|Encoder|Mailer|"
+                                                                    r"Exporter|Client|Handler|Provider|Dispatcher|Validator)$", pt) \
+                        and pt not in ("string", "int", "bool", "array", "float", "UploadedFile", "DateTime", "DateTimeInterface"):
+                    data.append({"op": "read", "fid": fid, "depth": 0,
+                                 **_ev("data-read", f"{self.label(fid)}: 경로 값으로 {pt} 자동 조회 (ParamConverter/모델 바인딩)",
+                                       fn["repo"], fn["file"], fn["line"], f"{pt} {pn}"),
+                                 "args": [pn], "via": []})
         for k in agg:   # 중복 제거
             seen, lst = set(), []
             for x in agg[k]:
@@ -791,6 +850,25 @@ class LogicAnalyzer:
                     if common and not (called[f] & common):     # 형제 공통 검사 함수를 하나도 부르지 않음
                         common = sorted(common)
                         profiles[f]["objcheck_missing"] = (common[:3], [self.label(o) for o in peers[:3]])
+        # 엔티티 단위 권한 관례: 같은 엔티티 타입(Customer)을 경로로 받는 다른 진입점 다수가 객체 단위 검사
+        # (is_granted('view', customer) / authorize('update', $post))를 하는데 이 진입점에는 없음 (kimai CVE-2021-3992)
+        by_ent = defaultdict(list)
+        objchk = {}
+        for fid, p in profiles.items():
+            objchk[fid] = any("객체 단위" in (o.get("detail") or "") for o in p["owner_cmp"])
+            ents = {i.get("type") or "" for i in p["inputs"] if i["where"] == "path"}
+            # ParamConverter/모델 바인딩 자동 조회 기록: {id} → Customer $customer
+            ents |= {(d.get("code") or "").split(" ")[0] for d in p["data"] if "자동 조회" in (d.get("detail") or "")}
+            for t in ents:
+                if re.match(r"^[A-Z]\w*$", t) and t not in SIMPLE_TYPES:
+                    by_ent[(g.funcs[fid]["repo"], t)].append(fid)
+        for (repo, t), fids in by_ent.items():
+            checked = [f for f in dict.fromkeys(fids) if objchk[f]]
+            if len(checked) < 2:
+                continue
+            for f in dict.fromkeys(fids):
+                if not objchk[f]:
+                    profiles[f]["entity_check_missing"] = (t, [self.label(x) for x in checked[:3]], len(checked))
         # 같은 파일(라우터)의 라우트 미들웨어 일관성: 다수 라우트에 붙은 권한/인증 미들웨어가 이 라우트에만 없음
         by_file = defaultdict(list)
         for fid, p in profiles.items():
@@ -822,6 +900,13 @@ class LogicAnalyzer:
         g, fn, e = self.g, self.g.funcs[fid], p["entry"]
         auth = p["auth"]["status"]
         flags, score = [], 0
+        ids0 = [i for i in p["inputs"] if i["id_like"]]
+        if auth == "UNKNOWN" and p["principal"] and not ids0:
+            # 로그인 사용자 값(Principal / ctx.user.id / current_user)으로 범위를 정하는 조회는 인증을 전제로 한다
+            # (비로그인이면 principal 이 null → 실패). 인증 미확인 근거로 쓰지 않는다
+            auth = "LIKELY"
+        # GraphQL 은 전부 POST 로 오지만 Query 는 읽기 연산
+        meth_eff = "GET" if re.search(r"#Query\.", e.get("path") or "") else (e.get("method") or "").upper()
         x = p["exposure"]
         score += {"EXTERNAL": 3, "FRONTEND_CALLED": 3, "DIRECT_FILE": 3, "UNKNOWN": 2, "NOT_ROUTED": 1, "INTERNAL": 1}.get(x, 1)
         score += {"PUBLIC": 3, "UNKNOWN": 2, "LIKELY": 1}.get(auth, 0)
@@ -868,7 +953,7 @@ class LogicAnalyzer:
             score += 3
             flags.append("같은 내부 함수(" + ", ".join(sorted({s['shared'] for s in shared})[:3]) +
                          ")를 부르는 다른 진입점에는 권한 검사가 있는데 여기에는 없음")
-        elif same_cls and not public_flow and (writes or e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE")):
+        elif same_cls and not public_flow and (writes or meth_eff in ("POST", "PUT", "PATCH", "DELETE")):
             score += 1
             flags.append("같은 클래스의 다른 진입점(" + ", ".join(s["other_route"] for s in same_cls[:2]) + ")에는 권한 검사가 있음")
         # 같은 라우터/클래스에서 같은 식별자를 받는 형제는 소유자 조건(owner_id = 로그인 사용자)으로 조회하는데 여기는 없음
@@ -880,7 +965,7 @@ class LogicAnalyzer:
                 score += 4
                 flags.append(f"같은 식별자를 받는 형제 진입점({osib[0]['other_route']})은 소유자 조건으로 조회하는데 여기에는 소유자 확인이 없음")
         if p.get("mw_missing") and not public_flow and (writes or reads or p["state_actions"] or
-                                                        e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE")):
+                                                        meth_eff in ("POST", "PUT", "PATCH", "DELETE")):
             score += 4
             flags.append("같은 라우터의 다른 라우트에 붙은 권한/인증 미들웨어(" + ", ".join(p["mw_missing"][:3]) + ")가 이 라우트에는 없음")
         if e.get("auth_order_issue"):
@@ -890,6 +975,11 @@ class LogicAnalyzer:
         if qb:
             score += 4
             flags.append(qb)
+        if p.get("entity_check_missing"):
+            t, peers, n = p["entity_check_missing"]
+            score += 4
+            flags.append(f"같은 엔티티 {t} 를 받는 다른 진입점 {n}곳({', '.join(peers)})은 객체 단위 권한 검사를 하는데 "
+                         "이 진입점에는 없음")
         if p.get("objcheck_missing"):
             nms, peers = p["objcheck_missing"]
             score += 4
@@ -903,7 +993,7 @@ class LogicAnalyzer:
             score += 1
         if any(i["state_like"] for i in p["inputs"]):
             score += 1
-        if e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE", "ANY"):
+        if meth_eff in ("POST", "PUT", "PATCH", "DELETE", "ANY"):
             score += 1
         prio = "P1" if score >= 10 else "P2" if score >= 7 else "P3"
         baseline = not flags

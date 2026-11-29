@@ -64,7 +64,14 @@ SOURCE_PATTERNS = {
                        r"getSerializableExtra|getStringArrayExtra|getQueryParameter|getQueryParameters|getDataString|getText|"
                        r"getPrimaryClip)\s*\(|\b(intent|getIntent\(\))\.(extras|data|dataString)\b|"
                        r"\b(request|req|serverRequest|sr)\.(queryParam|queryParams|pathVariable|pathVariables|bodyToMono|"
-                       r"bodyToFlux|formData|multipartData|headers)\s*\("),
+                       r"bodyToFlux|formData|multipartData|headers)\s*\(|"
+                       r"\bcall\.(request\.(queryParameters|headers|cookies|uri|path\(\))|parameters|receive\w*)\b|"
+                       r"\bcall\.receive\w*\s*[<(]|"
+                       r"\b(ctx|context)\.(queryParam|queryParams|formParam|formParams|pathParam|body|bodyAsClass|header|cookie|"
+                       r"uploadedFile|queryParamMap|formParamMap|bodyAsBytes)\s*[(<]|"
+                       r"\b(ctx|rc|routingContext)\.(request\(\)\.(getParam|getHeader|params|formAttributes|getFormAttribute)|"
+                       r"pathParam|queryParam|body\(\)\.(asString|asJsonObject|asPojo))\s*\(|"
+                       r"\breq\.(queryParams|params|body|headers|cookie|splat|queryMap)\s*\("),
     "swift": re.compile(_SWIFT_SRC),
     "php": re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\b|php://input|\$request->(input|get|query|post|all|"
                       r"file|cookie|header|json|getContent|string|integer|boolean|validated|safe)\s*\(|"
@@ -76,7 +83,13 @@ SOURCE_PATTERNS = {
                       r"\$(req|request)->(param|params|getParam|getParams|getQuery|getPost|getParsedBody|getQueryParams|getUploadedFiles)\s*\("),
     "python": re.compile(r"\brequest\.(args|form|values|json|data|files|cookies|headers|GET|POST|body|"
                          r"query_params|path_params|get_json|COOKIES|META|FILES|view_args|full_path|path|url|referrer|"
-                         r"environ|get_data|stream|query_string|match_info|rel_url)\b|\binput\s*\(|"
+                         r"environ|get_data|stream|query_string|match_info|rel_url|query|forms|params|"
+                         r"post|multipart|media|get_media|get_param\w*|bounded_stream|content|raw_args|"
+                         r"query_arguments|body_arguments|arguments)\b|\binput\s*\(|"
+                         r"\bself\.(get_argument|get_arguments|get_body_argument|get_query_argument|get_cookie|"
+                         r"get_secure_cookie|get_json_body|path_kwargs|path_args)\s*\(|\bself\.request\.(body|arguments|"
+                         r"query_arguments|body_arguments|files|headers|uri|query|path)\b|"
+                         r"\b(req|request)\.(get_param\w*|get_header|media|get_media|bounded_stream|params|cookies)\b|"
                          r"\bself\.(kwargs|request\.(GET|POST|data|query_params|FILES))\b|"
                          r"\bself\.path\.(split|partition|find|startswith|replace)\b|\b(urlparse|urlsplit)\(\s*self\.path\b|"
                          r"\bself\.rfile\.read|\bself\.headers(\[|\.get\()|"
@@ -493,12 +506,29 @@ class FileExtractor:
             return set()
         return {k for k in self._fn_stack[-1].get("assigns", {}) if _CONST_NAME.match(k)}
 
+    def _js_promisified(self) -> dict:
+        """파일 안의 promisify 별칭: 변수 → (원래 함수 이름, 수신자)"""
+        m = getattr(self, "_promis", None)
+        if m is None:
+            m = self._promis = {}
+            txt = self.src.decode("utf-8", "replace") if isinstance(self.src, bytes) else str(self.src)
+            if "promisify" in txt:
+                for v, mod, obj, fname in re.findall(
+                        r"(?:const|let|var)\s+(\w+)\s*=\s*(?:util\.|\w+\.)?promisify\(\s*(?:require\(\s*['\"]([\w:/.-]+)['\"]\s*\)\.|(\w+)\.)?(\w+)\s*\)",
+                        txt):
+                    m[v] = (fname, "" if mod or not obj or obj in ("cp", "child_process", "childProcess") else obj)
+        return m
+
     def add_call(self, node: Node, name: str, recv: str, arg_nodes: list[Node], kind: str = "call",
                  arg_names: list[str | None] | None = None) -> dict | None:
         fn = self._fn_stack[-1] if self._fn_stack else None
         if fn is None:
             return None
         line = node.start_point[0] + 1
+        if not recv and self.family == "js":
+            pm = self._js_promisified().get(name)
+            if pm:                                  # const execAsync = util.promisify(require('child_process').exec)
+                name, recv = pm
         args = [self.analyze_expr(a) for a in arg_nodes]
         if arg_names:
             for a, n in zip(args, arg_names):
@@ -857,6 +887,75 @@ class FileExtractor:
             visitor(c)
 
     # ================================================================== JAVA
+    _JL_VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD",
+                 "options": "OPTIONS", "ws": "WS", "sse": "GET"}
+
+    def _java_lambda_route(self, node: Node) -> bool:
+        """람다 핸들러 라우트 (Javalin app.get("/x", ctx -> …) / Spark get("/x", (req,res) -> …) /
+        Vert.x router.get("/x").handler(ctx -> …)) → 람다를 별도 진입점 함수로. 처리했으면 True"""
+        name = _t(node.child_by_field_name("name"), self.src)
+        obj = node.child_by_field_name("object")
+        recv = _t(obj, self.src) if obj is not None else ""
+        args = node.child_by_field_name("arguments")
+        argv = list(args.named_children) if args is not None else []
+        lam = next((a for a in argv if a.type == "lambda_expression"), None)
+        if lam is None and name == "handler" and obj is not None and obj.type == "method_invocation" and argv and \
+                _t(obj.child_by_field_name("name"), self.src) == "route":
+            oa = obj.child_by_field_name("arguments")
+            oargs = list(oa.named_children) if oa is not None else []
+            h = _t(argv[0], self.src)
+            if oargs and oargs[0].type == "string_literal" and re.search(r"(?i)auth|jwt|login|session|basic|oauth|token", h):
+                self._mount(kind="prefix_mw", prefix=_strip_quotes(_t(oargs[0], self.src)), middlewares=[h[:60]],
+                            line=node.start_point[0] + 1)      # Vert.x router.route("/priv/*").handler(authHandler)
+            return False
+        if lam is None or not self._fn_stack:
+            return False
+        path, meth, fw = None, None, ""
+        if name in self._JL_VERBS and argv and argv[0].type == "string_literal" and \
+                re.match(r"^(app|javalin|server|router|routes|api|r|)$|^Spark$|^spark\.Spark$", recv):
+            path, meth, fw = _strip_quotes(_t(argv[0], self.src)), self._JL_VERBS[name], "javalin" if recv else "sparkjava"
+        elif name in ("handler", "blockingHandler", "respond") and obj is not None and obj.type == "method_invocation":
+            on = _t(obj.child_by_field_name("name"), self.src)
+            oa = obj.child_by_field_name("arguments")
+            oargs = list(oa.named_children) if oa is not None else []
+            if on in self._JL_VERBS or on == "route":
+                path = _strip_quotes(_t(oargs[0], self.src)) if oargs and oargs[0].type == "string_literal" else "/"
+                meth, fw = self._JL_VERBS.get(on, "ANY"), "vertx"
+        elif name in ("before", "after") and argv and argv[0].type == "string_literal":
+            # 경로 필터: before("/priv/*", ctx -> { 세션 검사 })  → 같은 파일 라우트의 미들웨어로 기록
+            body = _t(lam, self.src)
+            if re.search(r"(?i)session|user|token|auth|login", body) and re.search(r"(?i)401|403|unauthori|halt|throw|redirect", body):
+                self._mount(kind="prefix_mw", prefix=_strip_quotes(_t(argv[0], self.src)), middlewares=[f"auth_filter({name})"],
+                            line=node.start_point[0] + 1)
+            self.visit_children(node, self.visit_java)
+            return True
+        if path is None:
+            return False
+        params = []
+        pnode = lam.child_by_field_name("parameters")
+        if pnode is not None:
+            params = [x for x in re.findall(r"[A-Za-z_]\w*", _t(pnode, self.src)) if x not in ("final",)]
+        fn = self.new_function(f"route_{meth}_{path}", lam, params, kind="anon")
+        self._fn_stack.append(fn)
+        self.visit_children(lam, self.visit_java)
+        self._fn_stack.pop()
+        line = node.start_point[0] + 1
+        # Javalin app.get("/x", ctx -> …, Role.USER) — 라우트 역할 (accessManager/beforeMatched 가 검사)
+        roles = [_t(a, self.src) for a in argv[argv.index(lam) + 1:]] if lam in argv else []
+        mws = []
+        if roles:
+            mws = ["public(role " + ",".join(roles) + ")" if all(re.search(r"(?i)anyone|public|anonymous|everyone|guest", r) for r in roles)
+                   else "roles(" + ",".join(roles)[:50] + ")"]
+        self.routes.append({"framework": fw, "method": meth, "path": re.sub(r"[:<](\w+)>?", r"{\1}", path) or "/",
+                            "handler_id": fn["id"], "file": self.rel, "line": line, "code": self.code_line(line),
+                            "repo": self.repo, "middlewares": mws})
+        for a in argv:
+            if a is not lam and a.start_byte != lam.start_byte:
+                self.visit_java(a)
+        if obj is not None:
+            self.visit_java(obj)
+        return True
+
     def _java_annotations(self, modifiers: Node | None) -> list[dict]:
         annos = []
         if modifiers is None:
@@ -999,6 +1098,8 @@ class FileExtractor:
             args = node.child_by_field_name("arguments")
             self.add_call(node, _t(node.child_by_field_name("name"), self.src), _t(obj, self.src),
                           list(args.named_children) if args is not None else [])
+            if self._java_lambda_route(node):
+                return
         elif ty == "object_creation_expression":
             tname = self._simple_type(_t(node.child_by_field_name("type"), self.src))
             args = node.child_by_field_name("arguments")
@@ -1668,6 +1769,56 @@ class FileExtractor:
                             if al is not None:
                                 args = [_strip_quotes(_t(x, self.src)) for x in al.named_children]
                             out.append({"name": nm, "args": args, "kv": {}, "line": a.start_point[0] + 1})
+        out += self._php_docblock(node)
+        return out
+
+    _DOC_ANNOS = {"Route", "Security", "IsGranted", "ParamConverter", "Entity", "Method", "Get", "Post", "Put", "Delete",
+                  "Patch", "Rest\\Get", "Rest\\Post", "Rest\\Put", "Rest\\Delete", "Template", "Cache"}
+
+    def _php_docblock(self, node: Node) -> list[dict]:
+        """Symfony/Doctrine docblock 어노테이션: /** @Route("/x/{id}", methods={"GET"}) @Security("is_granted('ROLE_A')") */"""
+        prev = node.prev_named_sibling
+        if prev is None or prev.type != "comment":
+            return []
+        txt = _t(prev, self.src)
+        if not txt.startswith("/**"):
+            return []
+        out = []
+        base_line = prev.start_point[0] + 1
+        for m in re.finditer(r"@([A-Z][\w\\]*)\s*\(", txt):
+            name = m.group(1).split("\\")[-1]
+            if name not in self._DOC_ANNOS and m.group(1) not in self._DOC_ANNOS:
+                continue
+            i, depth, j = m.end(), 1, m.end()
+            while j < len(txt) and depth:
+                if txt[j] in "({[":
+                    depth += 1
+                elif txt[j] in ")}]":
+                    depth -= 1
+                elif txt[j] in "\"'":
+                    q = txt[j]
+                    j += 1
+                    while j < len(txt) and txt[j] != q:
+                        j += 1
+                j += 1
+            body = re.sub(r"\n\s*\*\s?", " ", txt[i:j - 1])
+            args, kv = [], {}
+            for part in re.split(r",(?![^{}\[\]()]*[}\])])(?=(?:[^\"']*[\"'][^\"']*[\"'])*[^\"']*$)", body):
+                part = part.strip()
+                if not part:
+                    continue
+                km = re.match(r"^(\w+)\s*[=:]\s*(.+)$", part, re.S)
+                if km:
+                    v = km.group(2).strip()
+                    vm = re.match(r"^[{\[](.*)[}\]]$", v, re.S)
+                    kv[km.group(1)] = [_strip_quotes(x.strip()) for x in vm.group(1).split(",") if x.strip()] if vm else _strip_quotes(v)
+                else:
+                    args.append(_strip_quotes(part))
+            if "path" in kv and not args:
+                args.append(kv["path"] if isinstance(kv["path"], str) else "")
+            if "methods" in kv:
+                args.append("methods=" + ",".join(kv["methods"] if isinstance(kv["methods"], list) else [kv["methods"]]))
+            out.append({"name": name, "args": args, "kv": kv, "line": base_line + txt[:m.start()].count("\n"), "doc": True})
         return out
 
     def visit_php(self, node: Node):

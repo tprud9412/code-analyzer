@@ -323,6 +323,91 @@ def _load_jsonc(text: str):
         return None
 
 
+def _servlet_pat(p: str) -> list[str]:
+    p = p.strip()
+    if p.startswith("*."):
+        return []
+    if p in ("/", "/*"):
+        return ["/**"]
+    return [p[:-2] + "/**", p[:-2]] if p.endswith("/*") else [p]
+
+
+def _rx_prefix(p: str) -> list[str]:
+    """Symfony access_control path 정규식(^/admin) → ant 패턴"""
+    p = p.strip().strip("'\"")
+    if not p.startswith("^"):
+        return ["/**"] if p in ("", "/") else [p.rstrip("$"), p.rstrip("$").rstrip("/") + "/**"]
+    core = re.sub(r"\(\?.*?\)|[()]", "", p[1:])
+    m = re.match(r"^(/[\w/-]*)", core)
+    if not m:
+        return ["/**"] if core in ("", "/", ".*") else []
+    base = m.group(1)
+    return [base] if core.endswith("$") and core[:-1] == base else [base, base.rstrip("/") + "/**"]
+
+
+_CI4_NONAUTH = {"csrf", "cors", "honeypot", "toolbar", "throttle", "throttler", "secureheaders", "invalidchars", "forcehttps",
+                "pagecache", "performance", "debugbar", "locale"}
+
+
+def parse_security_conf(text: str, rel: str, low: str) -> list[dict]:
+    """설정 파일의 경로 단위 인증 규칙 (먼저 나온 규칙 우선)
+      web.xml <security-constraint> / Quarkus quarkus.http.auth.permission.* / Micronaut intercept-url-map /
+      Symfony security.yaml access_control / CodeIgniter4 Config/Filters.php $filters·$globals"""
+    out = []
+
+    def add(pats, dec, kind, code, pos):
+        if pats:
+            out.append({"patterns": pats, "decision": dec, "kind": kind, "code": code[:160], "file": rel, "line": _line(text, pos)})
+    if low.endswith(".xml") and "<security-constraint" in text:
+        for m in re.finditer(r"<security-constraint>(.*?)</security-constraint>", text, re.S):
+            blk = m.group(1)
+            pats = [x for p in _tag(blk, "url-pattern") for x in _servlet_pat(p)]
+            if "<auth-constraint" in blk:
+                roles = _tag(blk, "role-name")
+                add(pats, "REQUIRED", "web.xml", f"<security-constraint> {pats} roles={roles}", m.start())
+    if low.endswith(".properties") and "quarkus.http.auth.permission" in text:
+        perms = {}
+        for m in re.finditer(r"(?m)^\s*quarkus\.http\.auth\.permission\.([\w-]+)\.(paths|policy)\s*=\s*(.+?)\s*$", text):
+            perms.setdefault(m.group(1), {"pos": m.start()})[m.group(2)] = m.group(3)
+        for name, d in perms.items():
+            pats = [x.strip() for x in d.get("paths", "").split(",") if x.strip()]
+            pats = [p[:-2] + "/**" if p.endswith("/*") else p for p in pats]
+            pol = d.get("policy", "")
+            dec = "PUBLIC" if pol == "permit" else "REQUIRED" if pol else None
+            if dec:
+                add(pats, dec, "quarkus", f"quarkus.http.auth.permission.{name} paths={pats} policy={pol}", d["pos"])
+    if low.endswith((".yml", ".yaml")) and "intercept-url-map" in text:
+        for m in re.finditer(r"-\s*pattern\s*:\s*['\"]?([^\s'\"]+)['\"]?\s*\n(?:\s*http-method\s*:.*\n)?\s*access\s*:\s*\n((?:\s*-\s*.+\n?)+)", text):
+            acc = m.group(2)
+            dec = "PUBLIC" if re.search(r"isAnonymous\(\)|IS_ANONYMOUS", acc) else "REQUIRED"
+            add([m.group(1)], dec, "micronaut", f"intercept-url-map {m.group(1)} → {acc.strip()[:60]}", m.start())
+    if low.endswith((".yml", ".yaml")) and "access_control" in text:
+        for m in re.finditer(r"-\s*\{\s*path\s*:\s*([^,}]+)\s*,(.*?)\}", text):
+            roles = m.group(2)
+            if "roles" not in roles:
+                continue
+            dec = "PUBLIC" if re.search(r"PUBLIC_ACCESS|IS_AUTHENTICATED_ANONYMOUSLY", roles) else "REQUIRED"
+            add(_rx_prefix(m.group(1)), dec, "symfony-access_control", m.group(0), m.start())
+    if low.endswith(".php") and re.search(r"class\s+Filters\b", text) and "$filters" in text:
+        # public array $filters = ['auth' => ['before' => ['admin/*']]]   /   $globals = ['before' => ['session' => ['except' => [...]]]]
+        fm = re.search(r"\$filters\s*=\s*\[(.*?)\];", text, re.S)
+        if fm:
+            for am in re.finditer(r"['\"]([\w:-]+)['\"]\s*=>\s*\[\s*['\"]before['\"]\s*=>\s*\[([^\]]*)\]", fm.group(1)):
+                if am.group(1).split(":")[0].lower() in _CI4_NONAUTH:
+                    continue
+                pats = ["/" + p.strip().lstrip("/").replace("*", "**") for p in re.findall(r"['\"]([^'\"]+)['\"]", am.group(2))]
+                add(pats, "REQUIRED", "ci4-filters", f"Filters::$filters {am.group(1)} before {pats}", fm.start())
+        gm = re.search(r"\$globals\s*=\s*\[\s*['\"]before['\"]\s*=>\s*\[(.*?)\]\s*,\s*['\"]after", text, re.S)
+        if gm:
+            for am in re.finditer(r"['\"]([\w:-]+)['\"]\s*(=>\s*\[\s*['\"]except['\"]\s*=>\s*\[([^\]]*)\])?", gm.group(1)):
+                if am.group(1).split(":")[0].lower() in _CI4_NONAUTH or am.group(1) in ("except", "before"):
+                    continue
+                exc = ["/" + p.strip().lstrip("/").replace("*", "**") for p in re.findall(r"['\"]([^'\"]+)['\"]", am.group(3) or "")]
+                add(exc, "PUBLIC", "ci4-filters", f"Filters::$globals {am.group(1)} except {exc}", gm.start())
+                add(["/**"], "REQUIRED", "ci4-filters", f"Filters::$globals before {am.group(1)}", gm.start())
+    return out
+
+
 def scan_configs(repo_dir: Path) -> dict:
     res = {"servlets": [], "filters": [], "struts": [], "beans": {}, "xml_urls": [], "security": [], "procedures": [],
            "interceptors": []}
@@ -350,11 +435,18 @@ def scan_configs(repo_dir: Path) -> dict:
             if text and re.search(r"(?i)\b(PROCEDURE|FUNCTION)\b", text):
                 res["procedures"] += parse_procedures(text, rel)
             continue
+        if low.endswith((".properties", ".yml", ".yaml")) or (low == "filters.php" and "config" in rel.lower()):
+            text = read_text(f) or ""
+            if re.search(r"quarkus\.http\.auth\.permission|intercept-url-map|access_control|class\s+Filters\b", text):
+                res["security"] += parse_security_conf(text, rel, low)
+            continue
         if not low.endswith(".xml"):
             continue
         text = read_text(f)
         if not text:
             continue
+        if "<security-constraint" in text:
+            res["security"] += parse_security_conf(text, rel, low)
         if low == "web.xml" or "<web-app" in text[:3000]:
             w = parse_webxml(text, rel)
             res["servlets"] += w["servlets"]

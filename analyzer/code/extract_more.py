@@ -287,11 +287,19 @@ def _go_group_decl(self, var: str, call: Node, groups: dict):
 
 def _go_mw_name(self, a: Node) -> str:
     t = _t(a, self.src).strip()
-    return re.sub(r"\(.*$", "", t, flags=re.S).split(".")[-1][:60]
+    parts = re.sub(r"\(.*$", "", t, flags=re.S).split(".")
+    if len(parts) >= 2 and re.match(r"^(New|Handler|Middleware|WithConfig|Config|Default|Func|Wrap)$", parts[-1]):
+        return ".".join(parts[-2:])[:60]           # basicauth.New / jwtware.New → 패키지 이름이 의미를 가짐
+    return parts[-1][:60]
 
 
 def _go_route(self, node: Node, name: str, recv: Node | None, args: list[Node], groups: dict):
     rt = _t(recv, self.src) if recv is not None else ""
+    if name == "Use" and recv is not None and args and _lit(self, args[0]) is not None and len(args) >= 2:
+        # Fiber app.Use("/api", jwtware.New(...)) — 경로 prefix 미들웨어
+        self._mount(kind="prefix_mw", prefix=_lit(self, args[0]), middlewares=[_go_mw_name(self, a) for a in args[1:]],
+                    line=node.start_point[0] + 1, recv=rt)
+        return
     if name == "Use" and recv is not None and rt in groups:
         g = groups[rt]
         groups[rt] = (g[0], g[1] + [_go_mw_name(self, a) for a in args])
@@ -319,8 +327,12 @@ def _go_route(self, node: Node, name: str, recv: Node | None, args: list[Node], 
     prefix, mws = groups.get(rt, ("", []))
     full = re.sub(r":(\w+)", r"{\1}", (prefix or "") + path)
     full = re.sub(r"\*(\w+)", r"{\1}", full)
-    handler = args[-1]
-    mws = list(mws) + [_go_mw_name(self, a) for a in args[1:-1]]
+    if b"labstack/echo" in self.src and len(args) >= 3:
+        handler = args[1]                       # Echo: e.GET(path, handler, middleware...)
+        mws = list(mws) + [_go_mw_name(self, a) for a in args[2:]]
+    else:
+        handler = args[-1]
+        mws = list(mws) + [_go_mw_name(self, a) for a in args[1:-1]]
     # 미들웨어로 감싼 핸들러: AuthMiddleware(http.HandlerFunc(h)) / auth(h)
     while handler.type == "call_expression":
         hn, _hr, ha = _go_call_parts(self, handler)
@@ -869,13 +881,19 @@ def _rb_route(self, node: Node, name: str, recv, args, names):
         return
     # Sinatra: get '/x' do … end (최상위 / Sinatra::Base 클래스 안)
     blk = next((a for a, nm in zip(args, names) if nm == "&block"), None)
-    path = _lit(self, args[0])
+    path = _lit(self, args[0]) if args else None
+    if path is None and args and args[0].type in ("simple_symbol", "symbol") and b"Grape::API" in self.src:
+        path = "/" + _t(args[0], self.src).lstrip(":")      # Grape: get :pub do … end
+    if path is not None and not path.startswith("/") and b"Grape::API" in self.src:
+        path = "/" + path
+    if path is None and b"Grape::API" in self.src and blk is not None and (not args or names[0] == "&block"):
+        path = "/"                                  # Grape: resource :ping do; get do … end; end
     if blk is not None and path is not None and path.startswith("/") and recv is None:
         before = {f["id"] for f in self.functions}
         visit_ruby(self, blk)                        # 블록만 익명 함수로 (인자는 일반 순회에서)
         new = [f for f in self.functions if f["id"] not in before and f["kind"] == "anon"]
         if new:
-            self.routes.append({"framework": "sinatra", "method": name.upper() if name != "match" else "ANY",
+            self.routes.append({"framework": "grape" if b"Grape::API" in self.src else "sinatra", "method": name.upper() if name != "match" else "ANY",
                                 "path": re.sub(r":(\w+)", r"{\1}", path), "handler_id": new[0]["id"], "file": self.rel,
                                 "line": node.start_point[0] + 1, "code": self.code_line(node.start_point[0] + 1),
                                 "repo": self.repo, "middlewares": []})

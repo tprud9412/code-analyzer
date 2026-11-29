@@ -251,6 +251,9 @@ def visit_mobile(self: FileExtractor, node: Node):
                     idn = _first(p, IDENT)
                     if idn is not None:
                         cls["fields"][_t(idn, self.src)] = _type_name(self, _first(p, ("user_type", "nullable_type")))
+                        pa = _annotations(self, p)          # @Value("${app.x}") private val dir: String
+                        if pa:
+                            cls["field_annos"][_t(idn, self.src)] = pa
         body = _first(node, ("class_body", "enum_class_body", "protocol_body"))
         if body is not None:
             self.visit_children(body, self.visit_mobile)
@@ -333,6 +336,9 @@ def visit_mobile(self: FileExtractor, node: Node):
                           kind="new" if ctor else "call", arg_names=names)
             # Vapor: app.get("a", ":id") { req in ... } / routes.post("x", use: handler)
             rt = _t(recv, self.src) if recv is not None else ""
+            if kot and name in ("get", "post", "put", "patch", "delete", "head", "options", "webSocket", "sse") and \
+                    b"io.ktor" in self.src and self._ktor_route(node, name, args):
+                return
             if not kot and name in ("get", "post", "put", "patch", "delete", "on") and \
                     re.search(r"(?i)^(app|routes|router|r|api|protected|grouped|group|\w+\.grouped\(.*\))$|grouped\(", rt):
                 segs = [_strip_quotes(_t(a, self.src)) for a, nm in zip(args, names) if nm is None and a.type in
@@ -358,6 +364,52 @@ def visit_mobile(self: FileExtractor, node: Node):
                                         "file": self.rel, "line": node.start_point[0] + 1,
                                         "code": self.code_line(node.start_point[0] + 1), "repo": self.repo, "middlewares": []})
     self.visit_children(node, self.visit_mobile)
+
+
+_KSTR = ("line_string_literal", "string_literal", "multi_line_string_literal")
+
+
+def _ktor_route(self: FileExtractor, node: Node, name: str, args: list) -> bool:
+    """Ktor 라우팅 DSL: routing { route("/a") { authenticate("jwt") { get("/b") { … } } } }
+    람다를 진입점 함수로, 바깥 route() 를 경로 prefix 로, authenticate{} 를 미들웨어로 기록"""
+    lam = next((a for a in args if a.type in ("lambda_literal", "annotated_lambda")), None)
+    if lam is None:
+        return False
+    segs = [_strip_quotes(_t(a, self.src)) for a in args if a.type in _KSTR]
+    callee = node.children[0] if node.children else None
+    if not segs and callee is not None and callee.type == "call_expression":
+        _n, _r, a2, _nm, _c = _call_parts(self, callee)
+        segs = [_strip_quotes(_t(a, self.src)) for a in a2 if a.type in _KSTR]
+    prefix, mws = [], []
+    par = node.parent
+    while par is not None:
+        if par.type == "call_expression":
+            pn, _r, pa, pnames, _c = _call_parts(self, par)
+            if par.children and par.children[0].type == "call_expression":
+                # tree-sitter-kotlin: authenticate("x", optional = true) { … } = call(call(authenticate, 인자), 람다)
+                _n2, _r2, pa2, pn2, _c2 = _call_parts(self, par.children[0])
+                pa, pnames = list(pa2) + list(pa), list(pn2) + list(pnames)
+            if pn == "route":
+                prefix += [_strip_quotes(_t(a, self.src)) for a in pa if a.type in _KSTR]
+            elif pn == "authenticate":
+                cfg = [_strip_quotes(_t(a, self.src)) for a in pa if a.type in _KSTR]
+                opt = any(nm2 == "optional" and _t(a, self.src).strip() == "true" for a, nm2 in zip(pa, pnames))
+                mws.append(("optional_auth" if opt else "authenticate") + (f"({','.join(cfg)})" if cfg else ""))
+        par = par.parent
+    path = "/" + "/".join(s.strip("/") for s in list(reversed(prefix)) + segs if s.strip("/"))
+    path = re.sub(r"\{(\w+)\??\}", r"{\1}", path)
+    fn = self.new_function(f"route_{name}_{path}", lam, ["call"], kind="anon")
+    self._fn_stack.append(fn)
+    self.visit_children(lam, self.visit_mobile)
+    self._fn_stack.pop()
+    line = node.start_point[0] + 1
+    self.routes.append({"framework": "ktor", "method": name.upper() if name not in ("webSocket", "sse") else "WS", "path": path,
+                        "handler_id": fn["id"], "file": self.rel, "line": line, "code": self.code_line(line),
+                        "repo": self.repo, "middlewares": mws})
+    return True
+
+
+FileExtractor._ktor_route = _ktor_route
 
 
 def _call_name_mobile(self: FileExtractor, n: Node):

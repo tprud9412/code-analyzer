@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "128"
+CACHE_VERSION = "140"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1092,6 +1092,8 @@ class Graph:
         self._functional_routes()
         self._django_admin_entries()
         self._convention_entries(classes_by_fid)
+        from . import frameworks
+        frameworks.apply(self)
         by_fw = defaultdict(int)
         for e in self.entries.values():
             by_fw[e["framework"]] += 1
@@ -1328,7 +1330,9 @@ class Graph:
                             if mm:
                                 return mm.group(1)
                         return ""
-                    meth = next((re.sub(r"[^A-Z,]", "", str(x).upper()) for x in ra.get("args") or [] if "methods" in str(x)), "ANY")
+                    # methods: ['GET'] / methods={"GET","POST"} → "GET,POST" ("METHODS" 단어까지 대문자로 붙던 버그 수정)
+                    meth = next((re.sub(r"[^A-Z,]", "", re.sub(r"(?i)methods\s*[:=]", "", str(x)).upper())
+                                 for x in ra.get("args") or [] if "methods" in str(x)), "ANY")
                     self._add_entry(fid, meth or "ANY", join_path(_p(cr) if cr else "", _p(ra)), "symfony", f, ra["line"],
                                     "#[Route]", "high")
         # fastify.route({ method, url, handler })
@@ -2463,7 +2467,8 @@ class Graph:
                                                "repo": c["repo"], "args": [],
                                                "detail": f"{c['name']} {where}: 클래스 이름으로 역직렬화 대상 결정 (가젯 체인 위험)"})
 
-    _REDIRECT_RET = re.compile(r"""^\s*["']redirect:[^"']*["']\s*\+|^\s*["']forward:[^"']*["']\s*\+""")
+    _REDIRECT_RET = re.compile(r"""^\s*["']redirect:[^"']*["']\s*\+|^\s*["']forward:[^"']*["']\s*\+|"""
+                               r"""^\s*"(redirect|forward):[^"]*\$\{?[A-Za-z_]""")      # Kotlin "redirect:$next"
     _HTML_RET = re.compile(r"""["'`][^"'`]*<[a-zA-Z/!][^"'`]*["'`]""")
 
     _PY_NON_HTML_RET = re.compile(r"^\s*(?:\w+\.)*(jsonify|json\.|JSONResponse|JsonResponse|redirect|send_file|send_from_directory|render_template\(\s*['\"]|"
@@ -2595,6 +2600,8 @@ class Graph:
                     cat, rule, sev = "XSS", f"{S.family(fn['lang'])}-return-html", "medium"
                 elif fn["lang"] in ("java", "kotlin") and self._returns_string(fn) and \
                         re.match(r"^\s*[\w.$]+(\s*\+\s*[\w.$\"' ()]+)*\s*$", text) and a.get("idents") and \
+                        not re.search(r"(javaClass|::class|getClass\(\))\.\w+(\(\))?\s*$|\.(nodeName|tagName|localName|"
+                                      r"getNodeName\(\)|getTagName\(\)|getLocalName\(\))\s*$", text) and \
                         self._java_body_handler(fn):
                     cat, rule, sev = "XSS", "java-return-param", "medium"
                 elif fn["lang"] == "python" and self._flask_like(fn) and not self._PY_NON_HTML_RET.match(text) and                         not self._from_db(fn, text):

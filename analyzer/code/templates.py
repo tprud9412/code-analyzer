@@ -48,6 +48,21 @@ _CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\
 _NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min_?len\w*|max_?len\w*|minimum|maximum|regex|pattern|reset|confirm|input|column|key_?id))"
 _NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|true|false|null|none|undefined|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
 SRC_RULES = [
+    # 다운스트림 GraphQL 쿼리 문자열에 값을 끼워 넣음 (variables 를 써야 함) — 인자 값 위치의 ${..} / %s / {name} / " + x + "
+    ({".js", ".mjs", ".cjs", ".ts", ".py", ".java", ".kt", ".go", ".rb", ".php", ".cs"}, "GRAPHQL", "graphql-query-concat",
+     re.compile(r"""(?:[`'"]|f['"]|"""
+                r"""\b(?:query|mutation)\s*=\s*['"`])\s*(?:query|mutation|subscription)?\s*\w*\s*(?:\(\s*\))?\s*\{\{?\s*\w+\s*\(\s*\w+\s*:\s*"""
+                r"""\\?["']?\s*(?:\$\{|%s|%\(\w+\)s|\{\w+\}|\{\}|["']\s*\+|#\{|%v)"""),
+     "GraphQL 쿼리 문자열 조립 — 사용자 값이 들어가면 다른 필드/뮤테이션 주입 (variables 사용)"),
+    # GraphQL 개발 도구/스키마 공개 (OWASP GraphQL Cheat Sheet)
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "graphql-introspection-exposed",
+     re.compile(r"\b(introspection|graphiql|playground)\s*:\s*true\b|ApolloServerPluginLandingPageGraphQLPlayground\(|"
+                r"\bgraphqlHTTP\(\s*\{[^}]*graphiql\s*:\s*true"),
+     "운영 GraphQL introspection/GraphiQL/Playground 활성화 (스키마·숨은 필드·뮤테이션 노출)"),
+    ({".py"}, "CONFIG", "graphql-introspection-exposed",
+     re.compile(r"\bGraphQLView\.as_view\([^)]*graphiql\s*=\s*True|\bGraphQL\([^)]*(debug|graphiql)\s*=\s*True|"
+                r"\bGraphQLRouter\([^)]*graphiql\s*=\s*True|\bgraphql_ide\s*=\s*['\"]graphiql"),
+     "운영 GraphQL GraphiQL/디버그 활성화 (스키마·숨은 필드 노출)"),
     ({".js", ".mjs", ".cjs", ".ts", ".py"}, "CONFIG", "secret-in-error-message",
      re.compile(r"(?i)(throw\s+new\s+\w*(Exception|Error)|raise\s+\w+|new\s+Error|die|exit)\s*\([^;]*(password=|passwd=|pwd=|jdbc:\w+://|mongodb(\+srv)?://|"
                 r"postgres(ql)?://|mysql://|secret=|api_?key=)"),
@@ -164,6 +179,11 @@ TEMPLATE_RULES = [
     ({".properties"}, "CONFIG", "spring-actuator-exposed",
      re.compile(r"management\.endpoints\.web\.exposure\.include\s*[=:]\s*\*|management\.security\.enabled\s*[=:]\s*false|"
                 r"endpoints\.sensitive\s*[=:]\s*false"), "Spring Actuator 엔드포인트 전체 노출 (env/heapdump 로 비밀값 유출)"),
+    # GraphQL 개발 도구/스키마 공개 (OWASP GraphQL Cheat Sheet: 운영에서 introspection·GraphiQL 끄기)
+    ({".properties", ".yml", ".yaml"}, "CONFIG", "graphql-introspection-exposed",
+     re.compile(r"(?i)^\s*(spring\.)?graphql\.(graphiql\.enabled|schema\.introspection\.enabled)\s*[=:]\s*true\b|"
+                r"^\s*(graphiql|introspection|playground)\s*:\s*\n?\s*enabled\s*:\s*true\b|^\s*dgs\.graphql\.graphiql\.enabled\s*[=:]\s*true"),
+     "운영 GraphQL introspection/GraphiQL 활성화 (스키마·숨은 필드·뮤테이션 노출)"),
     ({".java", ".kt"}, "CONFIG", "xor-homemade-crypto",
      re.compile(r"\(\s*byte\s*\)\s*\(\s*\w+\[\s*\w+\s*\]\s*\^\s*(0x[0-9a-fA-F]+|\d+|\w*(key|secret|KEY|SECRET)\w*(\[[^\]]*\])?)\s*\)|"
                 r"\bxor\b\s*\(?\s*(0x[0-9a-fA-F]+|\d+)"), "자체 XOR 암호화 (고정 키, 복호화 쉬움)"),

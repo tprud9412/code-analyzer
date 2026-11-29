@@ -23,6 +23,7 @@ import yaml
 CATEGORIES = {
     "SQLI": "SQL Injection",
     "NOSQLI": "NoSQL Injection",
+    "GRAPHQL": "GraphQL Injection (쿼리 문자열에 사용자 값 조립 → 다운스트림 GraphQL)",
     "CMDI": "Command Injection",
     "CODE": "Code Injection / Eval",
     "REFLECT": "안전하지 않은 리플렉션/동적 로딩",
@@ -157,7 +158,7 @@ rule("java-entity-body-xss", "XSS", "medium", "java", ["ResponseEntity"], recv="
 rule("java-entity-ok-xss", "XSS", "medium", "java", ["ok", "body"], recv=r"^ResponseEntity$|^ResponseEntity\.(ok|status)\(.*\)$",
      # 파일 바이트(Files.readAllBytes)/Resource 응답은 요청 값이 아니라 파일 내용 (byte[] 는 octet-stream)
      args=[0], require_source=True, noctx=r"(?i)Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString|readAllBytes|"
-                                          r"readString|Files\.read|\w+Resource\(")
+                                          r"readString|Files\.read|\w+Resource\(|readBytes\(|readText\(")
 rule("java-weak-host-check", "REDIRECT", "medium", "java", ["endsWith", "contains", "indexOf"],
      code=r"(?i)(host|domain|url|uri|origin|referer)\w*(\(\))?\s*\.\s*(endsWith|contains|indexOf)\(\s*\"[a-z0-9-]+\.[a-z]{2,}\"",
      always=True)
@@ -311,6 +312,16 @@ rule("py-mongo-where", "NOSQLI", "high", "python", ["find", "find_one", "aggrega
 rule("py-mongo-input", "NOSQLI", "medium", "python", ["find", "find_one", "find_one_and_update", "aggregate",
                                                       "update_one", "update_many", "delete_one", "delete_many",
                                                       "count_documents"], args="all", direct_source_only=True)
+# 요청 본문을 JSON 으로 파싱한 객체를 그대로 질의 문서로: 클라이언트가 구조($ne/$gt/$where/$lookup)를 정한다
+rule("py-mongo-json-doc", "NOSQLI", "high", "python", ["find", "find_one", "find_one_and_update", "find_one_and_delete", "aggregate",
+                                                       "update_one", "update_many", "delete_one", "delete_many", "count_documents"],
+     args=[0], require_source=True, ctx=r"json\.loads\(|\bloads\(|json_util\.loads|\.get_json\(|\brequest\.json\b|\bjson\.load\(")
+# Elasticsearch/OpenSearch Painless script 에 사용자 값 (script.source)
+rule("py-es-script", "CODE", "high", "python", ["search", "update_by_query", "update", "search_template", "msearch"],
+     recv=r"(?i)^(es|elastic\w*|opensearch\w*|os_?client|search_?client)$|\.es$", args="all", require_source=True,
+     ctx=r"['\"]script['\"]\s*:")
+rule("py-redis-eval", "CODE", "high", "python", ["eval", "evalsha", "register_script"], recv=r"(?i)redis|^r$|cache|client",
+     args=[0], require_source=True)
 rule("py-os-system", "CMDI", "critical", "python", ["system", "popen", "popen2", "popen3", "spawnl", "execl",
                                                      "execv", "execvp"], recv=r"^os$")
 rule("py-subprocess", "CMDI", "critical", "python", ["call", "run", "Popen", "check_output", "check_call",
@@ -403,6 +414,13 @@ rule("js-qb-concat", "SQLI", "high", "js", ["where", "andWhere", "orWhere", "hav
      recv=r"(?i)createQueryBuilder|qb|query|builder|knex|db\(|\)$")
 rule("js-orderby-param", "SQLI", "medium", "js", ["orderBy", "addOrderBy", "groupBy", "addGroupBy"],
      recv=r"(?i)createQueryBuilder|qb|query|builder|knex|db\(|\)$")
+# 사용자 aggregate 파이프라인 ($lookup 으로 다른 컬렉션 읽기, $out/$merge 로 쓰기, $function 으로 JS 실행)
+rule("js-mongo-pipeline", "NOSQLI", "high", "js", ["aggregate", "mapReduce"], recv=r"(?i)^(?!_$|lodash|array|arr|list|items|rows|data$)\w[\w.]*$",
+     args=[0], direct_source_only=True)
+rule("js-redis-eval", "CODE", "high", "js", ["eval", "evalsha", "EVAL", "EVALSHA", "defineCommand"], recv=r"(?i)redis|client|cache|^r$|cluster",
+     args=[0], require_source=True)
+rule("js-es-script", "CODE", "high", "js", ["search", "updateByQuery", "update", "searchTemplate"],
+     recv=r"(?i)^(es|elastic\w*|opensearch\w*|client|esClient|searchClient)$", args="all", require_source=True, ctx=r"\bscript\s*:")
 rule("js-mongo-where", "NOSQLI", "high", "js", ["find", "findOne", "aggregate", "countDocuments", "updateOne",
                                                 "updateMany", "deleteOne", "deleteMany", "$where", "where"],
      code=r"\$where")
@@ -678,8 +696,12 @@ rule("java-weak-cipher-keygen", "CONFIG", "medium", "java", ["getInstance"], rec
      ctx=r"(?i)[\"'](DES|DESede|TripleDES|RC2|RC4|ARCFOUR|Blowfish)[\"'/]", always=True)
 rule("java-weak-random", "CONFIG", "low", "java", ["Random", "random", "nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean",
                                                    "nextBytes", "nextGaussian"],
-     recv=r"^(new|Math|java\.lang\.Math|ThreadLocalRandom\.current\(\)|.*\.Random\(\)|new java\.util\.Random\(\))$",
+     recv=r"^(new|Math|java\.lang\.Math|ThreadLocalRandom\.current\(\)|.*\.Random\(\)|new java\.util\.Random\(\)|"
+          r"(java\.util\.)?Random\(\w*\)|kotlin\.random\.Random)$",     # Kotlin Random()
      nocode=r"SecureRandom", always=True)
+# Kotlin 전역 객체 Random.nextInt() — 수신자 텍스트가 실제로 'Random' 일 때만 (Java 의 java.util.Random 타입 파라미터 해석값과 구분)
+rule("kt-weak-random-obj", "CONFIG", "low", "java", ["nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean", "nextBytes"],
+     recv=r"^Random$", code=r"(?<![\w.])Random\s*\.\s*next", nocode=r"SecureRandom", always=True)
 rule("java-weak-random-var", "CONFIG", "low", "java", ["nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean", "nextBytes",
                                                        "nextGaussian"], ctx=r"new\s+(java\.util\.)?Random\(", noctx=r"SecureRandom", always=True)
 rule("java-cookie-insecure", "CONFIG", "low", "java", ["setSecure"], code=r"\(\s*false\s*\)", always=True)
@@ -880,6 +902,9 @@ rule("java-mongo-parse", "NOSQLI", "high", "java", ["parse"], recv=r"^(BasicDBOb
 rule("java-mongo-where", "NOSQLI", "high", "java", ["where"], recv=r"^Filters$", args=[0])
 rule("java-mongo-where-obj", "NOSQLI", "high", "java", ["BasicDBObject", "Document", "BsonString"], recv="new", kind="new", code=r"\$where", args=[1])
 rule("java-spring-basicquery", "NOSQLI", "high", "java", ["BasicQuery", "BasicUpdate", "TextQuery"], recv="new", kind="new", args=[0], concat=True)
+# 사용자 JSON 전체를 쿼리 문서로 (new BasicQuery(filterJson)) — 연산자($ne/$where/$regex) 주입
+rule("java-spring-basicquery-src", "NOSQLI", "high", "java", ["BasicQuery", "BasicUpdate"], recv="new", kind="new", args=[0],
+     require_source=True)
 rule("java-spring-sqlobj", "SQLI", "critical", "java", ["SqlQuery","SqlUpdate","MappingSqlQuery","MappingSqlQueryWithParameters","BatchSqlUpdate","UpdatableSqlQuery","SqlFunction","SqlCall","PreparedStatementCreatorFactory"], recv="new", kind="new", args=[0, 1], concat=True)
 rule("java-spring-setsql", "SQLI", "critical", "java", ["setSql"], args=[0], concat=True)
 rule("java-vertx-sql", "SQLI", "critical", "java", ["query", "preparedQuery", "prepare"], recv=r"(?i)client|pool|conn|connection|sql", args=[0], concat=True)
@@ -914,7 +939,8 @@ rule("java-xxe-enabled", "XXE", "high", "java", ["setProperty", "setFeature", "s
 rule("java-xslt", "CODE", "high", "java", ["newTransformer", "newTemplates", "compile"], recv=r"(?i)transformerFactory|factory|tf$|xsltCompiler|compiler", args=[0], require_source=True)
 rule("java-saxon-xslt", "CODE", "high", "java", ["applyTemplates", "callTemplate", "callFunction", "transform"], recv=r"(?i)xslt|transformer", args=[0], require_source=True)
 rule("java-xpath2", "XPATH", "high", "java", ["createXPath","selectObject","valueOf","numberValueOf","createPattern","createXPathFilter","eval","selectNodeList","selectNodeIterator","evaluateExpression"], recv=r"(?i)xpath|document|doc$|node|element|XPathAPI|DocumentHelper|\)$", args=[0], concat=True)
-rule("java-spring-ldap", "LDAP", "high", "java", ["authenticate", "find", "findOne", "searchForContext", "searchForObject", "filter"], recv=r"(?i)ldap|template|query\(\)|builder", args=[0, 1], require_source=True)
+rule("java-spring-ldap", "LDAP", "high", "java", ["authenticate", "find", "findOne", "searchForContext", "searchForObject", "filter"], recv=r"(?i)ldap|template|query\(\)|builder", args=[0, 1], require_source=True,
+     unless_recv=r"(?i)mongo|jdbc|rest|redis|kafka|elastic|jms|rabbit|transaction|r2dbc|cassandra|couchbase|neo4j")   # MongoTemplate.find 는 NoSQL
 rule("java-unboundid-searchreq", "LDAP", "high", "java", ["SearchRequest"], recv="new", kind="new", args=[2], concat=True)
 rule("java-jndi2", "JNDI", "critical", "java", ["doLookup", "lookupLink", "list", "listBindings", "rename", "lookupContext", "findByDn"], recv=r"(?i)context|ctx|jndi|InitialContext|initial|ldap", args=[0], require_source=True)
 rule("java-rmi-naming", "JNDI", "critical", "java", ["lookup"], recv=r"^(Naming|java\.rmi\.Naming|registry|Registry)$", args=[0])
@@ -1000,6 +1026,7 @@ sanitizer("php-html", "php", ["htmlspecialchars", "htmlentities", "strip_tags", 
 sanitizer("php-basename", "php", ["basename"], {"PATH", "LFI"})
 sanitizer("py-num", "python", ["int", "float", "bool", "UUID", "Decimal"], NUMERIC, recv=r"^(|uuid|decimal)$")
 sanitizer("py-shell", "python", ["quote"], {"CMDI"}, recv=r"^(shlex|pipes)$")
+sanitizer("py-nosql-str", "python", ["str"], {"NOSQLI"}, recv=r"^$")       # str() 이면 연산자 객체가 될 수 없음
 sanitizer("py-sqla-builder", "python", ["select", "insert", "update", "delete", "where", "filter", "filter_by", "values",
                                         "order_by", "group_by", "join", "outerjoin", "having", "limit", "offset", "returning",
                                         "bindparams"], {"SQLI"}, recv=r"^(|sa|sqlalchemy|.*\)|stmt|query|q)$")
@@ -1032,8 +1059,11 @@ AUTH_WORDS += [r"auth(?!or)", r"login", r"logon", r"signin", r"sso", r"jwt", r"o
                r"member(check|only)", r"admin(check|only|required)", r"passport", r"current_?user",
                r"get_?(current_?)?user\b", r"require_?(user|login|admin)", r"logged_?in", r"current_\w*user",
                r"verify_?(jwt|token|api_?key|signature)", r"get_token_header", r"api_?key_?(auth|check|header|required)",
-               r"require_\w*(auth|login|user|token|role|admin)", r"is_?authenticated", r"bearer", r"authenticate"]
-PUBLIC_WORDS += [r"^public$", r"permitall", r"allowanonymous", r"anonymous", r"skipauth", r"noauth", r"noLogin",
+               r"require_\w*(auth|login|user|token|role|admin)", r"is_?authenticated", r"bearer", r"authenticate",
+               r"^requireauthorization", r"^authorize[ds]?$", r"requires?_?(user|login|admin|auth|session|token)",
+               r"check_?(api_?key|token|auth|session|login|user)", r"(superuser|staff|admin|user|member|role|perm\w*|scope)s?_required",
+               r"basic_?auth", r"http_?(basic|digest)", r"^protected!?$"]
+PUBLIC_WORDS += [r"^public$", r"^public\(",r"permitall", r"allowanonymous", r"anonymous", r"skipauth", r"noauth", r"noLogin",
                  r"withoutauth", r"ignoreauth", r"allowany", r"optional_?auth", r"auth_?optional", r"maybe_?auth",
                  r"try_?auth", r"soft_?auth", r"authenticate\(\s*['\"](local|google|github|facebook|saml|kakao|naver)"]
 

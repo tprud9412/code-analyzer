@@ -19,7 +19,7 @@ from . import sinks as S
 REQ_ANNOS = {"PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed", "Authenticated", "RequiresAuthentication",
              "RequiresPermissions", "RequiresRoles", "RequiresUser", "login_required", "permission_required",
              "jwt_required", "user_passes_test", "staff_member_required", "auth_required", "token_required",
-             "requires_auth", "UseGuards", "Roles", "Auth", "Authorized", "Authorize"}
+             "requires_auth", "UseGuards", "Roles", "Auth", "Authorized", "Authorize", "Security", "IsGranted"}
 PUB_ANNOS = {"PermitAll", "Public", "AllowAnonymous", "AnonymousAllowed", "SkipAuth", "NoAuth", "IgnoreAuth",
              "csrf_exempt_public"}
 DECISIONS = {"permitAll": "PUBLIC", "anonymous": "PUBLIC", "authenticated": "REQUIRED", "fullyAuthenticated": "REQUIRED",
@@ -105,6 +105,14 @@ class AuthDetector:
                 if pats:
                     self.path_rules[repo].append((pats, DECISIONS[c["name"]], _ev(
                         "spring-security", f"{', '.join(pats)} → {c['name']}()", fn["file"], c["line"], repo, c["code"])))
+            # Kotlin Spring Security DSL: authorizeHttpRequests { authorize("/api/public/**", permitAll); authorize(anyRequest, authenticated) }
+            if c["name"] == "authorize" and len(c["args"]) >= 2 and fn["file"].endswith(".kt"):
+                tgt, acc = c["args"][0]["text"].strip(), c["args"][-1]["text"].strip()
+                pats = ["/**"] if tgt in ("anyRequest", "anyExchange") else ([_strip(tgt)] if c["args"][0]["literal"] else [])
+                dec = DECISIONS.get(re.split(r"[(\s]", acc)[0]) or ("REQUIRED" if re.match(r"has\w+\(", acc) else None)
+                if pats and dec:
+                    self.path_rules[repo].append((pats, dec, _ev("spring-security", f"authorize({tgt}, {acc})", fn["file"],
+                                                                 c["line"], repo, c["code"])))
             if c["name"] in ("antMatchers", "requestMatchers", "mvcMatchers") and "ignoring()" in recv:
                 pats = [_strip(a["text"]) for a in c["args"] if a["literal"]]
                 self.path_rules[repo].insert(0, (pats, "PUBLIC", _ev(
@@ -156,6 +164,14 @@ class AuthDetector:
             elif "APP_GUARD" in c["code"] or (c["name"] == "useClass" and "APP_GUARD" in c["code"]):
                 self.global_guard[fn["repo"]] = _ev("nest-app-guard", c["code"][:120], fn["file"], c["line"], fn["repo"], c["code"])
         for fid, fn in g.funcs.items():
+            # @Module({ providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }] }) — 데코레이터 인자라 호출로 안 잡힘
+            if fn["kind"] == "file" and fn["lang"] in ("typescript", "tsx", "javascript") and fn["repo"] not in self.global_guard:
+                txt = "\n".join(g._file_lines(fn["repo"], fn["file"]) or [])
+                gm = re.search(r"provide\s*:\s*APP_GUARD\s*,\s*use(?:Class|Existing)\s*:\s*(\w+)", txt)
+                if gm and S.auth_like(gm.group(1)):
+                    self.global_guard[fn["repo"]] = _ev("nest-app-guard", f"APP_GUARD → {gm.group(1)}", fn["file"],
+                                                        txt.count("\n", 0, gm.start()) + 1, fn["repo"], gm.group(0))
+        for fid, fn in g.funcs.items():
             if fn["kind"] == "file" and fn["lang"] in ("typescript", "tsx", "javascript"):
                 for v, asg in (fn.get("assigns") or {}).items():
                     for a in asg:
@@ -166,9 +182,13 @@ class AuthDetector:
         for fid, fn in g.funcs.items():
             if fn["kind"] != "file" or fn["lang"] != "python" or "settings" not in fn["file"]:
                 continue
+            ftxt = "\n".join(g._file_lines(fn["repo"], fn["file"]) or [])
             for v in ("REST_FRAMEWORK", "MIDDLEWARE"):
                 for a in (fn.get("assigns") or {}).get(v, []):
                     t = a.get("text", "")
+                    am = re.search(rf"(?m)^{v}\s*=\s*([\[{{(].*?^[\]}})])", ftxt, re.S)     # 대입 텍스트가 잘려 있을 수 있음
+                    if am:
+                        t = am.group(1)
                     if v == "REST_FRAMEWORK" and re.search(r"DEFAULT_PERMISSION_CLASSES[^\]]*IsAuthenticated", t):
                         self.drf_default[fn["repo"]] = _ev("drf-settings", "REST_FRAMEWORK.DEFAULT_PERMISSION_CLASSES = IsAuthenticated",
                                                            fn["file"], a["line"], fn["repo"])
@@ -202,8 +222,11 @@ class AuthDetector:
             argtxt = " ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, a.get("kv", {}).values()))
             if nm in PUB_ANNOS or S.public_like(nm):
                 return "PUBLIC", _ev("annotation", f"{where} @{nm}", fn["file"], a["line"], fn["repo"])
-            if nm in ("PreAuthorize", "Secured", "RolesAllowed") and re.search(r"permitAll|isAnonymous|IS_AUTHENTICATED_ANONYMOUSLY", argtxt):
+            if nm in ("PreAuthorize", "Secured", "RolesAllowed") and re.search(r"permitAll|isAnonymous|IS_AUTHENTICATED_ANONYMOUSLY|IS_ANONYMOUS", argtxt):
                 return "PUBLIC", _ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"])
+            if nm == "action" and "permission_classes" in (a.get("kv") or {}):
+                # DRF @action(detail=…, permission_classes=[AllowAny]) — 클래스 permission_classes 보다 우선
+                nm, argtxt = "permission_classes", str(a["kv"]["permission_classes"])
             if nm in ("permission_classes", "authentication_classes"):
                 inner = argtxt.strip()
                 if not re.search(r"\w", inner.replace("[", "").replace("]", "")) or "AllowAny" in inner or \
@@ -214,6 +237,14 @@ class AuthDetector:
                 return "REQUIRED", _ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"])
             if nm == "UseGuards" and not S.auth_like(argtxt):
                 continue
+            if nm == "ServletSecurity" and re.search(r"rolesAllowed|CONFIDENTIAL|DENY", argtxt):
+                return "REQUIRED", _ev("annotation", f"{where} @ServletSecurity({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"])
+            if nm == "requires" and fn.get("lang") == "python" and a.get("args"):
+                # Starlette @requires("authenticated") / @requires(["authenticated", "admin"])
+                return "REQUIRED", _ev("annotation", f"{where} @requires({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"])
+            if nm in ("authenticated", "auth_basic") and fn.get("lang") == "python":
+                # Tornado @tornado.web.authenticated / Bottle @auth_basic(check)
+                return "REQUIRED", _ev("annotation", f"{where} @{nm}", fn["file"], a["line"], fn["repo"])
             if nm in REQ_ANNOS or S.auth_like(nm):
                 return "REQUIRED", _ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"],
                                        fn["repo"])
@@ -226,7 +257,7 @@ class AuthDetector:
         g = self.g
         fn = g.funcs[fid]
         e = g.entries[fid]
-        repo, path = fn["repo"], e["path"]
+        repo, path = fn["repo"], (re.split(r"[#?]", e["path"] or "/")[0] or "/")   # /graphql#Query.x → /graphql
         evid = []
         c = self.classes_by_fid.get(fid)
 
@@ -280,6 +311,10 @@ class AuthDetector:
                     if "AllowAny" in pc:
                         return result("PUBLIC", _ev("drf", f"{cc['name']}.permission_classes = {pc}", cc["file"], cc["line"], repo))
                     return result("REQUIRED", _ev("drf", f"{cc['name']}.permission_classes = {pc}", cc["file"], cc["line"], repo))
+                gd = attrs.get("guards") or attrs.get("dependencies") or attrs.get("decorators") or attrs.get("method_decorators")
+                if gd and any(S.auth_like(t) for t in re.findall(r"\w+", gd)):
+                    # Litestar Controller.guards / Flask-RESTful method_decorators / Starlite dependencies
+                    return result("REQUIRED", _ev("class-guards", f"{cc['name']} 클래스 guards/decorators = {gd[:60]}", cc["file"], cc["line"], repo))
                 if any(b in ("LoginRequiredMixin", "PermissionRequiredMixin", "UserPassesTestMixin") for b in cc["bases"]):
                     return result("REQUIRED", _ev("mixin", f"{cc['name']}({', '.join(cc['bases'])})", cc["file"], cc["line"], repo))
             # Laravel 생성자 $this->middleware('auth')
@@ -296,6 +331,10 @@ class AuthDetector:
             pub = [m for m in mws if S.public_like(m)]
             am = [m for m in mws if not S.public_like(m) and (S.auth_like(m.split("(")[0]) or
                   any(S.auth_like(t) for t in re.findall(r"[A-Za-z_][\w:]*", m)))]
+            # 라우트 단위 명시적 예외(AllowAnonymous / withoutMiddleware / auth:false / nopriv / unless·ignore 경로)는 그룹 인증보다 우선
+            explicit = [m for m in mws if re.match(r"(?i)(AllowAnonymous|withoutMiddleware|public\(|optional_auth)", m)]
+            if explicit:
+                return result("PUBLIC", _ev("route-middleware", f"라우트 인증 예외 {', '.join(explicit)}", e["file"], e["line"], repo, e["code"]))
             if am:
                 return result("REQUIRED", _ev("route-middleware", f"라우트 미들웨어 {', '.join(am)}", e["file"], e["line"], repo, e["code"]))
             if pub and not am:
@@ -342,6 +381,10 @@ class AuthDetector:
             if hit:
                 return result("REQUIRED", _ev("gateway", f"{m['route']['kind']} {m['route']['path']} 인증 필터 {hit}",
                                               m["route"]["file"], 0, m["route"]["repo"]), evid)
+        # 7-1. 핸들러 본문 첫머리의 로그인 확인 (Next.js getServerSession, Sinatra halt 401, gqlgen ForContext, 레거시 PHP 세션 …)
+        bg = self._body_guard(fn)
+        if bg:
+            return result("REQUIRED", bg, evid)
         # 8. 추정
         if evid:
             return result("LIKELY", evid[0], evid)
@@ -358,11 +401,77 @@ class AuthDetector:
                                                         g.funcs[mid]["file"], call["line"], repo, call["code"]))
         if e["framework"] == "php-file":
             for call in g._calls_by_caller.get(fid, []):
+                if call["kind"] == "include":
+                    # include 대상 파일이 실제로 세션 확인 후 종료(exit/die)하면 확정
+                    bm = re.search(r"([\w.-]+\.php)", " ".join(a["text"] for a in call["args"]))
+                    for f2 in ({f["file"] for f in g.funcs.values() if f["repo"] == repo and f["kind"] == "file" and
+                                bm and f["file"].split("/")[-1] == bm.group(1)} if bm else set()):
+                        t2 = "\n".join(g._file_lines(repo, f2) or [])
+                        if re.search(r"(?is)if\s*\(\s*(!|empty\(|!isset\().{0,80}(\$_SESSION|is_?log|auth|user).{0,200}?\b(exit|die)\b", t2):
+                            return result("REQUIRED", _ev("php-include", f"include {f2}: 세션 확인 후 종료", fn["file"], call["line"], repo, call["code"]))
                 if call["kind"] == "include" and S.auth_like(" ".join(a["text"] for a in call["args"])):
                     return result("LIKELY", _ev("php-include", "인증/세션 체크 파일 include", fn["file"], call["line"], repo, call["code"]))
                 if "$_SESSION" in call["code"] and re.search(r"(?i)header|exit|die|redirect|location", call["code"]):
                     return result("LIKELY", _ev("php-session", "세션 검사 후 리다이렉트/종료", fn["file"], call["line"], repo, call["code"]))
         return {"status": "UNKNOWN", "decisive": None, "evidence": []}
+
+    # 강한 주체: 그 자체가 로그인 상태 (어떤 거부든 인증 검사)
+    _BG_STRONG = re.compile(r"(?i)(\bsession\b|getServerSession|getSession|\bauth\(\)|is_?authenticated|logged_?in|isLoggedIn|"
+                            r"ForContext|\$_SESSION|Auth::check|is_user_logged_in|current_?user|currentUser|"
+                            r"(req|request|ctx|context|locals|ctx\.state)\.(user|session|auth|principal|identity)\b|"
+                            r"context\[:current_user\]|\bprincipal\b|\bclaims\b|\bidentity\b)")
+    # 약한 주체(user 등): 거부가 401/403/로그인 이동이어야 인증 검사 (404·일반 예외는 조회 실패일 수 있음)
+    _BG_WEAK = re.compile(r"(?i)\b(user|token|jwt|auth)\b")
+    _BG_EXIT_AUTH = re.compile(r"(?i)\b(401|403|unauthori[sz]ed|unauthenticated|forbidden|not_?authenticated|"
+                               r"not_?logged_?in|login|signin|sign_in|AuthenticationError|AuthenticationException|"
+                               r"PermissionDenied|AccessDenied\w*|Challenge|wp_die)\b|/login")
+    _BG_EXIT_ANY = re.compile(r"(?i)\b(halt|raise|throw|abort|redirect|exit|die|return)\b")
+    _BG_CALL = re.compile(r"(?i)^\s*(\$this->|await\s+|return\s+)?(\w+\.)?(authenticate!|authenticate_user!|require_login!?|require_user!?|"
+                          r"ensure_logged_in|requireAuth\w*|ensureAuth\w*|checkLogin|check_login|requireLogin|auth_required|"
+                          r"requireUser\w*|assertLoggedIn|must_login|auth_redirect|require_authentication|protected!|"
+                          r"authorize!|requireSession|require_?(user_?)?session|ensure_?(user|session|signed_?in)\w*|"
+                          r"verify_?(jwt|token|session)\w*|login_required!?)(?![\w])")
+    # 본문 앞에서 이미 위험한 일을 한 뒤의 검사는 보호가 아니다 (apollo resolver 가 실행 후 user 확인 등)
+    _BG_DANGER = re.compile(r"\b(exec\w*|spawn\w*|system|popen|shell_exec|passthru|query|execute|eval|getoutput|check_output|"
+                            r"Command|Start|run|write|send|fetch|unlink|rm|delete\w*|save|update\w*)\s*[(`]")
+
+    def _body_guard(self, fn, depth=0):
+        """본문 앞쪽(최대 13줄)에서 로그인 여부를 확인하고 거부(401/로그인 이동/예외/종료)하는 코드.
+        위험 호출보다 먼저 와야 하고, 첫머리에서 부르는 프로젝트 헬퍼(protected! / requireUserId)는 한 단계 따라간다"""
+        if fn.get("kind") == "file" and fn.get("lang") != "php":
+            return None
+        try:
+            src = self.g._fn_src(fn) or ""
+        except Exception:  # noqa: BLE001
+            return None
+        lines = [ln for ln in src.split("\n") if ln.strip() and not ln.strip().startswith(("//", "#", "*", "/*"))][:13]
+        for i, ln in enumerate(lines):
+            st = ln.strip()
+            seg = re.sub(r"^.*?\{\s*(?=if\b)", "", st) if i == 0 else st     # 한 줄 람다: (req,res) => { if (!req.user) …
+            if i > 0 and self._BG_DANGER.search(seg) and not self._BG_CALL.match(seg):
+                return None
+            if self._BG_CALL.match(seg):
+                return _ev("body-guard", f"본문 인증 호출: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
+            hm = re.match(r"^\s*(?:await\s+|\$this->|self\.|this\.)?(\w+[!?]?)\s*(\(|$)", seg) if i > 0 and depth == 0 else None
+            if hm and hm.group(1) not in ("if", "return", "unless", "for", "while", "try", "const", "let", "var", "end"):
+                for hid in self.g.by_name.get((fn["repo"], hm.group(1)), [])[:3]:
+                    hf = self.g.funcs.get(hid)
+                    if hf is not None and hid != fn["id"]:
+                        ev = self._body_guard(hf, depth + 1)
+                        if ev:
+                            return _ev("body-guard", f"본문 인증 헬퍼 {hm.group(1)}: {ev['detail']}", fn["file"],
+                                       fn["line"] + i, fn["repo"], st)
+            if not re.search(r"(?i)^\s*(if|unless|guard)\b|\bunless\b|\bor\s+(raise|abort|halt)\b", seg):
+                continue
+            if not re.search(r"(?i)!|\bnot\b|\bunless\b|==\s*(nil|null|None|false)|===\s*(null|undefined)|is\s+None|\bempty\(", seg):
+                continue
+            win = " ".join(x.strip() for x in lines[i:i + 3])
+            if self._BG_STRONG.search(seg) and self._BG_EXIT_ANY.search(win) and \
+                    not re.search(r"(?i)\b(404|not_?found)\b", win[:200]):
+                return _ev("body-guard", f"본문 로그인 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
+            if self._BG_WEAK.search(seg) and self._BG_EXIT_AUTH.search(win):
+                return _ev("body-guard", f"본문 로그인 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
+        return None
 
     def _laravel_route(self, e, fn):
         g = self.g

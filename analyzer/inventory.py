@@ -39,6 +39,10 @@ FRAMEWORK_SIGNS = [
     ("fastify", ["\"fastify\""]),
     ("next", ["\"next\""]),
     ("nuxt", ["\"nuxt\""]),
+    ("remix", ["\"@remix-run/node\"", "\"@remix-run/server-runtime\"", "\"@remix-run/cloudflare\"", "\"@react-router/node\""]),
+    ("sveltekit", ["\"@sveltejs/kit\""]),
+    ("astro", ["\"astro\""]),
+    ("solid-start", ["\"@solidjs/start\""]),
     ("react", ["\"react\""]),
     ("vue", ["\"vue\""]),
     ("angular", ["\"@angular/core\""]),
@@ -68,7 +72,8 @@ FRAMEWORK_SIGNS = [
 FRONTEND_FW = {"react", "vue", "angular", "next", "nuxt"}
 SERVER_FW = {"spring-boot", "express", "nestjs", "koa", "fastify", "fastapi", "flask", "django",
              "gin", "echo", "fiber", "laravel", "symfony", "codeigniter", "slim", "yii", "servlet", "struts",
-             "tornado", "aiohttp", "sanic", "hapi", "chi", "gorilla", "aspnet", "rails", "sinatra"}
+             "tornado", "aiohttp", "sanic", "hapi", "chi", "gorilla", "aspnet", "rails", "sinatra",
+             "remix", "sveltekit", "solid-start"}     # 풀스택(loader/action/+server) 프레임워크는 서버 코드가 있다
 # 서버 렌더링 프론트(Next/Nuxt)는 API 라우트/SSR 이 있어 서버 역할도 한다
 SSR_FW = {"next", "nuxt"}
 GATEWAY_FW = {"spring-cloud-gateway", "zuul"}

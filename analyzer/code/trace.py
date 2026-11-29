@@ -117,6 +117,15 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
         if a.get("line", 0) > gd.get("line", 0) and re.search(r"(?i)unquote|urldecode|rawurldecode|decodeURI|b64decode|base64_decode|"
                                                               r"URLDecoder\.decode|html_entity_decode|unescape", a.get("text", "")):
             return True
+    # 허용 문자 정규식이 유형에 비해 넓음: eval 앞 /^[\w\s+\-*\/().,]+$/ 는 문자+괄호 → 함수 호출 가능 (system(...))
+    rx = re.search(r"""(preg_match|re\.(?:fullmatch|match|search)|matches|test|match)\s*\(\s*[r]?(['"/])(.*?)\2""", t)
+    if rx and cat in ("CODE", "SSTI", "CMDI"):
+        cls = "".join(re.findall(r"\[([^\]]*)\]", rx.group(3))) + (" \\w" if "\\w" in rx.group(3) else "")
+        letters = bool(re.search(r"\\w|a-z|A-Z", cls))
+        if cat in ("CODE", "SSTI") and letters and "(" in cls:
+            return True
+        if cat == "CMDI" and re.search(r"[;|&`$]", cls):
+            return True
     if cat in ("PATH", "LFI") and re.search(r"(?i)starts?with", t) and not _NORM_RX.search(t):
         if not any(_NORM_RX.search(a.get("text", "")) for a in (fn.get("assigns") or {}).get(gd["var"], [])):
             return True
@@ -184,6 +193,8 @@ def _safe_param(fn: dict, name: str, cat: str = "") -> bool:
     except ValueError:
         pass
     t = (fn.get("param_types") or {}).get(name, "")
+    if re.search(r"\b(byte|char|Byte|Character|sbyte)\s*\[\s*\]|\[\]\s*(byte|rune)\b", str(t)):
+        return False                      # byte[] / char[] / []byte 는 임의 데이터 (역직렬화·XML·파일 내용)
     t = re.sub(r"^(Optional|Annotated|Mono|List)\[|\]$", "", str(t)).split("[")[0].split("<")[0].strip()
     return t in SAFE_PARAM_TYPES
 

@@ -240,6 +240,15 @@ def visit_go(self: FileExtractor, node: Node):
             self.add_call(node, name, _t(recv, self.src) if recv is not None else "", args,
                           kind="new" if ctor else "call")
             _go_route(self, node, name, recv, args, groups)
+            # 포인터로 채우는 바인딩: c.ShouldBindJSON(&req) / json.Unmarshal(body, &req) / dec.Decode(&req) → req 에 그 값을 대입
+            if re.match(r"^(ShouldBind\w*|Bind\w*|MustBind\w*|BodyParser|QueryParser|ParamsParser|Decode|Unmarshal|"
+                        r"UnmarshalJSON|Scan|Parse\w*Into)$", name) and args:
+                tgt = next((a for a in reversed(args) if a.type == "unary_expression" and _t(a, self.src).startswith("&")), None)
+                if tgt is not None:
+                    var = _t(tgt, self.src).lstrip("&").strip()
+                    if re.match(r"^[A-Za-z_]\w*(\.\w+)*$", var):
+                        src_node = node if name not in ("Unmarshal",) else args[0]
+                        self.add_assign(var, src_node, node.start_point[0] + 1)
     self.visit_children(node, self.visit_go)
 
 
@@ -517,8 +526,25 @@ def visit_csharp(self: FileExtractor, node: Node):
     elif ty == "object_creation_expression":
         tyn = node.child_by_field_name("type")
         args, names = _cs_args(self, node.child_by_field_name("arguments"))
+        init = node.child_by_field_name("initializer") or _first(node, ("initializer_expression",))
+        if init is not None:
+            # 개체 이니셜라이저: new ProcessStartInfo { FileName = "/bin/bash", Arguments = $"-c \"{x}\"" } → 이름 있는 인자로
+            for asg in _named(init):
+                if asg.type == "assignment_expression":
+                    lft, rgt = asg.child_by_field_name("left"), asg.child_by_field_name("right")
+                    if lft is not None and rgt is not None:
+                        args.append(rgt)
+                        names.append(_t(lft, self.src).strip())
         if tyn is not None:
-            self.add_call(node, _t(tyn, self.src).split("<")[0].split(".")[-1], "new", args, kind="new", arg_names=names)
+            call = self.add_call(node, _t(tyn, self.src).split("<")[0].split(".")[-1], "new", args, kind="new", arg_names=names)
+            if call is not None and init is not None:
+                # 보고 위치: 위험한 속성이 설정된 줄 (Arguments = $"-c \"{x}\"" / CommandText = "..." + x)
+                for a, nm in zip(args, names):
+                    if nm in ("Arguments", "CommandText", "FileName", "Url", "RequestUri", "Command", "Query", "Path") and \
+                            a.start_point[0] > node.start_point[0] and not _lit(self, a):
+                        call["line"] = a.start_point[0] + 1
+                        call["code"] = self.code_line(call["line"])
+                        break
     self.visit_children(node, self.visit_csharp)
 
 

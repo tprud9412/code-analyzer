@@ -50,8 +50,11 @@ PRINCIPAL_RE = re.compile(
     r"\$this->getUser\(\)|\$this->Auth->user|getAuthenticatedUser|get_authenticated_user|request\.auth\b|"
     r"get_jwt_identity|\buser\.identity\b|req\.session\.(user|uid|userId)|session\(\s*['\"](user|uid|user_id)|"
     r"currentUserId|current_user_id|getUserId\(\)|\$this->session->userdata\(\s*['\"](user|uid|id)|"
-    r"\$this->user\b|@CurrentUser|ctx\.user\b|context\.user\b|info\.context\.user)")
-OWNER_CMP_RE = re.compile(r"(?i)(owner|user|member|account|writer|author|creator|tenant|uid)\w*\s*(==|!=|===|!==|"
+    r"\$this->user\b|@CurrentUser|ctx\.user\b|context\.user\b|info\.context\.user|"
+    # C# 컨트롤러 기반 클래스의 로그인 사용자 속성: CurrentEmployeeId / CurrentUserId / CurrentAccount
+    r"\bCurrent(Employee|User|Member|Account|Customer|Tenant|Staff|Org\w*)\w*\b|\bcurrent_(employee|member|account|customer|tenant)\w*)")
+OWNER_CMP_RE = re.compile(r"(?i)(owner|user|member|account|writer|author|creator|tenant|uid|employee|customer|staff|patient|"
+                          r"student|org)\w*\s*(==|!=|===|!==|"
                           r"\.equals\(|\.eq\(|\bis\b)|\.equals\([^)]*(owner|user|member|uid)|(owner|user|member)_?id\b")
 DENY_RE = re.compile(
     r"(?i)(throw\s+new\s+\w*(Forbidden|AccessDenied|Unauthori[sz]ed|PermissionDenied|NotAuthori[sz]ed|NoPermission|"
@@ -100,11 +103,16 @@ DAO_RECV_RE = re.compile(r"(?i)(repo|repository|dao|mapper|store|model|objects|\
                          r"\bsqlx\b|\bpool\b|\.db\b|\bthis\.db\b)")
 DATA_WRITE_RE = re.compile(r"(?i)^(save\w*|insert\w*|update\w*|delete\w*|remove\w*|persist|merge|create\w*|destroy\w*|"
                            r"upsert\w*|modify\w*|executeUpdate|bulk\w*|replace\w*|drop\w*|truncate\w*|"
-                           r"findByIdAndUpdate|findOneAndUpdate|findByIdAndDelete|findOneAndDelete|forceFill|fill)$")
+                           r"findByIdAndUpdate|findOneAndUpdate|findByIdAndDelete|findOneAndDelete|forceFill|fill|"
+                           # EF Core: _db.Expenses.Add / Remove / SaveChangesAsync / Entry(x).CurrentValues.SetValues
+                           r"add(async|range)?|remove(range)?|save_?changes\w*|set_?values|attach|execute_?update\w*|execute_?delete\w*)$")
 DATA_READ_RE = re.compile(r"(?i)^(find\w*|get\w*By\w*|getById|getOne|select\w*|load\w*|fetch\w*|query\w*|read\w*|"
                           r"exists\w*|count\w*|search\w*|list\w*|retrieve\w*|filter|all|first|where\w*|aggregate|"
                           r"executeQuery|execute|raw|get_or_404|first_or_404|one_or_404|one_or_none|get_or_none|filter_by|"
-                          r"get_object_or_404|get_list_or_404|scalars?|one)$")
+                          r"get_object_or_404|get_list_or_404|scalars?|one|"
+                          # EF Core / LINQ: _db.Expenses.FirstOrDefaultAsync(e => e.Id == id)
+                          r"first\w*|single\w*|last\w*|to_?list\w*|to_?array\w*|any(async)?|"
+                          r"find_?async|get_?async)$")
 STATE_ACT_RE = re.compile(r"(?i)^(mark\w*|approve\w*|confirm\w*|complete\w*|refund\w*|cancel\w*|pay\w*|charge\w*|"
                           r"withdraw\w*|transfer\w*|issue\w*|grant\w*|reward\w*|settle\w*|ship\w*|activate\w*|"
                           r"publish\w*|accept\w*|reject\w*|finali[sz]e\w*|redeem\w*|use(Coupon|Point)\w*|"
@@ -141,8 +149,10 @@ INPUT_ANNOS = {"RequestParam": "query/form", "PathVariable": "path", "RequestBod
                "Param": "path", "Query": "query", "Body": "body", "Headers": "header", "UploadedFile": "multipart",
                "UploadedFiles": "multipart", "Req": "request",
                # GraphQL 인자: Spring @Argument, DGS @InputArgument, NestJS @Args, type-graphql @Arg, MicroProfile @Name
-               "Argument": "graphql", "InputArgument": "graphql", "Args": "graphql", "Arg": "graphql"}
-BIND_ANNOS = {"RequestBody", "ModelAttribute", "Body", "RequestPart"}
+               "Argument": "graphql", "InputArgument": "graphql", "Args": "graphql", "Arg": "graphql",
+               # ASP.NET Core 바인딩
+               "FromBody": "body", "FromForm": "form", "FromQuery": "query", "FromRoute": "path", "FromHeader": "header"}
+BIND_ANNOS = {"RequestBody", "ModelAttribute", "Body", "RequestPart", "FromBody", "FromForm"}
 DTO_IGNORE_ANNOS = {"JsonIgnore", "JsonBackReference", "Transient", "JsonIgnoreProperties"}
 SIMPLE_TYPES = {"String", "Integer", "int", "Long", "long", "Boolean", "boolean", "Double", "double", "Float", "float",
                 "BigDecimal", "BigInteger", "Short", "short", "Byte", "byte", "Character", "char", "UUID", "Date",
@@ -346,6 +356,10 @@ class LogicAnalyzer:
             nm = next(a["name"] for a in fn.get("annotations", []) if a["name"] in self.learned)
             r["role"].append(_ev("learned", f"프로젝트 권한 데코레이터 @{nm} ({self.learned[nm][3]}에서 학습)",
                                  fn["repo"], fn["file"], fn["line"], annos[:200]))
+        # FastAPI 의존성: admin: User = Depends(require_admin) / Security(get_current_user, scopes=["admin"])
+        deps = " ".join(str(v) for v in (fn.get("param_defaults") or {}).values() if re.search(r"\b(Depends|Security)\(", str(v)))
+        if deps and (ROLE_RE.search(deps) or re.search(r"(?i)(admin|staff|superuser|role|perm\w*|scope)", deps)):
+            r["role"].append(_ev("dependency", "의존성 역할 검사: " + deps[:120], fn["repo"], fn["file"], fn["line"], deps[:200]))
         if PRINCIPAL_RE.search(" ".join("@" + a for a in sum(fn.get("param_annos", []), []))) or \
                 any(re.match(r"^(java\.security\.)?Principal$|^Authentication$|^\w*UserDetails$|^OidcUser$", str(t))
                     for t in (fn.get("param_types") or {}).values()):
@@ -358,7 +372,11 @@ class LogicAnalyzer:
                 # 객체를 넘기는 권한 검사 = 객체 단위(소유/접근) 검사: denyAccessUnlessGranted('access', $customer),
                 # $this->authorize('update', $post), has_perm('x', obj), can?(:update, @ticket), policy.allows(user, obj)
                 r["owner_cmp"].append(_ev("code", "객체 단위 권한 검사(voter/policy)", fn["repo"], fn["file"], no, st))
-            if ROLE_RE.search(st):
+            if ROLE_RE.search(st) and not (
+                    # 역할 값을 '설정'하는 대입은 검사가 아니다: forceFill(['is_admin' => true]) / user.role = 'admin' / {role: 'admin'}
+                    re.search(r"""(?i)['"]?\b(is_?admin|role|roles|is_?staff|is_?superuser|admin)\b['"]?\s*(=>|(?<![=!<>])=(?!=)|:)\s*""", st)
+                    and not re.search(r"(?i)==|!=|\bif\b|\bunless\b|abort|deny|forbid|authorize|throw|raise|return\s+40|"
+                                      r"has_?role|has_?any_?role|isGranted|can\(|cannot|Gate::|in_array|includes\(|\?\s*", st)):
                 r["role"].append(_ev("code", "권한/역할 검사 코드", fn["repo"], fn["file"], no, st))
             elif self.learned and any(m in self.learned for m in re.findall(r"(\w+)\s*\(", st)):
                 nm = next(m for m in re.findall(r"(\w+)\s*\(", st) if m in self.learned)
@@ -436,6 +454,19 @@ class LogicAnalyzer:
                 bool(g.funcs[fid]["lang"] == "ruby" and re.match(r"^(?:[A-Z]\w*::)*[A-Z]\w*$|^@?current_\w+\.\w+$", c["recv"] or "") and
                      nm in ("find", "find_by", "find_by!", "where", "all", "first", "last", "destroy", "destroy_all", "delete",
                             "delete_all", "update", "update_all", "create", "create!", "find_or_create_by", "pluck", "exists?"))
+            if not dao and c["recv"]:
+                # 필드 선언 타입으로 판단: private final ItemRepository items; → items.findBy…()
+                root = re.sub(r"^(this|self)\.", "", c["recv"]).split(".")[0].split("(")[0]
+                cl = self.cls_by_fid.get(fid)
+                ftype = ((cl or {}).get("fields") or {}).get(root) or ""
+                if re.search(r"(?i)(repository|repo|dao|mapper|dbcontext|context|store|template|entitymanager|session|"
+                             r"querier|queries|gateway)$", ftype.split("<")[0]):
+                    dao = True
+            # SQLAlchemy db.get(Booking, id) / session.get(Model, id) / query(Model).get(id)
+            if nm == "get" and c["args"] and re.match(r"^[A-Z]\w*$", (c["args"][0].get("text") or "").strip()) and \
+                    re.search(r"(?i)(^|\.)(db|session|db_?session|s|sess)$|\bsession\(\)$", c["recv"] or ""):
+                out.append({"op": "read", "call": c, "idx": idx})
+                continue
             # Eloquent: Ticket::findOrFail($id) / ActiveRecord: Ticket.find(params[:id]), current_user.tickets.find(id)
             sqltxt = " ".join(a.get("text", "") for a in c["args"][:2])
             asg = g.funcs.get(fid, {}).get("assigns") or {}
@@ -457,11 +488,14 @@ class LogicAnalyzer:
                 sqltxt += " " + _var(c["args"][0].get("text", ""))
             if not c["args"] and c.get("recv"):
                 sqltxt = _var(c["recv"])
-            if nm in ("query", "execute", "exec", "raw", "executeQuery", "executeUpdate", "executeLargeUpdate", "update", "run", "all", "get",
-                      "fetchone", "fetchall", "prepare", "statement", "select", "insert", "delete") and \
+            raw_sql = nm in ("ExecuteSqlRaw", "ExecuteSqlRawAsync", "ExecuteSqlInterpolated", "ExecuteSqlInterpolatedAsync", "ExecuteSql",
+                             "ExecuteSqlAsync", "FromSqlRaw", "FromSqlInterpolated", "SqlQuery", "SqlQueryRaw", "Execute", "ExecuteAsync",
+                             "QueryAsync", "QueryFirstOrDefaultAsync", "whereRaw", "selectRaw", "statement", "unprepared")
+            if (nm in ("query", "execute", "exec", "raw", "executeQuery", "executeUpdate", "executeLargeUpdate", "update", "run", "all", "get",
+                       "fetchone", "fetchall", "prepare", "statement", "select", "insert", "delete") or raw_sql) and \
                     re.search(r"(?i)\b(UPDATE\s+\w+\s+SET|INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|REPLACE\s+INTO)\b", sqltxt):
                 out.append({"op": "write", "call": c, "idx": idx})
-            elif nm in ("query", "execute", "exec", "raw", "executeQuery", "all", "get", "select", "fetchone", "fetchall", "prepare") and \
+            elif (nm in ("query", "execute", "exec", "raw", "executeQuery", "all", "get", "select", "fetchone", "fetchall", "prepare") or raw_sql) and \
                     re.search(r"(?i)\bSELECT\b[\s\S]*\bFROM\b", sqltxt):
                 out.append({"op": "read", "call": c, "idx": idx})
             elif nm in ("add", "add_all", "commit", "flush", "bulk_save_objects", "bulk_insert_mappings", "bulk_update_mappings") and \
@@ -474,7 +508,8 @@ class LogicAnalyzer:
             elif nm in ("get", "get_or_create", "in_bulk") and re.search(r"(^|\.)objects$|\.objects\.\w+\(.*\)$", c["recv"] or ""):
                 out.append({"op": "read", "call": c, "idx": idx})        # Django Model.objects.get(pk=x)
             elif (nm.startswith(("debit", "credit", "decrease", "increase", "deduct", "withdraw", "deposit", "transfer", "charge",
-                                 "refund", "consume", "reserve", "redeem", "add", "subtract", "minus", "plus", "incr", "decr")) and
+                                 "refund", "consume", "reserve", "redeem", "add", "subtract", "minus", "plus", "incr", "decr",
+                                 "adjust", "allocate", "release", "book", "claim", "settle")) and
                   re.search(r"(?i)repo|dao|mapper|service|store|db|repository", c["recv"] or "")):
                 out.append({"op": "write", "call": c, "idx": idx})
         return out
@@ -565,7 +600,8 @@ class LogicAnalyzer:
                     else:
                         add(m.group(1), where or "request", line.strip(), no)
             if WHOLE_BODY_RE.search(re.sub(r"^.*?[=(,]\s*", "", line.strip()).rstrip(");,")) or \
-                    re.search(r"(req\.body|request\.body|\$request->all\(\)|\$_POST\b|request\.json\b|request\.data\b)(?![.\[\w])", line):
+                    re.search(r"(req\.body|request\.body|\$request->all\(\)|\$_POST\b|request\.json\b|request\.data\b)(?![.\[\w])", line) or \
+                    re.search(r"\$request->(all|except|input|post)\(\s*(\[[^\]]*\])?\s*\)", line):
                 add("(요청 본문 전체)", "body", line.strip(), no, whole=True)
         return out
 
@@ -969,6 +1005,15 @@ class LogicAnalyzer:
         if admin_like and not p["role"]:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
+        dec = (p["auth"].get("decisive") or {}) if isinstance(p.get("auth"), dict) else {}
+        if auth == "PUBLIC" and not public_flow and re.search(
+                r"(?i)AllowAnonymous|PermitAll|permitAll|anonymous|@Public|withoutMiddleware|IS_ANONYMOUS|skip|exempt|nopriv",
+                (dec.get("detail") or "") + " " + (dec.get("code") or "")) and (
+                admin_like or re.search(r"(?i)(reset|password|passwd|role|promote|grant|export|download|report|payroll|salary|"
+                                        r"api_?key|token|secret|delete|purge|impersonat|refund|withdraw|transfer|config|backup)",
+                                        (e.get("path") or "") + " " + fn["name"])):
+            score += 5
+            flags.append(f"민감 기능에 명시적 공개 예외가 걸려 있음 ({(dec.get('detail') or '')[:70]}) — 의도된 공개인지 확인")
         # 조건 없는 전체 삭제/초기화 (DELETE FROM t / TRUNCATE / deleteAll / destroy_all) 를 역할 검사 없이 수행
         mass = next((d for d in writes if re.search(
             r"""(?i)\bDELETE\s+FROM\s+["`\[]?\w+["`\]]?\s*(["'`;)]|$)|\bTRUNCATE\s+(TABLE\s+)?\w+|\bDROP\s+TABLE\b|"""
@@ -1154,9 +1199,15 @@ class LogicAnalyzer:
             var = inp["name"]
             if var == "(요청 본문 전체)":
                 flows = []
+                # 본문 전체를 담은 별칭: const updates = { ...req.body } / data = request.get_json() / $data = $request->all()
+                aliases = {v for v, lst in (fn.get("assigns") or {}).items() for a in lst
+                           if WHOLE_BODY_RE.search(a.get("text", "")) or
+                           re.match(r"^\{\s*\.\.\.(req|request|ctx\.request)\.body\s*\}?$|^Object\.assign\(\s*\{\}\s*,\s*(req|request)\.body",
+                                    (a.get("text") or "").strip())}
                 for c in g._calls_by_caller.get(fid, []):
                     for a in c["args"]:
-                        if WHOLE_BODY_RE.search(a.get("text", "")) or re.match(r"^\{\s*\.\.\.(req|request)\.body", a.get("text", "")):
+                        if WHOLE_BODY_RE.search(a.get("text", "")) or re.match(r"^\{\s*\.\.\.(req|request)\.body", a.get("text", "")) or \
+                                (a.get("text") or "").strip() in aliases:
                             nm = c["name"]
                             flows.append({"steps": [_ev("flow", f"{c['recv'] + '.' if c['recv'] else ''}{nm}(요청 본문 전체)", fn["repo"], fn["file"], c["line"], c["code"])],
                                           "sink": nm, "write": bool(DATA_WRITE_RE.match(nm) or re.match(r"(?i)^(assign|merge|fill|forceFill|set\w*|update\w*|create\w*)$", nm))})
@@ -1311,8 +1362,10 @@ class LogicAnalyzer:
                     continue
                 if TX_RE.search(st) and not tx_ev:
                     tx_ev.append(_ev("transaction", st[:120], rfn["repo"], rfn["file"], no, st))
-                if LOCK_RE.search(st) or ATOMIC_SQL.search(st):
+                am = ATOMIC_SQL.search(st)
+                if LOCK_RE.search(st) or (am and re.search(r"(?i)\bWHERE\b.*\b" + re.escape(am.group(1)) + r"\b\s*(>=|>|<=|<)", st)):
                     prot.append(_ev("lock", "잠금/원자적 갱신", rfn["repo"], rfn["file"], no, st))
+                # (SET qty = qty - ? 이지만 WHERE qty >= ? 조건이 없으면 보호로 치지 않음: 앞단 확인과 분리돼 초과 차감 가능)
                 st_nostr = _STR_LIT.sub('""', st)
                 if COUNTER_RE.search(st_nostr) and ARITH_RE.search(st_nostr):
                     rmw.append(_ev("read-modify-write", "한정 자원 값 계산/비교", rfn["repo"], rfn["file"], no, st))
@@ -1325,6 +1378,9 @@ class LogicAnalyzer:
         for lst in g.classes.values():
             for c in lst:
                 if c["repo"] == fn["repo"] and any(a.get("name") == "Version" for v in (c.get("field_annos") or {}).values() for a in v):
+                    # 원문 SQL 로 갱신하면(jdbc.update("UPDATE items SET ...")) JPA @Version 이 적용되지 않는다
+                    if any(re.search(r"(?i)[\"']\s*UPDATE\s+\w+\s+SET\b", l) for b in texts.values() for _, l in b):
+                        continue
                     if any(c["name"] in " ".join(l for _, l in b) for b in texts.values()):
                         prot.append(_ev("lock", f"엔티티 {c['name']} @Version (낙관적 잠금)", c["repo"], c["file"], c["line"]))
         reads = [d for d in p["data"] if d["op"] == "read"]
@@ -1376,12 +1432,17 @@ class LogicAnalyzer:
             for no, line in body:
                 if re.search(r"if\s*\(?\s*(!|not\s+)?\s*[\w$.\[\]'\"]+\.(includes|has|contains|exists|containsKey|indexOf|some|find)\(|"
                              r"if\s*\(?\s*(!|not\s+)\s*(await\s+)?[\w$.]*(exists|findOne|find_one|count|isPresent|first)\w*\(|"
-                             r"if\s*\(?.*\b(count|length|size)\w*\(?\)?\s*(===?|==|<)\s*0", line):
+                             r"if\s*\(?.*\b(count|length|size)\w*\(?\)?\s*(===?|==|<)\s*0|"
+                             # repo.overlapping_bookings(...) > 0 / exists_by_x(...) / conflicts(...).Any()
+                             r"if\s*\(?.*\b\w*(count|overlap|exist|conflict|duplicate|taken|clash|booked|reserved)\w*\s*\([^)]*\)\s*"
+                             r"(\)\s*)?(>|>=|!=|==)\s*0|"
+                             # 상태 확인 후 갱신: if (expense.Status != Approved) return / if order.state == 'paid': raise
+                             r"if\s*\(?.*\.\s*(status|state|Status|State|is_?paid|IsPaid|paid|used|redeemed|processed)\b\s*(!==?|==|!=|is\s+not|is)\s*", line):
                     cta.append((rf, no, line.strip()))
         cta_prot = [x for x in prot if not re.search(r"\$inc|increment|decrement|Atomic|SET\s+\w+\s*=\s*\w+\s*[-+]",
                                                      str(x.get("code", "")) + str(x.get("detail", "")), re.I)]
         if cta and (writes or any(re.search(r"\.(update|save|insert|create|push|set)\w*\(", l) for b in texts.values() for _n, l in b)) \
-                and not cta_prot and not tx_ev:
+                and not cta_prot:      # 트랜잭션은 확인-후-쓰기 경쟁을 막지 못한다 (기본 격리 수준)
             rf, no, line = cta[0]
             rfn = g.funcs[rf]
             out.append({

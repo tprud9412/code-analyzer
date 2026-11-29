@@ -281,6 +281,13 @@ rule("php-guzzle", "SSRF", "high", "php", ["get", "post", "put", "delete", "patc
 rule("php-unserialize", "DESER", "critical", "php", ["unserialize"], recv="", nocode=r"allowed_classes['\"]?\s*=>\s*false")
 rule("php-header-location", "REDIRECT", "medium", "php", ["header"], recv="", code=r"(?i)location")
 rule("php-redirect", "REDIRECT", "medium", "php", ["redirect", "away"], args="all")
+# Laravel redirect()->to($url) / Redirect::to($url) / redirect()->intended($url)
+rule("php-laravel-redirect-to", "REDIRECT", "medium", "php", ["to", "intended", "guest"], recv=r"(?i)^redirect\(\)$|^Redirect$|redirector",
+     args=[0], require_source=True)
+# Laravel/Symfony 업로드: 클라이언트가 보낸 파일 이름/확장자 그대로 저장 (->move(dir, getClientOriginalName()) / storeAs(dir, 원본 이름))
+rule("php-upload-client-name", "UPLOAD", "high", "php", ["move", "storeAs", "storePubliclyAs", "putFileAs"],
+     args="all",
+     ctx=r"getClientOriginalName\(\)|getClientOriginalExtension\(\)|\$_FILES\[", always=True)
 rule("php-echo", "XSS", "medium", "php", ["echo", "print"], kind="output", args="all", require_source=True)
 rule("php-printf", "XSS", "medium", "php", ["printf", "vprintf", "print_r"], recv="", args="all", require_source=True)
 rule("php-symfony-response", "XSS", "medium", "php", ["Response"], recv="new", kind="new", require_source=True)
@@ -899,7 +906,7 @@ rule("py-weak-ssl-version", "CONFIG", "medium", "python", ["wrap_socket", "SSLCo
 rule("py-paramiko-autoadd", "CONFIG", "medium", "python", ["set_missing_host_key_policy"], ctx=r"AutoAddPolicy|WarningPolicy", always=True)
 rule("py-weak-cipher", "CONFIG", "medium", "python", ["new", "ARC4", "Blowfish", "CAST5", "IDEA", "SEED", "TripleDES", "ECB"], recv=r"(?i)^(DES|DES3|ARC2|ARC4|Blowfish|XOR|CAST|algorithms|modes|Crypto\.Cipher\.\w+|Cryptodome\.Cipher\.\w+)$", always=True)
 rule("py-weak-key-size", "CONFIG", "medium", "python", ["generate_private_key", "generate", "generate_parameters"], ctx=r"key_size\s*=\s*(512|768|1024)\b|\bgenerate\(\s*(512|768|1024)\b|SECP192R1|SECT163", always=True)
-rule("py-cors-wildcard", "CONFIG", "medium", "python", ["add_middleware", "CORS", "CORSMiddleware"], ctx=r"allow_origins\s*=\s*\[\s*['\"]\*['\"]|origins\s*=\s*['\"]\*['\"]", always=True)
+rule("py-cors-wildcard", "CONFIG", "medium", "python", ["add_middleware", "CORS", "CORSMiddleware"], ctx=r"allow_origins\s*=\s*\[\s*['\"]\*['\"]|origins\s*=\s*['\"]\*['\"]|allow_origin_regex\s*=\s*[rf]?['\"]\^?\.[*+]", always=True)
 rule("java-mongo-parse", "NOSQLI", "high", "java", ["parse"], recv=r"^(BasicDBObject|Document|BsonDocument|JSON|BasicDBObjectBuilder)$", args=[0], require_source=True)
 rule("java-mongo-where", "NOSQLI", "high", "java", ["where"], recv=r"^Filters$", args=[0])
 rule("java-mongo-where-obj", "NOSQLI", "high", "java", ["BasicDBObject", "Document", "BsonString"], recv="new", kind="new", code=r"\$where", args=[1])
@@ -1324,7 +1331,10 @@ rule("go-sql", "SQLI", "critical", "go", ["Query", "QueryRow", "Exec", "Prepare"
 rule("go-sql-ctx", "SQLI", "critical", "go", ["QueryContext", "QueryRowContext", "ExecContext", "PrepareContext", "SelectContext",
                                               "GetContext", "QueryxContext"],
      recv=r"(?i)(^|\.)(db|tx|conn|con|stmt|sqlx|pool|database|\w*db)$|\.DB$", args=[1], concat=True)
-rule("go-exec", "CMDI", "critical", "go", ["Command", "CommandContext"], recv=r"^exec$", args="all")
+# 인자 배열 방식(exec.Command("git", "-C", dir, "checkout", ref))은 셸을 거치지 않는다: 실행 파일이 셸이 아닌 리터럴이면 제외
+# (sh -c / bash / cmd / powershell 이거나 실행 파일이 변수면 모든 인자를 명령문으로 본다)
+rule("go-exec", "CMDI", "critical", "go", ["Command", "CommandContext"], recv=r"^exec$", args="all",
+     nocode=r"""Command(Context)?\(\s*(\w+\s*,\s*)?["'`](?!(/bin/|/usr/bin/)?(ba|z|da|k)?sh["'`]|cmd(\.exe)?["'`]|powershell|pwsh)[^"'`]+["'`]""")
 rule("go-syscall-exec", "CMDI", "critical", "go", ["Exec", "StartProcess", "ForkExec"], recv=r"^(syscall|os)$", args=[0, 1])
 rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll", "Rename",
                                        "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate", "Lstat", "Stat"],
@@ -1345,10 +1355,17 @@ rule("go-template-html", "XSS", "high", "go", ["HTML", "JS", "HTMLAttr", "URL", 
 rule("go-ctx-html", "XSS", "high", "go", ["Data", "String"], recv=r"^(c|ctx)$", args="all", code=r"(?i)text/html|\"<")
 rule("go-template-parse", "SSTI", "high", "go", ["Parse"], recv=r"(?i)template|tmpl|\.New\(", args=[0])
 rule("go-weak-hash", "CONFIG", "low", "go", ["New", "Sum"], recv=r"^(md5|sha1)$", args=[], always=True)
-rule("go-weak-rand", "CONFIG", "low", "go", ["Intn", "Int", "Int63", "Int31", "Int31n", "Int63n", "Uint32", "Uint64", "Read"],
+rule("go-weak-rand", "CONFIG", "low", "go", ["Intn", "Int", "Int63", "Int31", "Int31n", "Int63n", "Uint32", "Uint64", "Read",
+                                          "Seed", "NewSource"],
      # 같은 파일에서 토큰/비밀값을 다룰 때만 (시뮬레이션·셔플 용도의 math/rand 는 제외)
+     # rand 는 math/rand 를 별칭 없이 가져왔을 때만 (crypto/rand 를 rand 로, math/rand 를 mrand 로 쓰는 파일 오탐 방지)
      recv=r"^rand$", args=[], always=True,
-     if_file=r"(?s)\"math/rand(/v2)?\".*(?i:token|otp|secret|passw|nonce|salt|session_?id|reset|invite|coupon|apikey|api_key)")
+     if_file=r"(?s)(?:^|\n)[ \t]*(?:import[ \t]+)?\"math/rand(/v2)?\".*(?i:token|otp|secret|passw|nonce|salt|session_?id|reset|invite|coupon|apikey|api_key)")
+# math/rand 를 별칭(mrand)으로 쓰거나 rand.New(rand.NewSource(..)) 로 만든 생성기 변수(shareRand.Intn)
+rule("go-weak-rand-alias", "CONFIG", "low", "go", ["Intn", "Int", "Int63", "Int31", "Int31n", "Int63n", "Uint32", "Uint64", "Read",
+                                                "Seed", "NewSource", "Perm", "Shuffle"],
+     recv=r"(?i)^(?!rand$)\w*(rand|rng|rnd)\w*$", args=[], always=True,
+     if_file=r"(?s)(?:^|\n)[ \t]*(?:import[ \t]+)?\w+[ \t]+\"math/rand(/v2)?\".*(?i:token|otp|secret|passw|nonce|salt|session_?id|reset|invite|coupon|apikey|api_key|share)")
 rule("go-unmarshal-yaml", "DESER", "medium", "go", ["Unmarshal"], recv=r"^yaml$", args=[0], require_source=True,
      if_file=r"gopkg\.in/yaml\.v2")
 # --- C#
@@ -1471,6 +1488,12 @@ for _r in _R:
         _r["if_file"] = _LIB_GATES[_r["id"]]
     if _r["id"] == "sg-go-sqli-14":
         _r["args"], _r["concat"] = [0], True         # 바인딩 인자($1, ?)까지 보던 변환 결과 → 쿼리 문자열 조립만
+    if _r["id"].startswith("sg-go-sqli") and not _r["id"].endswith("-ctx") and list(_r.get("args") or []) in ([0], [0, 1]):
+        # database/sql 의 ...Context(ctx, query, args...) 는 쿼리가 1번 인자 (0번 ctx 를 쿼리로 보던 오탐)
+        _ctxn = {n for n in _r["names"] if n.endswith("Context")}
+        if _ctxn:
+            _R.append({**_r, "id": _r["id"] + "-ctx", "names": _ctxn, "args": [1], "concat": True})
+            _r["names"] = set(_r["names"]) - _ctxn
     if _r["id"] == "sg-go-code-3":
         _r["names"] = set()                          # exec.Command("sh","-c",x) 는 go-exec(CMDI) 와 중복
     if _r["id"] == "sg-ts-config-3":

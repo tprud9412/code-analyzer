@@ -546,6 +546,17 @@ class FileExtractor:
         if fn is None:
             return None
         line = node.start_point[0] + 1
+        if node.end_point[0] > node.start_point[0]:
+            # 여러 줄 메서드 체인: Post::query()\n->join(..)\n->whereRaw(..) 의 whereRaw 는 체인 시작 줄이 아니라 이름이 있는 줄
+            nm_node = node.child_by_field_name("name")
+            if nm_node is None:
+                fnode = node.child_by_field_name("function")
+                if fnode is not None and fnode.type in ("member_expression", "attribute", "selector_expression",
+                                                        "field_expression", "navigation_expression"):
+                    nm_node = fnode.child_by_field_name("property") or fnode.child_by_field_name("attribute") or \
+                        fnode.child_by_field_name("field")
+            if nm_node is not None and nm_node.start_point[0] > node.start_point[0]:
+                line = nm_node.start_point[0] + 1
         if not recv and self.family == "js":
             pm = self._js_promisified().get(name)
             if pm:                                  # const execAsync = util.promisify(require('child_process').exec)
@@ -631,6 +642,14 @@ class FileExtractor:
             obj = vn.child_by_field_name("value")
             if obj is not None and re.match(r"^[A-Z_]{2,}$", _t(obj, self.src)):
                 entry["guarded"] = True     # COLUMNS[user_key] → 매핑 테이블 값
+        # 상수 매핑 테이블 조회 (언어 공통): SORT_FIELDS[field] || SORT_FIELDS.created / COLUMNS.get(k, 'name') /
+        # self::SORT_MAP[$k] ?? 'id' / SORT_MAP.fetch(k, 'id') — 결과는 항상 테이블에 있는 값
+        vt = _t(vn, self.src).strip() if vn is not None else ""
+        cm = re.match(r"^(?:self::|static::|this\.|self\.)?\$?([A-Z][A-Z0-9_]{2,})(?:\[[^\]]+\]|\.(?:get|fetch)\(\s*[^,()]+(?:,\s*[^()]+)?\))"
+                      r"\s*(?:(\|\||\?\?|\bor\b)\s*(.+))?$", vt)
+        if cm and (cm.group(2) is None or re.match(rf"^(?:self::|static::|this\.|self\.)?\$?{cm.group(1)}(\.\w+|\[[^\]]+\])$|^['\"`][\w .,-]*['\"`]$",
+                                                     (cm.group(3) or "").strip())):
+            entry["guarded"] = True
         node_for_pos = value if value is not None else None
         if node_for_pos is not None and self._in_dead(node_for_pos):
             entry["dead"] = True
@@ -687,6 +706,7 @@ class FileExtractor:
                            r"in_array|array_key_exists|preg_match|isValid\w*|isInteger|isNumeric|is_numeric|ctype_\w+|"
                            r"isdigit|isalnum|isalpha|isnumeric|isUUID|isNaN|isFinite|isSafeInteger|validate\w*|"
                            r"is_valid\w*|allowed\w*|whitelist\w*|allowlist\w*|Pattern\.matches|isMatch|HasPrefix|HasSuffix|"
+                           r"isSafe\w*|is_safe\w*|isAllowed\w*|is_allowed\w*|isTrusted\w*|is_trusted\w*|"
                            r"MatchString|IsLocalUrl)\b|!\s*[\w.]*(allow|white|hosts?|domains?|safe|permitted)\w*\[|\bnot\s+in\b|"
                            r"\bin\s+\(|\bin\s+(?-i:[A-Z_][A-Z0-9_]+)\b(?!\.)|\bin\s+\{|\bin\s+\[")
     _GUARD_EXIT = re.compile(r"\b(throw|return|raise|abort|exit|die|continue|break|reject)\b|res\.status\(|response\.status|"

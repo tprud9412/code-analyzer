@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "143"
+CACHE_VERSION = "148"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2551,6 +2551,8 @@ class Graph:
         pos = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(pat, text)]
         sib = idx.get((fn["repo"], fn["file"]), [])
         for ln in pos:
+            if 0 < ln <= len(lines) and re.match(r"^\s*(import|using|from|require|use|#include|package)\b", lines[ln - 1]):
+                continue                         # import javax.xml.XMLConstants; 같은 선언은 설정이 아니다
             if fn["line"] <= ln <= fn["end_line"]:
                 return True
             owners = [f for f in sib if f["line"] <= ln <= f["end_line"]]

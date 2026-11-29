@@ -48,6 +48,27 @@ _CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\
 _NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min_?len\w*|max_?len\w*|minimum|maximum|regex|pattern|reset|confirm|input|column|key_?id))"
 _NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|true|false|null|none|undefined|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
 SRC_RULES = [
+    # 클라이언트가 보낸 헤더를 신원/역할로 믿음 (게이트웨이 뒤라고 가정한 X-User-Id / X-Internal-User 등 — 직접 접근 시 위조 가능)
+    ({".go", ".js", ".mjs", ".cjs", ".ts", ".py", ".java", ".kt", ".cs", ".php", ".rb"}, "AUTH", "trusted-identity-header",
+     re.compile(r"""(?i)(GetHeader|Header\.Get|headers\.get|headers\[|getHeader|Headers\[|header\(|get_header|request\.headers\.fetch|"""
+                r"""\$_SERVER\[\s*['"]HTTP_)\s*\(?\s*['"](X-|HTTP_X_)(Internal|User|Remote-?User|Forwarded-?User|Auth-?User|"""
+                r"""Authenticated-?User|User-?Id|UserId|Service-?User|Admin|Role|Roles|Debug-?User|Bypass|Impersonate)[\w-]*['"]"""),
+     "요청 헤더 값을 사용자 신원/역할로 사용 (클라이언트가 직접 보내면 인증 우회)"),
+    # 환경변수 기본값으로 비밀값 하드코딩 (Go getenv("JWT_SECRET", "…") / PHP env('APP_KEY','…') / Ruby ENV.fetch / C# ?? "…")
+    ({".go", ".php", ".rb", ".cs", ".java", ".kt"}, "CONFIG", "env-default-secret",
+     re.compile(r"""(?i)\b(getenv|Getenv|getEnv|GetEnv\w*|env|ENV\.fetch|LookupEnv|GetEnvironmentVariable)\(\s*['"][^'"]*"""
+                r"""(SECRET|_KEY|TOKEN|PASSW|PRIVATE|SIGNING)[^'"]*['"]\s*,\s*['"](?!(changeme|secret|password|xxx+|\*+)['"])[^'"\s]{6,}['"]|"""
+                r"""(Jwt|JWT|Secret|Key|Token)[\w:"\]\[]*\s*\?\?\s*"[^"\s]{8,}"|@Value\(\s*"\$\{[\w.]*(secret|key|token|password)[\w.]*:[^}\s]{6,}\}"\s*\)"""),
+     "환경변수/설정이 없을 때 쓰는 비밀값 기본값이 코드에 하드코딩 (운영에서 설정 누락 시 공개된 키 사용)"),
+    # Spring Security: 민감해 보이는 경로를 permitAll
+    ({".java", ".kt"}, "AUTH", "spring-sensitive-permitall",
+     re.compile(r"""(?i)(requestMatchers|antMatchers|mvcMatchers|authorize)\(\s*[^)]*['"][^'"]*/(reports?|admin|export|download|"""
+                r"""internal|manage\w*|payroll|backup|config|private|actuator/(env|heapdump|beans|loggers|threaddump)|files?)\b[^)]*\)\s*\.?\s*permitAll"""),
+     "민감해 보이는 경로를 인증 없이 허용 (permitAll)"),
+    # Python: JWT 를 감싼 함수에 verify=False (decode_token(token, verify=False))
+    ({".py"}, "AUTH", "py-jwt-wrapper-noverify",
+     re.compile(r"(?i)\b\w*(token|jwt|claims)\w*\([^)]*\bverify(_signature|_exp)?\s*=\s*False"),
+     "JWT/토큰 해석 함수를 서명 검증 없이 호출"),
     # 다운스트림 GraphQL 쿼리 문자열에 값을 끼워 넣음 (variables 를 써야 함) — 인자 값 위치의 ${..} / %s / {name} / " + x + "
     ({".js", ".mjs", ".cjs", ".ts", ".py", ".java", ".kt", ".go", ".rb", ".php", ".cs"}, "GRAPHQL", "graphql-query-concat",
      re.compile(r"""(?:[`'"]|f['"]|"""
@@ -281,7 +302,19 @@ TEMPLATE_RULES = [
      "JSP 스크립틀릿 (Java 코드, 파서 미적용: 직접 확인 필요)"),
     (None, "XSS", "thymeleaf-utext", re.compile(r"th:utext\s*="), "Thymeleaf th:utext (이스케이프 없음)"),
     (None, "SSTI", "thymeleaf-preprocess", re.compile(r"__\$\{"), "Thymeleaf 전처리 식 __${...}__ (SSTI 가능)"),
-    ({".php", ".phtml", ".blade.php"}, "XSS", "blade-raw", re.compile(r"\{!!"), "Blade {!! !!} (이스케이프 없음)"),
+    # {!! clean($x) !!} / {!! Purifier::clean(...) !!} / {!! e($x) !!} 는 HTML 정화·이스케이프를 거친 출력
+    ({".php", ".phtml", ".blade.php"}, "XSS", "blade-raw",
+     re.compile(r"\{!!(?!\s*(clean|Purifier::clean|purify|e|htmlspecialchars|strip_tags|nl2br\(\s*e)\s*\()"), "Blade {!! !!} (이스케이프 없음)"),
+    # 민감 경로 permitAll / 비밀값 기본값 (SRC_RULES 대상이 아닌 확장자용)
+    ({".java", ".kt"}, "AUTH", "spring-sensitive-permitall",
+     re.compile(r"""(?i)(requestMatchers|antMatchers|mvcMatchers|authorize)\(\s*[^)]*['"][^'"]*/(reports?|admin|export|download|"""
+                r"""internal|manage\w*|payroll|backup|config|private|actuator/(env|heapdump|beans|loggers|threaddump)|files?)\b[^)]*\)\s*\.?\s*permitAll"""),
+     "민감해 보이는 경로를 인증 없이 허용 (permitAll)"),
+    ({".java", ".kt", ".php"}, "CONFIG", "env-default-secret",
+     re.compile(r"""(?i)\b(getenv|getEnv|env|config)\(\s*['"][^'"]*(SECRET|_KEY|TOKEN|PASSW|PRIVATE|SIGNING|jwt\.)[^'"]*['"]\s*,\s*"""
+                r"""['"](?!(changeme|secret|password|xxx+|\*+)['"])[^'"\s]{6,}['"]|"""
+                r"""@Value\(\s*"\$\{[\w.\-]*(secret|key|token|password)[\w.\-]*:[^}\s]{6,}\}"\s*\)"""),
+     "환경변수/설정이 없을 때 쓰는 비밀값 기본값이 코드에 하드코딩"),
     ({".twig", ".j2", ".jinja", ".jinja2", ".njk", ".html", ".htm"}, "XSS", "jinja-safe",
      re.compile(r"\|\s*(safe|raw)\b|autoescape\s+(false|off)|\{%\s*autoescape\s+false"), "Jinja/Twig |safe, |raw, autoescape off"),
     ({".vue", ".html", ".htm"}, "XSS", "vue-v-html", re.compile(r"\bv-html\s*="), "Vue v-html"),
@@ -371,6 +404,12 @@ def is_template(path: Path) -> bool:
 
 
 _MULTI = [
+    # 같은 HTML 템플릿 안에서 일부 값은 escapeHtml() 로 감싸고 객체 필드는 그대로 끼워 넣음 (저장형 XSS: DB 값 notes/bio/comment)
+    ({".js", ".mjs", ".cjs", ".ts"}, "XSS", "js-html-template-partial-escape",
+     re.compile(r"""`(?=[^`]*<[a-zA-Z])(?=[^`]*\$\{\s*(?:escape\w*|esc\w*|sanitize\w*|encode\w*|htmlEscape\w*|xss\w*)\()[^`]*?"""
+                r"""(?P<at>\$\{\s*[a-zA-Z_]\w*(?:\.\w+)*\.(?!(?:id|count|total|amount|qty|quantity|price|length|size|year|number|"""
+                r"""balance|age|page|limit|offset)\b)\w+\s*(?:\|\|\s*['"][^'"]*['"]\s*)?\})"""),
+     "HTML 템플릿에서 다른 값은 이스케이프하는데 이 값은 그대로 출력 (저장형 XSS)"),
     # Rails 강한 파라미터 우회: params.permit! / update(params[:ticket]) (permit 없이 전체 대입)
     ({".rb"}, "MASS_ASSIGN", "rb-permit-all",
      re.compile(r"(?P<at>params(?:\[:\w+\])?(?:\.require\(:\w+\))?\.permit!|\.(?:update|update!|create|create!|new|"
@@ -391,7 +430,7 @@ _MULTI = [
     # 토큰/OTP/비밀값을 만드는 함수 본문에서 Math.random (함수 이름으로 용도 판단; 보고 위치는 Math.random 줄)
     ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-weak-random-token-fn",
      re.compile(r"(?i)function\s+\w*(token|otp|nonce|salt|secret|password|passwd|apikey|api_key|invite|coupon|verif\w*code|"
-                r"reset\w*|session_?id)\w*\s*\([^)]*\)\s*\{[^{}]{0,300}?(?P<at>Math\.random\(\))"),
+                r"reset\w*|session_?id)\w*\s*\([^)]*\)\s*\{[^}]{0,400}?(?P<at>Math\.random\(\))"),
      "토큰/OTP/비밀값 생성 함수가 Math.random 사용 (예측 가능)"),
     # multer diskStorage 의 filename 에 원본 파일명 그대로 (확장자·경로를 사용자가 결정)
     ({".js", ".mjs", ".cjs", ".ts"}, "UPLOAD", "js-multer-originalname",

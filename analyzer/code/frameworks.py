@@ -561,7 +561,8 @@ class _Fw:
             for c in calls:
                 if c["name"] == "withoutMiddleware" and c["args"] and any(re.search(r"(?i)auth|verified|login", a["text"]) for a in c["args"]):
                     for e in g.entries.values():
-                        if e["repo"] == repo and e["file"] == file and e["line"] == c["line"]:
+                        if e["repo"] == repo and e["file"] == file and \
+                                c["line"] - (c["recv"] or "").count("\n") <= e["line"] <= c["line"]:
                             self.note(e, f"withoutMiddleware({_q(c['args'][0]['text'])})")
             # WordPress: add_action('wp_ajax_nopriv_x', 'cb') / register_rest_route(ns, '/x', ['callback'=>…, 'permission_callback'=>…])
             for c in calls:
@@ -618,13 +619,16 @@ class _Fw:
                         continue
                     nm = re.sub(r"^new\s+", "", h.strip()).split("(")[0][:50]
                     if "->group(" in (c["recv"] or "")[:40]:
-                        gend = c["line"] + (c["recv"] or "").count("\n")      # 호출 노드는 $app 줄에서 시작
+                        # 호출 줄은 ->add 가 있는 줄(체인 끝), 그룹은 수신자 텍스트가 시작하는 줄부터
+                        nl = (c["recv"] or "").count("\n")
+                        gstart, gend = c["line"] - nl, c["line"]
                         for e in fents:
-                            if c["line"] <= e["line"] <= gend:
+                            if gstart <= e["line"] <= gend:
                                 self.note(e, f"auth_middleware({nm})")
                     else:
+                        nl = (c["recv"] or "").count("\n")
                         for e in fents:
-                            if e["line"] == c["line"]:
+                            if c["line"] - nl <= e["line"] <= c["line"]:
                                 self.note(e, f"auth_middleware({nm})")
             # Slim/PSR-15 앱 전역: $app->add(new JwtAuthentication(['path' => '/api', 'ignore' => ['/api/token']]))
             for c in calls:

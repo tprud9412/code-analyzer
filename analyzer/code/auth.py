@@ -200,6 +200,9 @@ class AuthDetector:
             cf = g.funcs.get(c["caller"])
             if cf is not None:
                 self._calls_by_file_line[(cf["repo"], cf["file"], c["line"])].append(c)
+                nl = (c.get("recv") or "").count("\n")
+                if nl:      # 여러 줄 체인 Route::get(...)\n->middleware('auth'): 호출 줄은 이름 줄, 라우트 줄(체인 시작)로도 색인
+                    self._calls_by_file_line[(cf["repo"], cf["file"], c["line"] - nl)].append(c)
         for repo, xc in g.xconf.items():
             for s in xc.get("security", []):
                 self.path_rules[repo].append((s["patterns"], s["decision"], _ev(s["kind"], s["code"], s["file"],
@@ -487,7 +490,7 @@ class AuthDetector:
         for f in g.funcs.values():
             if f["repo"] == repo and f["file"] == file and f["kind"] == "anon" and f["line"] <= e["line"] <= f["end_line"]:
                 for c in g._calls_by_caller.get(next((x["caller"] for x in g.calls if x.get("target") == f["id"]), ""), []):
-                    if c["name"] == "group" and c["line"] == f["line"] and (
+                    if c["name"] == "group" and f["line"] in (c["line"], c["line"] - (c.get("recv") or "").count("\n")) and (
                             S.auth_like(c["recv"]) or any("middleware" in a["text"] and S.auth_like(a["text"]) for a in c["args"])):
                         return "REQUIRED", _ev("laravel", "auth 미들웨어 그룹 안의 라우트", file, c["line"], repo, c["code"])
         return None

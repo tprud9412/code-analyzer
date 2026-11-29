@@ -506,6 +506,27 @@ class FileExtractor:
             return set()
         return {k for k in self._fn_stack[-1].get("assigns", {}) if _CONST_NAME.match(k)}
 
+    _LIT_TYPES = ("string", "string_literal", "interpreted_string_literal", "raw_string_literal", "number", "integer",
+                  "integer_literal", "decimal_integer_literal", "true", "false", "null", "none", "None", "nil",
+                  "line_string_literal")
+
+    def _allowlist_ternary(self, a: Node) -> Node:
+        """인자 자리의 허용목록 삼항: ALLOWED.includes(x) ? x : 'name' / x if x in ALLOWED else 'name'
+        → 결과는 허용목록 값 아니면 리터럴이므로 리터럴 쪽으로 본다 (아니면 원래 노드)"""
+        vn = self._unwrap(a)
+        if vn is None or vn.type not in ("ternary_expression", "conditional_expression"):
+            return a
+        cn, tn, an = vn.child_by_field_name("condition"), vn.child_by_field_name("consequence"), vn.child_by_field_name("alternative")
+        if vn.type == "conditional_expression" and self.family == "python" and len(vn.named_children) == 3:
+            tn, cn, an = vn.named_children
+        if cn is None or tn is None or an is None:
+            return a
+        ct, tt = _t(cn, self.src), _t(tn, self.src).strip()
+        if an.type in self._LIT_TYPES and re.fullmatch(r"[\w.$]+", tt) and re.search(rf"(?<![\w.]){re.escape(tt)}(?![\w])", ct) \
+                and self._GUARD_FN.search(ct) and not re.search(r"!\s*\w[\w.]*\.(includes|has|contains)|\bnot\s+in\b", ct):
+            return an
+        return a
+
     def _js_promisified(self) -> dict:
         """파일 안의 promisify 별칭: 변수 → (원래 함수 이름, 수신자)"""
         m = getattr(self, "_promis", None)
@@ -529,6 +550,7 @@ class FileExtractor:
             pm = self._js_promisified().get(name)
             if pm:                                  # const execAsync = util.promisify(require('child_process').exec)
                 name, recv = pm
+        arg_nodes = [self._allowlist_ternary(a) for a in arg_nodes]
         args = [self.analyze_expr(a) for a in arg_nodes]
         if arg_names:
             for a, n in zip(args, arg_names):

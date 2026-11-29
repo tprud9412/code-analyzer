@@ -184,6 +184,13 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
         print(f"[sarif] SARIF 2.1.0 → {out_dir / 'results.sarif'} (결과 {n_sarif:,}건)")
     except Exception as e:  # noqa: BLE001
         print(f"[sarif] 생성 실패: {e}")
+    try:
+        from .dast import write_dast
+        ds = write_dast(out_dir, g, findings, cands)
+        write_dast(out_dir, g, findings, cands, ("P1", "P2", "P3"), "dast_targets_all.json")
+        print(f"[dast] DAST 입력 → {out_dir / 'dast_targets.json'} (대상 {ds['targets']}건, 전수 점검용 dast_targets_all.json)")
+    except Exception as e:  # noqa: BLE001
+        print(f"[dast] 생성 실패: {e}")
     (out_dir / "blindspots.json").write_text(json.dumps(blind, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     with open(out_dir / "candidates.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)

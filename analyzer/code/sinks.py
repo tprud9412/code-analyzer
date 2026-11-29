@@ -430,6 +430,8 @@ rule("js-mongo-input", "NOSQLI", "medium", "js", ["find", "findOne", "findOneAnd
      # (?i) 안에서 [A-Z] 는 소문자도 맞으므로 대문자 시작(모델 클래스)은 (?-i:) 로 고정 (userService.findById 오탐)
      recv=r"(?i)^(?-i:[A-Z])\w*$|model|collection|coll$|(?-i:Col)$|_col$|^col$|cols$|(?-i:Coll|Docs?|Dao|DAO|Store)$|"
           r"db\.|repo|dao$|^this\.\w*(model|repo|col|coll|dao)|^this\.(db|collection)$", args=[0],
+     # SQL 쿼리 빌더(TypeORM createQueryBuilder().where / knex / Sequelize)의 where 는 SQL (js-qb-concat 이 담당)
+     unless_recv=r"(?i)createQueryBuilder|QueryBuilder|\bqb\b|knex|sequelize|\.query\(",
      # 모든 필드 값을 String()/Number() 등으로 변환한 조건 객체는 연산자 객체를 넣을 수 없다
      # 모든 필드 값을 String()/Number() 로 변환한 조건 객체, 그리고 SQL ORM(TypeORM/Sequelize/Prisma)의 옵션 객체
      # find({ where: …, relations: … }) 는 몽고 연산자 인젝션이 아니다 (몽고의 $where 는 '$' 가 붙어 여기 안 걸림)
@@ -661,7 +663,7 @@ rule("php-redos", "DOS", "medium", "php", ["preg_match", "preg_match_all", "preg
      require_source=True)
 
 # ============================================================ 프로토타입 오염 (키가 외부 값인 대입)
-rule("js-proto-assign", "PROTO", "medium", "js", ["=[]"], kind="assign", args="all", require_source=True)
+rule("js-proto-assign", "PROTO", "medium", "js", ["=[]"], kind="assign", args=[0], require_source=True)   # 키가 외부 값일 때만 (값만 외부면 오염 아님)
 
 # ============================================================ 역직렬화 보강
 rule("java-hessian", "DESER", "high", "java", ["HessianInput", "Hessian2Input", "BurlapInput"], recv="new", kind="new")

@@ -1,0 +1,13 @@
+{
+ "base_url": "https://staging.example.com",
+ "accounts": {
+  "user_a": {"username": "<테스트 계정 A>", "password": "<DAST 설정에서 입력>"},
+  "user_b": {"username": "<테스트 계정 B (다른 조직/소유자)>", "password": "<DAST 설정에서 입력>"},
+  "admin": {"username": "<관리자 테스트 계정>", "password": "<DAST 설정에서 입력>"}
+ },
+ "owned": {"user_a": {"pid": 1}},
+ "verify": {
+  "MASS_ASSIGN": {"method": "GET", "path": "/admin/users", "expect_status": 200},
+  "LOGIN_AS": {"method": "GET", "path": "/me", "expect_contains": {"user_b": "<user_b 에게만 보이는 값>"}}
+ }
+}

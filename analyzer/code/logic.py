@@ -92,7 +92,8 @@ AUTH_FLOW_RE = re.compile(r"(?i)(^|/)(log_?in|log_?out|sign_?in|sign_?up|sign_?o
                           r"confirm[\w-]*email|activate|oauth\w*/callback|callback|sso|session/(resume|refresh|new)|"
                           r"token/refresh|refresh[_-]?token|captcha|health\w*|ping)([_-][\w-]*)?/?$")
 DAO_RECV_RE = re.compile(r"(?i)(repo|repository|dao|mapper|store|model|objects|\bdb\b|database|orm|prisma|knex|"
-                         r"query|\bem\b|entityManager|session|jdbc|template|table|collection|sqlSession|"
+                         # req.query / request.query / ctx.query 는 요청 객체 (String(req.query.x).replace() 를 DB 쓰기로 보던 오탐)
+                         r"(?<!req\.)(?<!request\.)(?<!ctx\.)(?<!params\.)query|\bem\b|entityManager|session|jdbc|template|table|collection|sqlSession|"
                          r"mongo|redis|cache|client|\$this->db|DB::|Model|"
                          # Go(database/sql·sqlx: h.db, tx), C#(Dapper _conn / EF DbContext), Ruby(ActiveRecord connection)
                          r"\bconn\b|_conn\b|\bconnection\b|_connection\b|\bcnn\b|dbcontext|_context\b|_db\b|\bdb\w*\b|\btx\b|"
@@ -138,7 +139,9 @@ INJECTED_ANNOS = {"AuthenticationPrincipal", "CurrentUser", "LoginUser", "AuthUs
 INPUT_ANNOS = {"RequestParam": "query/form", "PathVariable": "path", "RequestBody": "body", "RequestHeader": "header",
                "CookieValue": "cookie", "ModelAttribute": "form", "RequestPart": "multipart", "MatrixVariable": "path",
                "Param": "path", "Query": "query", "Body": "body", "Headers": "header", "UploadedFile": "multipart",
-               "UploadedFiles": "multipart", "Req": "request"}
+               "UploadedFiles": "multipart", "Req": "request",
+               # GraphQL 인자: Spring @Argument, DGS @InputArgument, NestJS @Args, type-graphql @Arg, MicroProfile @Name
+               "Argument": "graphql", "InputArgument": "graphql", "Args": "graphql", "Arg": "graphql"}
 BIND_ANNOS = {"RequestBody", "ModelAttribute", "Body", "RequestPart"}
 DTO_IGNORE_ANNOS = {"JsonIgnore", "JsonBackReference", "Transient", "JsonIgnoreProperties"}
 SIMPLE_TYPES = {"String", "Integer", "int", "Long", "long", "Boolean", "boolean", "Double", "double", "Float", "float",
@@ -424,6 +427,12 @@ class LogicAnalyzer:
             dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds or \
                 bool(re.match(r"^[A-Z]\w*$", c["recv"] or "") and g.funcs[fid]["lang"] == "php" and
                      self._is_model_class(g.funcs[fid]["repo"], c["recv"])) or \
+                bool(g.funcs[fid]["lang"] in ("javascript", "typescript", "tsx") and
+                     (re.match(r"^[A-Z]\w*$|^prisma\.\w+$|^(db|models?|ctx\.(db|prisma|models?))\.\w+$", c["recv"] or "") and
+                      nm in ("findByPk", "findOne", "findAll", "findById", "find", "findUnique", "findUniqueOrThrow", "findFirst",
+                             "findMany", "findOneAndUpdate", "findOneAndDelete", "findByIdAndUpdate", "findByIdAndDelete", "update",
+                             "updateOne", "updateMany", "destroy", "delete", "deleteOne", "deleteMany", "create", "upsert",
+                             "findAndCountAll", "count", "aggregate"))) or \
                 bool(g.funcs[fid]["lang"] == "ruby" and re.match(r"^(?:[A-Z]\w*::)*[A-Z]\w*$|^@?current_\w+\.\w+$", c["recv"] or "") and
                      nm in ("find", "find_by", "find_by!", "where", "all", "first", "last", "destroy", "destroy_all", "delete",
                             "delete_all", "update", "update_all", "create", "create!", "find_or_create_by", "pluck", "exists?"))
@@ -524,6 +533,24 @@ class LogicAnalyzer:
                 add(pn, "path", f"경로 변수 {pn}", typ=ptype)
         for v in pvars:
             add(v, "path", f"경로 변수 {{{v}}} ({e.get('path', '')})")
+        if e.get("framework") == "graphql" and fn["lang"] not in ("java", "kotlin", "csharp"):
+            # GraphQL resolver 인자: (parent, { id, input }, ctx, info) / def resolve_x(root, info, id) / def ping(self, host)
+            ps = list(fn.get("params", []))
+            skip = {"_", "parent", "_parent", "root", "obj", "_obj", "self", "cls", "info", "_info", "ctx", "context", "_ctx",
+                    "_context", "args", "_args", "kwargs", "source", "_source", "req", "request", "res"}
+            for i, p in enumerate(ps):
+                if p.strip().startswith("{"):
+                    for nm in [re.split(r"[:=]", x)[0].strip() for x in p.strip().strip("{}").split("}")[0].split(",")]:
+                        if not re.match(r"^\w+$", nm):
+                            continue
+                        if i <= 1 or len(ps) <= 2:
+                            add(nm, "graphql", f"GraphQL 인자 {nm}", whole=bool(re.match(r"(?i)^(input|data|patch|attrs|values|changes)$", nm)))
+                else:
+                    pn = re.sub(r"[:=].*$", "", p.lstrip("*&$")).strip()
+                    if pn and pn not in skip and re.match(r"^\w+$", pn) and (fn["lang"] != "javascript" and fn["lang"] not in ("typescript", "tsx") or i >= 1):
+                        if fn["lang"] in ("typescript", "tsx", "javascript") and i in (0, 2, 3):
+                            continue
+                        add(pn, "graphql", f"GraphQL 인자 {pn}", whole=bool(re.match(r"(?i)^(input|data|patch|attrs|values|changes)$", pn)))
         fam = "js" if fn["lang"] in ("typescript", "tsx", "javascript") else fn["lang"]
         for no, line in self.src.body(fn):
             for rx, where in NAMED_INPUT_RES.get(fam, []):
@@ -914,6 +941,9 @@ class LogicAnalyzer:
         reads = [d for d in p["data"] if d["op"] == "read"]
         ids = [i for i in p["inputs"] if i["id_like"]]
         admin_like = bool(ADMIN_PATH_RE.search(e.get("path", "")) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
+        if p["role"] and any(re.search(r"(?i)admin|superuser|staff|manager|operator", (r.get("detail") or "") + " " + (r.get("code") or ""))
+                             for r in p["role"]):
+            admin_like = True       # @PreAuthorize("hasRole('ADMIN')") 가 붙은 기능 = 관리자 기능
         # 로그인/가입/비밀번호 찾기/토큰 재개 같은 인증 흐름은 원래 비로그인 공개: '인증 없음'·'미들웨어 누락'·토큰 IDOR 근거를 쓰지 않는다
         public_flow = bool(AUTH_FLOW_RE.search(e.get("path", "") or "")) and not admin_like
         if public_flow:

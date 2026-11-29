@@ -206,6 +206,30 @@ DAST 연동용으로 **경로**(외부 입력 → … → 위험 지점, 단계�
 결과마다 경로(`codeFlows`, 외부 입력 → 위험 지점 순서), 진입점·라우트(`relatedLocations`), `partialFingerprints`(중복 제거/기준선),
 sanitizer·합의 오탐은 `suppressions`, 사용자 정의 속성 `x-exposure` / `x-auth` / `x-llm`(합의 결과) / `x-dast`(요청 템플릿).
 
+### DAST 연동 데이터 (`dast_targets.json`)
+
+분석할 때마다 출력 폴더에 **`dast_targets.json`** (P1·P2) 과 **`dast_targets_all.json`** (P3 전수 점검 포함) 이 만들어진다.
+소스 없이 이 파일과 DAST 쪽 환경 설정(대상 주소·계정)만으로 동적 검증을 돌릴 수 있게 만든 형식이다 (`schema: code-analyzer/dast-targets@1`).
+
+| 필드 | 내용 |
+|---|---|
+| `login[]` | 자동으로 찾은 로그인 요청 (경로·메서드·아이디/비밀번호 필드, 값은 `{{account.username}}` / `{{account.password}}`) |
+| `accounts_needed` | 필요한 계정 역할 (`user_a`, `user_b`(IDOR 용 다른 사용자), `admin`) |
+| `targets[].request` | 보낼 요청: 정규화된 경로(`/patients/{pid}`), 메서드, `path_params`/`query`/`form`/`json`/`headers`/`cookies`/`files`, GraphQL 이면 `graphql.query_template` |
+| `targets[].auth` | 인증 필요 여부, 역할, 어느 계정으로 보낼지(`as`), 로그인 요청 자체인지(`login_request`) |
+| `targets[].test` | `injection`: 주입 지점 + 페이로드 + oracle / `authz`: 두 계정 시나리오 / `mass_assignment`: 추가 필드 / `race`: 동시 요청 수 |
+| `payloads[].oracle[]` | 기계 판정: `time_delay`(ms), `body_contains`/`body_regex`(기준 응답엔 없어야), `header_regex`(Location 등), `boolean_diff`(참/거짓 쌍), `oob_interaction`, `login_as`, `stored_check`(수동), `diff_vs_baseline` |
+| `payloads[].unsafe` | 서비스에 영향 줄 수 있음 (ReDoS·동시 요청 등) — 운영에서는 끈다 |
+| `targets[].evidence` | 외부 입력 → sink 파일/라인/코드 (DAST 결과를 소스 위치로 되돌려 보고) |
+| `raw_request` | 사람이 보거나 Burp Repeater 에 붙일 원문 요청 |
+
+자리표시자: `{{BASE_URL}}` `{{HOST}}` `{{OOB_URL}}` `{{OOB_HOST}}` `{{TARGET_PORT}}` `{{account.*}}` `{{session.<역할>}}`
+`{{JWT_NONE:user_b}}`(서명 없는 위조 토큰) — 모두 DAST 쪽에서 채운다. **계정 비밀번호·토큰 같은 비밀값은 파일에 들어가지 않는다.**
+
+DAST 쪽 권장 순서: 읽기 위주 주입 시험 → 인가 시험 → 상태를 바꾸는 시험(대량 할당·삭제·동시 요청)을 마지막에
+(앞 시험이 계정 권한을 바꾸면 뒤 시험이 오염된다). 대량 할당은 보내기 **전**에도 확인 요청을 해서 전후가 바뀐 경우만 확정한다.
+참조 구현은 `examples/dast_runner.py` (이 파일만 읽어 로그인·페이로드 전송·oracle 판정·OOB 수신까지 하는 최소 실행기).
+
 ### AI 에게 질문 (채팅)
 
 화면 오른쪽 위 **💬 AI에게 질문** (또는 후보/취약점 상세의 "💬 질문" 버튼). 지금 보고 있는 것을 기준으로 바로 물어볼 수 있다.

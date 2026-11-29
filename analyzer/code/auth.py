@@ -465,6 +465,8 @@ class AuthDetector:
                 continue
             if not re.search(r"(?i)!|\bnot\b|\bunless\b|==\s*(nil|null|None|false)|===\s*(null|undefined)|is\s+None|\bempty\(", seg):
                 continue
+            if re.search(r"(?i)passw|passwd|\bpwd\b|password_hash|check_password|verify_password|bcrypt|compare\w*\(|credential", seg):
+                continue    # 로그인 처리 자체의 자격 증명 확인 (if user is None or user.password != …) 은 '이미 로그인했는지' 검사가 아님
             win = " ".join(x.strip() for x in lines[i:i + 3])
             if self._BG_STRONG.search(seg) and self._BG_EXIT_ANY.search(win) and \
                     not re.search(r"(?i)\b(404|not_?found)\b", win[:200]):

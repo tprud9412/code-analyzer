@@ -22,6 +22,7 @@ ROLE_RE = re.compile(
     r"\brequire_?(admin|staff|superuser|manager|owner|roles?|permissions?)\w*|\bensure_?(admin|staff|role)\w*|"
     r"\b(verify|check|is|only|must_?be)_?(admin|staff|superuser|manager)\w*\b|\badmin_?(only|required|guard|middleware)\b|"
     r"is_granted\(|['\"\s,](can|role|permission|ability|abilities|scope|scopes):[\w.|,-]+|"
+    r"@Authorize\([^)]*\b(Roles|Policy)\s*=|\bRequireRole\(|\bIsInRole\(|\bAuthorizeAsync\(|"
     r"@PostAuthorize|\bisAdmin\b|\bis_admin\b|isGranted|checkPermission|check_permission|checkRole|check_role|"
     r"requireRole|require_role|requiresRole|requiresPermission|RequiresRoles|RequiresPermissions|Gate::|->can\(|"
     r"->authorize\(|abort_unless|abort_if|permission_required|user_passes_test|staff_member_required|IsAdminUser|"
@@ -37,6 +38,10 @@ ROLE_RE = re.compile(
     r"IsSuperUser|IsAdmin\b|IsOwner\w*|HasPermission|DjangoModelPermissions|DjangoObjectPermissions)")
 PRINCIPAL_RE = re.compile(
     r"(?i)(@AuthenticationPrincipal|@CurrentUser|@LoginUser|@AuthUser|\bPrincipal\b|\bAuthentication\b|"
+    # Go(gin/echo/net-http 컨텍스트), C#(ClaimsPrincipal), Ruby(Devise/세션)
+    r"\b(c|ctx|context)\.(Get|MustGet|GetInt|GetInt64|GetUint|GetString)\(\s*\"(user\w*|uid|account\w*|claims|sub|subject|"
+    r"current\w*)\"|\.Context\(\)\.Value\(|\bctx\.Value\(|\bUser\.(Identity|FindFirst\w*|Claims|IsInRole)\b|"
+    r"\bGetUserId\(|\bUserManager\.GetUser\w*\(|ClaimTypes\.NameIdentifier|\bsession\[:user_id\]|\bcurrent_account\b|"
     r"SecurityContextHolder|getRemoteUser|getUserPrincipal|currentUser|current_user|loginUser|login_user|"
     r"sessionUser|getLoginUser|getCurrentUser|get_current_user|req\.user\b|request\.user\b|ctx\.state\.user|"
     r"res\.locals\.user|Auth::(id|user)|auth\(\)->(id|user)|\$request->user\(\)|"
@@ -68,7 +73,10 @@ AUTH_FLOW_RE = re.compile(r"(?i)(^|/)(log_?in|log_?out|sign_?in|sign_?up|sign_?o
                           r"token/refresh|refresh[_-]?token|captcha|health\w*|ping)([_-][\w-]*)?/?$")
 DAO_RECV_RE = re.compile(r"(?i)(repo|repository|dao|mapper|store|model|objects|\bdb\b|database|orm|prisma|knex|"
                          r"query|\bem\b|entityManager|session|jdbc|template|table|collection|sqlSession|"
-                         r"mongo|redis|cache|client|\$this->db|DB::|Model)")
+                         r"mongo|redis|cache|client|\$this->db|DB::|Model|"
+                         # Go(database/sql·sqlx: h.db, tx), C#(Dapper _conn / EF DbContext), Ruby(ActiveRecord connection)
+                         r"\bconn\b|_conn\b|\bconnection\b|_connection\b|\bcnn\b|dbcontext|_context\b|_db\b|\bdb\w*\b|\btx\b|"
+                         r"\bsqlx\b|\bpool\b|\.db\b|\bthis\.db\b)")
 DATA_WRITE_RE = re.compile(r"(?i)^(save\w*|insert\w*|update\w*|delete\w*|remove\w*|persist|merge|create\w*|destroy\w*|"
                            r"upsert\w*|modify\w*|executeUpdate|bulk\w*|replace\w*|drop\w*|truncate\w*|"
                            r"findByIdAndUpdate|findOneAndUpdate|findByIdAndDelete|findOneAndDelete|forceFill|fill)$")
@@ -302,7 +310,9 @@ class LogicAnalyzer:
         if fn.get("kind") == "mybatis":
             self._scan_cache[fid] = r
             return r
-        annos = " ".join(f"@{a['name']}({' '.join(map(str, a.get('args', [])))} {' '.join(map(str, a.get('kv', {}).values()))})"
+        # kv 는 키까지 남긴다: [Authorize(Roles = "Admin")] → @Authorize( Roles=Admin)
+        annos = " ".join(f"@{a['name']}({' '.join(map(str, a.get('args', [])))} "
+                         f"{' '.join(f'{k}={v}' for k, v in a.get('kv', {}).items())})"
                          for a in fn.get("annotations", []))
         if ROLE_RE.search(annos):
             r["role"].append(_ev("annotation", annos[:200], fn["repo"], fn["file"], fn["line"], annos[:200]))
@@ -844,6 +854,14 @@ class LogicAnalyzer:
         if admin_like and not p["role"]:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
+        # 조건 없는 전체 삭제/초기화 (DELETE FROM t / TRUNCATE / deleteAll / destroy_all) 를 역할 검사 없이 수행
+        mass = next((d for d in writes if re.search(
+            r"""(?i)\bDELETE\s+FROM\s+["`\[]?\w+["`\]]?\s*(["'`;)]|$)|\bTRUNCATE\s+(TABLE\s+)?\w+|\bDROP\s+TABLE\b|"""
+            r"""\.(deleteAll|deleteAllInBatch|delete_all|destroy_all|truncate|clear_all|purge\w*)\s*\(\s*\)""",
+            (d.get("code") or "") + " " + (d.get("detail") or ""))), None)
+        if mass and not p["role"]:
+            score += 4
+            flags.append(f"조건 없는 전체 삭제/초기화를 역할(권한) 검사 없이 수행: {(mass.get('code') or '')[:80]}")
         shared = [s for s in p.get("siblings", []) if s["kind"] == "shared-callee"]
         same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class"]
         if shared:

@@ -39,7 +39,7 @@ TEMPLATE_EXT = {".component.ts", ".jsp", ".jspx", ".jspf", ".tag", ".html", ".ht
 CONFIG_EXT = {"makefile", ".mk", ".gradle", ".kts", ".sh", ".bash", ".properties", ".plist", ".xml", ".swift", ".kt", ".java"}
 TEMPLATE_EXT |= CONFIG_EXT
 # 일반 소스/설정 파일: SRC_RULE_IDS 에 든 설정 점검 규칙만 적용 (코드 sink 는 추출기가 따로 본다)
-SRC_SCAN_EXT = {".js", ".mjs", ".cjs", ".ts", ".py", ".json", ".yml", ".yaml", ".rb"}
+SRC_SCAN_EXT = {".js", ".mjs", ".cjs", ".ts", ".py", ".json", ".yml", ".yaml", ".rb", ".go", ".cs"}
 TEMPLATE_EXT |= SRC_SCAN_EXT
 _YML_CFG = re.compile(r"(?i)(^|/)(application|bootstrap|config|settings|secrets?|credentials?|values|docker-compose|compose|"
                       r"database|db|\.?env)[\w.-]*\.ya?ml$|(^|/)(config|conf|settings|helm|k8s|deploy\w*)/[^/]*\.ya?ml$")
@@ -351,6 +351,17 @@ def is_template(path: Path) -> bool:
 
 
 _MULTI = [
+    # Rails 강한 파라미터 우회: params.permit! / update(params[:ticket]) (permit 없이 전체 대입)
+    ({".rb"}, "MASS_ASSIGN", "rb-permit-all",
+     re.compile(r"(?P<at>params(?:\[:\w+\])?(?:\.require\(:\w+\))?\.permit!|\.(?:update|update!|create|create!|new|"
+                r"assign_attributes|update_attributes|update_columns|insert_all)\(\s*params\[:\w+\]\s*\))"),
+     "요청 파라미터 전체를 모델에 대입 (permit! / 강한 파라미터 미사용 → role/admin/user_id 변경)"),
+    # Go / C# / Ruby 하드코딩 비밀값 (서명 키·JWT 비밀·API 키·비밀번호 리터럴)
+    ({".go", ".cs", ".rb"}, "CONFIG", "secret-literal-go-cs-rb",
+     re.compile(r"""(?im)^[ \t]*(?:var\s+|const\s+|(?:private|public|internal|protected)?\s*(?:static\s+)?(?:readonly\s+)?"""
+                r"""(?:const\s+)?(?:string|byte\[\])\s+|[A-Z_][A-Z0-9_]*\s*=|@?\w+\s*=)?\s*(?P<at>\w*(?:secret|signing_?key|jwt_?key|"""
+                r"""api_?key|private_?key|passw(?:or)?d|token_?key|hmac_?key)\w*)\s*(?::?=|=)\s*(?:\[\]byte\()?\s*["'][^"'\s]{8,}["']"""),
+     "소스 코드에 하드코딩된 서명 키/비밀번호/API 키"),
     # 요청 JSON/폼의 모든 키를 객체 속성으로: for k, v in data.items(): setattr(obj, k, v) (role/is_admin/tenant_id 변경)
     ({".py"}, "MASS_ASSIGN", "py-setattr-loop",
      re.compile(r"for\s+(\w+)\s*,\s*(\w+)\s+in\s+(?:request\.(?:get_json\(\)|json|form|args|values)|\w*(?:data|payload|body|params|"

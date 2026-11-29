@@ -60,11 +60,16 @@ def _injection_candidates(g, findings) -> list[dict]:
 def _template_candidates(g) -> list[dict]:
     out = []
     for t in g.templates:
+        # Ruby/Go/C# 소스는 값 추적 엔진이 sanitizer·바인딩까지 보고 판정한다 → 줄 단위 Semgrep 템플릿의 같은 유형은 쓰지 않음
+        # (where("x LIKE ?", …) / Shellwords.escape 를 줄 정규식이 오탐하던 문제)
+        if t["file"].endswith((".rb", ".go", ".cs")) and t["rule"].startswith(("sg-", "rb-", "go-", "cs-")) and \
+                t["cat"] in ("SQLI", "CMDI", "PATH", "LFI", "SSRF", "XSS", "DESER", "REDIRECT", "CODE", "SSTI", "XXE", "NOSQLI"):
+            continue
         prio = "P1" if "request" in t["rule"] or "param" in t["rule"] or t["cat"] == "SSTI" else "P2"
         if t["rule"] == "jsp-scriptlet":
             prio = "P3"
         extra = []
-        if t["cat"] == "MASS_ASSIGN" and prio != "P3":
+        if t["cat"] in ("MASS_ASSIGN", "AUTHZ") and prio != "P3":
             # 역할(관리자) 검사가 있는 진입점 안의 권한 필드 지정은 의도된 관리 기능 (POST /admin/users/:id/role + requireAdmin)
             la = getattr(g, "_logic", None)
             enc = [f for f in g.funcs.values() if f["repo"] == t["repo"] and f["file"] == t["file"] and f.get("kind") != "file"

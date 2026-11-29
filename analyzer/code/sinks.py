@@ -413,7 +413,10 @@ rule("js-mongo-input", "NOSQLI", "medium", "js", ["find", "findOne", "findOneAnd
      recv=r"(?i)^(?-i:[A-Z])\w*$|model|collection|coll$|(?-i:Col)$|_col$|^col$|cols$|(?-i:Coll|Docs?|Dao|DAO|Store)$|"
           r"db\.|repo|dao$|^this\.\w*(model|repo|col|coll|dao)|^this\.(db|collection)$", args=[0],
      # 모든 필드 값을 String()/Number() 등으로 변환한 조건 객체는 연산자 객체를 넣을 수 없다
-     nocode=r"\(\s*\{\s*(?:[\w$]+\s*:\s*(?:String|Number|parseInt|parseFloat|Boolean)\((?:[^()]|\([^()]*\))*\)\s*,?\s*)+\}")
+     # 모든 필드 값을 String()/Number() 로 변환한 조건 객체, 그리고 SQL ORM(TypeORM/Sequelize/Prisma)의 옵션 객체
+     # find({ where: …, relations: … }) 는 몽고 연산자 인젝션이 아니다 (몽고의 $where 는 '$' 가 붙어 여기 안 걸림)
+     nocode=r"\(\s*\{\s*(?:[\w$]+\s*:\s*(?:String|Number|parseInt|parseFloat|Boolean)\((?:[^()]|\([^()]*\))*\)\s*,?\s*)+\}|"
+            r"\(\s*\{\s*(?:where|select|relations|order|include|attributes|take|skip|cache|lock)\s*:")
 rule("js-spawn-shell", "CMDI", "critical", "js", ["spawn", "spawnSync", "execFile", "execFileSync"],
      recv=r"(?i)^(|child_?process|cp|childProcess|child|proc)$",
      code=r"shell\s*:\s*true|['\"](sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh|/bin/sh|/bin/bash)['\"]", args="all")
@@ -1277,6 +1280,134 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
     return keep, sources, hit
 
 
+# ======================================================================== Go / C# / Ruby (extract_more.py)
+_CONCAT["go"] = re.compile(r"\+|Sprintf|Sprint\(|\.WriteString\(|strings\.Join|fmt\.Sprint")
+_CONCAT["csharp"] = re.compile(r"\+|^\$@?\"|^@\$\"|String\.Format|string\.Format|\.Append\(|string\.Concat|String\.Concat")
+_CONCAT["ruby"] = re.compile(r"#\{|\+|%\s*\[|\bformat\(|\bsprintf\(|<<")
+
+# --- Go
+rule("go-sql", "SQLI", "critical", "go", ["Query", "QueryRow", "Exec", "Prepare", "Queryx", "QueryRowx", "MustExec", "Select", "Get",
+                                          "NamedExec", "NamedQuery", "Raw"],
+     recv=r"(?i)(^|\.)(db|tx|conn|con|stmt|sqlx|pool|database|dbx|sqldb|repo\.db|store\.db|\w*db)$|\.DB$", args=[0], concat=True)
+rule("go-sql-ctx", "SQLI", "critical", "go", ["QueryContext", "QueryRowContext", "ExecContext", "PrepareContext", "SelectContext",
+                                              "GetContext", "QueryxContext"],
+     recv=r"(?i)(^|\.)(db|tx|conn|con|stmt|sqlx|pool|database|\w*db)$|\.DB$", args=[1], concat=True)
+rule("go-exec", "CMDI", "critical", "go", ["Command", "CommandContext"], recv=r"^exec$", args="all")
+rule("go-syscall-exec", "CMDI", "critical", "go", ["Exec", "StartProcess", "ForkExec"], recv=r"^(syscall|os)$", args=[0, 1])
+rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll", "Rename",
+                                       "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate", "Lstat", "Stat"],
+     recv=r"^(os|ioutil)$", args=[0])
+rule("go-servefile", "PATH", "high", "go", ["ServeFile"], recv=r"^http$", args=[2])
+rule("go-gin-file", "PATH", "high", "go", ["File", "FileAttachment", "Attachment", "Inline", "SendFile", "Download"],
+     recv=r"^(c|ctx|context)$", args=[0])
+rule("go-http-get", "SSRF", "high", "go", ["Get", "Post", "Head", "PostForm"], recv=r"^http$|(?i:client)$", args=[0])
+rule("go-http-newreq", "SSRF", "high", "go", ["NewRequest"], recv=r"^http$", args=[1])
+rule("go-http-newreq-ctx", "SSRF", "high", "go", ["NewRequestWithContext"], recv=r"^http$", args=[2])
+rule("go-redirect", "REDIRECT", "medium", "go", ["Redirect"], recv=r"^http$", args=[2])
+rule("go-ctx-redirect", "REDIRECT", "medium", "go", ["Redirect"], recv=r"^(c|ctx|context)$", args=[1])
+rule("go-fprintf-w", "XSS", "high", "go", ["Fprintf", "Fprint", "Fprintln"], recv=r"^fmt$", args="all",
+     code=r"Fprint\w*\(\s*(w|rw|writer|resp|res|response)\s*,")
+rule("go-write-w", "XSS", "high", "go", ["Write", "WriteString"], recv=r"^(w|rw|writer|resp|res|response|c\.Writer)$", args=[0])
+rule("go-io-writestring", "XSS", "high", "go", ["WriteString"], recv=r"^io$", args=[1])
+rule("go-template-html", "XSS", "high", "go", ["HTML", "JS", "HTMLAttr", "URL", "CSS"], recv=r"^template$", args=[0])
+rule("go-ctx-html", "XSS", "high", "go", ["Data", "String"], recv=r"^(c|ctx)$", args="all", code=r"(?i)text/html|\"<")
+rule("go-template-parse", "SSTI", "high", "go", ["Parse"], recv=r"(?i)template|tmpl|\.New\(", args=[0])
+rule("go-weak-hash", "CONFIG", "low", "go", ["New", "Sum"], recv=r"^(md5|sha1)$", args=[], always=True)
+rule("go-weak-rand", "CONFIG", "low", "go", ["Intn", "Int", "Int63", "Int31", "Int31n", "Int63n", "Uint32", "Uint64", "Read"],
+     # 같은 파일에서 토큰/비밀값을 다룰 때만 (시뮬레이션·셔플 용도의 math/rand 는 제외)
+     recv=r"^rand$", args=[], always=True,
+     if_file=r"(?s)\"math/rand(/v2)?\".*(?i:token|otp|secret|passw|nonce|salt|session_?id|reset|invite|coupon|apikey|api_key)")
+rule("go-unmarshal-yaml", "DESER", "medium", "go", ["Unmarshal"], recv=r"^yaml$", args=[0], require_source=True,
+     if_file=r"gopkg\.in/yaml\.v2")
+# --- C#
+rule("cs-sqlcommand", "SQLI", "critical", "csharp", ["SqlCommand", "NpgsqlCommand", "MySqlCommand", "SqliteCommand", "OracleCommand",
+                                                     "OleDbCommand", "OdbcCommand", "SQLiteCommand"], recv="new", kind="new", args=[0], concat=True)
+rule("cs-commandtext", "SQLI", "critical", "csharp", ["=CommandText"], kind="assign", args=[0], concat=True)
+rule("cs-ef-raw", "SQLI", "critical", "csharp", ["FromSqlRaw", "ExecuteSqlRaw", "ExecuteSqlRawAsync", "SqlQueryRaw", "FromSql",
+                                                 "ExecuteSqlCommand", "ExecuteSqlCommandAsync", "SqlQuery"], args=[0], concat=True)
+rule("cs-dapper", "SQLI", "critical", "csharp", ["Query", "QueryAsync", "QueryFirst", "QueryFirstOrDefault", "QuerySingle",
+                                                 "QueryFirstOrDefaultAsync", "Execute", "ExecuteAsync", "ExecuteScalar", "QueryMultiple"],
+     recv=r"(?i)conn|connection|db|cnn|sql", args=[0], concat=True)
+rule("cs-process", "CMDI", "critical", "csharp", ["Start"], recv=r"^(System\.Diagnostics\.)?Process$", args="all")
+rule("cs-psi", "CMDI", "critical", "csharp", ["ProcessStartInfo"], recv="new", kind="new", args="all")
+rule("cs-psi-assign", "CMDI", "critical", "csharp", ["=FileName", "=Arguments"], kind="assign", args=[0], require_source=True)
+rule("cs-file", "PATH", "high", "csharp", ["ReadAllText", "ReadAllBytes", "ReadAllLines", "OpenRead", "Open", "OpenText", "WriteAllText",
+                                           "WriteAllBytes", "AppendAllText", "Delete", "Copy", "Move", "Create", "ReadLines",
+                                           "ReadAllTextAsync", "ReadAllBytesAsync", "WriteAllTextAsync", "WriteAllBytesAsync"],
+     recv=r"^(System\.IO\.)?(File|Directory)$", args=[0])
+rule("cs-filestream", "PATH", "high", "csharp", ["FileStream", "StreamReader", "StreamWriter", "FileInfo"], recv="new", kind="new",
+     args=[0], require_source=True)
+rule("cs-physicalfile", "PATH", "high", "csharp", ["PhysicalFile"], recv="", args=[0])
+rule("cs-httpclient", "SSRF", "high", "csharp", ["GetAsync", "GetStringAsync", "GetByteArrayAsync", "GetStreamAsync", "PostAsync",
+                                                 "PutAsync", "DeleteAsync", "GetFromJsonAsync", "PostAsJsonAsync", "DownloadString",
+                                                 "DownloadData", "DownloadFile", "OpenRead"],
+     recv=r"(?i)client|http|web", args=[0])
+rule("cs-webrequest", "SSRF", "high", "csharp", ["Create", "CreateHttp"], recv=r"^(Http)?WebRequest$", args=[0])
+rule("cs-redirect", "REDIRECT", "medium", "csharp", ["Redirect", "RedirectPermanent", "RedirectPreserveMethod"], recv=r"^(|Response)$",
+     args=[0])
+rule("cs-html-raw", "XSS", "high", "csharp", ["Raw"], recv=r"^(Html|@Html|IHtmlHelper)$", args=[0])
+rule("cs-htmlstring", "XSS", "high", "csharp", ["HtmlString", "MarkupString"], recv="new", kind="new", args=[0])
+rule("cs-content-html", "XSS", "high", "csharp", ["Content"], recv="", args=[0], code=r"text/html")
+rule("cs-response-write", "XSS", "high", "csharp", ["WriteAsync", "Write"], recv=r"^(Response|HttpContext\.Response|context\.Response)$",
+     args=[0])
+rule("cs-binaryformatter", "DESER", "critical", "csharp", ["Deserialize", "UnsafeDeserialize"],
+     recv=r"(?i)BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter|formatter|bf$", args=[0])
+rule("cs-json-typename", "DESER", "high", "csharp", ["DeserializeObject"], recv=r"^JsonConvert$", args=[0],
+     if_file=r"TypeNameHandling\.(All|Auto|Objects|Arrays)")
+rule("cs-xml-load", "XXE", "high", "csharp", ["Load", "LoadXml"], recv=r"(?i)doc|xml", args=[0],
+     if_file=r"XmlResolver\s*=\s*new\s+XmlUrlResolver|DtdProcessing\s*=\s*DtdProcessing\.Parse|ProhibitDtd\s*=\s*false")
+rule("cs-script", "CODE", "critical", "csharp", ["EvaluateAsync", "RunAsync", "Create"], recv=r"^CSharpScript$", args=[0])
+rule("cs-weak-hash", "CONFIG", "low", "csharp", ["Create"], recv=r"^(MD5|SHA1|DES|RC2|TripleDES)$", args=[], always=True)
+rule("cs-md5-new", "CONFIG", "low", "csharp", ["MD5CryptoServiceProvider", "SHA1CryptoServiceProvider", "DESCryptoServiceProvider",
+                                               "SHA1Managed"], recv="new", kind="new", args=[], always=True)
+rule("cs-weak-random", "CONFIG", "low", "csharp", ["Next", "NextBytes", "NextDouble"], recv=r"(?i)rand|rng|random|new Random\(",
+     args=[], always=True, ctx=r"(?i)token|otp|secret|passw|nonce|salt|session|reset|verif|code|key|invite|coupon")
+# --- Ruby
+rule("rb-ar-sql", "SQLI", "critical", "ruby", ["where", "find_by_sql", "execute", "exec_query", "select_all", "select_one",
+                                               "select_value", "select_values", "order", "reorder", "group", "having", "joins",
+                                               "from", "pluck", "update_all", "delete_all", "count_by_sql", "find_by", "exists?",
+                                               "select", "lock", "calculate", "not", "rewhere"],
+     args=[0], concat=True)
+rule("rb-ar-order", "SQLI", "high", "ruby", ["order", "reorder", "group", "pluck", "select", "from", "joins"], args=[0],
+     require_source=True, direct_source_only=True)
+rule("rb-system", "CMDI", "critical", "ruby", ["system", "exec", "spawn", "`", "popen", "capture2", "capture2e", "capture3",
+                                               "popen2", "popen3", "pipeline"],
+     recv=r"^(|Kernel|IO|Open3|Process)$", args="all")
+rule("rb-file", "PATH", "high", "ruby", ["read", "open", "write", "readlines", "binread", "binwrite", "delete", "unlink",
+                                         "foreach", "new", "rename", "copy", "cp", "rm", "rm_rf", "mv", "readlink"],
+     recv=r"^(File|IO|FileUtils|Pathname|Dir)$", args=[0])
+rule("rb-send-file", "PATH", "high", "ruby", ["send_file", "send_data_file"], recv="", args=[0])
+rule("rb-kernel-open", "CMDI", "high", "ruby", ["open"], recv="", args=[0], require_source=True)
+rule("rb-ssrf", "SSRF", "high", "ruby", ["get", "post", "put", "delete", "get_response", "post_form", "open", "head", "patch",
+                                         "request", "start"],
+     recv=r"(?i)^(Net::HTTP|URI|HTTParty|Faraday|RestClient|Excon|HTTP|Typhoeus|open-uri|OpenURI)$", args=[0])
+rule("rb-redirect", "REDIRECT", "medium", "ruby", ["redirect_to"], recv="", args=[0])
+rule("rb-raw", "XSS", "high", "ruby", ["raw"], recv="", args=[0])
+rule("rb-html-safe", "XSS", "high", "ruby", ["html_safe"], recv=r".", args=[], recv_arg=True)
+rule("rb-render-inline", "SSTI", "critical", "ruby", ["render"], recv="", args="all", code=r"\binline\s*:")
+rule("rb-erb", "SSTI", "critical", "ruby", ["ERB"], recv="new", kind="new", args=[0])
+rule("rb-marshal", "DESER", "critical", "ruby", ["load", "restore"], recv=r"^Marshal$", args=[0])
+rule("rb-yaml", "DESER", "high", "ruby", ["load", "unsafe_load", "load_documents"], recv=r"^(YAML|Psych)$", args=[0],
+     nocode=r"permitted_classes|safe_load")
+rule("rb-eval", "CODE", "critical", "ruby", ["eval", "instance_eval", "class_eval", "module_eval", "instance_exec"], args=[0])
+rule("rb-send", "REFLECT", "high", "ruby", ["send", "public_send", "__send__", "try"], args=[0], require_source=True)
+rule("rb-constantize", "REFLECT", "high", "ruby", ["constantize", "safe_constantize"], recv=r".", args=[], recv_arg=True)
+rule("rb-weak-hash", "CONFIG", "low", "ruby", ["hexdigest", "digest", "new", "base64digest"], recv=r"(Digest::)?(MD5|SHA1)$", args=[],
+     always=True)
+sanitizer("rb-sanitize", "ruby", ["sanitize", "strip_tags", "h", "html_escape", "escape_html", "ERB::Util.html_escape"], {"XSS"})
+sanitizer("rb-quote", "ruby", ["quote", "sanitize_sql", "sanitize_sql_array", "sanitize_sql_like", "connection.quote"], {"SQLI"})
+sanitizer("rb-shellescape", "ruby", ["shellescape", "escape", "shelljoin"], {"CMDI"}, recv=r"(?i)^(Shellwords|)$|shell")
+sanitizer("rb-basename", "ruby", ["basename"], {"PATH", "LFI"}, recv=r"^File$")
+sanitizer("cs-htmlencode", "csharp", ["HtmlEncode", "Encode", "JavaScriptStringEncode", "UrlEncode"], {"XSS"},
+          recv=r"(?i)HttpUtility|WebUtility|HtmlEncoder|Encoder|AntiXss")
+sanitizer("cs-getfilename", "csharp", ["GetFileName"], {"PATH", "LFI"}, recv=r"^(System\.IO\.)?Path$")
+sanitizer("cs-islocalurl", "csharp", ["IsLocalUrl"], {"REDIRECT"})
+sanitizer("go-base", "go", ["Base", "Clean"], {"PATH", "LFI"}, recv=r"^(filepath|path)$")
+sanitizer("go-html-escape", "go", ["EscapeString", "HTMLEscapeString", "HTMLEscaper", "QueryEscape", "PathEscape"], {"XSS"},
+          recv=r"^(html|template|url)$")
+sanitizer("go-atoi", "go", ["Atoi", "ParseInt", "ParseUint", "ParseFloat", "ParseBool"], NUMERIC, recv=r"^strconv$")
+sanitizer("cs-parse", "csharp", ["Parse", "TryParse"], NUMERIC, recv=r"^(int|long|Int32|Int64|Guid|decimal|double)$")
+
 # ======================================================================== 공개 룰셋 일괄 변환 규칙 (생성 파일)
 # CodeQL models-as-data / .qll sink 모델 → sinks_codeql.py, Semgrep security 규칙 → sinks_semgrep.py (기존 규칙 뒤에 등록: 같은 줄은 기존 규칙 우선)
 from .sinks_codeql import register as _register_codeql  # noqa: E402
@@ -1306,5 +1437,11 @@ _LIB_GATES = {
 for _r in _R:
     if _r["id"] in _LIB_GATES and not _r.get("if_file"):
         _r["if_file"] = _LIB_GATES[_r["id"]]
+    if _r["id"] == "sg-go-sqli-14":
+        _r["args"], _r["concat"] = [0], True         # 바인딩 인자($1, ?)까지 보던 변환 결과 → 쿼리 문자열 조립만
+    if _r["id"] == "sg-go-code-3":
+        _r["names"] = set()                          # exec.Command("sh","-c",x) 는 go-exec(CMDI) 와 중복
+    if _r["id"] == "sg-ts-config-3":
+        _r["ctx"] = r"""cors\s*:\s*true|origin\s*:\s*(true|['"`]\*['"`])"""   # 원본 규칙의 cors:true 조건 (변환 때 누락)
     if _r["id"] == "sg-py-code-5":
         _r["sev"] = "low"            # CSV 수식 인젝션: 실행 영향이 클라이언트(스프레드시트)에 한정

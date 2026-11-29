@@ -59,11 +59,16 @@ FRAMEWORK_SIGNS = [
     ("aiohttp", ["aiohttp"]),
     ("sanic", ["sanic"]),
     ("hapi", ["\"@hapi/hapi\"", "\"hapi\""]),
+    ("chi", ["go-chi/chi"]),
+    ("gorilla", ["gorilla/mux"]),
+    ("aspnet", ["Microsoft.NET.Sdk.Web", "Microsoft.AspNetCore"]),
+    ("rails", ["'rails'", '"rails"', "railties"]),
+    ("sinatra", ["sinatra"]),
 ]
 FRONTEND_FW = {"react", "vue", "angular", "next", "nuxt"}
 SERVER_FW = {"spring-boot", "express", "nestjs", "koa", "fastify", "fastapi", "flask", "django",
              "gin", "echo", "fiber", "laravel", "symfony", "codeigniter", "slim", "yii", "servlet", "struts",
-             "tornado", "aiohttp", "sanic", "hapi"}
+             "tornado", "aiohttp", "sanic", "hapi", "chi", "gorilla", "aspnet", "rails", "sinatra"}
 # 서버 렌더링 프론트(Next/Nuxt)는 API 라우트/SSR 이 있어 서버 역할도 한다
 SSR_FW = {"next", "nuxt"}
 GATEWAY_FW = {"spring-cloud-gateway", "zuul"}
@@ -90,8 +95,8 @@ def scan_repo(repo: Path, root: Path) -> dict:
         lang = EXT_LANG.get(f.suffix.lower())
         if lang:
             langs[lang] += 1
-        if name in BUILD_FILES:
-            build_tools.add(BUILD_FILES[name])
+        if name in BUILD_FILES or low.endswith((".csproj", ".fsproj")):
+            build_tools.add(BUILD_FILES.get(name, "dotnet"))
             text = read_text(f) or ""
             # 파이썬 패키지 이름은 대소문자 무관 (requirements.txt 의 Flask==3.0.2 / Django>=4 를 못 봐서 웹 앱을 library 로 분류)
             ltext = text.lower() if name in ("requirements.txt", "pyproject.toml", "Pipfile", "setup.py", "setup.cfg") else text

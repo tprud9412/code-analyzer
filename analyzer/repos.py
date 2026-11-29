@@ -25,6 +25,8 @@ def _is_repo(d: Path, names: set[str]) -> str:
         return "git"
     if names & MARKERS:
         return "marker"
+    if any(n.endswith((".csproj", ".sln", ".fsproj", ".vbproj")) for n in names):     # .NET 프로젝트
+        return "marker"
     return ""
 
 

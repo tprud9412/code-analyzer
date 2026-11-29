@@ -264,8 +264,10 @@ class AuthDetector:
         # 2. 클래스
         if c:
             chain = self.g._chain_of(c)
+            skipped = set(fn.get("skipped_filters") or [])     # Rails skip_before_action :authenticate_user!, only: [...]
             for cc in chain:
-                d = self._anno_decision(cc["annotations"], f"클래스 {cc['name']}", {"file": cc["file"], "repo": cc["repo"]})
+                d = self._anno_decision([a for a in cc["annotations"] if a["name"] not in skipped],
+                                        f"클래스 {cc['name']}", {"file": cc["file"], "repo": cc["repo"]})
                 if d:
                     return result(*d)
                 attrs = cc.get("attrs", {})

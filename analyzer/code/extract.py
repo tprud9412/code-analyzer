@@ -94,7 +94,8 @@ SOURCE_PATTERNS["kotlin"] = re.compile(SOURCE_PATTERNS["java"].pattern +      # 
 # 수신자 자체가 위험한 값인 호출 (Path(x).read_text(), zipfile.ZipFile(upload).extractall())
 _RECV_SINK_NAMES = {"exists", "is_file", "is_dir", "stat", "glob", "rglob", "mkdir", "resolve", "lstat", "samefile", "chmod",
                     "symlink_to", "format", "format_map", "read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink", "rmdir", "touch",
-                    "iterdir", "rename", "replace", "extractall", "extract"}
+                    "iterdir", "rename", "replace", "extractall", "extract",
+                    "html_safe", "constantize", "safe_constantize"}          # Ruby: params[:x].html_safe / .constantize
 
 TEXT_LIMIT = 300
 # 인자가 없어도 상수(또는 외부 입력과 무관)를 돌려주는 흔한 호출
@@ -319,6 +320,8 @@ class FileExtractor:
         if self.family in ("kotlin", "swift"):
             r = self._call_name_mobile(n)
             return r if r is not None else ("", [])
+        if self.family in ("go", "csharp", "ruby"):
+            return self._call_name_more(n)
         if ty == "method_invocation":
             return _t(f("name"), self.src), [(f("object"), "recv"), (f("arguments"), "args")]
         if ty == "object_creation_expression" and self.family == "java":
@@ -363,6 +366,8 @@ class FileExtractor:
             if n is None:
                 continue
             ty = n.type
+            if self.family in ("go", "csharp", "ruby") and self._expr_more(n, add, owner, stack):
+                continue
             if ty in ("navigation_suffix", "value_argument_label", "user_type", "type_arguments", "type_annotation",
                       "nullable_type", "optional_type") and self.family in ("kotlin", "swift"):
                 continue                       # obj.prop 의 prop, 인자 이름표, 타입 이름은 데이터가 아님
@@ -434,12 +439,12 @@ class FileExtractor:
             cname, parts = self._call_name(n)
             if cname:
                 idx = len(calls)
-                recv_node = next((c for c, k in parts if k == "recv" and c is not None), None)
+                recv_node = next((c for c, k in parts if k in ("recv", "pkg") and c is not None), None)
                 calls.append({"name": cname, "recv": _t(recv_node, self.src)[:80] if recv_node is not None else "",
                               "idents": [], "text": _t(n, self.src)[:200]})
-                # 호출 대상 이름 자체는 데이터가 아니므로 제외 (수신자와 인자는 이 호출 소유)
+                # 호출 대상 이름 자체는 데이터가 아니므로 제외 (수신자와 인자는 이 호출 소유, 패키지 수신자는 제외)
                 for c, _k in parts:
-                    if c is not None:
+                    if c is not None and _k != "pkg":
                         stack.append((c, idx))
                 continue
             if ty in ("type_identifier", "scoped_type_identifier", "generic_type", "integral_type", "cast_type"):
@@ -629,7 +634,8 @@ class FileExtractor:
     _GUARD_FN = re.compile(r"(?i)\b(contains|containsKey|includes|has|matches|test|fullmatch|match|startsWith|startswith|"
                            r"in_array|array_key_exists|preg_match|isValid\w*|isInteger|isNumeric|is_numeric|ctype_\w+|"
                            r"isdigit|isalnum|isalpha|isnumeric|isUUID|isNaN|isFinite|isSafeInteger|validate\w*|"
-                           r"is_valid\w*|allowed\w*|whitelist\w*|allowlist\w*|Pattern\.matches|isMatch)\b|\bnot\s+in\b|"
+                           r"is_valid\w*|allowed\w*|whitelist\w*|allowlist\w*|Pattern\.matches|isMatch|HasPrefix|HasSuffix|"
+                           r"MatchString|IsLocalUrl)\b|!\s*[\w.]*(allow|white|hosts?|domains?|safe|permitted)\w*\[|\bnot\s+in\b|"
                            r"\bin\s+\(|\bin\s+(?-i:[A-Z_][A-Z0-9_]+)\b(?!\.)|\bin\s+\{|\bin\s+\[")
     _GUARD_EXIT = re.compile(r"\b(throw|return|raise|abort|exit|die|continue|break|reject)\b|res\.status\(|response\.status|"
                              r"next\(\s*\w|sendError|BadRequest|Forbidden|HttpException|ResponseStatusException|"
@@ -654,9 +660,10 @@ class FileExtractor:
         derived = tgt in cond_vars or any(
             tgt in (a.get("idents") or []) for v in cond_vars for a in (self._fn_stack[-1].get("assigns") or {}).get(v, [])
         ) if ma else False
-        if ma and derived and len(ct) <= 300 and re.search(r"(?i)netloc|scheme|hostname|starts_?with|is_safe_url|"
-                                                           r"url_has_allowed_host|allowed|whitelist|allowlist", ct):
-            kind = "redirect" if re.search(r"(?i)netloc|scheme|starts_?with|is_safe_url|url_has_allowed_host", ct) else "any"
+        if ma and derived and len(ct) <= 300 and re.search(r"(?i)netloc|scheme|hostname|starts_?with|hasprefix|is_safe_url|"
+                                                           r"url_has_allowed_host|islocalurl|allowed|whitelist|allowlist", ct):
+            kind = "redirect" if re.search(r"(?i)netloc|scheme|starts_?with|hasprefix|is_safe_url|url_has_allowed_host|islocalurl",
+                                           ct) else "any"
             self._fn_stack[-1].setdefault("guards", []).append({"var": tgt, "line": node.start_point[0] + 1, "kind": kind,
                                                                  "text": ct[:120] + f" → {ma.group(1)} = {ma.group(2)[:30]}"})
             return
@@ -696,14 +703,17 @@ class FileExtractor:
             return
         negative = bool(re.search(r"^\s*\(?\s*!|\bnot\b|===?\s*(false|-1)|<\s*0|!==?\s*true|==\s*0\b", ct)) or \
             bool(re.search(r"(\|\||\bor\b)\s*\(?\s*!\s*[\w$.\[\]]+\.(includes|has|contains|containsKey|test|matches|startsWith|"
-                           r"some|indexOf)\(", ct))     # a !== 'https:' || !ALLOWED.includes(host) → 거부 분기
+                           r"some|indexOf|Contains|ContainsKey|HasPrefix|HasSuffix|MatchString)\(|"
+                           r"(\|\||\bor\b)\s*!\s*[\w.]*(?i:allow|white|hosts?|domains?|safe|permitted)\w*\[", ct))
+            # a !== 'https:' || !ALLOWED.includes(host) / err != nil || !webhookHosts[u.Hostname()] → 거부 분기
         if not negative:
             return
         # 따옴표로 시작·끝나는지 확인하는 '문자열 리터럴만 허용' 검사는 모든 유형에 대한 검증 (eval/exec 등)
         quote_literal = bool(re.search(r"""(starts?[Ww]ith|endswith|endsWith)\(\s*(['"])(\\?['"])\2\s*\)""", ct)) or \
             bool(re.search(r"""(starts?[Ww]ith|ends?[Ww]ith)\(\s*(\"'\"|'\\''|'"'|"\\"")\s*\)""", ct))
-        same_origin = bool(re.search(r"""starts?[Ww]ith\(\s*['"]/['"]\s*\)""", ct)) and \
-            bool(re.search(r"""starts?[Ww]ith\(\s*['"](//|\\\\)['"]|\.indexOf\(\s*['"]//['"]|includes\(\s*['"]//['"]|['"]//['"]\s+in\b""", ct))
+        same_origin = bool(re.search(r"""starts?[Ww]ith\(\s*['"]/['"]\s*\)|HasPrefix\(\s*\w+\s*,\s*"/"\s*\)""", ct)) and \
+            bool(re.search(r"""starts?[Ww]ith\(\s*['"](//|\\\\)['"]|\.indexOf\(\s*['"]//['"]|includes\(\s*['"]//['"]|['"]//['"]\s+in\b|"""
+                           r"""HasPrefix\(\s*\w+\s*,\s*"(//|\\\\)"\s*\)""", ct))
         kind = "any" if quote_literal else "redirect" if same_origin else \
             "path" if re.search(r"(?i)startsWith|startswith|realpath|normalize|commonpath|is_relative_to", ct) else "any"
         names = set()
@@ -1993,3 +2003,8 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
 
 
 from . import extract_mobile  # noqa: E402,F401  (visit_kotlin / visit_swift 등록)
+try:                                    # Go / C# / Ruby (문법 휠이 없으면 건너뜀)
+    from .extract_more import register as _register_more  # noqa: E402
+    _register_more()
+except ImportError:  # pragma: no cover
+    pass

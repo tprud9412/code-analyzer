@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "148"
+CACHE_VERSION = "153"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1691,7 +1691,13 @@ class Graph:
     # 서버측 코드로 보는 파일 (프론트 레포 안의 Next.js API, SSR 서버 등)
     _SERVER_FILE = re.compile(r"(^|/)(pages/api/|app/(.*/)?route\.(t|j)sx?$|server/|middleware\.(t|j)s$|src/server/|"
                               r"backend/|functions/|lambda/|netlify/functions/)|\.server\.(t|j)sx?$|(^|/)actions?\.(t|j)sx?$")
-    _FIXED_HOST = re.compile(r"""^\s*[`'"fF]*\s*(https?://)[^/'"`$+{}\s]+/""")
+    # 호스트가 고정된 URL: "https://api.x.com/…" 또는 설정의 기준 URL 변수 뒤에 경로만 붙임 (`${this.labsBaseUrl}/v2/${id}`,
+    # f"{settings.PARTNER_BASE_URL}/orders/{x}", BASE_URL + "/x/" + id)
+    _FIXED_HOST = re.compile(r"""^\s*[`'"fF]*\s*(https?://)[^/'"`$+{}\s]+/|"""
+                             r"""^\s*[`fF]?['"`]?\s*(\$\{|\{)\s*(this\.|self\.|settings\.|config\.|process\.env\.|os\.environ\[?['"]?)?"""
+                             r"""[\w.]*(base_?url|baseurl|base_?uri|endpoint|api_?url|host_?url|origin|BASE_?URL|BaseUrl|BaseURL)\w*['"\]]*\s*\}/|"""
+                             r"""^\s*(this\.|self\.|settings\.|config\.)?[\w.]*(base_?url|baseurl|BASE_?URL|BaseUrl|endpoint|api_?url)\w*\s*\+\s*['"`]/""",
+                             re.I)
 
     def _recv_alts(self, call: dict, fn: dict) -> list[str]:
         """수신자의 다른 이름: 변수 타입, import 모듈, FQN 축약 (sink 를 이름이 아닌 실체로 판별)"""

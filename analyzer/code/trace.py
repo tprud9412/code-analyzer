@@ -117,6 +117,12 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
         if a.get("line", 0) > gd.get("line", 0) and re.search(r"(?i)unquote|urldecode|rawurldecode|decodeURI|b64decode|base64_decode|"
                                                               r"URLDecoder\.decode|html_entity_decode|unescape", a.get("text", "")):
             return True
+    # SSRF: 스킴(http/https)만 확인하고 호스트는 제한하지 않음 → 내부 주소·메타데이터 그대로 요청 가능
+    if cat == "SSRF" and re.search(r"(?i)scheme|protocol|https\?|startsWith\(\s*['\"]https?|startswith\(\s*\(?['\"]https?|^\W*/\^https", t) and \
+            not re.search(r"(?i)host(name)?\s*(not\s+)?in\b|netloc\s*(not\s+)?in\b|allow\w*host|host\w*allow|whitelist|allowlist|"
+                          r"endsWith\(|endswith\(|\.host\s*[!=]==?|hostname\s*[!=]==?|is_?private|isPrivate|ip_address|"
+                          r"getHost\(\)|\.host\b|\bhostname\b|\.netloc\b|\bHOSTS?\b|\w*HOSTS\w*", t):
+        return True
     # 허용 문자 정규식이 유형에 비해 넓음: eval 앞 /^[\w\s+\-*\/().,]+$/ 는 문자+괄호 → 함수 호출 가능 (system(...))
     rx = re.search(r"""(preg_match|re\.(?:fullmatch|match|search)|matches|test|match)\s*\(\s*[r]?(['"/])(.*?)\2""", t)
     if rx and cat in ("CODE", "SSTI", "CMDI"):

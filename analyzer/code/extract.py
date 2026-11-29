@@ -562,6 +562,14 @@ class FileExtractor:
             if pm:                                  # const execAsync = util.promisify(require('child_process').exec)
                 name, recv = pm
         arg_nodes = [self._allowlist_ternary(a) for a in arg_nodes]
+        if name in ("require", "check", "checkArgument", "checkState", "isTrue", "invariant", "precondition", "assertTrue",
+                    "ensure", "guard") and arg_nodes and recv in ("", "Preconditions", "Assert", "Validate", "Contract", "Debug"):
+            # 조건이 거짓이면 예외: Kotlin require(PATTERN.matches(x)) / Guava checkArgument(..) / Spring Assert.isTrue(..)
+            ct = _t(arg_nodes[0], self.src)
+            if self._GUARD_FN.search(ct):
+                for nm in set(re.findall(r"\$?\b([a-z_]\w*)\b", re.sub(r"""(['"]).*?\1""", "", ct))) - {
+                        "not", "in", "and", "or", "is", "true", "false", "null", "this", "self", "it"}:
+                    fn.setdefault("guards", []).append({"var": nm, "line": line, "kind": "any", "text": ct[:120]})
         args = [self.analyze_expr(a) for a in arg_nodes]
         if arg_names:
             for a, n in zip(args, arg_names):
@@ -707,6 +715,7 @@ class FileExtractor:
                            r"isdigit|isalnum|isalpha|isnumeric|isUUID|isNaN|isFinite|isSafeInteger|validate\w*|"
                            r"is_valid\w*|allowed\w*|whitelist\w*|allowlist\w*|Pattern\.matches|isMatch|HasPrefix|HasSuffix|"
                            r"isSafe\w*|is_safe\w*|isAllowed\w*|is_allowed\w*|isTrusted\w*|is_trusted\w*|"
+                           r"is_relative_to|isRelativeTo|relative_to|commonpath|isSubPath|is_subpath|"
                            r"MatchString|IsLocalUrl)\b|!\s*[\w.]*(allow|white|hosts?|domains?|safe|permitted)\w*\[|\bnot\s+in\b|"
                            r"\bin\s+\(|\bin\s+(?-i:[A-Z_][A-Z0-9_]+)\b(?!\.)|\bin\s+\{|\bin\s+\[")
     _GUARD_EXIT = re.compile(r"\b(throw|return|raise|abort|exit|die|continue|break|reject)\b|res\.status\(|response\.status|"

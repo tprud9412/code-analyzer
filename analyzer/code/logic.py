@@ -197,6 +197,20 @@ COUNTER_RE = re.compile(r"(?i)(balance|stock|quantity|qty|points?|remain\w*|coun
 _CW = (r"(balance|stock|quantity|qty|points?|remain\w*|count|used\w*|usage|limit|coupon\w*|inventory|seats?|tickets?|"
        r"amount|credit\w*|money|cash|bonus|reward\w*|votes?|likes?|attempts?|quota|available|capacity|deposit|"
        r"withdraw\w*|wallet|mileage|issued|redeemed?|remaining)")
+_COUNTER_WORDS = {"balance", "stock", "quantity", "qty", "point", "points", "remain", "remaining", "remains", "count", "used",
+                  "usage", "uses", "limit", "coupon", "coupons", "inventory", "seat", "seats", "ticket", "tickets", "amount",
+                  "credit", "credits", "money", "cash", "bonus", "reward", "rewards", "vote", "votes", "like", "likes",
+                  "attempt", "attempts", "retry", "retries", "quota", "available", "capacity", "deposit", "withdraw",
+                  "withdrawal", "wallet", "mileage", "issued", "redeemed", "redeem", "redemption", "redemptions", "max",
+                  "allowance", "budget", "spots", "slots", "units", "reserved"}
+
+
+def _counter_hit(line: str) -> bool:
+    """한정 자원 단어가 '단어'로 들어 있는지 (camelCase·snake_case 분해: appointment 의 point 는 아님)"""
+    words = {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", line)}
+    return bool(words & _COUNTER_WORDS)
+
+
 # 한정 자원 이름이 산술/비교의 피연산자로 쓰일 때만 (문자열 결합 "a" + b 는 제외: 문자열 리터럴을 지운 뒤 검사)
 ARITH_RE = re.compile(r"(?i)\b\w*" + _CW + r"\w*\b(\(\))?\s*([-+*]=|[-+]\s*[\w(]|[<>]=?\s*[\w(])|"
                       r"[-+<>]=?\s*\b\w*" + _CW + r"\w*\b|"
@@ -451,7 +465,8 @@ class LogicAnalyzer:
                              "findMany", "findOneAndUpdate", "findOneAndDelete", "findByIdAndUpdate", "findByIdAndDelete", "update",
                              "updateOne", "updateMany", "destroy", "delete", "deleteOne", "deleteMany", "create", "upsert",
                              "findAndCountAll", "count", "aggregate"))) or \
-                bool(g.funcs[fid]["lang"] == "ruby" and re.match(r"^(?:[A-Z]\w*::)*[A-Z]\w*$|^@?current_\w+\.\w+$", c["recv"] or "") and
+                bool(g.funcs[fid]["lang"] == "ruby" and re.match(r"^(?:[A-Z]\w*::)*[A-Z]\w*(?:\.\w+(?:\([^()]*\))?)*$|^@?current_\w+\.\w+$",
+                                                                   c["recv"] or "") and
                      nm in ("find", "find_by", "find_by!", "where", "all", "first", "last", "destroy", "destroy_all", "delete",
                             "delete_all", "update", "update_all", "create", "create!", "find_or_create_by", "pluck", "exists?"))
             if not dao and c["recv"]:
@@ -501,6 +516,10 @@ class LogicAnalyzer:
             elif nm in ("add", "add_all", "commit", "flush", "bulk_save_objects", "bulk_insert_mappings", "bulk_update_mappings") and \
                     re.search(r"(?i)(^|\.)(session|db_session|dbsession|session\(\))$", c["recv"] or ""):
                 out.append({"op": "write", "call": c, "idx": idx})         # SQLAlchemy db.session.add()/commit()
+            elif g.funcs[fid]["lang"] == "ruby" and c["recv"] and re.match(
+                    r"^(save|update|update_attribute|update_attributes|update_column|update_columns|increment|decrement|toggle|"
+                    r"destroy|delete|touch|create|create_or_update)!?$", nm) and not re.match(r"^(params|request|response|session|cookies)\b", c["recv"]):
+                out.append({"op": "write", "call": c, "idx": idx})          # ActiveRecord 인스턴스: coupon.update!(count: count + 1)
             elif DATA_WRITE_RE.match(nm) and (dao or nm.lower().startswith(("delete", "remove", "destroy", "save", "insert", "upsert"))):
                 out.append({"op": "write", "call": c, "idx": idx})
             elif DATA_READ_RE.match(nm) and dao:
@@ -995,6 +1014,15 @@ class LogicAnalyzer:
         if ids and (writes or reads) and not p["principal"] and not p["owner_cmp"]:
             score += 3
             flags.append(f"식별자 입력({', '.join(i['name'] for i in ids[:4])})이 데이터 접근까지 가는데 로그인 사용자 사용/비교가 보이지 않음 (IDOR 후보)")
+            owned = self._owned_entity(fn["repo"], (reads + writes)[:6])
+            if owned:
+                score += 2
+                flags.append(f"조회/변경 대상 {owned[0]} 에 소유자 필드({owned[1]})가 있는데 그 값을 로그인 사용자와 비교하지 않음")
+            scoped = [s for s in p.get("siblings", []) if s["kind"] == "same-class" and
+                      re.search(r"로그인 사용자|소유|owner|principal", (s.get("evidence") or {}).get("detail", "") + s.get("detail", ""))]
+            if scoped:
+                score += 2
+                flags.append(f"같은 클래스의 다른 진입점({scoped[0]['other_route']})은 로그인 사용자로 범위를 제한하는데 여기서는 식별자로 바로 조회")
         elif ids and (writes or reads) and p["principal"] and not p["owner_cmp"]:
             score += 1
             flags.append("로그인 사용자 값은 쓰지만 식별자 입력과의 소유자 비교는 보이지 않음")
@@ -1005,6 +1033,14 @@ class LogicAnalyzer:
         if admin_like and not p["role"]:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
+        # 외부 콜백(webhook/IPN)은 원래 비로그인 — 대신 서명/공유 비밀 검증이 있어야 한다
+        if auth in ("PUBLIC", "UNKNOWN") and re.search(r"(?i)webhook|callback|notify|ipn|hook|stripe|paypal|payment_(succeeded|failed)",
+                                                       (e.get("path") or "") + " " + fn["name"] + " " + (fn.get("cls") or "")):
+            body = " ".join(l for _, l in self.src.body(fn))
+            if (writes or reads) and not re.search(r"(?i)signature|hmac|verify\w*|compare_digest|constructEvent|secure_compare|"
+                                                   r"timingSafeEqual|x-hub-signature|stripe-signature|webhook_?secret", body):
+                score += 5
+                flags.append("외부 콜백(webhook) 진입점이 서명/공유 비밀 검증 없이 데이터를 처리 (누구나 위조 요청 가능)")
         dec = (p["auth"].get("decisive") or {}) if isinstance(p.get("auth"), dict) else {}
         if auth == "PUBLIC" and not public_flow and re.search(
                 r"(?i)AllowAnonymous|PermitAll|permitAll|anonymous|@Public|withoutMiddleware|IS_ANONYMOUS|skip|exempt|nopriv",
@@ -1188,6 +1224,54 @@ class LogicAnalyzer:
                 "auth_detail": (p["auth"].get("decisive") or {}).get("detail", ""), "external_paths": p["ext_paths"]}
 
     # ------------------------------------------------------------ 후보: 필드 추가 (mass assignment)
+    _OWNER_FIELD_RE = re.compile(r"(?i)^(user|owner|author|creator|account|customer|client|patient|member|tenant|organization|org|"
+                                 r"company|employee|student|seller|buyer|requester|created_?by|uploaded_?by|sender|recipient)(_?id|Id|_fk)?$")
+
+    def _owned_entity(self, repo, datas) -> tuple | None:
+        """데이터 접근 코드에 나오는 엔티티 클래스 중 소유자 필드(user_id/owner/tenant_id …)가 있는 것 → (클래스, 필드)"""
+        seen = set()
+        for d in datas:
+            txt = (d.get("code") or "") + " " + (d.get("detail") or "")
+            for nm in re.findall(r"\b([A-Z][a-z]\w*)\b", txt):
+                if nm in seen or nm.endswith(("Service", "Controller", "Repository", "Repo", "Dao", "Mapper", "Exception")):
+                    continue
+                seen.add(nm)
+                for cand in (nm, nm[:-1] if nm.endswith("s") else nm):        # self.appointments → Appointment
+                    c = self.g._class(repo, cand)
+                    if c is None:
+                        continue
+                    f = next((k for k in (c.get("fields") or {}) if self._OWNER_FIELD_RE.match(k)), None)
+                    if f is None:
+                        txt2 = "\n".join(self.g._file_lines(c["repo"], c["file"])[c["line"] - 1:(c.get("end_line") or c["line"] + 60)])
+                        m = re.search(r"(?i)\b(belongs_to|ForeignKey|ManyToOne|references)\b[^\n]*\b(user|owner|account|customer|patient|"
+                                      r"tenant|organization|member|employee|student)\b", txt2)
+                        f = m.group(2) if m else None
+                    if f:
+                        return (c["name"], f)
+            for m in re.finditer(r"\.(\w+)s?\.(find\w*|get\w*|first\w*|filter|where|update\w*|delete\w*)\(", txt):
+                cand = m.group(1)[:1].upper() + m.group(1)[1:].rstrip("s")
+                c = self.g._class(repo, cand)
+                if c is not None:
+                    f = next((k for k in (c.get("fields") or {}) if self._OWNER_FIELD_RE.match(k)), None)
+                    if f:
+                        return (c["name"], f)
+        return None
+
+    def _explicit_safe_fields(self, repo, cname) -> bool:
+        """serializer/폼 클래스가 쓰기 가능한 필드를 명시하고, 그 안에 권한/소유/금액 같은 민감 필드가 없으면 True"""
+        c = self.g._class(repo, cname)
+        if c is None:
+            return False
+        txt = "\n".join(self.g._file_lines(c["repo"], c["file"])[c["line"] - 1:(c.get("end_line") or c["line"] + 80)])
+        if re.search(r"""fields\s*=\s*['"]__all__['"]|\bexclude\s*=""", txt):
+            return False
+        fm = re.search(r"""\bfields\s*=\s*[\[(]([^\])]*)[\])]""", txt)
+        if not fm:
+            return False
+        ro = re.search(r"""read_only_fields\s*=\s*[\[(]([^\])]*)[\])]""", txt)
+        writable = set(re.findall(r"""['"](\w+)['"]""", fm.group(1))) - set(re.findall(r"""['"](\w+)['"]""", ro.group(1) if ro else ""))
+        return not any(SENSITIVE_FIELD_RE.match(f) for f in writable)
+
     def _mass_assign(self, fid, p) -> list[dict]:
         g, fn, e = self.g, self.g.funcs[fid], p["entry"]
         out = []
@@ -1202,12 +1286,14 @@ class LogicAnalyzer:
                 # 본문 전체를 담은 별칭: const updates = { ...req.body } / data = request.get_json() / $data = $request->all()
                 aliases = {v for v, lst in (fn.get("assigns") or {}).items() for a in lst
                            if WHOLE_BODY_RE.search(a.get("text", "")) or
-                           re.match(r"^\{\s*\.\.\.(req|request|ctx\.request)\.body\s*\}?$|^Object\.assign\(\s*\{\}\s*,\s*(req|request)\.body",
+                           re.match(r"^\{\s*\.\.\.(req|request|ctx\.request)\.body\s*\}?$|^Object\.assign\(\s*\{\}\s*,\s*(req|request)\.body|"
+                                    r"^(req|request|ctx\.request|ctx)\.body\s*(\|\||\?\?)\s*\{\s*\}$|^request\.(get_json|json)\b.*(or\s*\{\})?$",
                                     (a.get("text") or "").strip())}
                 for c in g._calls_by_caller.get(fid, []):
                     for a in c["args"]:
-                        if WHOLE_BODY_RE.search(a.get("text", "")) or re.match(r"^\{\s*\.\.\.(req|request)\.body", a.get("text", "")) or \
-                                (a.get("text") or "").strip() in aliases:
+                        at = (a.get("text") or "").strip()
+                        if WHOLE_BODY_RE.search(at) or re.match(r"^\{\s*\.\.\.(req|request|ctx\.request)\.body", at) or at in aliases or \
+                                any(re.match(rf"^\{{\s*\.\.\.{re.escape(al)}\b", at) for al in aliases):   # new User({ ...body, role })
                             nm = c["name"]
                             flows.append({"steps": [_ev("flow", f"{c['recv'] + '.' if c['recv'] else ''}{nm}(요청 본문 전체)", fn["repo"], fn["file"], c["line"], c["code"])],
                                           "sink": nm, "write": bool(DATA_WRITE_RE.match(nm) or re.match(r"(?i)^(assign|merge|fill|forceFill|set\w*|update\w*|create\w*)$", nm))})
@@ -1216,6 +1302,9 @@ class LogicAnalyzer:
                 flows = [f for f in flows if f["write"] or re.match(r"(?i)^(extend|defaults|defaultsDeep|mergeWith|"
                                                                      r"assignIn|set|save|persist|insert\w*|upsert)$", f["sink"])
                          or re.match(r"^[A-Z]\w*$", f["sink"])]
+                # 명시 필드 목록 serializer/폼(DRF Meta.fields = [...], Django ModelForm, Pydantic 모델)이고 민감 필드가 쓰기 가능하지 않으면 안전
+                flows = [f for f in flows if not (re.match(r"^[A-Z]\w*(Serializer|Form|Schema|In|Create|Update|Input|Request)$", f["sink"])
+                                                  and self._explicit_safe_fields(fn["repo"], f["sink"]))]
                 if not flows:
                     continue
                 fields, excluded, cls = {}, [], None
@@ -1367,7 +1456,9 @@ class LogicAnalyzer:
                     prot.append(_ev("lock", "잠금/원자적 갱신", rfn["repo"], rfn["file"], no, st))
                 # (SET qty = qty - ? 이지만 WHERE qty >= ? 조건이 없으면 보호로 치지 않음: 앞단 확인과 분리돼 초과 차감 가능)
                 st_nostr = _STR_LIT.sub('""', st)
-                if COUNTER_RE.search(st_nostr) and ARITH_RE.search(st_nostr):
+                # 제네릭 타입 표기(Promise<Appointment>, List<Item>)는 비교 연산자가 아니다
+                st_nostr = re.sub(r"<\s*[A-Z][\w.]*(?:\s*(?:<|>|,|\[\]|\?)\s*[\w.]*)*\s*>+", " ", st_nostr)
+                if _counter_hit(st_nostr) and ARITH_RE.search(st_nostr):
                     rmw.append(_ev("read-modify-write", "한정 자원 값 계산/비교", rfn["repo"], rfn["file"], no, st))
                 if EXISTS_RE.search(st):
                     toctou.append((rf, no, st))
@@ -1433,6 +1524,10 @@ class LogicAnalyzer:
                 if re.search(r"if\s*\(?\s*(!|not\s+)?\s*[\w$.\[\]'\"]+\.(includes|has|contains|exists|containsKey|indexOf|some|find)\(|"
                              r"if\s*\(?\s*(!|not\s+)\s*(await\s+)?[\w$.]*(exists|findOne|find_one|count|isPresent|first)\w*\(|"
                              r"if\s*\(?.*\b(count|length|size)\w*\(?\)?\s*(===?|==|<)\s*0|"
+                             # 개수 변수로 확인: const taken = await repo.countActiveInSlot(..); if (taken > 0) throw
+                             r"if\s*\(?\s*!?\s*(taken|existing|exists|conflicts?|clash\w*|dup\w*|already\w*|overlap\w*|booked)\s*(\)|>|>=|!=|==|:|$)|"
+                             # 개수 대 한도: if taken >= course.seat_limit / if Model.objects.filter(..).count() >= cap
+                             r"if\s*\(?.*(\.count\(\)|\bcount\b|\btaken\b|\bused\b|\b\w*_count\b)\s*(>=|>)\s*[\w.]*(limit|cap\w*|max\w*|quota|seats?)\w*|"
                              # repo.overlapping_bookings(...) > 0 / exists_by_x(...) / conflicts(...).Any()
                              r"if\s*\(?.*\b\w*(count|overlap|exist|conflict|duplicate|taken|clash|booked|reserved)\w*\s*\([^)]*\)\s*"
                              r"(\)\s*)?(>|>=|!=|==)\s*0|"

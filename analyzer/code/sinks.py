@@ -301,7 +301,7 @@ rule("py-asyncpg", "SQLI", "critical", "python", ["fetch", "fetchrow", "fetchval
                                                   "fetch_val", "execute_query", "execute_sql", "execute_many"],
      recv=r"(?i)(conn|connection|pool|db|database|client|session)$|get_connection\(.*\)$|connections\.get\(.*\)$")
 rule("py-django-raw", "SQLI", "critical", "python", ["raw"], recv=r"(?i)objects|manager|queryset|\)$", args=[0])
-rule("py-django-extra", "SQLI", "critical", "python", ["extra"], recv=r"(?i)objects|manager|queryset|\)$", args=[],
+rule("py-django-extra", "SQLI", "critical", "python", ["extra"], recv=r"(?i)objects|manager|queryset|\)$|^\w*(qs|queryset|query|results)$", args=[],
      kw=["where", "select", "tables", "order_by"])
 rule("py-django-rawsql", "SQLI", "critical", "python", ["RawSQL"], args=[0])
 rule("py-sqlalchemy-text", "SQLI", "high", "python", ["text", "literal_column", "TextClause"],
@@ -347,7 +347,8 @@ rule("py-yaml", "DESER", "high", "python", ["load", "load_all", "unsafe_load"], 
 rule("py-torch", "DESER", "high", "python", ["load"], recv=r"^(torch|joblib)$", nocode=r"weights_only\s*=\s*True")
 rule("py-pandas-pickle", "DESER", "high", "python", ["read_pickle"], recv=r"^(pd|pandas)$")
 rule("py-np-load", "DESER", "high", "python", ["load"], recv=r"^(np|numpy)$", code=r"allow_pickle\s*=\s*True")
-rule("py-lxml", "XXE", "high", "python", ["fromstring", "parse", "XML"], recv=r"(?i)^lxml", nocode=r"resolve_entities\s*=\s*False")
+rule("py-lxml", "XXE", "high", "python", ["fromstring", "parse", "XML"], recv=r"(?i)^lxml", nocode=r"resolve_entities\s*=\s*False",
+     noctx=r"resolve_entities\s*=\s*False")   # 파서 변수에 resolve_entities=False 로 만든 XMLParser
 rule("py-xml-entities", "XXE", "high", "python", ["fromstring", "parse", "XML", "XMLParser"], code=r"resolve_entities\s*=\s*True|load_dtd\s*=\s*True")
 rule("py-imagemath", "CODE", "critical", "python", ["eval", "unsafe_eval", "lambda_eval"], recv=r"^ImageMath$")
 rule("py-weak-random", "CONFIG", "low", "python", ["random", "randint", "randrange", "choice", "choices", "shuffle", "sample",

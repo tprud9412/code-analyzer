@@ -48,6 +48,21 @@ _CLEAR = r"[\"']http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|0\.0\.0\.0|schemas\
 _NOT_SECRET_NAME = r"(?!\w*(name|field|label|header|placeholder|hint|message|msg|error|path|url|type|param|policy|length|min_?len\w*|max_?len\w*|minimum|maximum|regex|pattern|reset|confirm|input|column|key_?id))"
 _NOT_PLACEHOLDER = r"(?!(password|passwd|secret|changeme|true|false|null|none|undefined|your[_-]?\w*|xxx+|\*+|<[^>]*>|\$\{[^}]*\}|%\w+%?)[\"'`])"
 SRC_RULES = [
+    # CORS: 모든 출처 반사/허용 (Rails rack-cors origins(/.*/) · NestJS enableCors({ origin: (o, cb) => cb(null, o) }) · origin: true)
+    ({".rb"}, "CONFIG", "rb-cors-any-origin",
+     re.compile(r"""^\s*origins\s*\(?\s*(/\.\*/|/\.\+/|['"]\*['"]|->\s*\(?.*\)?\s*\{\s*true\s*\})"""),
+     "CORS 가 모든 출처를 허용 (credentials 와 함께면 다른 사이트가 로그인 사용자 권한으로 API 호출)"),
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-cors-reflect-origin",
+     re.compile(r"""\borigin\s*:\s*\(\s*\w+\s*,\s*(\w+)\s*\)\s*=>\s*\1\(\s*null\s*,\s*(\w+\s*(\|\||\?\?)\s*)?(true|\w+)\s*\)|"""
+                r"""enableCors\(\s*\{[^}]*\borigin\s*:\s*(true\b|['"`]\*['"`])"""),
+     "CORS 가 요청 출처를 그대로 허용 (credentials 와 함께면 다른 사이트가 로그인 사용자 권한으로 API 호출)"),
+    # JWT 만료 무시 (jsonwebtoken ignoreExpiration / PyJWT verify_exp False)
+    ({".js", ".mjs", ".cjs", ".ts"}, "AUTH", "js-jwt-ignore-expiration",
+     re.compile(r"""\bignoreExpiration\s*:\s*true\b|\bclockTolerance\s*:\s*\d{5,}"""),
+     "JWT 만료(exp)를 검사하지 않음 (탈취된 토큰이 영구히 유효)"),
+    ({".py"}, "AUTH", "py-jwt-ignore-expiration",
+     re.compile(r"""['"]verify_exp['"]\s*:\s*False|\bverify_exp\s*=\s*False|\bleeway\s*=\s*\d{5,}"""),
+     "JWT 만료(exp)를 검사하지 않음 (탈취된 토큰이 영구히 유효)"),
     # 클라이언트가 보낸 헤더를 신원/역할로 믿음 (게이트웨이 뒤라고 가정한 X-User-Id / X-Internal-User 등 — 직접 접근 시 위조 가능)
     ({".go", ".js", ".mjs", ".cjs", ".ts", ".py", ".java", ".kt", ".cs", ".php", ".rb"}, "AUTH", "trusted-identity-header",
      re.compile(r"""(?i)(GetHeader|Header\.Get|headers\.get|headers\[|getHeader|Headers\[|header\(|get_header|request\.headers\.fetch|"""
@@ -305,6 +320,15 @@ TEMPLATE_RULES = [
     # {!! clean($x) !!} / {!! Purifier::clean(...) !!} / {!! e($x) !!} 는 HTML 정화·이스케이프를 거친 출력
     ({".php", ".phtml", ".blade.php"}, "XSS", "blade-raw",
      re.compile(r"\{!!(?!\s*(clean|Purifier::clean|purify|e|htmlspecialchars|strip_tags|nl2br\(\s*e)\s*\()"), "Blade {!! !!} (이스케이프 없음)"),
+    # Spring CORS: 모든 출처 패턴 + 자격 증명 허용 (cfg.allowedOriginPatterns = listOf("*") / allowedOriginPatterns("*"))
+    ({".java", ".kt"}, "CONFIG", "spring-cors-any-pattern",
+     re.compile(r"""allowedOriginPatterns\s*(=\s*(listOf|mutableListOf|Arrays\.asList|List\.of)\(\s*"\*"|\(\s*"\*"\s*\))|"""
+                r"""addAllowedOriginPattern\(\s*"\*"\s*\)|setAllowedOriginPatterns\(\s*(List\.of|Arrays\.asList|listOf)\(\s*"\*\""""),
+     "CORS 가 모든 출처 패턴을 허용 (allowCredentials 와 함께면 다른 사이트가 로그인 사용자 권한으로 API 호출)"),
+    # 시간/고정 시드 난수 생성기로 토큰·추적 번호 (Random(System.currentTimeMillis()) / new Random(42))
+    ({".java", ".kt"}, "CONFIG", "jvm-seeded-random",
+     re.compile(r"""(?<![\w.])(new\s+)?(java\.util\.)?Random\(\s*(System\.(currentTimeMillis|nanoTime)\(\)|\d+L?|Instant\.now\(\)\.\w+\(\))\s*\)"""),
+     "시간/고정 값으로 시드한 java.util.Random (출력이 예측 가능 — 토큰·추적 번호에 쓰면 안 됨)"),
     # 민감 경로 permitAll / 비밀값 기본값 (SRC_RULES 대상이 아닌 확장자용)
     ({".java", ".kt"}, "AUTH", "spring-sensitive-permitall",
      re.compile(r"""(?i)(requestMatchers|antMatchers|mvcMatchers|authorize)\(\s*[^)]*['"][^'"]*/(reports?|admin|export|download|"""
@@ -408,7 +432,7 @@ _MULTI = [
     ({".js", ".mjs", ".cjs", ".ts"}, "XSS", "js-html-template-partial-escape",
      re.compile(r"""`(?=[^`]*<[a-zA-Z])(?=[^`]*\$\{\s*(?:escape\w*|esc\w*|sanitize\w*|encode\w*|htmlEscape\w*|xss\w*)\()[^`]*?"""
                 r"""(?P<at>\$\{\s*[a-zA-Z_]\w*(?:\.\w+)*\.(?!(?:id|count|total|amount|qty|quantity|price|length|size|year|number|"""
-                r"""balance|age|page|limit|offset)\b)\w+\s*(?:\|\|\s*['"][^'"]*['"]\s*)?\})"""),
+                r"""balance|age|page|limit|offset)\b)\w+\s*(?:(?:\|\||\?\?)\s*['"][^'"]*['"]\s*)?\})"""),
      "HTML 템플릿에서 다른 값은 이스케이프하는데 이 값은 그대로 출력 (저장형 XSS)"),
     # Rails 강한 파라미터 우회: params.permit! / update(params[:ticket]) (permit 없이 전체 대입)
     ({".rb"}, "MASS_ASSIGN", "rb-permit-all",
@@ -424,7 +448,9 @@ _MULTI = [
     # 요청 JSON/폼의 모든 키를 객체 속성으로: for k, v in data.items(): setattr(obj, k, v) (role/is_admin/tenant_id 변경)
     ({".py"}, "MASS_ASSIGN", "py-setattr-loop",
      re.compile(r"for\s+(\w+)\s*,\s*(\w+)\s+in\s+(?:request\.(?:get_json\(\)|json|form|args|values)|\w*(?:data|payload|body|params|"
-                r"fields|json|form)\w*)(?:\s+or\s+\{\})?\s*\.items\(\)\s*:\s*\n(?:[ \t]*(?!.*\bif\b)[^\n]*\n){0,2}?[ \t]*"
+                # 사이 줄의 if 는 허용 목록이면 안전(제외), 차단 목록(PROTECTED/DENY/READ_ONLY…)·hasattr 검사면 여전히 대량 할당
+                r"fields|json|form)\w*)(?:\s+or\s+\{\})?\s*\.items\(\)\s*:\s*\n(?:[ \t]*(?!.*\bif\b(?!.*(?i:protect|deny|block|forbid|"
+                r"reserved|exclud|black|sensitive|read_?only|immutable|hasattr|startswith\(\s*['\"]_)))[^\n]*\n){0,4}?[ \t]*"
                 r"(?P<at>setattr\(\s*[\w.]+\s*,\s*\1\s*,\s*\2\s*\))"),
      "요청 값의 모든 키를 setattr 로 객체에 대입 (권한/소속 필드까지 변경 가능)"),
     # 토큰/OTP/비밀값을 만드는 함수 본문에서 Math.random (함수 이름으로 용도 판단; 보고 위치는 Math.random 줄)

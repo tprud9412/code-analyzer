@@ -118,10 +118,13 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
                                                               r"URLDecoder\.decode|html_entity_decode|unescape", a.get("text", "")):
             return True
     # SSRF: 스킴(http/https)만 확인하고 호스트는 제한하지 않음 → 내부 주소·메타데이터 그대로 요청 가능
+    # 호스트 '존재' 확인(not parsed.netloc / !url.host)은 호스트 제한이 아니다 — 비교/허용 목록만 제한으로 본다
+    t_host = re.sub(r"(?i)(\bnot\s+|!\s*)[\w$.]+\.(netloc|hostname|host)\b(\(\))?|\b(len|empty|isset|is_?empty)\(\s*[\w$.]+\.(netloc|hostname|host)\s*\)",
+                    " ", t)
     if cat == "SSRF" and re.search(r"(?i)scheme|protocol|https\?|startsWith\(\s*['\"]https?|startswith\(\s*\(?['\"]https?|^\W*/\^https", t) and \
             not re.search(r"(?i)host(name)?\s*(not\s+)?in\b|netloc\s*(not\s+)?in\b|allow\w*host|host\w*allow|whitelist|allowlist|"
                           r"endsWith\(|endswith\(|\.host\s*[!=]==?|hostname\s*[!=]==?|is_?private|isPrivate|ip_address|"
-                          r"getHost\(\)|\.host\b|\bhostname\b|\.netloc\b|\bHOSTS?\b|\w*HOSTS\w*", t):
+                          r"getHost\(\)|\.host\b|\bhostname\b|\.netloc\b|\bHOSTS?\b|\w*HOSTS\w*", t_host):
         return True
     # 허용 문자 정규식이 유형에 비해 넓음: eval 앞 /^[\w\s+\-*\/().,]+$/ 는 문자+괄호 → 함수 호출 가능 (system(...))
     rx = re.search(r"""(preg_match|re\.(?:fullmatch|match|search)|matches|test|match)\s*\(\s*[r]?(['"/])(.*?)\2""", t)

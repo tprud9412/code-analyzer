@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -62,11 +63,26 @@ def _template_candidates(g) -> list[dict]:
         prio = "P1" if "request" in t["rule"] or "param" in t["rule"] or t["cat"] == "SSTI" else "P2"
         if t["rule"] == "jsp-scriptlet":
             prio = "P3"
+        extra = []
+        if t["cat"] == "MASS_ASSIGN" and prio != "P3":
+            # 역할(관리자) 검사가 있는 진입점 안의 권한 필드 지정은 의도된 관리 기능 (POST /admin/users/:id/role + requireAdmin)
+            la = getattr(g, "_logic", None)
+            enc = [f for f in g.funcs.values() if f["repo"] == t["repo"] and f["file"] == t["file"] and f.get("kind") != "file"
+                   and f["line"] <= t["line"] <= (f.get("end_line") or f["line"])]
+            enc.sort(key=lambda f: (f.get("end_line") or f["line"]) - f["line"])
+            prof = (getattr(la, "_profiles", {}) or {}).get(enc[0]["id"]) if (la and enc) else None
+            # 관리자/스태프 역할 검사만 인정 (소유자 확인 뒤 403 거부는 역할 검사가 아님: crAPI 주문 수정)
+            admin_role = prof and any(r.get("kind") != "deny" and re.search(r"(?i)admin|staff|superuser|manager|operator",
+                                                                           (r.get("detail") or "") + " " + (r.get("code") or ""))
+                                      for r in prof["role"])
+            if admin_role:
+                prio = "P3"
+                extra = ["역할/권한 검사가 있는 진입점 안 (의도된 관리 기능일 가능성)"]
         out.append({
             "key": _key("TEMPLATE", t["repo"], t["file"], t["rule"], t["code"].strip()),
             "type": "TEMPLATE", "cat": t["cat"], "priority": prio, "score": 5 if prio == "P1" else 3 if prio == "P2" else 1,
             "title": f"{t['cat']} — {t['desc']}", "repo": t["repo"], "file": t["file"], "line": t["line"], "fid": "",
-            "fn": t["file"].split("/")[-1], "entry": None, "flags": [t["desc"]],
+            "fn": t["file"].split("/")[-1], "entry": None, "flags": [t["desc"]] + extra,
             "evidence": [_ev("template", t["desc"], t["repo"], t["file"], t["line"], t["code"])],
             "facts": {"rule": t["rule"]}, "questions": QUESTIONS["TEMPLATE"], "request_template": "",
         })

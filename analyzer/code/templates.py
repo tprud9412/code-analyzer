@@ -60,6 +60,13 @@ SRC_RULES = [
                 r"\bObject\.assign\(\s*\w+\s*,\s*req\.body\s*\)|\b\w+\.(create|update|build|insertOne|findByIdAndUpdate|updateOne)\(\s*(\{\s*\.\.\.)?req\.body\s*[,)}]|"
                 r"\b[A-Z]\w*\(\s*\*\*\s*(request\.(json|form|data|get_json\(\))|request_?data|data|payload)\s*\)"),
      "권한/금액/상태 필드나 객체 전체를 요청 값에서 받음 (대량 할당 → 권한 상승)"),
+    # 요청 값을 모델의 금액/수량/상태/권한 필드에 직접 대입: order.quantity = request_data["quantity"] (crAPI 환불 금액 조작)
+    ({".js", ".mjs", ".cjs", ".ts", ".py", ".php"}, "MASS_ASSIGN", "request-sensitive-field-assign",
+     re.compile(r"(?i)(?:\$?\b\w+(?:->|\.))(status|state|quantity|qty|price|unit_?price|amount|total|balance|credit|discount|"
+                r"role|is_?admin|is_?staff|owner_?id|user_?id|tenant_?id)\s*=\s*(?:int\(|float\(|Number\(|parseInt\(|\(int\)\s*)?"
+                r"(?:\$?request_?data|\$?req_?data|req\.body|request\.(?:data|json|form|POST)|\$request->input\(|\$_(?:POST|GET|REQUEST)|"
+                r"\$?payload|\$?body)\s*(?:\[\s*[\"']|\.|\(\s*[\"']|->)"),
+     "요청 값을 금액/수량/상태/권한 필드에 직접 대입 (서버 측 계산·검증 없이 조작 가능)"),
     ({".js", ".mjs", ".cjs", ".ts", ".py"}, "TRUST", "client-price",
      re.compile(r"(?i)\b(req|request|ctx\.request)\.(body|query|params|form|json|args|data|POST|GET)(\.|\[\s*['\"]|\.get\(\s*['\"])"
                 r"\w*(price|amount|total|cost|discount|balance|fee)\w*"),
@@ -344,6 +351,22 @@ def is_template(path: Path) -> bool:
 
 
 _MULTI = [
+    # 요청 JSON/폼의 모든 키를 객체 속성으로: for k, v in data.items(): setattr(obj, k, v) (role/is_admin/tenant_id 변경)
+    ({".py"}, "MASS_ASSIGN", "py-setattr-loop",
+     re.compile(r"for\s+(\w+)\s*,\s*(\w+)\s+in\s+(?:request\.(?:get_json\(\)|json|form|args|values)|\w*(?:data|payload|body|params|"
+                r"fields|json|form)\w*)(?:\s+or\s+\{\})?\s*\.items\(\)\s*:\s*\n(?:[ \t]*(?!.*\bif\b)[^\n]*\n){0,2}?[ \t]*"
+                r"(?P<at>setattr\(\s*[\w.]+\s*,\s*\1\s*,\s*\2\s*\))"),
+     "요청 값의 모든 키를 setattr 로 객체에 대입 (권한/소속 필드까지 변경 가능)"),
+    # 토큰/OTP/비밀값을 만드는 함수 본문에서 Math.random (함수 이름으로 용도 판단; 보고 위치는 Math.random 줄)
+    ({".js", ".mjs", ".cjs", ".ts"}, "CONFIG", "js-weak-random-token-fn",
+     re.compile(r"(?i)function\s+\w*(token|otp|nonce|salt|secret|password|passwd|apikey|api_key|invite|coupon|verif\w*code|"
+                r"reset\w*|session_?id)\w*\s*\([^)]*\)\s*\{[^{}]{0,300}?(?P<at>Math\.random\(\))"),
+     "토큰/OTP/비밀값 생성 함수가 Math.random 사용 (예측 가능)"),
+    # multer diskStorage 의 filename 에 원본 파일명 그대로 (확장자·경로를 사용자가 결정)
+    ({".js", ".mjs", ".cjs", ".ts"}, "UPLOAD", "js-multer-originalname",
+     re.compile(r"filename\s*:\s*(?:async\s*)?(?:function\s*)?\([^)]*\)\s*(?:=>)?\s*\{?[^{}]{0,200}?"
+                r"(?P<at>(?:cb|callback|done|next)\(\s*null\s*,\s*[^;\n]*\boriginalname\b)"),
+     "업로드 파일을 사용자가 보낸 원본 파일명(확장자 포함)으로 저장 (웹 셸/덮어쓰기)"),
     ({".java", ".kt"}, "MASS_ASSIGN", "java-internal-field-from-request",
      re.compile(r"\.set_?(Role|Roles|Admin|IsAdmin|Is_admin|Conversion_?[Pp]arams|Balance|Credit|Available_?[Cc]redit|\w*Price|\w*Amount|Status|"
                 r"Permissions?|Authorities|Verified|Enabled|Owner\w*|Level|Grade|Point\w*|Discount\w*)\(\s*\(?\s*"
@@ -449,7 +472,8 @@ def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
     for exts, cat, rid, rx, desc in _MULTI:
         if ext in exts:
             for m in rx.finditer(text):
-                out.append({"repo": repo, "file": rel, "line": text.count("\n", 0, m.start()) + 1, "cat": cat, "rule": rid,
+                at = m.start("at") if "at" in rx.groupindex else m.start()
+                out.append({"repo": repo, "file": rel, "line": text.count("\n", 0, at) + 1, "cat": cat, "rule": rid,
                             "desc": desc, "code": m.group(0)[:300]})
     if ext in SRC_SCAN_EXT and _TEST_PATH.search(rel):
         return out                      # 테스트/목업 코드의 계정·비밀값은 실제 설정이 아님

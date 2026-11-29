@@ -93,8 +93,10 @@ def scan_repo(repo: Path, root: Path) -> dict:
         if name in BUILD_FILES:
             build_tools.add(BUILD_FILES[name])
             text = read_text(f) or ""
+            # 파이썬 패키지 이름은 대소문자 무관 (requirements.txt 의 Flask==3.0.2 / Django>=4 를 못 봐서 웹 앱을 library 로 분류)
+            ltext = text.lower() if name in ("requirements.txt", "pyproject.toml", "Pipfile", "setup.py", "setup.cfg") else text
             for fw, signs in FRAMEWORK_SIGNS:
-                if any(s in text for s in signs):
+                if any(s in ltext for s in signs):
                     frameworks.add(fw)
         if low == "dockerfile" or low.startswith("dockerfile."):
             deploy.add("docker")
@@ -122,7 +124,7 @@ def scan_repo(repo: Path, root: Path) -> dict:
         elif low in (".env", ".env.production", ".env.prod") or low.startswith(".env."):
             config_files.append(rel)
         if low == "web.xml" or low == "routes.php" or rel in ("public/index.php", "index.php", "web/index.php", "artisan",
-                                                              "manage.py", "wsgi.py", "asgi.py"):
+                                                              "manage.py", "wsgi.py", "asgi.py", "run.py", "application.py"):
             has_main = True
         if f.suffix in (".java", ".kt") and not has_main:
             text = read_text(f) or ""

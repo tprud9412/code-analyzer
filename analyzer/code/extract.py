@@ -646,6 +646,20 @@ class FileExtractor:
             return
         ct, bt = _t(cond, self.src), _t(body, self.src)[:400]
         ct_names = re.sub(r"""(['"])(?:\\.|(?!\1).)*\1""", '""', ct)      # 문자열 안의 단어는 변수 아님 ('file' not in request.files)
+        # 검사에 걸리면 고정값으로 덮어쓰는 검증: if parts.netloc or parts.scheme: back = "/"  → 이후 back 은 같은 출처 경로
+        ma = re.match(r"""^[{:\s]*([A-Za-z_$][\w$]*)\s*=\s*(['"][^'"]*['"]|url_for\([^)]*\)|reverse\([^)]*\))\s*;?\s*}?\s*$""", bt.strip())
+        tgt = ma.group(1).lstrip("$") if ma else ""          # PHP $next → next (다른 guard 와 같은 변수 이름 규칙)
+        cond_vars = {v.lstrip("$") for v in re.findall(r"[A-Za-z_$][\w$]*", ct_names)}
+        # 조건이 덮어쓰는 변수 자신 또는 그 변수에서 파생된 값(parts = urlparse(back))을 검사해야 검증이다
+        derived = tgt in cond_vars or any(
+            tgt in (a.get("idents") or []) for v in cond_vars for a in (self._fn_stack[-1].get("assigns") or {}).get(v, [])
+        ) if ma else False
+        if ma and derived and len(ct) <= 300 and re.search(r"(?i)netloc|scheme|hostname|starts_?with|is_safe_url|"
+                                                           r"url_has_allowed_host|allowed|whitelist|allowlist", ct):
+            kind = "redirect" if re.search(r"(?i)netloc|scheme|starts_?with|is_safe_url|url_has_allowed_host", ct) else "any"
+            self._fn_stack[-1].setdefault("guards", []).append({"var": tgt, "line": node.start_point[0] + 1, "kind": kind,
+                                                                 "text": ct[:120] + f" → {ma.group(1)} = {ma.group(2)[:30]}"})
+            return
         # 고정 토큰 비교: if ($token == md5(str_rot13("success"))) / token === sha256('x') → 클라이언트에서 계산 가능
         mt = re.search(r"""(\$?[A-Za-z_][\w.\[\]'"]*)\s*(?:===?|!==?|\.equals\()\s*((?:md5|sha1|sha256|hash|hash_hmac|crypt|base64_encode|"""
                        r"""str_rot13|strrev|btoa|hashlib\.\w+|DigestUtils\.\w+)\s*\((?:[^$()]|\((?:[^$()]|\([^$()]*\))*\))*\))""", ct)
@@ -680,7 +694,9 @@ class FileExtractor:
                 return
         if len(ct) > 300 or not self._GUARD_FN.search(ct) or not self._GUARD_EXIT.search(bt):
             return
-        negative = bool(re.search(r"^\s*\(?\s*!|\bnot\b|===?\s*(false|-1)|<\s*0|!==?\s*true|==\s*0\b", ct))
+        negative = bool(re.search(r"^\s*\(?\s*!|\bnot\b|===?\s*(false|-1)|<\s*0|!==?\s*true|==\s*0\b", ct)) or \
+            bool(re.search(r"(\|\||\bor\b)\s*\(?\s*!\s*[\w$.\[\]]+\.(includes|has|contains|containsKey|test|matches|startsWith|"
+                           r"some|indexOf)\(", ct))     # a !== 'https:' || !ALLOWED.includes(host) → 거부 분기
         if not negative:
             return
         # 따옴표로 시작·끝나는지 확인하는 '문자열 리터럴만 허용' 검사는 모든 유형에 대한 검증 (eval/exec 등)

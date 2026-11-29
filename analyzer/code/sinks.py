@@ -155,7 +155,9 @@ rule("java-location-hdr", "REDIRECT", "medium", "java", ["add", "set", "header"]
 rule("java-entity-body-xss", "XSS", "medium", "java", ["ResponseEntity"], recv="new", kind="new", args=[0], require_source=True,
      noctx=r"(?i)GenericVulnerabilityResponseBean|Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString")
 rule("java-entity-ok-xss", "XSS", "medium", "java", ["ok", "body"], recv=r"^ResponseEntity$|^ResponseEntity\.(ok|status)\(.*\)$",
-     args=[0], require_source=True, noctx=r"(?i)Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString")
+     # 파일 바이트(Files.readAllBytes)/Resource 응답은 요청 값이 아니라 파일 내용 (byte[] 는 octet-stream)
+     args=[0], require_source=True, noctx=r"(?i)Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString|readAllBytes|"
+                                          r"readString|Files\.read|\w+Resource\(")
 rule("java-weak-host-check", "REDIRECT", "medium", "java", ["endsWith", "contains", "indexOf"],
      code=r"(?i)(host|domain|url|uri|origin|referer)\w*(\(\))?\s*\.\s*(endsWith|contains|indexOf)\(\s*\"[a-z0-9-]+\.[a-z]{2,}\"",
      always=True)
@@ -363,6 +365,8 @@ rule("py-markup", "XSS", "medium", "python", ["Markup", "mark_safe", "SafeString
 rule("py-html-response", "XSS", "medium", "python", ["HttpResponse", "HTMLResponse", "make_response", "Response"],
      args=[0], require_source=True, concat=True)
 rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "patch", "head", "options"],
+     # SQLAlchemy db.session.get(Model, id) / db.session.delete(obj) 는 HTTP 가 아니다
+     unless_recv=r"(?i)(^|\.)(db|database|orm|sa)\.session$|^db_?session$",
      recv=r"(?i)(^|\.)_?(requests|httpx|sess|session|s|client|http|aiohttp|ac|aclient|async_client|http_client|"
           r"urllib3|pool|pool_manager)$|^(Session|Client|AsyncClient|PoolManager|ClientSession)$")
 rule("py-requests-req", "SSRF", "high", "python", ["request"], recv=r"(?i)(requests|httpx|session|client|http)",
@@ -405,7 +409,11 @@ rule("js-mongo-where", "NOSQLI", "high", "js", ["find", "findOne", "aggregate", 
 rule("js-mongo-input", "NOSQLI", "medium", "js", ["find", "findOne", "findOneAndUpdate", "findOneAndDelete",
                                                   "aggregate", "updateOne", "updateMany", "deleteOne", "deleteMany",
                                                   "countDocuments", "findById", "where"],
-     recv=r"(?i)^[A-Z]\w*$|model|collection|coll$|db\.|repo|^this\.\w*(model|repo)", args=[0])
+     # (?i) 안에서 [A-Z] 는 소문자도 맞으므로 대문자 시작(모델 클래스)은 (?-i:) 로 고정 (userService.findById 오탐)
+     recv=r"(?i)^(?-i:[A-Z])\w*$|model|collection|coll$|(?-i:Col)$|_col$|^col$|cols$|(?-i:Coll|Docs?|Dao|DAO|Store)$|"
+          r"db\.|repo|dao$|^this\.\w*(model|repo|col|coll|dao)|^this\.(db|collection)$", args=[0],
+     # 모든 필드 값을 String()/Number() 등으로 변환한 조건 객체는 연산자 객체를 넣을 수 없다
+     nocode=r"\(\s*\{\s*(?:[\w$]+\s*:\s*(?:String|Number|parseInt|parseFloat|Boolean)\((?:[^()]|\([^()]*\))*\)\s*,?\s*)+\}")
 rule("js-spawn-shell", "CMDI", "critical", "js", ["spawn", "spawnSync", "execFile", "execFileSync"],
      recv=r"(?i)^(|child_?process|cp|childProcess|child|proc)$",
      code=r"shell\s*:\s*true|['\"](sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh|/bin/sh|/bin/bash)['\"]", args="all")
@@ -571,6 +579,9 @@ rule("php-twig-autoescape-off", "CONFIG", "medium", "php", ["Environment", "Twig
 # ============================================================ 파일 업로드 (사용자가 보낸 파일 이름/확장자 그대로 저장)
 rule("php-upload", "UPLOAD", "high", "php", ["move_uploaded_file", "copy", "rename"], recv="", args=[1],
      ctx=r"\[\s*['\"]name['\"]\s*\]|getClientOriginalName|getClientOriginalExtension")
+# Laravel/Symfony UploadedFile: $file->move(public_path(..), $file->getClientOriginalName()) / storeAs(.., 원본 이름)
+rule("php-uploadedfile-move", "UPLOAD", "high", "php", ["move", "storeAs", "storePubliclyAs", "putFileAs"], args="all",
+     code=r"getClientOriginalName\(\)|getClientOriginalExtension\(\)|\[\s*['\"]name['\"]\s*\]", always=True)
 rule("java-upload", "UPLOAD", "high", "java", ["transferTo", "copy", "write", "save", "store"], args="all",
      ctx=r"getOriginalFilename|getSubmittedFileName|getName\(\)", require_source=True)
 rule("js-upload", "UPLOAD", "high", "js", ["mv", "rename", "renameSync", "writeFile", "writeFileSync", "createWriteStream", "copyFile"],
@@ -1106,6 +1117,8 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
                     continue
             elif not _rx(r["recv"]).search(recv):
                 continue
+        if r.get("unless_recv") and _rx(r["unless_recv"]).search(recv or ""):
+            continue
         if r.get("code") and not _rx(r["code"]).search(call["code"]):
             continue
         if r.get("nocode") and _rx(r["nocode"]).search(call["code"]):
@@ -1271,3 +1284,27 @@ from .sinks_semgrep import register as _register_semgrep  # noqa: E402
 
 _register_codeql(rule, sanitizer)
 _register_semgrep(rule, sanitizer)
+
+# 흔한 메서드 이름(generate/writerow/recv/scan/flush/hash/Run/Where …)만 보는 가져온 규칙은 원래 특정 라이브러리 전용이다
+# → 그 라이브러리를 실제로 쓰는 파일에서만 적용 (자작 벤치: bcrypt.hash 를 argon2 규칙이 P1 로 보고)
+_LIB_GATES = {
+    "sg-go-code-1": r"github\.com/robertkrimen/otto",
+    "sg-go-sqli-11": r"github\.com/go-pg/pg", "sg-go-sqli-12": r"github\.com/go-pg/pg",
+    "sg-go-sqli-13": r"gorm\.io/gorm|github\.com/jinzhu/gorm",
+    "sg-go-ssrf-1": r"\"net/http\"",
+    "sg-java-cmdi-4": r"new\s+Socket\s*\(",
+    "sg-java-deser-3": r"enableDefaultTyping|activateDefaultTyping|JsonTypeInfo\.Id\.(CLASS|MINIMAL_CLASS)",
+    "sg-js-ssrf-4": r"""(require\(\s*|from\s+)['"]wkhtmlto(image|pdf)['"]""",
+    "sg-py-code-5": r"(?m)^\s*(import\s+csv|from\s+csv\s+import)",
+    "sg-py-deser-5": r"multiprocessing",
+    "sg-py-nosqli-1": r"boto3|dynamodb",
+    "sg-py-sqli-6": r"asyncpg", "sg-py-sqli-7": r"asyncpg", "sg-py-sqli-8": r"asyncpg",
+    "sg-py-sqli-9": r"sqlalchemy",
+    "sg-py-xss-6": r"markupsafe|\bMarkup\b",
+    "sg-cs-xpath-1": r"System\.Xml",
+}
+for _r in _R:
+    if _r["id"] in _LIB_GATES and not _r.get("if_file"):
+        _r["if_file"] = _LIB_GATES[_r["id"]]
+    if _r["id"] == "sg-py-code-5":
+        _r["sev"] = "low"            # CSV 수식 인젝션: 실행 영향이 클라이언트(스프레드시트)에 한정

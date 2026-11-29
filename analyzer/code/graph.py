@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "117"
+CACHE_VERSION = "123"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1379,7 +1379,9 @@ class Graph:
             c["caller"] == fid for c in self._calls_by_caller.get(fid, []))
         if not has_code:
             return
-        low = fn["file"].lower()
+        low = "/" + fn["file"].lower()        # 레포 최상위의 routes/web.php 도 /routes/ 로 걸리도록
+        if self._laravel_repo(fn["repo"]) and not low.startswith("/public/"):
+            return                             # Laravel: 웹 루트는 public/ 뿐, 나머지 PHP 는 프레임워크가 로드
         if any(s in low for s in ("/vendor/", "/tests/", "/test/", "config", "/migrations/", "/database/",
                                   "/resources/views/", "/routes/")) or low.endswith(".blade.php"):
             return
@@ -1666,7 +1668,10 @@ class Graph:
                 status = "FRONTEND_CALLED"
             elif routes_by_target.get(repo):
                 status = "NOT_ROUTED"
-            elif not any(x["type"] == "http" for x in self.rev.get(fid, [])) and self.role(repo) not in ("library", "infra") \
+            elif not any(x["type"] == "http" for x in self.rev.get(fid, [])) and \
+                    (self.role(repo) not in ("library", "infra") or
+                     # 라이브러리로 분류됐어도 웹 프레임워크 라우트가 있으면 앱일 가능성이 크다 (의존성 파일 감지 누락 대비)
+                     self.role(repo) == "library" and e["framework"] not in ("message", "lambda", "cli", "android", "ios")) \
                     and not any(r for r in self.edge_routes):
                 status = "UNKNOWN"      # 분석 대상에 라우팅 설정(게이트웨이/nginx/Ingress)이 전혀 없음
             else:

@@ -459,7 +459,7 @@ def register(rule, sanitizer) -> None:
     # src: typescript/nestjs/security/audit/nestjs-header-cors-any.yaml#nestjs-header-cors-any
     rule('sg-ts-config-2', 'CONFIG', 'medium', 'js', ['enableCors'], recv=None, kind='call', args='all', ctx='(?<![\\w$-])[\'\\"]?origin[\'\\"]?\\s*:\\s*[\'"`]\\*[\'"`]', always=True, sg_src='typescript/nestjs/security/audit/nestjs-header-cors-any.yaml#nestjs-header-cors-any')
     # src: javascript/argon2/security/unsafe-argon2-config.yaml#unsafe-argon2-config
-    rule('sg-js-config-1', 'CONFIG', 'medium', 'js', ['hash'], recv=None, kind='call', args='all', require_source=True, sg_src='javascript/argon2/security/unsafe-argon2-config.yaml#unsafe-argon2-config')
+    rule('sg-js-config-1', 'CONFIG', 'medium', 'js', ['hash'], recv=r'(?i)argon2', kind='call', args='all', require_source=True, sg_src='javascript/argon2/security/unsafe-argon2-config.yaml#unsafe-argon2-config')
     # src: typescript/nestjs/security/audit/nestjs-header-cors-any.yaml#nestjs-header-cors-any
     rule('sg-ts-config-3', 'CONFIG', 'medium', 'js', ['create'], recv=r'^NestFactory$', kind='call', args=(0,), always=True, sg_src='typescript/nestjs/security/audit/nestjs-header-cors-any.yaml#nestjs-header-cors-any')
     # src: typescript/aws-cdk/security/audit/awscdk-bucket-encryption.yml#awscdk-bucket-encryption

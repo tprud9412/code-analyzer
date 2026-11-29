@@ -25,6 +25,8 @@ PUB_ANNOS = {"PermitAll", "Public", "AllowAnonymous", "AnonymousAllowed", "SkipA
 DECISIONS = {"permitAll": "PUBLIC", "anonymous": "PUBLIC", "authenticated": "REQUIRED", "fullyAuthenticated": "REQUIRED",
              "hasRole": "REQUIRED", "hasAnyRole": "REQUIRED", "hasAuthority": "REQUIRED", "hasAnyAuthority": "REQUIRED",
              "access": "REQUIRED", "denyAll": "REQUIRED", "rememberMe": "REQUIRED", "hasIpAddress": "REQUIRED"}
+# 프로젝트 권한 데코레이터 이름 (role_required / permission_required / admin_only / requires_roles …)
+_AUTHZ_DECO_RE = re.compile(r"(?i)^(\w*(role|perm\w*|admin|staff|superuser|owner|scope|group)s?_(required|only)|requires?_\w+|has_(role|perm\w*)|(role|perm\w*)s?_check\w*)$")
 _ROUTE_DECOS = {"route", "get", "post", "put", "delete", "patch", "api_route", "websocket", "add_url_rule", "head", "options"}
 GW_AUTH = {"tokenrelay", "jwt", "key-auth", "oauth2", "basic-auth", "openid-connect", "hmac-auth", "ldap-auth",
            "auth_request", "auth_basic", "auth_jwt", "jwt-auth", "acl"}
@@ -242,7 +244,8 @@ class AuthDetector:
             rl = [a.get("line", 0) for a in annos if a.get("recv") and a["name"] in _ROUTE_DECOS]
             if rl:
                 top = min(rl)
-                bad = [a for a in annos if a.get("line", 0) < top and (a["name"] in REQ_ANNOS or S.auth_like(a["name"]))]
+                bad = [a for a in annos if a.get("line", 0) < top and (a["name"] in REQ_ANNOS or S.auth_like(a["name"]) or
+                                                                         _AUTHZ_DECO_RE.search(a["name"]))]
                 if bad:
                     e["auth_order_issue"] = [a["name"] for a in bad]
                     annos = [a for a in annos if a not in bad]

@@ -19,6 +19,9 @@ from . import sinks as S
 # ----------------------------------------------------------------------------- 패턴
 ROLE_RE = re.compile(
     r"(?i)(hasRole|hasAnyRole|hasAuthority|hasAnyAuthority|hasPermission|@Secured|@RolesAllowed|@PreAuthorize|"
+    r"\brequire_?(admin|staff|superuser|manager|owner|roles?|permissions?)\w*|\bensure_?(admin|staff|role)\w*|"
+    r"\b(verify|check|is|only|must_?be)_?(admin|staff|superuser|manager)\w*\b|\badmin_?(only|required|guard|middleware)\b|"
+    r"is_granted\(|['\"\s,](can|role|permission|ability|abilities|scope|scopes):[\w.|,-]+|"
     r"@PostAuthorize|\bisAdmin\b|\bis_admin\b|isGranted|checkPermission|check_permission|checkRole|check_role|"
     r"requireRole|require_role|requiresRole|requiresPermission|RequiresRoles|RequiresPermissions|Gate::|->can\(|"
     r"->authorize\(|abort_unless|abort_if|permission_required|user_passes_test|staff_member_required|IsAdminUser|"
@@ -58,6 +61,11 @@ CHECK_NAME_RE = re.compile(
     r"manage|own|level|scope|acl|policy|hide)\w*$|^(can|may)[A-Z_]\w+$|^access_\w+$")
 ADMIN_PATH_RE = re.compile(r"(?i)(^|/)(admin|adm|manage|manager|management|mgmt|mgr|backoffice|back-office|bo|ops|"
                            r"console|sys|system|internal|staff|operator|super)(/|$|-|_)")
+# 원래 비로그인으로 열려 있어야 하는 인증 흐름 경로 (마지막 경로 조각 기준)
+AUTH_FLOW_RE = re.compile(r"(?i)(^|/)(log_?in|log_?out|sign_?in|sign_?up|sign_?out|register|registration|forgot[\w-]*|"
+                          r"reset[\w-]*password|password[/_-]?(reset|forgot|recover)\w*|recover\w*|verify[\w-]*email|"
+                          r"confirm[\w-]*email|activate|oauth\w*/callback|callback|sso|session/(resume|refresh|new)|"
+                          r"token/refresh|refresh[_-]?token|captcha|health\w*|ping)([_-][\w-]*)?/?$")
 DAO_RECV_RE = re.compile(r"(?i)(repo|repository|dao|mapper|store|model|objects|\bdb\b|database|orm|prisma|knex|"
                          r"query|\bem\b|entityManager|session|jdbc|template|table|collection|sqlSession|"
                          r"mongo|redis|cache|client|\$this->db|DB::|Model)")
@@ -66,7 +74,8 @@ DATA_WRITE_RE = re.compile(r"(?i)^(save\w*|insert\w*|update\w*|delete\w*|remove\
                            r"findByIdAndUpdate|findOneAndUpdate|findByIdAndDelete|findOneAndDelete|forceFill|fill)$")
 DATA_READ_RE = re.compile(r"(?i)^(find\w*|get\w*By\w*|getById|getOne|select\w*|load\w*|fetch\w*|query\w*|read\w*|"
                           r"exists\w*|count\w*|search\w*|list\w*|retrieve\w*|filter|all|first|where\w*|aggregate|"
-                          r"executeQuery|execute|raw)$")
+                          r"executeQuery|execute|raw|get_or_404|first_or_404|one_or_404|one_or_none|get_or_none|filter_by|"
+                          r"get_object_or_404|get_list_or_404|scalars?|one)$")
 STATE_ACT_RE = re.compile(r"(?i)^(mark\w*|approve\w*|confirm\w*|complete\w*|refund\w*|cancel\w*|pay\w*|charge\w*|"
                           r"withdraw\w*|transfer\w*|issue\w*|grant\w*|reward\w*|settle\w*|ship\w*|activate\w*|"
                           r"publish\w*|accept\w*|reject\w*|finali[sz]e\w*|redeem\w*|use(Coupon|Point)\w*|"
@@ -301,7 +310,9 @@ class LogicAnalyzer:
             nm = next(a["name"] for a in fn.get("annotations", []) if a["name"] in self.learned)
             r["role"].append(_ev("learned", f"프로젝트 권한 데코레이터 @{nm} ({self.learned[nm][3]}에서 학습)",
                                  fn["repo"], fn["file"], fn["line"], annos[:200]))
-        if PRINCIPAL_RE.search(" ".join("@" + a for a in sum(fn.get("param_annos", []), []))):
+        if PRINCIPAL_RE.search(" ".join("@" + a for a in sum(fn.get("param_annos", []), []))) or \
+                any(re.match(r"^(java\.security\.)?Principal$|^Authentication$|^\w*UserDetails$|^OidcUser$", str(t))
+                    for t in (fn.get("param_types") or {}).values()):
             r["principal"].append(_ev("param", "로그인 사용자 주입 파라미터", fn["repo"], fn["file"], fn["line"]))
         for no, line in self.src.body(fn)[1:] if fn.get("kind") != "file" else self.src.body(fn):
             st = line.strip()
@@ -317,6 +328,14 @@ class LogicAnalyzer:
                 r["role"].append(_ev("deny", "권한 거부(403/권한 예외) 분기", fn["repo"], fn["file"], no, st))
             if PRINCIPAL_RE.search(st):
                 r["principal"].append(_ev("code", "로그인 사용자 값 사용", fn["repo"], fn["file"], no, st))
+                # 로그인 사용자 값으로 조회 범위를 제한: filter_by(id=pid, clinic_id=current_user.clinic_id) / where owner_id = ?
+                if re.search(r"\b(filter_by|filter|where|find_by|findOne|findFirst|find|get|objects\.get|get_object_or_404|"
+                             r"first_or_404|query)\s*\(", st) and re.search(r"[(,]\s*\w+\s*[=:]\s*[^,()]*\b(current_user|request\.user|"
+                                                                   r"req\.user|g\.user|user)\b", st) or \
+                        re.search(r"""\b(where|andWhere|whereIn|filter|eq)\(\s*['"][\w.]*(user|owner|tenant|account|org|team|"""
+                                  r"""company|member|customer|clinic|author|creator)\w*['"]\s*,""", st):
+                    # Eloquent/Knex/Doctrine: ->where('user_id', Auth::id())
+                    r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한", fn["repo"], fn["file"], no, st))
                 # obj.user_id = current_user.id 같은 소유자 '대입'(생성 시 소유자 지정)은 비교가 아니다
                 # (CVE-2021-3987 calibre-web create_shelf: 대입을 소유자 비교로 오인해 권한 검사 누락을 놓침)
                 owner_assign = (re.match(r"^[\w.\[\]'\"$>-]+\s*(?<![=!<>])=(?!=)", st)
@@ -354,7 +373,9 @@ class LogicAnalyzer:
             nm = c["name"].split(".")[-1]
             idx = self.call_idx.get(id(c))
             tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["dst"] in g.funcs}
-            dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds
+            dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds or \
+                bool(re.match(r"^[A-Z]\w*$", c["recv"] or "") and g.funcs[fid]["lang"] == "php" and
+                     self._is_model_class(g.funcs[fid]["repo"], c["recv"]))      # Eloquent: Ticket::findOrFail($id)
             sqltxt = " ".join(a.get("text", "") for a in c["args"][:2])
             asg = g.funcs.get(fid, {}).get("assigns") or {}
 
@@ -603,6 +624,7 @@ class LogicAnalyzer:
         for fid in g.entries:
             if fid in g.funcs:
                 profiles[fid] = self.profile(fid)
+        self._profiles = profiles
         self._siblings(profiles)
         cands = []
         for fid, p in profiles.items():
@@ -635,7 +657,9 @@ class LogicAnalyzer:
                              "args": [a.get("text", "")[:80] for a in c["args"]][:4],
                              "via": [self.label(x["dst"]) for x in path]})
             for c in g._calls_by_caller.get(rf, []):
-                if STATE_ACT_RE.match(c["name"]):
+                if STATE_ACT_RE.match(c["name"]) and not (c["name"] in ("reject", "resolve") and not c.get("recv")) and \
+                        c["name"] not in ("transferTo", "transferFrom"):     # MultipartFile.transferTo = 파일 저장
+                    # Promise 콜백의 reject()/resolve() 는 업무 상태 변경이 아니다
                     acts.append({**_ev("state-action", f"{self.label(rf)}: {c['name']}()", rfn["repo"], rfn["file"], c["line"], c["code"]),
                                  "depth": d})
             if rfn.get("kind") == "mybatis":
@@ -688,7 +712,12 @@ class LogicAnalyzer:
                                           "evidence": ev, "detail": f"같은 클래스의 {self.label(o)} 에는 검사가 있음"})
             for rf in p["reached"][1:]:
                 others = [o for o in by_target.get(rf, ()) if o != fid and guard_of[o]]
-                if others and (g.funcs[rf].get("kind") != "file"):
+                rfn = g.funcs[rf]
+                # 로그인 사용자 조회 도우미(CurrentUser.id, get_current_user, 로거 등)는 모든 진입점이 공유하는 공통 함수: 비교 근거가 아님
+                if re.search(r"(?i)current_?user|principal|whoami|get_?user\b|auth_?user|session_?user|logger|^log$|debug|"
+                             r"is_debug|render|template|jsonify|response", rfn.get("cls", "") + "." + rfn["name"]):
+                    continue
+                if others and (rfn.get("kind") != "file"):
                     o = others[0]
                     op = profiles[o]
                     p["siblings"].append({"kind": "shared-callee", "other": o, "other_label": self.label(o),
@@ -789,12 +818,19 @@ class LogicAnalyzer:
         writes = [d for d in p["data"] if d["op"] == "write"]
         reads = [d for d in p["data"] if d["op"] == "read"]
         ids = [i for i in p["inputs"] if i["id_like"]]
-        if auth in ("PUBLIC", "UNKNOWN") and (writes or reads):
+        admin_like = bool(ADMIN_PATH_RE.search(e.get("path", "")) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
+        # 로그인/가입/비밀번호 찾기/토큰 재개 같은 인증 흐름은 원래 비로그인 공개: '인증 없음'·'미들웨어 누락'·토큰 IDOR 근거를 쓰지 않는다
+        public_flow = bool(AUTH_FLOW_RE.search(e.get("path", "") or "")) and not admin_like
+        if public_flow:
+            ids = []
+        if auth in ("PUBLIC", "UNKNOWN") and (writes or reads) and not public_flow:
             flags.append(f"인증 {'없음' if auth == 'PUBLIC' else '미확인'} 상태로 데이터 {'변경' if writes else '조회'}까지 도달")
         if writes:
             score += 2
         elif reads:
             score += 1
+        if admin_like and p["role"]:
+            ids = []        # 역할 검사가 있는 관리 기능은 임의 id 대상 작업이 의도된 동작 (DELETE /admin/users/:id + requireAdmin)
         if ids and (writes or reads) and not p["principal"] and not p["owner_cmp"]:
             score += 3
             flags.append(f"식별자 입력({', '.join(i['name'] for i in ids[:4])})이 데이터 접근까지 가는데 로그인 사용자 사용/비교가 보이지 않음 (IDOR 후보)")
@@ -805,7 +841,6 @@ class LogicAnalyzer:
                      e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN"):
             score += 3
             flags.append("디버그/내부용으로 보이는 진입점이 인증 없이 노출")
-        admin_like = bool(ADMIN_PATH_RE.search(e.get("path", "")) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
         if admin_like and not p["role"]:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
@@ -815,10 +850,19 @@ class LogicAnalyzer:
             score += 3
             flags.append("같은 내부 함수(" + ", ".join(sorted({s['shared'] for s in shared})[:3]) +
                          ")를 부르는 다른 진입점에는 권한 검사가 있는데 여기에는 없음")
-        elif same_cls and (writes or e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE")):
+        elif same_cls and not public_flow and (writes or e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE")):
             score += 1
             flags.append("같은 클래스의 다른 진입점(" + ", ".join(s["other_route"] for s in same_cls[:2]) + ")에는 권한 검사가 있음")
-        if p.get("mw_missing"):
+        # 같은 라우터/클래스에서 같은 식별자를 받는 형제는 소유자 조건(owner_id = 로그인 사용자)으로 조회하는데 여기는 없음
+        if ids and (writes or reads) and not p["owner_cmp"] and not p["role"]:
+            idn = {i["name"] for i in ids}
+            osib = [s for s in same_cls if self._profiles.get(s["other"], {}).get("owner_cmp") and
+                    idn & {i["name"] for i in self._profiles[s["other"]]["inputs"] if i["id_like"]}]
+            if osib:
+                score += 4
+                flags.append(f"같은 식별자를 받는 형제 진입점({osib[0]['other_route']})은 소유자 조건으로 조회하는데 여기에는 소유자 확인이 없음")
+        if p.get("mw_missing") and not public_flow and (writes or reads or p["state_actions"] or
+                                                        e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE")):
             score += 4
             flags.append("같은 라우터의 다른 라우트에 붙은 권한/인증 미들웨어(" + ", ".join(p["mw_missing"][:3]) + ")가 이 라우트에는 없음")
         if e.get("auth_order_issue"):
@@ -913,6 +957,15 @@ class LogicAnalyzer:
     _PERM_MIXIN_RE = re.compile(r"(?i)(perm\w*|login|auth\w*|access|staff|superuser|admin|owner|userpassestest|role)\w*mixin|"
                                 r"mixin\w*(perm|login|auth|access)")
 
+    def _is_model_class(self, repo, name) -> bool:
+        """ORM 모델 클래스인지 (Eloquent Model / Doctrine Entity / ActiveRecord 상속)"""
+        c = self.g._class(repo, name)
+        if not c:
+            return False
+        bases = {b.split("\\")[-1] for cc in self.g._chain_of(c) for b in cc["bases"]}
+        return bool(bases & {"Model", "Authenticatable", "Pivot", "ActiveRecord", "Eloquent"}) or \
+            any(a["name"] in ("Entity", "ORM\\Entity") for a in c.get("annotations", []))
+
     def _cbv_ignored_perm(self, fid) -> str:
         """Django CBV: permission_required 속성을 지정했지만 상속 체인에 PermissionRequiredMixin 류가 없어 무시됨
         (CVE-2026-40474 wger GymConfigUpdateView(WgerFormMixin, UpdateView) + permission_required)"""
@@ -969,6 +1022,11 @@ class LogicAnalyzer:
                             nm = c["name"]
                             flows.append({"steps": [_ev("flow", f"{c['recv'] + '.' if c['recv'] else ''}{nm}(요청 본문 전체)", fn["repo"], fn["file"], c["line"], c["code"])],
                                           "sink": nm, "write": bool(DATA_WRITE_RE.match(nm) or re.match(r"(?i)^(assign|merge|fill|forceFill|set\w*|update\w*|create\w*)$", nm))})
+                # 저장/병합/복사로 가는 호출만: parseXml(req.body)/JSON 검증/로그 같은 읽기 전용 전달은 대량 할당이 아니다
+                # 클래스 생성자 바인딩(OrderSerializer(data=request.data) / Model(**data) / new Dto(body))은 대량 할당 경로로 유지
+                flows = [f for f in flows if f["write"] or re.match(r"(?i)^(extend|defaults|defaultsDeep|mergeWith|"
+                                                                     r"assignIn|set|save|persist|insert\w*|upsert)$", f["sink"])
+                         or re.match(r"^[A-Z]\w*$", f["sink"])]
                 if not flows:
                     continue
                 fields, excluded, cls = {}, [], None
@@ -1071,6 +1129,8 @@ class LogicAnalyzer:
             same_repo_flow = [o for o, op in profiles.items() if o != fid and op["sess_w"] and g.funcs[o]["repo"] == fn["repo"]]
             if same_repo_flow:
                 score += 2
+            if p["role"]:
+                score = min(score, 5)       # 역할(관리자) 검사로 보호된 관리 작업: 선행 단계 우회 위험은 낮음
             out.append({
                 "key": _key("STATE_SKIP", fn["repo"], fn["file"], self.label(fid)),
                 "type": "STATE_SKIP", "cat": "STATE", "priority": "P1" if score >= 9 else "P2" if score >= 6 else "P3", "score": score,
@@ -1151,6 +1211,10 @@ class LogicAnalyzer:
                 "request_template": self._request(fid, p, mode="plain") + "\n\n# DAST: 위 요청을 동시에 20~50개 전송 (Turbo Intruder / 병렬 클라이언트)",
             })
         write_ops = [d for d in p["data"] if d["op"] == "write" and d.get("depth", 0) <= 2]
+        # 쓰기 함수(서비스 래퍼)를 부르는 호출 자체는 별도 쓰기가 아니다: router → userService.deleteUser() → DELETE 1건
+        wnames = {g.funcs[w]["name"] for w in writers if w in g.funcs}
+        write_ops = [d for d in write_ops if not any(d.get("detail", "").endswith(("." + nm + "()", " " + nm + "()")) for nm in wnames)]
+        writers = {d["fid"] for d in write_ops} | {w for w in writers if w not in {d["fid"] for d in p["data"] if d["op"] == "write"}}
         if (len(writers) >= 2 or len({(d.get("line"), d.get("file")) for d in write_ops}) >= 2) and not tx_ev:
             score = 4 + base_score
             out.append({

@@ -73,6 +73,19 @@ SAFE_PARAM_ANNOS = {"ParseIntPipe", "ParseFloatPipe", "ParseBoolPipe", "ParseUUI
                     "DecimalMax", "AssertTrue", "AssertFalse", "Future", "Past", "URL"}
 
 
+def _config_field(fn: dict, name: str) -> bool:
+    """메서드가 속한 클래스의 필드 name 이 설정 주입(@Value / @ConfigurationProperties 클래스) 인지"""
+    if _G is None or not fn.get("cls"):
+        return False
+    c = _G._class(fn["repo"], fn["cls"])
+    if not c:
+        return False
+    field = name[5:] if name.startswith("this.") else name
+    ann = {a.get("name") for a in (c.get("field_annos") or {}).get(field, [])}
+    return bool(ann & {"Value", "ConfigProperty"}) or \
+        (field in (c.get("fields") or {}) and any(a.get("name") == "ConfigurationProperties" for a in c.get("annotations", [])))
+
+
 def _safe_field(fn: dict, pname: str, field: str) -> bool:
     """dto.age 의 age 필드에 @IsInt/@Min/@Pattern 같은 값 제한 검증이 붙어 있는지"""
     if _G is None:
@@ -663,6 +676,8 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                 res["via"].extend(c2["via"][:4])
                 if c2["params"] or c2["unknown"]:
                     res["unknown"].add(v)
+            elif _config_field(fn, base):
+                continue        # @Value("${...}") / @ConfigurationProperties 로 주입된 설정값: 요청 입력이 아님
             else:
                 res["unknown"].add(v)
     if res["sources"] and any(_static_route_src(fn, x) for x in res["sources"]):

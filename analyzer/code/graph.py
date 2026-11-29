@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "153"
+CACHE_VERSION = "154"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2404,6 +2404,18 @@ class Graph:
         self._regex_literal_sinks(seen_line)
         self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)
+        # obj[key] = v 규칙 sink: 같은 함수가 __proto__ 와 constructor 를 모두 차단하면 (CodeQL DenyListEqualityGuard) 제외
+        gcache: dict = {}
+        keep = []
+        for s in self.sinks:
+            fn = self.funcs.get(s.get("fid")) if s.get("rule") == "js-proto-assign" else None
+            if fn:
+                if fn["id"] not in gcache:
+                    gcache[fn["id"]] = self._pp_guards(self._fn_src(fn), "\n".join(self._file_lines(fn["repo"], fn["file"])), fn["repo"])
+                if {"__proto__", "constructor"} <= gcache[fn["id"]]:
+                    continue
+            keep.append(s)
+        self.sinks[:] = keep
         merge_fns = {}
         for fid, fn in self.funcs.items():
             if fn["lang"] not in ("typescript", "tsx", "javascript") or fn["kind"] == "file":
@@ -2416,6 +2428,8 @@ class Graph:
             recursive = any(c["name"] == fn["name"] for c in calls)
             guard = any(re.search(r"__proto__|constructor|prototype|hasOwnProperty|Object\.create\(null\)", a.get("text", ""))
                         for v in asg.values() for a in v) or any("__proto__" in c["code"] for c in calls) or                 bool(re.search(r"__proto__|['\"]constructor['\"]|['\"]prototype['\"]", self._fn_src(fn)))      # if (key !== '__proto__') 조건 검사
+            if not guard:       # 모듈 상수 차단 집합: const FORBIDDEN = new Set(['__proto__', ...]); if (FORBIDDEN.has(key)) continue
+                guard = "__proto__" in self._pp_guards(self._fn_src(fn), "\n".join(self._file_lines(fn["repo"], fn["file"])), fn["repo"])
             looped = any(re.search(r"(for\s*\(|forEach|Object\.(keys|entries))", c["code"]) for c in calls) or \
                 any(v for v in asg if v not in keyed and not v.startswith("<"))
             if (recursive or looped) and not guard:

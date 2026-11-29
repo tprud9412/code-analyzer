@@ -825,13 +825,46 @@ class LogicAnalyzer:
                     seen.add(kk)
                     lst.append(x)
             agg[k] = lst
+        failopen = self._failopen_role_guard(fn, agg["role"])
+        if failopen:
+            agg["role"] = []
         note = e.get("note", "") or ""
         if note.startswith("미들웨어:") and ROLE_RE.search(note):
             agg["role"].insert(0, _ev("route-middleware", "라우트 권한 미들웨어 " + note[5:].strip()[:120], fn["repo"],
                                       e.get("file", fn["file"]), e.get("line", fn["line"]), e.get("code", "")))
         a = g.auth.get(fid) or {"status": "UNKNOWN", "evidence": []}
         return {"fid": fid, "entry": e, "inputs": self.inputs(fid), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
-                "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached, **agg}
+                "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
+                "role_failopen": failopen, **agg}
+
+    _ROLE_META_RE = re.compile(r"@(Roles|HasRoles?|RequireRoles?|RequiresRoles?|Permissions?|RequirePermissions?|Scopes|SetMetadata)\s*\(")
+    _FAILOPEN_RE = re.compile(r"(?s)if\s*\(\s*(!\s*\w+|\w+\s*\.\s*length\s*===?\s*0|!\s*\w+\s*(\|\||\?\?)\s*\w+\s*\.\s*length\s*===?\s*0|"
+                              r"!\s*\w+\s*\|\|\s*!\s*\w+\s*\.\s*length)\s*\)\s*\{?\s*return\s+true")
+
+    def _failopen_role_guard(self, fn, roles) -> str:
+        """역할 근거가 클래스/라우트의 역할 가드(@UseGuards(RolesGuard)) 하나뿐인데, 이 핸들러·클래스에 역할 메타데이터(@Roles)가 없고
+        가드가 메타데이터가 없으면 통과시키는(fail-open: if (!required) return true) 구현이면 실제 역할 검사가 없다 → 가드 이름 반환"""
+        if not roles or fn["lang"] not in ("typescript", "tsx", "javascript"):
+            return ""
+        gname = None
+        for r in roles:
+            m = re.search(r"UseGuards\([^)]*?\b(\w*Roles?\w*Guard)\b", (r.get("detail") or "") + " " + (r.get("code") or ""))
+            if not m:
+                return ""
+            gname = m.group(1)
+        g = self.g
+        lines = g._file_lines(fn["repo"], fn["file"])
+        head = "\n".join(lines[max(0, fn["line"] - 8):fn["line"]])
+        head = head.split("}")[-1]                      # 앞 메서드 본문은 제외: 바로 위 데코레이터만
+        c = g._class(fn["repo"], fn.get("cls") or "") if fn.get("cls") else None
+        chead = "\n".join(lines[max(0, c["line"] - 8):c["line"] + 1]) if c and c.get("file") == fn["file"] else ""
+        if self._ROLE_META_RE.search(head) or self._ROLE_META_RE.search(chead):
+            return ""
+        gc = g._class(fn["repo"], gname)
+        if not gc:
+            return ""
+        gtxt = "\n".join(g._file_lines(gc["repo"], gc["file"])[gc["line"] - 1:(gc.get("end_line") or gc["line"] + 40)])
+        return gname if self._FAILOPEN_RE.search(gtxt) else ""
 
     # ------------------------------------------------------------ 같은 기능, 다른 보호
     def _siblings(self, profiles):
@@ -1033,6 +1066,10 @@ class LogicAnalyzer:
         if admin_like and not p["role"]:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
+        if p.get("role_failopen"):
+            score += 2
+            flags.append(f"역할 가드 {p['role_failopen']} 가 붙어 있지만 이 핸들러에 역할 메타데이터(@Roles 등)가 없음 — "
+                         f"가드는 메타데이터가 없으면 통과시킴 (fail-open), 로그인한 누구나 호출 가능")
         # 외부 콜백(webhook/IPN)은 원래 비로그인 — 대신 서명/공유 비밀 검증이 있어야 한다
         if auth in ("PUBLIC", "UNKNOWN") and re.search(r"(?i)webhook|callback|notify|ipn|hook|stripe|paypal|payment_(succeeded|failed)",
                                                        (e.get("path") or "") + " " + fn["name"] + " " + (fn.get("cls") or "")):
@@ -1265,7 +1302,18 @@ class LogicAnalyzer:
         txt = "\n".join(self.g._file_lines(c["repo"], c["file"])[c["line"] - 1:(c.get("end_line") or c["line"] + 80)])
         if re.search(r"""fields\s*=\s*['"]__all__['"]|\bexclude\s*=""", txt):
             return False
-        fm = re.search(r"""\bfields\s*=\s*[\[(]([^\])]*)[\])]""", txt)
+        head = txt.split("\n", 1)[0]
+        # 일반 Serializer / Form / Pydantic 모델: 선언한 필드만 받는다 (미선언 키는 버림) → 선언 필드에 민감 필드가 없으면 안전
+        if re.search(r"\(\s*(?:serializers\.|rest_framework\.serializers\.)?Serializer\s*\)|\(\s*(?:forms\.)?Form\s*\)|"
+                     r"\(\s*(?:pydantic\.)?BaseModel\s*\)", head) and not re.search(r"\bclass\s+Meta\b|extra\s*=\s*['\"]allow", txt):
+            decl = [m.group(1) for m in re.finditer(r"(?m)^\s+(\w+)\s*=\s*(?:serializers|forms|fields)\.\w+\(([^\n]*)", txt)
+                    if not re.search(r"read_only\s*=\s*True", m.group(2))]
+            decl += re.findall(r"(?m)^\s{4}(\w+)\s*:\s*[\w\[\]|., ]+(?:=|$)", txt)
+            if decl:
+                # 비밀번호 류는 사용자가 정하는 값이 정상 (가입/변경 폼) — 권한·소유·금액 필드만 민감으로 본다
+                return not any(SENSITIVE_FIELD_RE.match(f) and not re.match(r"(?i)^(password\d?|passwd|pwd|new_?password|"
+                                                                            r"confirm_?password|password_?confirm\w*)$", f) for f in decl)
+        fm =re.search(r"""\bfields\s*=\s*[\[(]([^\])]*)[\])]""", txt)
         if not fm:
             return False
         ro = re.search(r"""read_only_fields\s*=\s*[\[(]([^\])]*)[\])]""", txt)
@@ -1521,6 +1569,9 @@ class LogicAnalyzer:
         for rf, body in texts.items():
             rfn = g.funcs[rf]
             for no, line in body:
+                # 메모리 상수 컬렉션 검사 / 루프 필터 (if (FORBIDDEN_KEYS.has(k)) continue) 는 저장소 상태 확인이 아니다
+                if re.search(r"\b[A-Z][A-Z0-9_]{2,}\s*\.\s*(includes|has|contains|containsKey|indexOf)\(|\)\s*(continue|next)\b\s*;?\s*$", line):
+                    continue
                 if re.search(r"if\s*\(?\s*(!|not\s+)?\s*[\w$.\[\]'\"]+\.(includes|has|contains|exists|containsKey|indexOf|some|find)\(|"
                              r"if\s*\(?\s*(!|not\s+)\s*(await\s+)?[\w$.]*(exists|findOne|find_one|count|isPresent|first)\w*\(|"
                              r"if\s*\(?.*\b(count|length|size)\w*\(?\)?\s*(===?|==|<)\s*0|"

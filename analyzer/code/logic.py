@@ -28,7 +28,7 @@ ROLE_RE = re.compile(
     r"->authorize\(|abort_unless|abort_if|permission_required|user_passes_test|staff_member_required|IsAdminUser|"
     r"\bis_staff\b|\bis_superuser\b|ROLE_[A-Z_]+|@Roles\(|RolesGuard|PermissionsGuard|PermissionGuard|"
     r"accessControl|hasAccess|checkAccess|check_access|isOwner|is_owner|checkOwner|verifyOwner|assertOwner|"
-    r"ownerCheck|authorizeRequest|policy\(|Policy::|@Permission|@CheckPermission|@AdminOnly|adminOnly|admin_required|"
+    r"ownerCheck|authorizeRequest|policy\(|Policy::|@Permission\b|@CheckPermission|@AdminOnly|adminOnly|admin_required|"
     r"check\w*Permissions?\b|check\w*Access\b|\w+_permission\.require|\w+Permission\.require|PermissionMixin|"
     r"PermissionRequiredMixin|UserPassesTestMixin|has_\w*perm\w*\(|user_can_\w+\(|\bcan_\w+\(|isPermitted|is_permitted|"
     r"isAllowed|is_allowed|access_ensure_\w+|access_has_\w+|denyAccessUnlessGranted|@IsGranted|@Security\(|"
@@ -361,7 +361,7 @@ class LogicAnalyzer:
         annos = " ".join(f"@{a['name']}({' '.join(map(str, a.get('args', [])))} "
                          f"{' '.join(f'{k}={v}' for k, v in a.get('kv', {}).items())})"
                          for a in fn.get("annotations", []))
-        if ROLE_RE.search(annos):
+        if ROLE_RE.search(annos) or self._drf_role_classes(annos):
             r["role"].append(_ev("annotation", annos[:200], fn["repo"], fn["file"], fn["line"], annos[:200]))
         if OBJ_PERM_RE.search(annos):
             r["owner_cmp"].append(_ev("annotation", "객체 단위 권한 검사(voter/policy): " + annos[:150], fn["repo"], fn["file"],
@@ -445,10 +445,23 @@ class LogicAnalyzer:
                 if ROLE_RE.search(ct):
                     r["role"].append(_ev("class-annotation", f"클래스 {cc['name']} {ct[:150]}", cc["repo"], cc["file"], cc["line"], ct[:200]))
                 pc = (cc.get("attrs") or {}).get("permission_classes", "")
-                if pc and ROLE_RE.search(pc):
+                if pc and (ROLE_RE.search(pc) or self._drf_role_classes(f"@permission_classes({pc})")):
                     r["role"].append(_ev("drf", f"{cc['name']}.permission_classes = {pc}", cc["repo"], cc["file"], cc["line"]))
         self._scan_cache[fid] = r
         return r
+
+    _DRF_AUTH_ONLY = {"IsAuthenticated", "AllowAny", "IsAuthenticatedOrReadOnly", "TokenHasReadWriteScope", "HasAPIKey"}
+
+    @classmethod
+    def _drf_role_classes(cls, annos: str) -> list:
+        """DRF @permission_classes([...]) 중 로그인 여부만 보는 기본 클래스(IsAuthenticated/AllowAny)가 아닌 프로젝트 권한 클래스
+        (IsInstructor / IsTeacherOrAdmin 등) — 역할 검사로 본다"""
+        out = []
+        for m in re.finditer(r"@permission_classes\(\s*\[?\s*\(?([^)\]]*)", annos):
+            for nm in re.findall(r"(?:\w+\.)*(\w+)", m.group(1)):
+                if re.match(r"^[A-Z]\w+$", nm) and nm not in cls._DRF_AUTH_ONLY and not nm.startswith("IsAuthenticated"):
+                    out.append(nm)
+        return out
 
     def data_calls(self, fid: str) -> list[dict]:
         g, out = self.g, []

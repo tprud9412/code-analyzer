@@ -410,6 +410,11 @@ class LogicAnalyzer:
                                   r"""company|member|customer|clinic|author|creator)\w*['"]\s*,""", st):
                     # Eloquent/Knex/Doctrine: ->where('user_id', Auth::id())
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한", fn["repo"], fn["file"], no, st))
+                elif re.search(r"\b\w*(get|find|fetch|load|lookup|owned|for_owner|for_user|by_owner|by_user)\w*\s*\("
+                               r"(?=[^()]*,)[^()]*\b(g\.user|current_user|request\.user|req\.user|self\.request\.user|"
+                               r"\$this->getUser\(\)|Auth::id\(\)|auth\(\)->id\(\))(\.\w+)?\s*[,)]", st, re.I):
+                    # 식별자와 로그인 사용자를 함께 넘기는 조회 도우미: repository.get_owned(doc_id, g.user.id)
+                    r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (도우미 인자)", fn["repo"], fn["file"], no, st))
                 elif re.search(r"(@?current_(user|account|member|org\w*)|request\.user|req\.user|auth\(\)->user\(\)|"
                                r"\$request->user\(\)|Auth::user\(\))(\.|->)\w+(\(\))?(\.|->)(find|find_by!?|where|first|get|filter|all|"
                                r"exists\?|findOrFail|firstOrFail|find_or_create_by)\b", st):
@@ -1079,6 +1084,12 @@ class LogicAnalyzer:
         if admin_like and not p["role"]:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
+            # 같은 파일/클래스의 다른 관리 기능에는 역할 검사가 있음 (읽기 전용 GET 도 — 관리 데이터 조회/내보내기)
+            rsib = [s for s in p.get("siblings", []) if s["kind"] == "same-class" and
+                    (self._profiles.get(s["other"]) or {}).get("role")]
+            if rsib and meth_eff not in ("POST", "PUT", "PATCH", "DELETE") and not writes:
+                score += 2
+                flags.append(f"같은 파일/클래스의 다른 관리 기능({rsib[0]['other_route']})에는 역할 검사가 있는데 여기는 로그인 확인만 있음")
         if p.get("role_failopen"):
             score += 2
             flags.append(f"역할 가드 {p['role_failopen']} 가 붙어 있지만 이 핸들러에 역할 메타데이터(@Roles 등)가 없음 — "

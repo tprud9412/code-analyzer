@@ -175,9 +175,27 @@ def lang_of(path: Path) -> str | None:
     if path.suffix.lower() in JSP_EXT:
         return "java"
     lang = EXT_TO_LANG.get(path.suffix.lower())
-    if lang == "javascript" and path.name.endswith(".min.js"):
+    if lang == "javascript" and _VENDOR_JS.search("/" + path.as_posix().lower()):
         return None
     return lang
+
+
+# 함께 배포되는 외부 라이브러리/번들 JS (분석 시간 폭증 + 라이브러리 내부 오탐): 압축본, GWT 캐시, 워커/번들,
+# 정적 자원 폴더 아래 libs/vendor/compress (calibre-web cps/static/js/libs 에서 40분+ 걸림)
+_VENDOR_JS = re.compile(
+    r"(?:\.min\.js|\.cache\.js|\.bundle\.js|[.-]worker\.js|\.nocache\.js|-all\.js)$"
+    r"|/(?:static|public|assets|resources|webapp|wwwroot|web)/(?:[^/]+/)*?(?:libs?|vendors?|third[_-]?party|"
+    r"bower_components|plugins|compress|external|dist)/")
+
+
+def minified_js(src: bytes) -> bool:
+    """줄이 매우 길고 평균 줄 길이가 큰 JS = 압축/번들 산출물"""
+    head = src[:400_000]
+    lines = head.split(b"\n")
+    if not lines:
+        return False
+    longest = max(len(x) for x in lines)
+    return longest > 5000 and len(head) / len(lines) > 300
 
 
 def _parser(lang: str) -> Parser:
@@ -1938,6 +1956,8 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
         return skip("1.5MB 초과")
     if b"\x00" in src[:2000]:
         return skip("바이너리")
+    if lang == "javascript" and len(src) > 50_000 and minified_js(src):
+        return skip("압축/번들 JS")
     if sfc:
         r = sfc_script(src)
         if r is None:

@@ -14,6 +14,8 @@ import re
 from collections import defaultdict, deque
 from pathlib import Path
 
+from . import sinks as S
+
 # ----------------------------------------------------------------------------- 패턴
 ROLE_RE = re.compile(
     r"(?i)(hasRole|hasAnyRole|hasAuthority|hasAnyAuthority|hasPermission|@Secured|@RolesAllowed|@PreAuthorize|"
@@ -22,16 +24,38 @@ ROLE_RE = re.compile(
     r"->authorize\(|abort_unless|abort_if|permission_required|user_passes_test|staff_member_required|IsAdminUser|"
     r"\bis_staff\b|\bis_superuser\b|ROLE_[A-Z_]+|@Roles\(|RolesGuard|PermissionsGuard|PermissionGuard|"
     r"accessControl|hasAccess|checkAccess|check_access|isOwner|is_owner|checkOwner|verifyOwner|assertOwner|"
-    r"ownerCheck|authorizeRequest|policy\(|Policy::|@Permission|@CheckPermission|@AdminOnly|adminOnly|admin_required)")
+    r"ownerCheck|authorizeRequest|policy\(|Policy::|@Permission|@CheckPermission|@AdminOnly|adminOnly|admin_required|"
+    r"check\w*Permissions?\b|check\w*Access\b|\w+_permission\.require|\w+Permission\.require|PermissionMixin|"
+    r"PermissionRequiredMixin|UserPassesTestMixin|has_\w*perm\w*\(|user_can_\w+\(|\bcan_\w+\(|isPermitted|is_permitted|"
+    r"isAllowed|is_allowed|access_ensure_\w+|access_has_\w+|denyAccessUnlessGranted|@IsGranted|@Security\(|"
+    r"authorizeResource|->authorizeForUser|Gate::(allows|denies|authorize)|checkAnyPermission|checkAllPermissions|"
+    r"assertCan\w*|ensureCan\w*|ensure_\w*(access|perm|owner)\w*|require_\w*(perm|role|admin|owner)\w*|"
+    r"permissionService\.|PermissionUtils\.|permissionValidator|shouldHide\w*ToCurrentUser|checkUserAccess|"
+    r"IsSuperUser|IsAdmin\b|IsOwner\w*|HasPermission|DjangoModelPermissions|DjangoObjectPermissions)")
 PRINCIPAL_RE = re.compile(
     r"(?i)(@AuthenticationPrincipal|@CurrentUser|@LoginUser|@AuthUser|\bPrincipal\b|\bAuthentication\b|"
     r"SecurityContextHolder|getRemoteUser|getUserPrincipal|currentUser|current_user|loginUser|login_user|"
     r"sessionUser|getLoginUser|getCurrentUser|get_current_user|req\.user\b|request\.user\b|ctx\.state\.user|"
     r"res\.locals\.user|Auth::(id|user)|auth\(\)->(id|user)|\$request->user\(\)|"
     r"\$_SESSION\[['\"]?(user|member|login|uid|mem|admin|account)|session\[['\"](user|uid|member|login|account)|"
-    r"\bg\.user\b|getSession\(\)\.getAttribute\(\s*\"(user|login|member|uid|account))")
+    r"\bg\.user\b|getSession\(\)\.getAttribute\(\s*\"(user|login|member|uid|account)|"
+    r"\$this->getUser\(\)|\$this->Auth->user|getAuthenticatedUser|get_authenticated_user|request\.auth\b|"
+    r"get_jwt_identity|\buser\.identity\b|req\.session\.(user|uid|userId)|session\(\s*['\"](user|uid|user_id)|"
+    r"currentUserId|current_user_id|getUserId\(\)|\$this->session->userdata\(\s*['\"](user|uid|id)|"
+    r"\$this->user\b|@CurrentUser|ctx\.user\b|context\.user\b|info\.context\.user)")
 OWNER_CMP_RE = re.compile(r"(?i)(owner|user|member|account|writer|author|creator|tenant|uid)\w*\s*(==|!=|===|!==|"
                           r"\.equals\(|\.eq\(|\bis\b)|\.equals\([^)]*(owner|user|member|uid)|(owner|user|member)_?id\b")
+DENY_RE = re.compile(
+    r"(?i)(throw\s+new\s+\w*(Forbidden|AccessDenied|Unauthori[sz]ed|PermissionDenied|NotAuthori[sz]ed|NoPermission|"
+    r"InsufficientPermission|AuthorizationException|NotAllowed)\w*|raise\s+\w*(PermissionDenied|Forbidden|NotAuthori[sz]ed|"
+    r"AccessDenied|Unauthori[sz]ed|NotAllowed)\w*|abort\(\s*(40[13])|HTTPException\(\s*(status_code\s*=\s*)?(40[13]|"
+    r"status\.HTTP_40[13])|HttpStatus\.(FORBIDDEN|UNAUTHORIZED)|Response\.Status\.FORBIDDEN|status\(\s*40[13]\s*\)|"
+    r"sendStatus\(\s*40[13]|http_response_code\(\s*40[13]|access_denied\(|HttpResponseForbidden|createAccessDeniedException|"
+    r"ForbiddenHttpException|AccessDeniedHttpException|abort_unless|abort_if|->deny\(|NotFoundHttpException|Http404)")
+CHECK_NAME_RE = re.compile(
+    r"(?i)^(check|ensure|assert|require|verify|validate|authori[sz]e|guard|protect|deny|can|may|has|is|should|"
+    r"access|allow|permit|must)\w*(perm|access|owner|auth|role|admin|allow|grant|right|priv|member|visible|view|edit|"
+    r"manage|own|level|scope|acl|policy|hide)\w*$|^(can|may)[A-Z_]\w+$|^access_\w+$")
 ADMIN_PATH_RE = re.compile(r"(?i)(^|/)(admin|adm|manage|manager|management|mgmt|mgr|backoffice|back-office|bo|ops|"
                            r"console|sys|system|internal|staff|operator|super)(/|$|-|_)")
 DAO_RECV_RE = re.compile(r"(?i)(repo|repository|dao|mapper|store|model|objects|\bdb\b|database|orm|prisma|knex|"
@@ -189,6 +213,49 @@ class LogicAnalyzer:
                     self.cls_by_fid[m] = c
         self._reach_cache = {}
         self._scan_cache = {}
+        self.learned = self._learn_checks()
+
+    def _learn_checks(self) -> dict:
+        """프로젝트 고유 인가 검사 함수 학습 (MACE/FixMeUp 계열):
+        (a) 본문이 거부(403/권한 예외)로 끝나는 분기를 가진, 이름이 검사 함수처럼 생긴 함수
+        (b) `if (!f(..)) throw Forbidden` / `if not f(..): raise PermissionDenied` 처럼 거부 직전 조건으로 쓰인 함수"""
+        g, out = self.g, {}
+        cond_rx = re.compile(r"(?:\bif\b|\bunless\b|\bor\b|&&|\|\|)\s*\(?\s*(?:!|not\s+)?\s*(?:\$?this->|self\.|\$?\w+(?:->|\.|::))*"
+                             r"(\w+)\s*\(")
+        for fid, fn in g.funcs.items():
+            if fn.get("kind") in ("file", "mybatis") or fn.get("lang") not in (
+                    "java", "kotlin", "python", "php", "javascript", "typescript", "tsx", "ruby", "go", "csharp"):
+                continue
+            try:
+                body = self.src.body(fn)
+            except Exception:  # noqa: BLE001
+                continue
+            if len(body) > 400:
+                body = body[:400]
+            lines = [ln for _n, ln in body]
+            deny_at = [i for i, ln in enumerate(lines) if DENY_RE.search(ln)]
+            if not deny_at:
+                continue
+            if CHECK_NAME_RE.match(fn["name"]) and not g.entries.get(fid):
+                out.setdefault(fn["name"], (fn["repo"], fn["file"], fn["line"], "본문에서 권한 거부"))
+            # (c) 프로젝트 고유 권한 데코레이터: @wraps 로 감싼 inner 에서 역할 검사 후 403 거부 (calibre-web @edit_required)
+            if fn["lang"] == "python" and not g.entries.get(fid) and re.search(r"@(?:functools\.)?wraps\b", " ".join(lines[:4])):
+                txt = " ".join(lines)
+                if ROLE_RE.search(txt) or any(not re.search(r"(?i)\b401\b|Unauthori|login|authenticat", lines[i]) for i in deny_at):
+                    out.setdefault(fn["name"], (fn["repo"], fn["file"], fn["line"], "권한 데코레이터"))
+            for i in deny_at:
+                for j in range(max(0, i - 3), i + 1):
+                    for m in cond_rx.finditer(lines[j]):
+                        nm = m.group(1)
+                        if nm in ("if", "isset", "empty", "is_null", "len", "count", "isEmpty", "equals", "get", "has",
+                                  "in_array", "strlen", "trim", "Objects", "Boolean", "isinstance", "hasattr", "getattr",
+                                  "exists", "isPresent", "isNull", "nonNull", "contains", "startsWith", "includes",
+                                  "test", "match", "array_key_exists", "is_numeric", "is_array", "filter_var", "int",
+                                  "str", "bool", "any", "all", "not", "and", "or", "String", "parseInt", "Number"):
+                            continue
+                        if len(nm) >= 4 and (CHECK_NAME_RE.match(nm) or re.search(r"(?i)perm|access|owner|auth|allow|grant|role|acl|polic", nm)):
+                            out.setdefault(nm, (fn["repo"], fn["file"], body[j][0], "거부 직전 조건"))
+        return out
 
     # ------------------------------------------------------------ 공통 도우미
     def label(self, fid):
@@ -230,6 +297,10 @@ class LogicAnalyzer:
                          for a in fn.get("annotations", []))
         if ROLE_RE.search(annos):
             r["role"].append(_ev("annotation", annos[:200], fn["repo"], fn["file"], fn["line"], annos[:200]))
+        elif self.learned and any(a["name"] in self.learned for a in fn.get("annotations", [])):
+            nm = next(a["name"] for a in fn.get("annotations", []) if a["name"] in self.learned)
+            r["role"].append(_ev("learned", f"프로젝트 권한 데코레이터 @{nm} ({self.learned[nm][3]}에서 학습)",
+                                 fn["repo"], fn["file"], fn["line"], annos[:200]))
         if PRINCIPAL_RE.search(" ".join("@" + a for a in sum(fn.get("param_annos", []), []))):
             r["principal"].append(_ev("param", "로그인 사용자 주입 파라미터", fn["repo"], fn["file"], fn["line"]))
         for no, line in self.src.body(fn)[1:] if fn.get("kind") != "file" else self.src.body(fn):
@@ -238,9 +309,19 @@ class LogicAnalyzer:
                 continue
             if ROLE_RE.search(st):
                 r["role"].append(_ev("code", "권한/역할 검사 코드", fn["repo"], fn["file"], no, st))
+            elif self.learned and any(m in self.learned for m in re.findall(r"(\w+)\s*\(", st)):
+                nm = next(m for m in re.findall(r"(\w+)\s*\(", st) if m in self.learned)
+                r["role"].append(_ev("learned", f"프로젝트 권한 검사 함수 {nm}() ({self.learned[nm][3]}에서 학습)",
+                                     fn["repo"], fn["file"], no, st))
+            elif DENY_RE.search(st) and not re.search(r"(?i)40[1]|Unauthori|login|authenticat", st):
+                r["role"].append(_ev("deny", "권한 거부(403/권한 예외) 분기", fn["repo"], fn["file"], no, st))
             if PRINCIPAL_RE.search(st):
                 r["principal"].append(_ev("code", "로그인 사용자 값 사용", fn["repo"], fn["file"], no, st))
-                if OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st):
+                # obj.user_id = current_user.id 같은 소유자 '대입'(생성 시 소유자 지정)은 비교가 아니다
+                # (CVE-2021-3987 calibre-web create_shelf: 대입을 소유자 비교로 오인해 권한 검사 누락을 놓침)
+                owner_assign = (re.match(r"^[\w.\[\]'\"$>-]+\s*(?<![=!<>])=(?!=)", st)
+                                and not re.search(r"==|!=|\b(filter|filter_by|where|find|get|query|if)\b", st))
+                if not owner_assign and (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)):
                     r["owner_cmp"].append(_ev("code", "로그인 사용자와 비교/조건", fn["repo"], fn["file"], no, st))
             elif OWNER_CMP_RE.search(st) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st):
                 r["owner_cmp"].append(_ev("code", "소유자 비교로 보이는 조건", fn["repo"], fn["file"], no, st))
@@ -257,7 +338,7 @@ class LogicAnalyzer:
         # 클래스 단위 어노테이션
         c = self.cls_by_fid.get(fid)
         if c:
-            for cc in g._class_chain(c["repo"], c["name"]):
+            for cc in g._chain_of(c):
                 ct = " ".join(f"@{a['name']}({' '.join(map(str, a.get('args', [])))})" for a in cc["annotations"])
                 if ROLE_RE.search(ct):
                     r["role"].append(_ev("class-annotation", f"클래스 {cc['name']} {ct[:150]}", cc["repo"], cc["file"], cc["line"], ct[:200]))
@@ -301,6 +382,9 @@ class LogicAnalyzer:
             elif nm in ("query", "execute", "exec", "raw", "executeQuery", "all", "get", "select", "fetchone", "fetchall", "prepare") and \
                     re.search(r"(?i)\bSELECT\b[\s\S]*\bFROM\b", sqltxt):
                 out.append({"op": "read", "call": c, "idx": idx})
+            elif nm in ("add", "add_all", "commit", "flush", "bulk_save_objects", "bulk_insert_mappings", "bulk_update_mappings") and \
+                    re.search(r"(?i)(^|\.)(session|db_session|dbsession|session\(\))$", c["recv"] or ""):
+                out.append({"op": "write", "call": c, "idx": idx})         # SQLAlchemy db.session.add()/commit()
             elif DATA_WRITE_RE.match(nm) and (dao or nm.lower().startswith(("delete", "remove", "destroy", "save", "insert", "upsert"))):
                 out.append({"op": "write", "call": c, "idx": idx})
             elif DATA_READ_RE.match(nm) and dao:
@@ -460,7 +544,7 @@ class LogicAnalyzer:
         if c is None:
             return None
         fields, excluded = {}, []
-        for cc in reversed(g._class_chain(c["repo"], c["name"])):
+        for cc in reversed(g._chain_of(c)):
             ign = []
             for a in cc["annotations"]:
                 if a["name"] == "JsonIgnoreProperties":
@@ -566,6 +650,10 @@ class LogicAnalyzer:
                     seen.add(kk)
                     lst.append(x)
             agg[k] = lst
+        note = e.get("note", "") or ""
+        if note.startswith("미들웨어:") and ROLE_RE.search(note):
+            agg["role"].insert(0, _ev("route-middleware", "라우트 권한 미들웨어 " + note[5:].strip()[:120], fn["repo"],
+                                      e.get("file", fn["file"]), e.get("line", fn["line"]), e.get("code", "")))
         a = g.auth.get(fid) or {"status": "UNKNOWN", "evidence": []}
         return {"fid": fid, "entry": e, "inputs": self.inputs(fid), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached, **agg}
@@ -608,6 +696,87 @@ class LogicAnalyzer:
                                           "shared": self.label(rf), "evidence": (op["role"] or op["owner_cmp"])[0],
                                           "detail": f"{self.label(rf)} 을(를) 부르는 {self.label(o)} 에는 검사가 있음"})
             p["siblings"] = p["siblings"][:6]
+        # 역할 검사만 따로 비교: 데이터를 쓰는 전용 헬퍼(진입점 ≤4개가 공유)를 함께 쓰는 형제에는 역할/권한 검사가 있는데
+        # 이 진입점에는 역할 검사가 없음 — 소유자 필터 쿼리가 있어도 역할 누락은 남는다
+        # (CVE-2021-3987 calibre-web: edit_shelf 는 check_shelf_edit_permissions, create_shelf 는 없음 → create_edit_shelf 공유)
+        by_writer = defaultdict(set)
+        for fid, p in profiles.items():
+            for d in p["data"]:
+                if d["op"] == "write" and d["fid"] != fid:
+                    by_writer[d["fid"]].add(fid)
+        for fid, p in profiles.items():
+            if p["role"] or any(s["kind"] == "shared-callee" for s in p["siblings"]):
+                continue
+            for wf in sorted({d["fid"] for d in p["data"] if d["op"] == "write" and d["fid"] != fid}):
+                ents = by_writer.get(wf, set())
+                if len(ents) > 4 or g.funcs[wf].get("kind") == "file":
+                    continue
+                others = sorted(o for o in ents if o != fid and profiles[o]["role"])
+                if others:
+                    op = profiles[others[0]]
+                    p["siblings"].insert(0, {"kind": "shared-callee", "other": others[0], "other_label": self.label(others[0]),
+                                             "other_route": f"{op['entry']['method']} {op['entry']['path']}",
+                                             "shared": self.label(wf), "evidence": op["role"][0],
+                                             "detail": f"{self.label(wf)} 을(를) 부르는 {self.label(others[0])} 에는 역할/권한 검사가 있음"})
+                    break
+        # 객체별 권한 검사 일관성: 같은 클래스에서 같은 객체 인자(파라미터 시그니처)를 받는 형제 진입점 다수가
+        # 학습된 검사 함수(check_*_permissions 등)를 부르는데 이 진입점만 부르지 않음
+        # (CVE-2026-69131 django-filer: move/copy/rename 액션은 check_files_edit_permissions, delete 액션은 없음)
+        if self.learned:
+            called = {}
+            for fid, p in profiles.items():
+                names = set()
+                for rf, d, _path in self.reach(fid):
+                    if d > 1:          # 진입점 본문과 직속 도우미(_check_move_perms 등)까지만: 깊은 공통 함수는 섞지 않는다
+                        continue
+                    for c in g._calls_by_caller.get(rf, []):
+                        if c["name"] in self.learned:
+                            names.add(c["name"])
+                called[fid] = names
+            for key, fids in by_cls.items():
+                if not key[2] or len(fids) < 3:
+                    continue
+                sig = {f: tuple(x for x in g.funcs[f]["params"] if x not in ("self", "request", "req", "cls", "*args", "**kwargs"))
+                       for f in fids}
+                for f in fids:
+                    if not sig[f]:
+                        continue
+                    peers = [o for o in fids if o != f and sig[o] == sig[f]]
+                    if len(peers) < 2:
+                        continue
+                    cnt = defaultdict(int)
+                    for o in peers:
+                        for nm in called[o]:
+                            cnt[nm] += 1
+                    common = {nm for nm, n in cnt.items() if n >= max(2, (len(peers) + 1) // 2)}
+                    if common and not (called[f] & common):     # 형제 공통 검사 함수를 하나도 부르지 않음
+                        common = sorted(common)
+                        profiles[f]["objcheck_missing"] = (common[:3], [self.label(o) for o in peers[:3]])
+        # 같은 파일(라우터)의 라우트 미들웨어 일관성: 다수 라우트에 붙은 권한/인증 미들웨어가 이 라우트에만 없음
+        by_file = defaultdict(list)
+        for fid, p in profiles.items():
+            e = p["entry"]
+            by_file[(g.funcs[fid]["repo"], e.get("file"), e.get("framework"))].append(fid)
+
+        def _mw(e):
+            note = e.get("note", "") or ""
+            if not note.startswith("미들웨어:"):
+                return set()
+            return {m.strip().split("(")[0].split(".")[-1] for m in note[5:].split(",") if m.strip()}
+        for key, fids in by_file.items():
+            if len(fids) < 3:
+                continue
+            sets = {f: _mw(profiles[f]["entry"]) for f in fids}
+            cnt = defaultdict(int)
+            for s in sets.values():
+                for m in s:
+                    cnt[m] += 1
+            common = {m for m, n in cnt.items() if n >= max(2, (len(fids) + 1) // 2) and
+                      (ROLE_RE.search(m) or S.auth_like(m) or re.search(r"(?i)perm|guard|role|auth|admin|acl|owner|access", m))}
+            for f in fids:
+                miss = sorted(common - sets[f])
+                if miss and not profiles[f]["role"]:
+                    profiles[f].setdefault("mw_missing", miss)
 
     # ------------------------------------------------------------ 후보: 인가
     def _authz_candidate(self, fid, p) -> dict:
@@ -649,6 +818,25 @@ class LogicAnalyzer:
         elif same_cls and (writes or e.get("method", "").upper() in ("POST", "PUT", "PATCH", "DELETE")):
             score += 1
             flags.append("같은 클래스의 다른 진입점(" + ", ".join(s["other_route"] for s in same_cls[:2]) + ")에는 권한 검사가 있음")
+        if p.get("mw_missing"):
+            score += 4
+            flags.append("같은 라우터의 다른 라우트에 붙은 권한/인증 미들웨어(" + ", ".join(p["mw_missing"][:3]) + ")가 이 라우트에는 없음")
+        if e.get("auth_order_issue"):
+            score += 4
+            flags.append("인증 데코레이터(" + ", ".join(e["auth_order_issue"]) + ")가 라우트 등록 데코레이터보다 위에 있어 적용되지 않음")
+        qb = self._queryset_bypass(fid)
+        if qb:
+            score += 4
+            flags.append(qb)
+        if p.get("objcheck_missing"):
+            nms, peers = p["objcheck_missing"]
+            score += 4
+            flags.append(f"같은 인자를 받는 형제 진입점({', '.join(peers)})은 객체별 권한 검사({', '.join(nms)})를 하는데 "
+                         "이 진입점에는 없음")
+        ip = self._cbv_ignored_perm(fid)
+        if ip:
+            score += 5
+            flags.append(ip)
         if p["state_actions"]:
             score += 1
         if any(i["state_like"] for i in p["inputs"]):
@@ -690,6 +878,72 @@ class LogicAnalyzer:
             "questions": qs,
             "request_template": self._request(fid, p, mode="idor" if ids else "plain"),
         }
+
+    def _queryset_bypass(self, fid) -> str:
+        """DRF/Django: 클래스에 사용자 범위 get_queryset() 이 있는데 이 액션은 Model.objects.get/filter 로 직접 조회
+        (self.get_object()/self.get_queryset() 우회 → 범위 밖 객체 접근, CVE-2026-27839 wger)"""
+        g, fn = self.g, self.g.funcs[fid]
+        if fn["lang"] != "python" or not fn.get("cls"):
+            return ""
+        c = self.cls_by_fid.get(fid)
+        if not c:
+            return ""
+        gq = None
+        for cc in g._chain_of(c):
+            for mid in g.methods.get((cc["repo"], cc["name"], "get_queryset"), []):
+                gq = mid
+                break
+            if gq:
+                break
+        if not gq or fn["name"] in ("get_queryset", "get_object"):
+            return ""
+        gq_txt = " ".join(ln for _n, ln in self.src.body(g.funcs[gq]))
+        if not re.search(r"request\.user|self\.request\.user|owner|user=|user_id|get_owner", gq_txt):
+            return ""
+        body = [(n, ln) for n, ln in self.src.body(fn)[1:]]
+        txt = " ".join(ln for _n, ln in body)
+        if re.search(r"self\.get_object\(|self\.get_queryset\(|self\.filter_queryset\(", txt):
+            return ""
+        m = re.search(r"\b([A-Z]\w*)\.objects\.(get|filter|in_bulk)\(|get_object_or_404\(\s*([A-Z]\w*)", txt)
+        if not m or re.search(r"request\.user|user=|owner=", m.string[m.start():m.start() + 200]):
+            return ""
+        return (f"클래스의 get_queryset() 은 사용자 범위로 제한하는데 이 액션은 {m.group(1) or m.group(3)} 을(를) "
+                "직접 조회함 (self.get_object() 우회 → 다른 사용자 객체 접근 가능)")
+
+    _PERM_MIXIN_RE = re.compile(r"(?i)(perm\w*|login|auth\w*|access|staff|superuser|admin|owner|userpassestest|role)\w*mixin|"
+                                r"mixin\w*(perm|login|auth|access)")
+
+    def _cbv_ignored_perm(self, fid) -> str:
+        """Django CBV: permission_required 속성을 지정했지만 상속 체인에 PermissionRequiredMixin 류가 없어 무시됨
+        (CVE-2026-40474 wger GymConfigUpdateView(WgerFormMixin, UpdateView) + permission_required)"""
+        g, fn = self.g, self.g.funcs[fid]
+        e = g.entries.get(fid) or {}
+        if fn["lang"] != "python" or not fn.get("cls") or e.get("framework") != "django":
+            return ""
+        c = self.cls_by_fid.get(fid)
+        if not c:
+            return ""
+        chain = g._chain_of(c) or [c]
+        attrs = {}
+        for cc in chain:
+            for k, v in (cc.get("attrs") or {}).items():
+                attrs.setdefault(k, v)
+        if "permission_required" not in attrs:
+            return ""
+        bases = {b.split(".")[-1] for cc in chain for b in cc["bases"]}
+        if any(self._PERM_MIXIN_RE.search(b) for b in bases):
+            return ""
+        for cc in chain:      # @method_decorator(login_required/permission_required, name='dispatch') 또는 dispatch 재정의
+            if any(re.search(r"(?i)login|perm|staff|auth", a["name"] + " ".join(map(str, a.get("args", []))))
+                   for a in cc.get("annotations", [])):
+                return ""
+            for mid in [m for m in cc["methods"] if g.funcs[m]["name"] == "dispatch"]:
+                dtxt = " ".join(ln for _n, ln in self.src.body(g.funcs[mid]))
+                if re.search(r"permission_required|has_perms?\(|login_required|is_authenticated|is_staff|is_superuser", dtxt) or any(re.search(r"(?i)login|perm|auth", a["name"] + " ".join(map(str, a.get("args", []))))
+                                                 for a in g.funcs[mid]["annotations"]):
+                    return ""
+        return (f"{c['name']} 에 permission_required = {str(attrs['permission_required'])[:60]} 가 있지만 상속 체인에 "
+                "PermissionRequiredMixin 류가 없어 실제로는 검사되지 않음")
 
     def _entry_info(self, fid, p):
         e = p["entry"]

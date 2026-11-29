@@ -25,6 +25,7 @@ PUB_ANNOS = {"PermitAll", "Public", "AllowAnonymous", "AnonymousAllowed", "SkipA
 DECISIONS = {"permitAll": "PUBLIC", "anonymous": "PUBLIC", "authenticated": "REQUIRED", "fullyAuthenticated": "REQUIRED",
              "hasRole": "REQUIRED", "hasAnyRole": "REQUIRED", "hasAuthority": "REQUIRED", "hasAnyAuthority": "REQUIRED",
              "access": "REQUIRED", "denyAll": "REQUIRED", "rememberMe": "REQUIRED", "hasIpAddress": "REQUIRED"}
+_ROUTE_DECOS = {"route", "get", "post", "put", "delete", "patch", "api_route", "websocket", "add_url_rule", "head", "options"}
 GW_AUTH = {"tokenrelay", "jwt", "key-auth", "oauth2", "basic-auth", "openid-connect", "hmac-auth", "ldap-auth",
            "auth_request", "auth_basic", "auth_jwt", "jwt-auth", "acl"}
 
@@ -235,6 +236,16 @@ class AuthDetector:
         annos = list(fn["annotations"])
         if e.get("anno_from") and e["anno_from"] in g.funcs:
             annos += g.funcs[e["anno_from"]]["annotations"]
+        if fn["lang"] == "python":
+            # 데코레이터는 아래에서 위로 적용된다: 라우트 등록(@app.route) 보다 위에 있는 인증 데코레이터는
+            # 등록된 함수에 적용되지 않는다 (CVE-2026-35490 changedetection.io)
+            rl = [a.get("line", 0) for a in annos if a.get("recv") and a["name"] in _ROUTE_DECOS]
+            if rl:
+                top = min(rl)
+                bad = [a for a in annos if a.get("line", 0) < top and (a["name"] in REQ_ANNOS or S.auth_like(a["name"]))]
+                if bad:
+                    e["auth_order_issue"] = [a["name"] for a in bad]
+                    annos = [a for a in annos if a not in bad]
         d = self._anno_decision(annos, "메서드", fn)
         if d:
             return result(*d)
@@ -249,7 +260,7 @@ class AuthDetector:
                 evid.append(_ev("param", f"파라미터 @{an} (로그인 사용자 주입)", fn["file"], fn["line"], repo))
         # 2. 클래스
         if c:
-            chain = self.g._class_chain(c["repo"], c["name"])
+            chain = self.g._chain_of(c)
             for cc in chain:
                 d = self._anno_decision(cc["annotations"], f"클래스 {cc['name']}", {"file": cc["file"], "repo": cc["repo"]})
                 if d:
@@ -330,10 +341,10 @@ class AuthDetector:
         if evid:
             return result("LIKELY", evid[0], evid)
         if c:
-            for cc in self.g._class_chain(c["repo"], c["name"])[1:]:
+            for cc in self.g._chain_of(c)[1:]:
                 if S.auth_like(cc["name"]):
                     return result("LIKELY", _ev("base-class", f"상위 클래스 {cc['name']} (인증 처리 추정)", cc["file"], cc["line"], repo))
-            for cc in self.g._class_chain(c["repo"], c["name"]):
+            for cc in self.g._chain_of(c):
                 for mid in self.g.methods.get((cc["repo"], cc["name"], "__construct"), []) + \
                         self.g.methods.get((cc["repo"], cc["name"], cc["name"]), []):
                     for call in g._calls_by_caller.get(mid, []):

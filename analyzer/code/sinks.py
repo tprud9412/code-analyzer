@@ -1009,6 +1009,7 @@ sanitizer("js-nest-pipe", "js", ["ParseIntPipe", "ParseFloatPipe", "ParseBoolPip
           NUMERIC)
 
 # ================================================================== 인증 키워드
+AUTH_WORDS += [r"admin_view$", r"staff_member_required", r"staff_required"]
 AUTH_WORDS += [r"auth(?!or)", r"login", r"logon", r"signin", r"sso", r"jwt", r"oauth", r"token(check|valid|filter|"
                r"interceptor|guard|auth|verif|middleware)", r"verifytoken", r"session(check|valid|required|auth|guard|"
                r"interceptor|filter)", r"permission", r"privilege", r"^roles?$", r"roles?(guard|check|required)",

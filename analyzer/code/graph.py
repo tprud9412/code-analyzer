@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "114"
+CACHE_VERSION = "117"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -441,10 +441,37 @@ class Graph:
         c = self._class(repo, name)
         if c is None or depth > 6:
             return []
+        return self._chain_of(c, depth)
+
+    def _chain_of(self, c: dict, depth: int = 0) -> list[dict]:
+        """클래스 객체 c 에서 시작하는 상속 체인 (같은 이름 클래스가 여럿이어도 c 자신을 기준으로).
+        외부 라이브러리에서 import 한 기반 클래스는 같은 이름의 프로젝트 클래스로 잇지 않는다
+        (wger: django.views.generic.UpdateView 를 admin_notes.py 의 class UpdateView(..., PermissionRequiredMixin) 로 오인)"""
         out = [c]
+        if depth > 6:
+            return out
         for b in c["bases"]:
+            if b.split(".")[-1] == c["name"] or self._base_external(c, b):
+                continue
             out += self._class_chain(c["repo"], b, depth + 1)
         return out
+
+    def _base_external(self, c: dict, b: str) -> bool:
+        key = (c["repo"], c["file"], b)
+        cache = self.__dict__.setdefault("_base_ext_cache", {})
+        if key in cache:
+            return cache[key]
+        res = False
+        if c.get("lang") == "python" or c["file"].endswith(".py"):
+            fs = self.funcs.get(self.file_scope.get((c["repo"], c["file"]), ""), {})
+            imp = (fs.get("imports") or {}).get(b.split(".")[0])
+            if imp and imp.get("mod") and hasattr(self, "resolver"):
+                try:
+                    res = not self.resolver.resolve_module(fs, imp["mod"])
+                except Exception:  # noqa: BLE001
+                    res = False
+        cache[key] = res
+        return res
 
     def _field_type(self, repo: str, cls: str, field: str) -> str:
         for c in self._class_chain(repo, cls):
@@ -953,7 +980,7 @@ class Graph:
                                                          self._anno_path(mannos.get("Path"))),
                                     "jax-rs", fn["file"], fn["line"], f"@Path + @{meth}")
                 if fid not in self.entries and c and fn["name"] in ("doGet", "doPost", "doPut", "doDelete", "service"):
-                    if "HttpServlet" in [b for cc in self._class_chain(c["repo"], c["name"]) for b in cc["bases"]] \
+                    if "HttpServlet" in [b for cc in self._chain_of(c) for b in cc["bases"]] \
                             or "WebServlet" in cannos:
                         p = self._anno_paths(cannos.get("WebServlet"), fn["repo"], fn["cls"])[0] or "(web.xml 매핑 확인 필요)"
                         self._add_entry(fid, fn["name"][2:].upper() or "ANY", p, "servlet", fn["file"], fn["line"],
@@ -990,7 +1017,7 @@ class Graph:
             elif lang == "php":
                 if c and fn["kind"] == "method" and fn.get("visibility", "public") == "public" \
                         and not fn["name"].startswith("_"):
-                    chain = [b for cc in self._class_chain(c["repo"], c["name"]) for b in cc["bases"]]
+                    chain = [b for cc in self._chain_of(c) for b in cc["bases"]]
                     if ("CI_Controller" in chain or "MY_Controller" in chain) or \
                             ("/controllers/" in fn["file"].lower() and "Controller" in chain and
                              not self._laravel_repo(fn["repo"])):
@@ -1063,6 +1090,7 @@ class Graph:
                                         conf, ("미들웨어: " + ", ".join(mw)) if mw else "")
         self._java_inherited_entries(classes_by_fid)
         self._functional_routes()
+        self._django_admin_entries()
         self._convention_entries(classes_by_fid)
         by_fw = defaultdict(int)
         for e in self.entries.values():
@@ -1079,6 +1107,25 @@ class Graph:
         if not cls:
             return
         chain = self._class_chain(r["repo"], cls) or [c for c in self.classes_by_name.get(cls, [])[:1]]
+        same = [c for c in self.classes_by_name.get(cls, []) if c["repo"] == r["repo"]]
+        if len(same) > 1:
+            # 같은 이름 클래스가 여럿: urls.py 의 모듈 한정자/임포트로 실제 클래스를 고른다
+            # (wger: config/views/gym_config.GymConfigUpdateView vs gym/views/config.GymConfigUpdateView)
+            pick = None
+            m = re.search(r"([\w.]+)\." + re.escape(cls) + r"\.as_view", r.get("code") or "")
+            files = set()
+            if m:
+                for _rr, ff, _v in self._target_files(r["repo"], r["file"], m.group(1)):
+                    files.add(ff)
+                tail = m.group(1).split(".")[-1]
+                pick = next((c for c in same if c["file"] in files), None) or \
+                    next((c for c in same if Path(c["file"]).stem == tail or Path(c["file"]).parent.name == tail), None)
+            else:
+                for _rr, ff, _v in self._target_files(r["repo"], r["file"], cls):
+                    files.add(ff)
+                pick = next((c for c in same if c["file"] in files), None)
+            if pick:
+                chain = [pick] + [x for b in pick["bases"] for x in self._class_chain(pick["repo"], b)]
         mnames = {}
         for cc in chain:
             for m in cc["methods"]:
@@ -1105,10 +1152,29 @@ class Graph:
                         self._add_entry(mid, meth, full + ("/{pk}" if detail else "") + "/" + up, "drf", r["file"], r["line"],
                                         r["code"], "high")
             else:
-                for v in self._VIEW_VERBS + ("dispatch",):
-                    if v in mnames:
-                        self._add_entry(mnames[v], v.upper() if v != "dispatch" else "ANY", full, r["framework"], r["file"],
-                                        r["line"], r["code"], "high", ("미들웨어: " + ", ".join(mw)) if mw else "")
+                added = False
+                own = chain[0]["name"] if chain else cls
+                verbs = [v for v in self._VIEW_VERBS + ("dispatch",) if v in mnames]
+                own_verbs = [v for v in verbs if self.funcs[mnames[v]].get("cls") == own]
+                # 상속받은 dispatch(여러 뷰가 공유하는 믹스인 메서드)만 있으면 클래스 고유 훅 메서드를 대표로 쓴다
+                use = own_verbs or ([] if r["framework"] == "django" else verbs)
+                for v in use:
+                    added = True
+                    self._add_entry(mnames[v], v.upper() if v != "dispatch" else "ANY", full, r["framework"], r["file"],
+                                    r["line"], r["code"], "high", ("미들웨어: " + ", ".join(mw)) if mw else "")
+                cls = own
+                if not added and r["framework"] == "django":
+                    # 제네릭 CBV(UpdateView 등)는 get/post 를 상속받는다 → 재정의된 훅 메서드를 대표 진입점으로
+                    # (CVE-2026-40474 wger GymConfigUpdateView: get_object 만 재정의)
+                    for v in ("form_valid", "get_object", "get_queryset", "get_context_data", "get_form", "delete", "get_success_url"):
+                        if v in mnames and self.funcs[mnames[v]].get("cls") == cls:
+                            self._add_entry(mnames[v], "ANY", full, r["framework"], r["file"], r["line"], r["code"], "medium",
+                                            ("미들웨어: " + ", ".join(mw)) if mw else "")
+                            break
+                    else:
+                        for v in verbs:      # 고유 메서드가 없으면 상속받은 동작 메서드
+                            self._add_entry(mnames[v], v.upper() if v != "dispatch" else "ANY", full, r["framework"], r["file"],
+                                            r["line"], r["code"], "high", ("미들웨어: " + ", ".join(mw)) if mw else "")
 
     def _java_inherited_entries(self, classes_by_fid: dict) -> None:
         """인터페이스에 선언된 매핑 → 구현 클래스 메서드 / 상위 클래스의 매핑 → 하위 컨트롤러 prefix 로"""
@@ -1138,7 +1204,7 @@ class Graph:
                 own = {self.funcs[m]["name"] for m in c["methods"] if m in self.funcs}
                 pfx = self._anno_paths(next((a for a in c["annotations"] if a["name"] == "RequestMapping"), None),
                                        c["repo"], c["name"])[0]
-                for cc in self._class_chain(c["repo"], c["name"])[1:]:
+                for cc in self._chain_of(c)[1:]:
                     for mid in cc["methods"]:
                         mf = self.funcs.get(mid)
                         if not mf or mf["name"] in own:
@@ -1152,6 +1218,67 @@ class Graph:
                                 break
 
     _NEXT_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
+
+    _ADMIN_BASE_RE = re.compile(r"(?:^|\.)(?:\w*ModelAdmin|\w*AdminMixin|\w*Admin|AdminSite|\w*Inline)$")
+    _ADMIN_VIEWS = ("changelist_view", "change_view", "add_view", "delete_view", "changeform_view", "history_view",  # response_action 은 액션 분배기라 제외
+                    "get_urls")
+
+    def _django_admin_entries(self) -> None:
+        """Django admin(ModelAdmin): get_urls() 에 admin_view(self.x) 로 등록한 커스텀 뷰, actions = [...] 일괄 액션,
+        재정의한 표준 뷰(change_view 등)를 진입점으로 (스태프 로그인만 강제, 객체 권한은 각 뷰 책임)
+        (CVE-2026-69131 django-filer delete_files_or_folders / CVE-2026-54624 django-cms PlaceholderAdmin)"""
+        url_rx = re.compile(r"""(?:\bpath|\bre_path|\burl)\(\s*[rf]?['"]([^'"]*)['"]\s*,\s*(?:self\.admin_site\.admin_view|"""
+                            r"""admin_view|wrap|self\._wrap\w*|csrf_protect_m)?\(?\s*(self\.|views\.|\w+\.)?(\w+)""")
+        for (repo, cname), lst in list(self.classes.items()):
+            for c in lst:
+                if not c["file"].endswith(".py"):
+                    continue
+                chain = self._chain_of(c)
+                bases = [b for cc in chain for b in cc["bases"]]
+                if not any(self._ADMIN_BASE_RE.search(b) for b in bases) or not any(
+                        re.search(r"admin", b, re.I) for b in bases):
+                    continue
+                mids = {}
+                for cc in chain:
+                    for m in cc["methods"]:
+                        mids.setdefault(self.funcs[m]["name"], m)
+                own = {self.funcs[m]["name"]: m for m in c["methods"]}
+                base = f"/admin/{cname}/"
+                mw = "미들웨어: admin_site.admin_view"
+                # get_urls 커스텀 뷰
+                if "get_urls" in own:
+                    gf = self.funcs[own["get_urls"]]
+                    try:
+                        lines = (Path(self.root) / repo / gf["file"]).read_text(encoding="utf-8", errors="replace").split("\n")
+                    except OSError:
+                        lines = []
+                    body = "\n".join(lines[gf["line"] - 1: gf.get("end_line") or gf["line"]])
+                    found = list(url_rx.finditer(body))
+                    # 지역 도우미 pat(r'regex', self.view) 형태 (django-cms PlaceholderAdmin.get_urls)
+                    found += [m for m in re.finditer(r"""\b\w+\(\s*[rf]?['"]([^'"]*)['"][^,\n]*,\s*(self\.)(\w+)\s*\)""", body)
+                              if not re.match(r"(?:path|re_path|url)\(", m.group(0))]
+                    for m in found:
+                        rel, qual, nm = m.group(1), m.group(2) or "", m.group(3)
+                        if nm in ("as_view", "include", "admin_view", "wrap"):
+                            continue
+                        fids = [mids[nm]] if qual == "self." and nm in mids else []
+                        if not fids and qual != "self.":
+                            fids = self.by_name.get((repo, nm), [])[:1]
+                        ln = gf["line"] + body[:m.start()].count("\n")
+                        for fid in fids:
+                            self._add_entry(fid, "ANY", base + re.sub(r"\(\?P<(\w+)>[^)]*\)", r"{\1}", rel).lstrip("^").rstrip("$"),
+                                            "django", gf["file"], ln, m.group(0)[:160], "high", mw)
+                # 일괄 액션
+                acts = (c.get("attrs") or {}).get("actions") or ""
+                for nm in re.findall(r"""['"](\w+)['"]""", acts):
+                    if nm in mids:
+                        self._add_entry(mids[nm], "POST", base + f"?action={nm}", "django", c["file"], c["line"],
+                                        f"actions = {acts[:120]}", "high", mw)
+                # 재정의한 표준 관리 뷰
+                for nm in self._ADMIN_VIEWS[:-1]:
+                    if nm in own:
+                        self._add_entry(own[nm], "ANY", base + ("" if nm == "changelist_view" else "{object_id}/" + nm.replace("_view", "")),
+                                        "django", c["file"], self.funcs[own[nm]]["line"], f"{cname}.{nm}", "medium", mw)
 
     def _convention_entries(self, classes_by_fid: dict) -> None:
         """파일 위치/이름 규칙으로 정해지는 진입점: Next.js app/route.ts, pages/api, page.tsx(searchParams),

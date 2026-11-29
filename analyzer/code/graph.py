@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "154"
+CACHE_VERSION = "155"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",

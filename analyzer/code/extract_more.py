@@ -854,11 +854,12 @@ def _rb_route(self, node: Node, name: str, recv, args, names):
         exc = next((a for a, nm in zip(args, names) if nm == "except"), None)
         ctl = next((_lit(self, a) for a, nm in zip(args, names) if nm == "controller"), None) or res
         sel = None
+        arr_t = ("array", "symbol_array", "string_array")       # [:a, :b] / %i[a b] / %w[a b]
         if only is not None:
-            sel = {_t(x, self.src).lstrip(":") for x in (_named(only) if only.type == "array" else [only])}
+            sel = {_t(x, self.src).strip("'\"").lstrip(":") for x in (_named(only) if only.type in arr_t else [only])}
         ex = set()
         if exc is not None:
-            ex = {_t(x, self.src).lstrip(":") for x in (_named(exc) if exc.type == "array" else [exc])}
+            ex = {_t(x, self.src).strip("'\"").lstrip(":") for x in (_named(exc) if exc.type in arr_t else [exc])}
         single = name == "resource"
         param = "{id}"
         acts = [("index", "GET", ""), ("create", "POST", ""), ("new", "GET", "/new"), ("show", "GET", "" if single else "/" + param),
@@ -872,9 +873,24 @@ def _rb_route(self, node: Node, name: str, recv, args, names):
             self.routes.append(_rb_route_dict(self, node, meth, f"{prefix}/{res}{suf}", ctl, act, modp))
         blk = next((a for a, nm in zip(args, names) if nm == "&block"), None)
         if blk is not None:
-            stack.append({"path": f"/{res}/{{{re.sub(r's$', '', res)}_id}}", "module": ""})
+            stack.append({"path": f"/{res}/{{{re.sub(r's$', '', res)}_id}}", "module": "", "ctl": ctl,
+                          "member": f"/{res}" + ("" if single else "/{id}"), "collection": f"/{res}"})
             self.visit_children(blk, self.visit_ruby)
             stack.pop()
+            self.__dict__.setdefault("_rb_done_blocks", set()).add(self.cid(blk))
+        return
+    if in_routes and name in ("member", "collection") and stack and stack[-1].get("ctl"):
+        # resources :invoices do member { get :pdf } / collection { get :export } end
+        # member → /invoices/{id}/pdf, collection → /invoices/export (중첩 리소스 경로 /invoices/{invoice_id} 가 아님)
+        blk = next((a for a, nm in zip(args, names) if nm == "&block"), None) if args else None
+        if blk is None:
+            blk = next((c for c in node.children if c.type in ("do_block", "block")), None)
+        if blk is not None:
+            top = stack[-1]
+            saved = top["path"]
+            top["path"] = top[name]
+            self.visit_children(blk, self.visit_ruby)
+            top["path"] = saved
             self.__dict__.setdefault("_rb_done_blocks", set()).add(self.cid(blk))
         return
     if name not in _RB_VERBS or not args:
@@ -895,7 +911,8 @@ def _rb_route(self, node: Node, name: str, recv, args, names):
             return
         if not to or "#" not in to:
             seg = path.strip("/").split("/")
-            to = (stack[-1]["module"] if stack and stack[-1]["module"] else "") + "#" + (seg[-1] if seg else "")
+            rctl = stack[-1].get("ctl") if stack else None      # resources 블록 안의 get :pdf → invoices#pdf
+            to = (rctl or (stack[-1]["module"] if stack and stack[-1]["module"] else "")) + "#" + (seg[-1] if seg else "")
         ctl, act = to.split("#", 1)
         verb = "ANY" if name == "match" else name.upper()
         if name == "match":

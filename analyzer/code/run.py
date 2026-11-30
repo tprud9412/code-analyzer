@@ -52,14 +52,49 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
     return g, inventory
 
 
+def _watchdog(out: Path):
+    """분석이 한 곳에서 오래 멈추면(정규식 역추적 폭발 등) 그 순간의 스택을 out/hang_trace.txt 에 남긴다.
+    기본 10분마다 (CA_WATCHDOG_SEC 로 조정, 0 이면 끔). 분석 결과에는 영향 없음."""
+    import faulthandler
+    import os
+    try:
+        sec = int(os.environ.get("CA_WATCHDOG_SEC", "600"))
+    except ValueError:
+        sec = 600
+    if sec <= 0:
+        return None
+    try:
+        fh = open(out / "hang_trace.txt", "w", encoding="utf-8")
+        fh.write(f"# {sec}초 넘게 걸린 시점마다 실행 위치(스택)를 기록합니다. 비어 있으면 멈춤 없음.\n")
+        fh.flush()
+        faulthandler.dump_traceback_later(sec, repeat=True, file=fh)
+        return fh
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _watchdog_stop(fh) -> None:
+    import faulthandler
+    try:
+        faulthandler.cancel_dump_traceback_later()
+        if fh:
+            fh.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
             cache_dir: Path | None = None) -> None:
     root = root.resolve()
     out.mkdir(parents=True, exist_ok=True)
     (out / "run.json").write_text(json.dumps({"root": str(root), "only": only}, ensure_ascii=False), encoding="utf-8")
-    g, inventory = _build(root, out, workers, only, cache_dir)
-    findings = trace_all(g)
-    build_report(g, findings, out, root, inventory)
+    wd = _watchdog(out)
+    try:
+        g, inventory = _build(root, out, workers, only, cache_dir)
+        findings = trace_all(g)
+        build_report(g, findings, out, root, inventory)
+    finally:
+        _watchdog_stop(wd)
     from .. import db as DBM
     if DBM.get():
         import time as _time

@@ -209,7 +209,7 @@ def minified_js(src: bytes) -> bool:
     if not lines:
         return False
     longest = max(len(x) for x in lines)
-    return longest > 5000 and len(head) / len(lines) > 300
+    return (longest > 5000 and len(head) / len(lines) > 300) or (longest > 3000 and len(head) / len(lines) > 200)
 
 
 def _parser(lang: str) -> Parser:
@@ -757,7 +757,7 @@ class FileExtractor:
                                                                  "text": ct[:120] + f" → {ma.group(1)} = {ma.group(2)[:30]}"})
             return
         # 고정 토큰 비교: if ($token == md5(str_rot13("success"))) / token === sha256('x') → 클라이언트에서 계산 가능
-        mt = re.search(r"""(\$?[A-Za-z_][\w.\[\]'"]*)\s*(?:===?|!==?|\.equals\()\s*((?:md5|sha1|sha256|hash|hash_hmac|crypt|base64_encode|"""
+        mt = re.search(r"""(\$?[A-Za-z_][\w.\[\]'"]{0,200})\s*(?:===?|!==?|\.equals\()\s*((?:md5|sha1|sha256|hash|hash_hmac|crypt|base64_encode|"""
                        r"""str_rot13|strrev|btoa|hashlib\.\w+|DigestUtils\.\w+)\s*\((?:[^$()]|\((?:[^$()]|\([^$()]*\))*\))*\))""", ct)
         if mt and re.search(r"""['"]""", mt.group(2)) and not re.search(r"\$\w|\b(req|request|params)\b", mt.group(2)):
             self._fn_stack[-1].setdefault("const_token_checks", []).append(
@@ -2192,7 +2192,7 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
         return skip("1.5MB 초과")
     if b"\x00" in src[:2000]:
         return skip("바이너리")
-    if lang == "javascript" and len(src) > 50_000 and minified_js(src):
+    if lang == "javascript" and len(src) > 5_000 and minified_js(src):
         return skip("압축/번들 JS")
     if sfc:
         r = sfc_script(src)

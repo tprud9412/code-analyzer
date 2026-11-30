@@ -441,7 +441,8 @@ _MULTI = [
      "요청 파라미터 전체를 모델에 대입 (permit! / 강한 파라미터 미사용 → role/admin/user_id 변경)"),
     # Go / C# / Ruby 하드코딩 비밀값 (서명 키·JWT 비밀·API 키·비밀번호 리터럴)
     ({".go", ".cs", ".rb"}, "CONFIG", "secret-literal-go-cs-rb",
-     re.compile(r"""(?im)^[ \t]*(?:var\s+|const\s+|(?:private|public|internal|protected)?\s*(?:static\s+)?(?:readonly\s+)?"""
+     # 줄 앞 공백은 원자적으로 소비 ((?=(..))\1 = Python 3.10 에서도 되는 소유 수량자) — 공백 긴 줄에서 다항 역추적 방지
+     re.compile(r"""(?im)^(?=(?P<ws>[ \t]*))(?P=ws)(?:var\s+|const\s+|(?:(?:private|public|internal|protected)\s+)?(?:static\s+)?(?:readonly\s+)?"""
                 r"""(?:const\s+)?(?:string|byte\[\])\s+|[A-Z_][A-Z0-9_]*\s*=|@?\w+\s*=)?\s*(?P<at>\w*(?:secret|signing_?key|jwt_?key|"""
                 r"""api_?key|private_?key|passw(?:or)?d|token_?key|hmac_?key)\w*)\s*(?::?=|=)\s*(?:\[\]byte\()?\s*["'][^"'\s]{8,}["']"""),
      "소스 코드에 하드코딩된 서명 키/비밀번호/API 키"),

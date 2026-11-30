@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "157"
+CACHE_VERSION = "158"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2012,8 +2012,29 @@ class Graph:
                              r"expand|parse(?:Query|Nested)|dot|path|apply|update|patch")
     _PP_NAMES = ("__proto__", "constructor", "prototype")
 
+    _ASSIGN_RX = re.compile(r"\b(\w+)\s*=(?!=)")
+
+    @classmethod
+    def _assigned_before(cls, body: str, call_rx, window: int = 300, allow_eq: bool = False) -> set:
+        """call_rx 가 나오는 곳마다, 그 앞 window 자 안(같은 문장: 마지막 ';' 뒤)에서 'x = ...' 로 시작하는 대입 변수.
+        원래 정규식 \\b(\\w+)\\s*=\\s*[^;=]{0,300}?CALL 과 같은 뜻을 역추적 없이 (allow_eq: 사이에 == / != 비교 허용)"""
+        out = set()
+        for m in call_rx.finditer(body):
+            seg = body[max(0, m.start() - window):m.start()]
+            k = seg.rfind(";")
+            if k >= 0:
+                seg = seg[k + 1:]
+            for a in cls._ASSIGN_RX.finditer(seg):
+                rest = seg[a.end():]
+                bad = re.sub(r"[=!]==?", "", rest) if allow_eq else rest
+                if "=" not in bad:
+                    out.add(a.group(1))
+                    break
+        return out
+
     def _pp_keyvars(self, fn: dict, body: str) -> tuple[set, set]:
         """키 변수 (파라미터 / 객체 키 순회 변수 / 경로 분할 원소 / toKey 결과) 와 열거되는 소스 객체 이름"""
+        body = body[:200_000]          # 휴리스틱 정규식 입력 상한 (거대한 생성 코드/번들 함수)
         kv = set(fn.get("params") or [])
         enum_src = set()
         for m in re.finditer(r"for\s*\(\s*(?:const|let|var)?\s*(\w+)\s+in\s+([\w$.]+)", body):
@@ -2026,12 +2047,14 @@ class Graph:
         kv |= set(re.findall(r"\b\w*[kK]eys\w*\s*\.(?:forEach|map|some|every)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(\w+)", body))
         kv |= set(re.findall(r"for\s*\(\s*(?:const|let|var)\s+(?:\[\s*)?(\w+)\s+of\s+[\w$.]*(?:[kK]eys|[pP]ath|[pP]arts|[sS]eg|split|entries)", body))
         # 여러 줄 선언 (let a = x,\n parts = key\n .replace(..)\n .split('.')) 도 잡도록 ; 까지 최대 300자
-        arrs = set(re.findall(r"\b(\w+)\s*=\s*(?:[^;=]|[=!]==?){0,300}?\.split\(", body)) | \
-            set(re.findall(r"\b(\w+)\s*=\s*[^;=]{0,300}?\b(?:castPath|toPath|stringToPath|getPathSegments|splitPath|parsePath|split\w*)\(", body)) | \
+        # 정규식 (?:[^;=]|[=!]==?){0,300}?\.split\( 는 압축 JS 처럼 ; 와 = 가 드문 긴 문자열에서 역추적이 폭발했다
+        # → split 호출 위치에서 뒤로 300자(문장 경계 ; 까지)만 보고 대입 변수를 찾는다 (선형)
+        arrs = self._assigned_before(body, re.compile(r"\.split\("), allow_eq=True) | \
+            self._assigned_before(body, re.compile(r"\b(?:castPath|toPath|stringToPath|getPathSegments|splitPath|parsePath|split\w*)\(")) | \
             set(re.findall(r"\b(\w+)\s*=\s*(?:Object\.keys|Object\.getOwnPropertyNames|Reflect\.ownKeys|Object\.entries)\(", body)) | \
             {p for p in (fn.get("params") or []) if re.search(r"(?i)path|keys|parts|segments", p)}
         for a in arrs:
-            kv |= set(re.findall(rf"\b(\w+)\s*=\s*[^;\n]*?\b{re.escape(a)}\s*\[", body))
+            kv |= set(re.findall(rf"\b(\w+)\s*=\s*[^;\n]{{0,300}}?\b{re.escape(a)}\s*\[", body))
             kv |= set(re.findall(rf"for\s*\(\s*(?:const|let|var)\s+(\w+)\s+of\s+{re.escape(a)}\b", body))
             kv |= set(re.findall(rf"\b{re.escape(a)}\s*\.\s*(?:forEach|map|reduce)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\w+\s*,\s*)?(\w+)", body))
             kv |= set(re.findall(rf"\b(\w+)\s*=\s*{re.escape(a)}\s*\.\s*(?:shift|pop)\(", body))
@@ -2118,7 +2141,7 @@ class Graph:
                     res = "B"
                 else:
                     rv = set()
-                    lookups = [m for m in re.finditer(r"\b([\w$.]+)\s*\[\s*(\w+)\s*\]", body)
+                    lookups = [m for m in re.finditer(r"\b([\w$.]{1,200})\s*\[\s*(\w+)\s*\]", body)   # 길이 상한: a.a.a… 긴 연쇄에서 2차 역추적 방지
                                if m.group(2) in kv and m.group(1) not in enum_src and m.group(1).split(".")[-1] not in ("arguments",)]
                     lk = {f"{m.group(1)}[{m.group(2)}]" for m in lookups}
                     if lk:

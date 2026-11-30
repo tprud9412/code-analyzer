@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "158"
+CACHE_VERSION = "159"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -186,12 +186,12 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     repo_dir_p, root_p = Path(repo_dir), Path(root)
     rel = repo_dir_p.relative_to(root_p).as_posix()
     commit = _git_head(repo_dir_p) if (repo_dir_p / ".git").exists() else repo_fingerprint(repo_dir_p)
-    cache = Path(cache_dir) / (rel.replace("/", "__") + ".json")
+    cache = Path(cache_dir) / (rel.replace("/", "__") + ".jsonl")      # 줄 단위 캐시 (_write_jsonl)
     if cache.exists() and commit:
         try:
             mf = cache.with_suffix(".meta")
             meta = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() and mf.stat().st_mtime >= cache.stat().st_mtime - 5 \
-                else _read_json(cache)["meta"]
+                else _loads(open(cache, "rb").readline())[1]       # JSONL 첫 줄 = ["=meta", {...}]
             if meta.get("commit") == commit and meta.get("v") == CACHE_VERSION:
                 return str(cache)
         except (ValueError, KeyError):
@@ -232,7 +232,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     facts["configs"] = scan_configs(repo_dir_p)
     facts["deploy_env"] = scan_deploy_env(repo_dir_p)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
+    _write_jsonl(cache, facts)
     # 캐시 유효성 확인용 메타만 따로 (수백 MB 캐시 전체를 읽지 않고 판단)
     cache.with_suffix(".meta").write_text(json.dumps(facts.get("meta") or {}, ensure_ascii=False), encoding="utf-8")
     return str(cache)
@@ -296,9 +296,56 @@ except Exception:  # noqa: BLE001
 
 
 def _read_json(path: Path):
+    if path.suffix == ".jsonl":
+        return _read_jsonl(path)
     if _orjson is not None:
         return _orjson.loads(path.read_bytes())
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _loads(b):
+    return _orjson.loads(b) if _orjson is not None else json.loads(b)
+
+
+def _write_jsonl(path: Path, facts: dict) -> None:
+    """캐시를 한 줄 = 레코드 하나로 저장 (읽을 때 파일 전체를 한 번에 파싱하지 않도록 — 큰 레포의 순간 메모리 최고치 방지)
+    줄 형식: ["key", 값]  — 목록 항목은 한 줄에 하나씩 ["functions", {...}], 그 밖의 값은 ["=key", 값] 한 줄"""
+    tmp = path.with_suffix(".tmp")
+    dumps = (lambda o: _orjson.dumps(o)) if _orjson is not None else (lambda o: json.dumps(o, ensure_ascii=False).encode("utf-8"))
+    with open(tmp, "wb") as fh:
+        fh.write(dumps(["=meta", facts.get("meta") or {}]) + b"\n")
+        for k, v in facts.items():
+            if k == "meta":
+                continue
+            if isinstance(v, list):
+                fh.write(dumps(["=" + k, []]) + b"\n")          # 빈 목록도 키가 있음을 표시
+                for x in v:
+                    fh.write(dumps([k, x]) + b"\n")
+            else:
+                fh.write(dumps(["=" + k, v]) + b"\n")
+    os.replace(tmp, path)
+
+
+def _read_jsonl(path: Path) -> dict:
+    """줄 단위로 읽으며 바로 정리(intern/빈 목록 공유) — 순간 메모리는 레코드 하나 크기"""
+    facts: dict = {}
+    with open(path, "rb") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            k, v = _loads(line)
+            if k[0] == "=":
+                facts[k[1:]] = v
+                continue
+            if k == "functions":
+                _slim_fn(v)
+            elif k == "calls":
+                _slim_call(v)
+            elif k == "classes":
+                _slim_cls(v)
+            facts[k].append(v)
+    facts["_slimmed"] = True
+    return facts
 
 
 _EMPTY_LIST: list = []      # 읽기 전용 공유 빈 리스트 (인자 정보의 빈 sources/calls/free/idents 는 수정되지 않는다)
@@ -317,32 +364,40 @@ def _slim_args(args, intern=sys.intern) -> None:
                 a[k] = [intern(x) if isinstance(x, str) else x for x in v]
 
 
-def _slim_facts(facts: dict, intern=sys.intern) -> None:
-    """같은 값이 수백만 번 반복되는 문자열을 intern 하고 빈 리스트를 공유 객체로 — 그래프 메모리 20~40% 절감"""
+def _slim_fn(fn: dict, intern=sys.intern) -> None:
+    for k in ("id", "file", "repo", "lang", "kind", "cls", "name"):
+        v = fn.get(k)
+        if isinstance(v, str):
+            fn[k] = intern(v)
+    for lst in (fn.get("assigns") or {}).values():
+        _slim_args(lst)
+
+
+def _slim_call(c: dict, intern=sys.intern) -> None:
+    for k in ("caller", "name", "recv", "kind", "target"):
+        v = c.get(k)
+        if isinstance(v, str):
+            c[k] = intern(v)
+    _slim_args(c.get("args"))
+
+
+def _slim_cls(c: dict, intern=sys.intern) -> None:
+    for k in ("name", "repo", "file"):
+        v = c.get(k)
+        if isinstance(v, str):
+            c[k] = intern(v)
+
+
+def _slim_facts(facts: dict) -> None:
+    """같은 값이 수백만 번 반복되는 문자열을 intern 하고 빈 리스트를 공유 객체로 (JSONL 캐시는 읽으면서 이미 처리)"""
+    if facts.pop("_slimmed", False):
+        return
     for fn in facts.get("functions") or ():
-        for k in ("id", "file", "repo", "lang", "kind", "cls", "name"):
-            v = fn.get(k)
-            if isinstance(v, str):
-                fn[k] = intern(v)
-        for lst in (fn.get("assigns") or {}).values():
-            for a in lst:
-                for k in _SLIM_KEYS:
-                    v = a.get(k)
-                    if v is not None and not v:
-                        a[k] = _EMPTY_LIST
-                    elif k in ("idents", "free") and v:
-                        a[k] = [intern(x) if isinstance(x, str) else x for x in v]
+        _slim_fn(fn)
     for c in facts.get("calls") or ():
-        for k in ("caller", "name", "recv", "kind", "target"):
-            v = c.get(k)
-            if isinstance(v, str):
-                c[k] = intern(v)
-        _slim_args(c.get("args"))
+        _slim_call(c)
     for c in facts.get("classes") or ():
-        for k in ("name", "repo", "file"):
-            v = c.get(k)
-            if isinstance(v, str):
-                c[k] = intern(v)
+        _slim_cls(c)
 
 
 class Graph:

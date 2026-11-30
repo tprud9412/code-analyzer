@@ -2030,7 +2030,14 @@ class Graph:
         self.sinks = [s for s in self.sinks if not self._NONPROD_PATH.search(s.get("file") or "")]
         if before != len(self.sinks):
             print(f"[graph] 테스트/벤치마크/예제 경로 sink {before - len(self.sinks):,}개 제외")
-        print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개")
+        print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개 (호출 {len(self.calls):,}개 중 "
+              f"{100 * len(self.sinks) / max(len(self.calls), 1):.1f}% — 역추적 전 1차 후보, 보통 0.5~4%)")
+        if self.sinks:
+            from collections import Counter as _C
+            bycat = _C(s.get("cat") for s in self.sinks)
+            byrule = _C(s.get("rule") for s in self.sinks)
+            print("[graph]   유형별: " + ", ".join(f"{k} {v:,}" for k, v in bycat.most_common(8)))
+            print("[graph]   많은 규칙: " + ", ".join(f"{k} {v:,}" for k, v in byrule.most_common(8)))
 
     _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,\d*\})|"
                            r"\((?:[^()]*\|[^()]*)\)[+*]\s*\$?|"

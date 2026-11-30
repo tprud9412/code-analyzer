@@ -2119,6 +2119,7 @@ class Graph:
         self._const_token_sinks()
         self._proto_key_auth_sinks()
         self._fail_open_diff_sinks()
+        self._unjoined_filter_sinks()
         self._log_secret_sinks(seen_line)
         self._log_view_xss_sinks(seen_line)
         self._drop_neutralized_log_sinks()
@@ -3586,6 +3587,71 @@ class Graph:
             n += 1
         if n:
             print(f"[graph] 권한 차집합 fail-open 후보 {n}개")
+
+    _UJ_START = re.compile(r"(?<![\w.])([A-Z]\w*)(?=\.query\b)|\bquery\(\s*([A-Z]\w*)\s*[,)]|\bselect\(\s*([A-Z]\w*)\s*[,)]")
+    _UJ_FILTER = re.compile(r"\.\s*(?:filter|where)\s*\(\s*([A-Z]\w*)\.(\w+)\s*==")
+
+    def _unjoined_filter_sinks(self) -> None:
+        """ORM 범위 조건이 조인하지 않은 다른 모델의 컬럼 (CWE-863/566): Person.query.filter(Project.id == project.id)
+        → FROM person, project 교차 조인이 되어 조건이 Person 행을 전혀 좁히지 못함 (다른 프로젝트의 Person 조회).
+        같은 체인에 .join(Project)/select_from(Project) 이 있으면 정상."""
+        models = defaultdict(set)                 # repo → ORM 모델 클래스 이름
+        for lst in self.classes.values():
+            for c in lst:
+                if c.get("repo") and any(re.search(r"(?i)(^|\.)(Model|Base|DeclarativeBase|SQLModel)$|db\.Model", b or "")
+                                         for b in c.get("bases") or []):
+                    models[c["repo"]].add(c["name"])
+        if not models:
+            return
+        n, seen = 0, set()
+        for fid, fn in self.funcs.items():
+            if S.family(fn.get("lang") or "") != "python" or fn["repo"] not in models:
+                continue
+            ls = self._file_lines(fn["repo"], fn["file"]) or []
+            lo, hi = max(0, fn["line"] - 1), (fn.get("end_line") or fn["line"])
+            body = ls[lo:hi]
+            text = "\n".join(body)
+            if ".query" not in text and "query(" not in text and "select(" not in text:
+                continue
+            # 문장 단위(괄호 균형)로 나눔: 여러 줄에 걸친 체인을 한 덩어리로
+            stmts, buf, depth, start = [], [], 0, 0
+            for i, line in enumerate(body):
+                if not buf:
+                    start = i
+                buf.append(line)
+                depth += line.count("(") - line.count(")")
+                if depth <= 0:
+                    stmts.append((start, " ".join(x.strip() for x in buf)))
+                    buf, depth = [], 0
+            for si, st in stmts:
+                m = self._UJ_START.search(st)
+                if not m:
+                    continue
+                base = m.group(1) or m.group(2) or m.group(3)
+                if base not in models[fn["repo"]]:
+                    continue
+                for fm in self._UJ_FILTER.finditer(st, m.end()):
+                    other = fm.group(1)
+                    if other == base or other not in models[fn["repo"]]:
+                        continue
+                    # .join(Person, Project) 처럼 인자가 여럿이어도 그 안에 있으면 조인됨
+                    if re.search(r"\.\s*(?:join|outerjoin|select_from)\s*\([^()]*(?<![\w.])(?:\w+\.)*" + re.escape(other) + r"\b", st) or \
+                            re.search(r"\bquery\(\s*[^)]*\b" + re.escape(other) + r"\b", st):
+                        continue
+                    off = next((k for k in range(si, len(body)) if other + "." + fm.group(2) in body[k]), si)
+                    if (fn["repo"], fn["file"], fn["line"] + off) in seen:
+                        break
+                    seen.add((fn["repo"], fn["file"], fn["line"] + off))
+                    self.sinks.append({"fid": fid, "rule": "orm-unjoined-filter", "cat": "AUTH", "sev": "high",
+                                       "file": fn["file"], "line": fn["line"] + off, "code": body[off].strip()[:200],
+                                       "repo": fn["repo"], "args": [], "lib_fallback": True,
+                                       "detail": f"{base} 조회의 범위 조건이 조인하지 않은 다른 모델 {other}.{fm.group(2)} 를 비교 — "
+                                                 f"교차 조인이 되어 {base} 행을 좁히지 못함 (다른 범위의 데이터 조회·변경 가능). "
+                                                 f"{base} 쪽 외래키 컬럼({base}.{other.lower()}_id 등)으로 비교해야 함"})
+                    n += 1
+                    break
+        if n:
+            print(f"[graph] 조인 없는 다른 모델 범위 조건 후보 {n}개")
 
     def _const_token_sinks(self) -> None:
         """서버가 요청 값을 클라이언트에서도 계산 가능한 고정 토큰(md5('x') 등)과 비교 → 브라우저 로직만으로 우회"""

@@ -397,6 +397,7 @@ class LogicAnalyzer:
                 any(re.match(r"^(java\.security\.)?Principal$|^Authentication$|^\w*UserDetails$|^OidcUser$", str(t))
                     for t in (fn.get("param_types") or {}).values()):
             r["principal"].append(_ev("param", "로그인 사용자 주입 파라미터", fn["repo"], fn["file"], fn["line"]))
+        pvars, prev = set(), ""      # 로그인 사용자에서 꺼낸 지역 변수 / 직전 문장
         for no, line in self.src.body(fn)[1:] if fn.get("kind") != "file" else self.src.body(fn):
             st = line.strip()
             if not st or st.startswith(("//", "#", "*", "/*")):
@@ -456,6 +457,14 @@ class LogicAnalyzer:
             elif OWNER_CMP_RE.search(st) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
                     not _LITERAL_CMP_RE.search(st):
                 r["owner_cmp"].append(_ev("code", "소유자 비교로 보이는 조건", fn["repo"], fn["file"], no, st))
+            elif pvars and self._pvar_owner_cmp(st, pvars, prev) and not _LITERAL_CMP_RE.search(st):
+                # 로그인 사용자에서 꺼낸 지역 변수와 객체 소유자 필드 비교 ($profile = Auth::user()->profile; …
+                # abort_if($profile->id !== $status->profile_id, 404)) — 조건이 다음 줄로 넘어간 경우 포함
+                r["owner_cmp"].append(_ev("code", "로그인 사용자(지역 변수)와 소유자 비교", fn["repo"], fn["file"], no, st))
+            am = re.match(r"^\$?(\w+)\s*=(?!=)", st)
+            if am and PRINCIPAL_RE.search(st.split("=", 1)[1]):
+                pvars.add(am.group(1))
+            prev = st
             if STATE_CHECK_RE.search(st) and re.search(r"\b(if|unless|switch|case|when|assert|require|abort|throw|raise)\b|\?", st):
                 r["state_check"].append(_ev("code", "상태/세션 값 확인 조건", fn["repo"], fn["file"], no, st))
             for rx in SESSION_WRITE_RES:
@@ -575,6 +584,93 @@ class LogicAnalyzer:
                 out.append({"op": "write", "call": c, "idx": idx})
         return out
 
+    _CALL_NAME = re.compile(r"(?<![\w$])(\w+)(?=\s*\()")
+    _CHECK_KW = re.compile(r"(?i)access|can|allow|authori[sz]e|permi|grant|policy|check|ensure|has_|is_?owner")
+
+    # 권한 확인으로 볼 이름 (존재 확인 bug_ensure_exists / check_exists 등은 제외)
+    _PERM_KW = re.compile(r"(?i)access|authori[sz]|permi|grant|policy|allow|can_|is_?owner")
+    _HAS_KW = re.compile(r"(?i)level|role|perm|right")
+
+    @classmethod
+    def _has_check_call(cls, s: str, perm_only: bool = False) -> bool:
+        kw = cls._PERM_KW if perm_only else cls._CHECK_KW
+        return any((kw.search(m.group(1)) or perm_only and "has_" in m.group(1).lower() and cls._HAS_KW.search(m.group(1)))
+                   and not re.search(r"(?i)exist", m.group(1)) for m in cls._CALL_NAME.finditer(s))
+
+    def _switch_case_missing(self, fid, p) -> str | None:
+        """switch 분기 단위 객체 권한 일관성 (CWE-862/639): 요청 값으로 고르는 switch 의 case 대부분은 같은 객체 식별자
+        ($bug_id / 그 값으로 불러온 $bug)에 대한 권한 확인을 하는데, 어떤 case 는 확인 없이 그 식별자로 동작
+        (MantisBT bug_actiongroup COPY: 프로젝트 권한만 보고 bug_copy($bug_id))."""
+        fn = self.g.funcs[fid]
+        body = self.src.body(fn)
+        if not any(re.search(r"\bswitch\s*\(", l) for _n, l in body):
+            return None
+        asg = fn.get("assigns") or {}
+
+        def derived(v):
+            out, fr = {v}, {v}
+            for _ in range(2):
+                nx = {k for k, lst in asg.items() for a in lst if set(a.get("idents") or []) & fr} - out
+                out |= nx
+                fr = nx
+            return out
+        for si, (_no, line) in enumerate(body):
+            if not re.search(r"\bswitch\s*\(", line):
+                continue
+            ind = len(line) - len(line.lstrip())
+            cases, cur = [], None
+            for no, l in body[si + 1:]:
+                s = l.strip()
+                if s.startswith("}") and len(l) - len(l.lstrip()) <= ind:
+                    break
+                if re.match(r"(case\b.*|default\s*):", s):
+                    cur = {"line": no, "label": s[:40], "lines": []}
+                    cases.append(cur)
+                elif cur is not None:
+                    cur["lines"].append(s)
+            if len(cases) < 5:
+                continue
+            # 객체 식별자 후보: 확인 호출 인자로 가장 많이 쓰인 변수
+            cnt = defaultdict(int)
+            for c in cases:
+                for s in c["lines"]:
+                    if self._has_check_call(s):
+                        for v in set(re.findall(r"\$?\b([a-z_]\w*_id|id)\b", s)):
+                            cnt[v] += 1
+            if not cnt:
+                continue
+            v = max(cnt, key=cnt.get)
+            dv = derived(v) | derived("$" + v)
+            names = {x.lstrip("$") for x in dv}
+            vrx = re.compile(r"\$?\b(" + "|".join(map(re.escape, sorted(names))) + r")\b")
+            # switch 앞에서 이미 그 식별자로 권한을 확인함 (모든 case 를 지배) → 일관성 문제 아님
+            if any(self._has_check_call(l, perm_only=True) and vrx.search(l) for _n, l in body[:si]):
+                continue
+            using = [c for c in cases if any(vrx.search(s) for s in c["lines"])]
+            checked = [c for c in using if any(self._has_check_call(s) and vrx.search(s) for s in c["lines"])]
+            missing = [c for c in using if c not in checked]
+            if len(checked) >= 4 and missing and len(checked) * 4 >= len(using) * 3:
+                c = missing[0]
+                return (f"요청 값으로 고르는 switch 의 case {len(checked)}/{len(using)}개는 {v} 에 대한 권한 확인을 하는데 "
+                        f"'{c['label']}'(L{c['line']}) 는 확인 없이 {v} 로 동작")
+        return None
+
+    @staticmethod
+    def _pvar_owner_cmp(st: str, pvars: set, prev: str) -> bool:
+        """pvar->id / pvar.id 와 다른 객체 필드의 비교가 조건(if/abort_if/throw …) 안에 있음"""
+        alts = "|".join(map(re.escape, sorted(pvars)))
+        side = rf"(?<![\w$])\$?(?:{alts})(?:->|\.)\w+(?:\(\))?"
+        neg = re.search(rf"{side}\s*!==?|!==?\s*{side}", st)
+        pos = re.search(rf"{side}\s*===?(?!=)|(?<![!=<>])===?\s*{side}", st)
+        if not (neg or pos):
+            return False
+        cond = re.search(r"\b(if|unless|abort\w*|throw\w*|raise|assert\w*|deny\w*)\b", st) or \
+            re.search(r"\b(if|unless|abort_if|abort_unless|throw_if|throw_unless|assert)\s*\(\s*$", prev)
+        if not cond:
+            return False
+        # '같으면 거부'(자기 자신 제외)는 소유자 제한이 아님: 같음 비교 + 거부만 있는 경우 제외
+        return bool(neg) or not re.search(r"\b(abort\w*|throw\w*|raise|deny\w*)\b", st + " " + prev)
+
     # ------------------------------------------------------------ 입력 지점
     def inputs(self, fid: str) -> list[dict]:
         g, fn = self.g, self.g.funcs[fid]
@@ -588,7 +684,10 @@ class LogicAnalyzer:
             if not _src:
                 _src.append(g._fn_src(fn) if hasattr(g, "_fn_src") else "")
             n = re.escape(name)
-            return bool(re.search(r"\b(pk|id|\w+_id)\s*=\s*" + n + r"\b|\b(findById|findOne|getById|getOne|find|find_by_id|get_object_or_404)\("
+            # Laravel findOrFail/findOrNew · Sequelize findByPk · Mongoose findByIdAnd* · Flask-SQLAlchemy get_or_404 / query.get
+            return bool(re.search(r"\b(pk|id|\w+_id)\s*=\s*" + n + r"\b|\b(findById|findOne|getById|getOne|find|find_by_id|get_object_or_404|"
+                                  r"findOrFail|findOrNew|findByPk|findByIdAndUpdate|findByIdAndDelete|findByIdAndRemove|"
+                                  r"get_or_404|query\.get)\("
                                   r"[^)]*\b" + n + r"\b", _src[0]))
 
         def add(name, where, detail, line=None, typ="", whole=False):
@@ -1214,6 +1313,10 @@ class LogicAnalyzer:
             score += 4
             flags.append("같은 라우터의 다른 라우트에 붙은 권한/인증 미들웨어(" + ", ".join(p["mw_missing"][:3]) + ")가 이 라우트에는 없음")
             mw_loc = (e.get("file"), e.get("line")) if e.get("file") and e.get("line") else None
+        sw = self._switch_case_missing(fid, p) if (writes or reads) else None
+        if sw:
+            score += 5
+            flags.append(sw)
         pc = self._parent_child_mismatch(fid, p, ids)
         if pc:
             score += 5

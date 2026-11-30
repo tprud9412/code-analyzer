@@ -129,10 +129,16 @@ class State:
         inv_mod.run_inventory(root, run_dir, self.workers)
         inventory = {r["repo"]: r for r in json.loads((run_dir / "inventory.json").read_text(encoding="utf-8"))}
         caches = extract_all(root, repos, self.out / "cache", self.workers)
-        from .code.run import alias_files
+        from .code import gsnap
+        from .code.run import RULES_DIR as _RD, alias_files
+        sig = gsnap.signature(root, only, caches, inventory, alias_files(root), _RD)
+        g = gsnap.load(run_dir, sig)       # 이어서 분석 / 다시 불러오기: 같은 입력이면 그래프를 다시 만들지 않음
+        if g is not None:
+            return g, inventory
         g = Graph(root, inventory, alias_files(root))
         g.load(caches)
         g.build()
+        gsnap.save(run_dir, sig, g)
         return g, inventory
 
     def unfinished_run(self, root: Path, only: str | None, run_id: str | None = None):

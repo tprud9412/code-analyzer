@@ -46,9 +46,14 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
     print(f"[analyze] 대상 폴더 {root} / 레포 {len(repos)}개")
     inventory = _inventory(root, out, workers)
     caches = extract_all(root, repos, cache_dir or (out / "cache"), workers)
-    g = Graph(root, inventory, alias_files(root))
-    g.load(caches)
-    g.build()
+    from . import gsnap
+    sig = gsnap.signature(root, only, caches, inventory, alias_files(root), RULES_DIR)
+    g = gsnap.load(out, sig)           # 같은 입력으로 이어서 할 때: 다시 만들지 않고 불러옴
+    if g is None:
+        g = Graph(root, inventory, alias_files(root))
+        g.load(caches)
+        g.build()
+        gsnap.save(out, sig, g)
     return g, inventory
 
 

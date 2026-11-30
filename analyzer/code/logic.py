@@ -779,14 +779,46 @@ class LogicAnalyzer:
         return sorted(set(out))[:5]
 
     # ------------------------------------------------------------ 메인
-    def run(self) -> list[dict]:
+    def run(self, ckpt_dir=None) -> list[dict]:
+        """ckpt_dir 를 주면 진입점 프로파일을 500개 단위로, 최종 후보는 끝난 뒤 한 번 logic_ckpt.sqlite 에 저장 —
+        다시 돌릴 때 (같은 입력이면) 이어서 하거나 통째로 건너뛴다"""
         g = self.g
+        fids = [fid for fid in g.entries if fid in g.funcs]
+        ck = None
+        if ckpt_dir:
+            from .ckpt import open_named
+            ck = open_named(ckpt_dir, g, fids, "logic_ckpt.sqlite", "logic")
         profiles = {}
-        for fid in g.entries:
-            if fid in g.funcs:
-                profiles[fid] = self.profile(fid)
+        reused = 0
+        for i, fid in enumerate(fids):
+            hit, p = ck.get(fid) if ck is not None else (False, None)
+            if hit and isinstance(p, dict):
+                p["entry"], p["auth"] = g.entries[fid], g.auth.get(fid) or {"status": "UNKNOWN", "evidence": []}
+                reused += 1
+            else:
+                p = self.profile(fid)
+                if ck is not None:
+                    ck.add(fid, {k: v for k, v in p.items() if k not in ("entry", "auth")})
+            profiles[fid] = p
+            if (i + 1) % 2000 == 0:
+                print(f"[logic] 진입점 프로파일 {i + 1:,}/{len(fids):,}" + (f"  (저장분 재사용 {reused:,})" if reused else ""))
+        if ck is not None:
+            ck.flush()
+            if reused:
+                print(f"[logic] 중간 저장에서 진입점 프로파일 {reused:,}/{len(fids):,}개 재사용")
         self._profiles = profiles
         self._siblings(profiles)
+        if ck is not None:
+            final = ck.get_meta("final")
+            if final:
+                try:
+                    cands = json.loads(final)
+                    g.entry_profiles = profiles
+                    print(f"[logic] 저장된 최종 후보 {len(cands):,}개 재사용 (인가 분석 건너뜀)")
+                    ck.con.close()
+                    return cands
+                except ValueError:
+                    pass
         cands = []
         for fid, p in profiles.items():
             cands.append(self._authz_candidate(fid, p))
@@ -796,6 +828,12 @@ class LogicAnalyzer:
         cands.extend(self._state_flows(profiles))
         cands = [c for c in cands if c]
         g.entry_profiles = profiles
+        if ck is not None:
+            try:
+                ck.put_meta("final", json.dumps(cands, ensure_ascii=False))
+            except (TypeError, ValueError):
+                pass
+            ck.con.close()
         return cands
 
     def profile(self, fid: str) -> dict:
@@ -1944,10 +1982,10 @@ def _flip(name: str):
     return "true"
 
 
-def analyze_logic(g) -> list[dict]:
+def analyze_logic(g, ckpt_dir=None) -> list[dict]:
     la = LogicAnalyzer(g)
     g._logic = la
-    cands = la.run()
+    cands = la.run(ckpt_dir)
     cands.sort(key=lambda c: (-c["score"], c["repo"], c["file"], c["line"]))
     cnt = defaultdict(int)
     for c in cands:

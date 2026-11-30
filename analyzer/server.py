@@ -142,11 +142,11 @@ class State:
         return g, inventory
 
     def unfinished_run(self, root: Path, only: str | None, run_id: str | None = None):
-        """이어서 할 수 있는 미완료 분석 폴더: 지정한 run_id, 또는 같은 폴더·같은 필터로 시작했는데 결과(findings.json)가 없는 최근 분석"""
+        """이어서 할 수 있는 미완료 분석 폴더: 지정한 run_id, 또는 같은 폴더·같은 필터로 시작했는데 보고서(summary.json)까지 끝나지 않은 최근 분석"""
         rd = self.out / "runs"
         cands = [rd / run_id] if run_id else (sorted(rd.iterdir(), reverse=True) if rd.exists() else [])
         for d in cands:
-            if not (d / "run.json").exists() or (d / "findings.json").exists():
+            if not (d / "run.json").exists() or (d / "summary.json").exists():   # summary.json = 보고서까지 끝남
                 continue
             try:
                 meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
@@ -180,6 +180,8 @@ class State:
                                                           "created": time.time()}, ensure_ascii=False), encoding="utf-8")
         g, inventory = self._build_graph(root, run_dir, only)
         findings = trace_all(g, ckpt_dir=run_dir)
+        from .code.report import write_findings
+        write_findings(findings, run_dir)   # 뒤 단계에서 멈춰도 취약점 결과는 남김
         print("[report] 정적 리포트(report.html) 생성 중...")
         build_report(g, findings, run_dir, root, inventory)
         self.run_dir, self.only = run_dir, only
@@ -198,7 +200,7 @@ class State:
         from .code.candidates import blind_spots, build_candidates
         cpath = run_dir / "candidates.json"
         # 진입점 프로파일은 AI 도구에서 쓰므로 항상 다시 계산 (빠름). 저장된 후보 key 와 동일하게 나온다.
-        g.candidates = build_candidates(g, findings)
+        g.candidates = build_candidates(g, findings, ckpt_dir=run_dir)
         if not cpath.exists():
             cpath.write_text(json.dumps(g.candidates, ensure_ascii=False, indent=1), encoding="utf-8")
         g.blind_info = blind_spots(g, findings)
@@ -648,7 +650,7 @@ class Handler(BaseHTTPRequestHandler):
                     meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
                     summ = json.loads((d / "summary.json").read_text(encoding="utf-8")) if (d / "summary.json").exists() else None
                     runs.append({"id": d.name, **meta, "summary": summ, "has_report": (d / "report.html").exists(),
-                                 "resumable": not (d / "findings.json").exists()})
+                                 "resumable": not (d / "summary.json").exists()})
             return self._json(runs)
         if st.g is None:
             return self._err("로드된 분석이 없습니다. 먼저 분석을 실행하거나 불러오세요.", 409)

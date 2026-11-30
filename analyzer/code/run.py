@@ -9,7 +9,7 @@ from .. import inventory as inv_mod
 from . import sinks as S
 from ..repos import find_repos
 from .graph import Graph, extract_all
-from .report import build_report
+from .report import build_report, write_findings
 from .trace import Tracer, trace_all
 
 RULES_DIR = Path(__file__).resolve().parent.parent.parent / "rules"
@@ -97,6 +97,7 @@ def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
     try:
         g, inventory = _build(root, out, workers, only, cache_dir)
         findings = trace_all(g, ckpt_dir=out)
+        write_findings(findings, out)   # 뒤 단계(인가 분석·보고서)에서 멈춰도 취약점 결과는 남김
         build_report(g, findings, out, root, inventory)
     finally:
         _watchdog_stop(wd)

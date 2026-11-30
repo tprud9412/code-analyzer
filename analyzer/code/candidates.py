@@ -118,8 +118,8 @@ def _attach_requests(g, cands):
             pass
 
 
-def build_candidates(g, findings) -> list[dict]:
-    logic = analyze_logic(g)
+def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
+    logic = analyze_logic(g, ckpt_dir)
     inj = _injection_candidates(g, findings)
     _attach_requests(g, inj)
     cands = inj + _template_candidates(g) + logic

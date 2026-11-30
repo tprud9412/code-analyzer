@@ -56,6 +56,24 @@ def _step_nodes(findings: list[dict]) -> set[str]:
     return out
 
 
+def write_findings(findings: list[dict], out_dir: Path) -> None:
+    """findings.json / findings.csv — trace 직후 한 번(뒤 단계에서 멈춰도 결과가 남도록), 보고서 끝에서 다시 쓴다"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "findings.json").write_text(json.dumps(findings, ensure_ascii=False, indent=1), encoding="utf-8")
+    with open(out_dir / "findings.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["score", "verdict", "category", "severity", "confidence", "source_confirmed", "auth",
+                    "sanitized_paths", "repo", "file", "line", "function", "code", "entry", "route"])
+        for f in findings:
+            p = f["paths"][0]
+            entry = next((s for s in p["steps"] if s["kind"] == "entry"), {})
+            route = next((s for s in p["steps"] if s["kind"] == "route"), {})
+            w.writerow([f["score"], f["verdict"], f["category"], f["sink"]["sev"], f["confidence"],
+                        f["source_confirmed"], f.get("auth", ""), f.get("sanitized_paths", 0),
+                        f["sink"]["repo"], f["sink"]["file"], f["sink"]["line"],
+                        f["fn_label"], f["sink"]["code"], entry.get("label", ""), route.get("label", "")])
+
+
 def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inventory: dict) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     snip = SnippetStore(root)
@@ -175,7 +193,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
 
     # ---------------- 검토 대상 (주입 + 템플릿 + 로직) / 사각지대 / AI 내보내기
     from .candidates import blind_spots, build_candidates, write_ai_export
-    cands = build_candidates(g, findings)
+    cands = build_candidates(g, findings, ckpt_dir=out_dir)
     blind = blind_spots(g, findings)
     (out_dir / "candidates.json").write_text(json.dumps(cands, ensure_ascii=False, indent=1), encoding="utf-8")
     try:
@@ -222,19 +240,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
 
     # ---------------- 파일 출력
     (out_dir / "summary.json").write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "findings.json").write_text(json.dumps(findings, ensure_ascii=False, indent=1), encoding="utf-8")
-    with open(out_dir / "findings.csv", "w", newline="", encoding="utf-8-sig") as fh:
-        w = csv.writer(fh)
-        w.writerow(["score", "verdict", "category", "severity", "confidence", "source_confirmed", "auth",
-                    "sanitized_paths", "repo", "file", "line", "function", "code", "entry", "route"])
-        for f in findings:
-            p = f["paths"][0]
-            entry = next((s for s in p["steps"] if s["kind"] == "entry"), {})
-            route = next((s for s in p["steps"] if s["kind"] == "route"), {})
-            w.writerow([f["score"], f["verdict"], f["category"], f["sink"]["sev"], f["confidence"],
-                        f["source_confirmed"], f.get("auth", ""), f.get("sanitized_paths", 0),
-                        f["sink"]["repo"], f["sink"]["file"], f["sink"]["line"],
-                        f["fn_label"], f["sink"]["code"], entry.get("label", ""), route.get("label", "")])
+    write_findings(findings, out_dir)
     with open(out_dir / "entries.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["repo", "method", "path", "framework", "exposure", "auth", "auth_evidence", "route", "file", "line",

@@ -47,9 +47,10 @@ _PART_LABEL = {"cache_version": "캐시 버전", "code": "분석기 코드(git p
 
 
 class TraceCheckpoint:
-    def __init__(self, out_dir: Path, sig: dict, every: int = 500):
+    def __init__(self, out_dir: Path, sig: dict, every: int = 500, fname: str = "trace_ckpt.sqlite", what: str = "trace"):
         self.every = max(1, every)
-        self.path = Path(out_dir) / "trace_ckpt.sqlite"
+        self.what = what
+        self.path = Path(out_dir) / fname
         self.con = sqlite3.connect(str(self.path))
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.execute("PRAGMA synchronous=OFF")
@@ -67,16 +68,16 @@ class TraceCheckpoint:
         changed = [k for k in sig if old.get(k) != sig[k]]
         force = os.environ.get("CA_TRACE_RESUME_FORCE") == "1"
         if changed and force and old and changed == ["code"]:
-            print(f"[trace] 분석기 코드가 바뀌었지만 CA_TRACE_RESUME_FORCE=1 → 저장분 {n_saved:,}개를 그대로 사용 "
+            print(f"[{self.what}] 분석기 코드가 바뀌었지만 CA_TRACE_RESUME_FORCE=1 → 저장분 {n_saved:,}개를 그대로 사용 "
                   f"(이전 버전 결과가 섞일 수 있음)")
             changed = []
         if changed:
             if n_saved:
-                print(f"[trace] 중간 저장 {n_saved:,}개를 쓰지 않고 처음부터: 바뀐 것 = "
+                print(f"[{self.what}] 중간 저장 {n_saved:,}개를 쓰지 않고 처음부터: 바뀐 것 = "
                       + ", ".join(_PART_LABEL.get(k, k) for k in changed)
                       + ("  (분석기 코드만 바뀐 경우 CA_TRACE_RESUME_FORCE=1 로 그대로 쓸 수 있음)" if changed == ["code"] else ""))
             else:
-                print(f"[trace] 중간 저장 없음 — 처음부터 (이후 {self.every:,}개마다 저장)")
+                print(f"[{self.what}] 중간 저장 없음 — 처음부터 (이후 {self.every:,}개마다 저장)")
             self.con.execute("DELETE FROM results")
             self.con.execute("DELETE FROM meta")
             self.con.execute("INSERT OR REPLACE INTO meta VALUES ('sig', ?)", (json.dumps(sig),))
@@ -114,6 +115,14 @@ class TraceCheckpoint:
             self.con.commit()
             self.pending = []
 
+    def put_meta(self, k: str, v: str) -> None:
+        self.con.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (k, v))
+        self.con.commit()
+
+    def get_meta(self, k: str):
+        r = self.con.execute("SELECT v FROM meta WHERE k = ?", (k,)).fetchone()
+        return r[0] if r else None
+
     def finish(self) -> None:
         self.flush()
         self.con.execute("INSERT OR REPLACE INTO meta VALUES ('complete', '1')")
@@ -137,3 +146,15 @@ def open_checkpoint(out_dir, g, sinks: list[dict]):
     except sqlite3.Error as e:
         print(f"[trace] 중간 저장을 열지 못함 (이어서 하기 없이 진행): {e}")
         return None, None
+
+
+def open_named(out_dir, g, keys: list[str], fname: str, what: str):
+    """다른 단계(인가 분석 등)용 중간 저장: keys = 그 단계의 작업 단위 키 목록"""
+    if not out_dir or os.environ.get("CA_TRACE_CKPT", "1") == "0":
+        return None
+    try:
+        return TraceCheckpoint(Path(out_dir), graph_signature(g, keys), int(os.environ.get("CA_TRACE_CKPT_EVERY", "500")),
+                               fname=fname, what=what)
+    except sqlite3.Error as e:
+        print(f"[{what}] 중간 저장을 열지 못함 (이어서 하기 없이 진행): {e}")
+        return None

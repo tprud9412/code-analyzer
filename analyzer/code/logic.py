@@ -284,7 +284,8 @@ class LogicAnalyzer:
         (a) 본문이 거부(403/권한 예외)로 끝나는 분기를 가진, 이름이 검사 함수처럼 생긴 함수
         (b) `if (!f(..)) throw Forbidden` / `if not f(..): raise PermissionDenied` 처럼 거부 직전 조건으로 쓰인 함수"""
         g, out = self.g, {}
-        cond_rx = re.compile(r"(?:\bif\b|\bunless\b|\bor\b|&&|\|\|)\s*\(?\s*(?:!|not\s+)?\s*(?:\$?this->|self\.|\$?\w+(?:->|\.|::))*"
+        # this->/self. 는 \$?\w+(->|.) 에 이미 포함 — 대안이 겹치면 this-> 마다 경우의 수가 두 배 (지수 폭발)
+        cond_rx = re.compile(r"(?:\bif\b|\bunless\b|\bor\b|&&|\|\|)\s*\(?\s*(?:!|not\s+)?\s*(?:\$?\w+(?:->|\.|::))*"
                              r"(\w+)\s*\(")
         for fid, fn in g.funcs.items():
             if fn.get("kind") in ("file", "mybatis") or fn.get("lang") not in (
@@ -1568,7 +1569,7 @@ class LogicAnalyzer:
                 # (SET qty = qty - ? 이지만 WHERE qty >= ? 조건이 없으면 보호로 치지 않음: 앞단 확인과 분리돼 초과 차감 가능)
                 st_nostr = _STR_LIT.sub('""', st)
                 # 제네릭 타입 표기(Promise<Appointment>, List<Item>)는 비교 연산자가 아니다
-                st_nostr = re.sub(r"<\s*[A-Z][\w.]*(?:\s*(?:<|>|,|\[\]|\?)\s*[\w.]*)*\s*>+", " ", st_nostr)
+                st_nostr = re.sub(r"<\s*[A-Z][\w.]*(?:\s*(?:<|>|,|\[\]|\?)(?:\s*[\w.]+)?)*\s*>+", " ", st_nostr)   # 빈 단어 뒤 \s* 겹침 제거
                 if _counter_hit(st_nostr) and ARITH_RE.search(st_nostr):
                     rmw.append(_ev("read-modify-write", "한정 자원 값 계산/비교", rfn["repo"], rfn["file"], no, st))
                 if EXISTS_RE.search(st):

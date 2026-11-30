@@ -2273,7 +2273,6 @@ class Graph:
 
     def _pp_keyvars(self, fn: dict, body: str) -> tuple[set, set]:
         """키 변수 (파라미터 / 객체 키 순회 변수 / 경로 분할 원소 / toKey 결과) 와 열거되는 소스 객체 이름"""
-        body = body[:200_000]          # 휴리스틱 정규식 입력 상한 (거대한 생성 코드/번들 함수)
         kv = set(fn.get("params") or [])
         enum_src = set()
         for m in re.finditer(r"for\s*\(\s*(?:const|let|var)?\s*(\w+)\s+in\s+([\w$.]+)", body):
@@ -2297,7 +2296,7 @@ class Graph:
         names = sorted(a for a in arrs if a)
         for i in range(0, len(names), 200):
             alt = "|".join(re.escape(a) for a in names[i:i + 200])
-            kv |= set(re.findall(rf"\b(\w+)\s*=\s*[^;\n]{{0,300}}?\b(?:{alt})\s*\[", body))
+            kv |= set(re.findall(rf"\b(\w+)\s*=\s*[^;\n]*?\b(?:{alt})\s*\[", body))
             kv |= set(re.findall(rf"for\s*\(\s*(?:const|let|var)\s+(\w+)\s+of\s+(?:{alt})\b", body))
             kv |= set(re.findall(rf"\b(?:{alt})\s*\.\s*(?:forEach|map|reduce)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\w+\s*,\s*)?(\w+)", body))
             kv |= set(re.findall(rf"\b(\w+)\s*=\s*(?:{alt})\s*\.\s*(?:shift|pop)\(", body))
@@ -2310,7 +2309,7 @@ class Graph:
         nm = r"['\"`](__proto__|constructor|prototype)['\"`]"
         for m in re.finditer(rf"[\w$.\]\)]\s*[!=]==?\s*{nm}|{nm}\s*[!=]==?\s*[\w$]", text):
             G.add(m.group(1) or m.group(2))
-        for m in re.finditer(r"\[\s*((?:['\"`]\w+['\"`]\s*,?\s*)+)\]\s*\.\s*(?:includes|indexOf)\(", text):
+        for m in re.finditer(r"\[\s*((?:['\"`]\w+['\"`]\s*(?:,\s*)?)+)\]\s*\.\s*(?:includes|indexOf)\(", text):   # \s*,?\s* → 공백 분배 지수 폭발
             G |= set(re.findall(r"__proto__|constructor|prototype", m.group(1)))
         for nm_ in sorted({m.group(1) for m in re.finditer(r"\b(\w+)\s*\.\s*(?:includes|indexOf|has)\(", text)})[:200]:   # BL.includes(k) — BL 정의를 파일에서
             d = re.search(rf"\b{re.escape(nm_)}\s*=\s*(?:new\s+Set\(\s*)?\[([^\]]*)\]", file_text)
@@ -2376,7 +2375,7 @@ class Graph:
                 if ofid in origin_cache:
                     return origin_cache[ofid]
                 of = self.funcs[ofid]
-                body = self._fn_src(of)[:200_000]      # 휴리스틱 입력 상한 (거대한 생성/번들 함수)
+                body = self._fn_src(of)
                 kv, enum_src = self._pp_keyvars(of, body)
                 res = None
                 if re.search(r"\b(\w+)\s*=\s*\1\s*\[\s*(\w+)\s*\]", body) and \
@@ -2384,7 +2383,7 @@ class Graph:
                     res = "B"
                 else:
                     rv = set()
-                    lookups = [m for m in re.finditer(r"\b([\w$.]{1,200})\s*\[\s*(\w+)\s*\]", body)   # 길이 상한: a.a.a… 긴 연쇄에서 2차 역추적 방지
+                    lookups = [m for m in re.finditer(r"\b([\w$.]+)\s*\[\s*(\w+)\s*\]", body)
                                if m.group(2) in kv and m.group(1) not in enum_src and m.group(1).split(".")[-1] not in ("arguments",)]
                     lk = {f"{m.group(1)}[{m.group(2)}]" for m in lookups}
                     if lk:
@@ -2404,7 +2403,7 @@ class Graph:
                                     rv.add(lhs)
                             if len(rv) == before:
                                 break
-                        for m in re.finditer(r"\b([\w$]+)\s*\(([^;{]{0,2000})\)", body):
+                        for m in re.finditer(r"\b([\w$]+)\s*\(([^;{]*)\)", body):
                             nm = m.group(1)
                             if nm not in names_here and not self._MERGE_NAME.search(nm):
                                 continue
@@ -2909,7 +2908,7 @@ class Graph:
                 elif self._HTML_RET.search(text) and re.search(r"\+|%|\.format\(|\$\{|^[fF][\"']|\{\w+\}", text):
                     cat, rule, sev = "XSS", f"{S.family(fn['lang'])}-return-html", "medium"
                 elif fn["lang"] in ("java", "kotlin") and self._returns_string(fn) and \
-                        re.match(r"^\s*[\w.$]+(\s*\+\s*[\w.$\"' ()]+)*\s*$", text) and a.get("idents") and \
+                        re.match(r"^\s*[\w.$]+(?:\s*\+\s*[\w.$\"'()]+(?: +[\w.$\"'()]+)*)*\s*$", text) and a.get("idents") and \
                         not re.search(r"(javaClass|::class|getClass\(\))\.\w+(\(\))?\s*$|\.(nodeName|tagName|localName|"
                                       r"getNodeName\(\)|getTagName\(\)|getLocalName\(\))\s*$", text) and \
                         self._java_body_handler(fn):

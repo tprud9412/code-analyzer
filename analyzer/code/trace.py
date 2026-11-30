@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict, deque
 
@@ -1180,19 +1181,43 @@ def _no_caller_result(t, sink: dict) -> dict:
             "pruned": [], "pruned_count": 0, "states": 0, "fn_label": t._fn_label(sink["fid"]), "lang": fn["lang"]}
 
 
-def trace_all(g: Graph) -> list[dict]:
+def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
+    """ckpt_dir: 출력 폴더 — 주면 sink 결과를 500개 단위로 trace_ckpt.sqlite 에 저장하고, 다시 돌릴 때 이어서 한다"""
+    from .ckpt import open_checkpoint
     t = Tracer(g)
     out = []
+    ck, keys = open_checkpoint(ckpt_dir, g, g.sinks)
+    if ck is not None:
+        if ck.done:
+            print(f"[trace] 중간 저장에서 이어서 진행: {len(ck.done):,}/{len(g.sinks):,}개 완료분 재사용 ({ck.path.name})")
+        if ck.prev_current:
+            try:
+                cur = json.loads(ck.prev_current.split("#")[0])
+                print(f"[trace] 이전 실행이 멈췄던 sink 부터 다시 추적: {cur[0]}/{cur[1]}:{cur[3]} ({cur[4]})")
+            except (ValueError, IndexError):
+                pass
+    reused = 0
     for i, s in enumerate(g.sinks):
-        r = t.trace_sink(s)
-        if r is None and s.get("lib_fallback"):
-            r = _no_caller_result(t, s)          # 라이브러리 내부 함수: 호출자가 없어도 위치를 남김 (공개 함수가 곧 입력 지점)
-        if r and s.get("require_source") and not r.get("source_confirmed") and                 not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER"):
-            r = None     # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지)
+        hit, r = ck.get(keys[i]) if ck is not None else (False, None)
+        if hit:
+            reused += 1
+        else:
+            if ck is not None:
+                ck.start(keys[i])
+            r = t.trace_sink(s)
+            if r is None and s.get("lib_fallback"):
+                r = _no_caller_result(t, s)          # 라이브러리 내부 함수: 호출자가 없어도 위치를 남김 (공개 함수가 곧 입력 지점)
+            if r and s.get("require_source") and not r.get("source_confirmed") and \
+                    not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER"):
+                r = None     # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지)
+            if ck is not None:
+                ck.add(keys[i], r)
         if r:
             out.append(r)
         if (i + 1) % 500 == 0:
-            print(f"[trace] {i + 1}/{len(g.sinks)}")
+            print(f"[trace] {i + 1}/{len(g.sinks)}" + (f" (저장분 재사용 {reused:,})" if reused else ""))
+    if ck is not None:
+        ck.finish()
     _proto_gadgets(g, out)
     out.sort(key=lambda f: f["score"], reverse=True)
     cnt: dict[str, int] = defaultdict(int)

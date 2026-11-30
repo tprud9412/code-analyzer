@@ -443,7 +443,8 @@ rule("js-mongo-input", "NOSQLI", "medium", "js", ["find", "findOne", "findOneAnd
      # 모든 필드 값을 String()/Number() 등으로 변환한 조건 객체는 연산자 객체를 넣을 수 없다
      # 모든 필드 값을 String()/Number() 로 변환한 조건 객체, 그리고 SQL ORM(TypeORM/Sequelize/Prisma)의 옵션 객체
      # find({ where: …, relations: … }) 는 몽고 연산자 인젝션이 아니다 (몽고의 $where 는 '$' 가 붙어 여기 안 걸림)
-     nocode=r"\(\s*\{\s*(?:[\w$]+\s*:\s*(?:String|Number|parseInt|parseFloat|Boolean)\((?:[^()]|\([^()]*\))*\)\s*,?\s*)+\}|"
+     # \s*,?\s* → \s*(?:,\s*)? (공백 분배 지수 폭발 방지, 같은 매칭)
+     nocode=r"\(\s*\{\s*(?:[\w$]+\s*:\s*(?:String|Number|parseInt|parseFloat|Boolean)\((?:[^()]|\([^()]*\))*\)\s*(?:,\s*)?)+\}|"
             r"\(\s*\{\s*(?:where|select|relations|order|include|attributes|take|skip|cache|lock)\s*:")
 rule("js-spawn-shell", "CMDI", "critical", "js", ["spawn", "spawnSync", "execFile", "execFileSync"],
      recv=r"(?i)^(|child_?process|cp|childProcess|child|proc)$",

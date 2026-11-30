@@ -91,7 +91,7 @@ def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
     wd = _watchdog(out)
     try:
         g, inventory = _build(root, out, workers, only, cache_dir)
-        findings = trace_all(g)
+        findings = trace_all(g, ckpt_dir=out)
         build_report(g, findings, out, root, inventory)
     finally:
         _watchdog_stop(wd)

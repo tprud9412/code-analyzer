@@ -294,7 +294,7 @@ def compute_systems(g) -> None:
 
 # ============================================================ Java 게이트웨이 DSL
 
-_GW_PATH = re.compile(r"\.?\bpath\(\s*((?:\"[^\"]*\"\s*,?\s*)+)\)")
+_GW_PATH = re.compile(r"\.?\bpath\(\s*((?:\"[^\"]*\"\s*(?:,\s*)?)+)\)")      # \s*,?\s* 는 공백 분배로 지수 폭발
 _GW_STRIP = re.compile(r"stripPrefix\(\s*(\d+)\s*\)")
 _GW_REWRITE = re.compile(r"rewritePath\(\s*\"([^\"]*)\"\s*,\s*\"([^\"]*)\"\s*\)")
 _GW_HOST = re.compile(r"\bhost\(\s*\"([^\"]*)\"")

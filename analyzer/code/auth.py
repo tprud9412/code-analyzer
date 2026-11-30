@@ -701,10 +701,40 @@ class AuthDetector:
                 return _ev("body-guard", f"본문 로그인 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
         return None
 
-    _PHP_DIRECT_GUARD = re.compile(r"(?is)^\s*<\?php\b(?:\s*/\*.*?\*/|\s*//[^\n]*|\s*#[^\n]*|\s*declare\([^)]*\);|\s*namespace\s+[^;]+;|"
-                                   r"\s*use\s+[^;]+;)*\s*(?:defined\s*\(\s*['\"](BASEPATH|ABSPATH|_JEXEC|JPATH_BASE|SYSPATH|APPPATH|"
-                                   r"IN_\w+|\w+_INCLUDED|\w+_ROOT|\w+_PATH)['\"]\s*\)\s*(or|\|\|)\s*(exit|die)|"
-                                   r"if\s*\(\s*!\s*defined\s*\(\s*['\"]\w+['\"]\s*\)\s*\)\s*\{?\s*(exit|die|header))")
+    # 예전 정규식 (?:\s*/\*.*?\*/|\s*//[^\n]*|\s*#[^\n]*|…)* 는 주석 줄이 많은 파일(MantisBT)에서 주석 한 줄을 여러 조각으로
+    # 나누는 경우의 수가 지수적으로 늘어 멈췄다 → 머리말(주석·declare·namespace·use)은 선형으로 건너뛰고, 그 위치에서만 검사
+    _PHP_GUARD_AT = re.compile(r"(?i)(?:defined\s*\(\s*['\"](BASEPATH|ABSPATH|_JEXEC|JPATH_BASE|SYSPATH|APPPATH|"
+                               r"IN_\w+|\w+_INCLUDED|\w+_ROOT|\w+_PATH)['\"]\s*\)\s*(or|\|\|)\s*(exit|die)|"
+                               r"if\s*\(\s*!\s*defined\s*\(\s*['\"]\w+['\"]\s*\)\s*\)\s*\{?\s*(exit|die|header))")
+    _PHP_STMT = re.compile(r"(?i)(declare\s*\([^)]*\)\s*;|namespace\s+[^;{]+;|use\s+[^;]+;)")
+
+    @classmethod
+    def _php_direct_guard(cls, head: str) -> bool:
+        """<?php 뒤 머리말(공백·주석·declare·namespace·use)을 건너뛴 첫 문장이 직접 접근 차단 검사인가 (선형 스캔)"""
+        i = 0
+        n = len(head)
+        while i < n and head[i].isspace():
+            i += 1
+        if not head.startswith("<?php", i):
+            return False
+        i += 5
+        while i < n:
+            while i < n and head[i].isspace():
+                i += 1
+            if head.startswith("/*", i):
+                j = head.find("*/", i + 2)
+                if j < 0:
+                    return False
+                i = j + 2
+            elif head.startswith("//", i) or head.startswith("#", i):
+                j = head.find("\n", i)
+                i = n if j < 0 else j + 1
+            else:
+                m = cls._PHP_STMT.match(head, i)
+                if not m:
+                    break
+                i = m.end()
+        return bool(cls._PHP_GUARD_AT.match(head, i))
 
     def _php_mvc_repo(self, repo: str) -> bool:
         cache = self.__dict__.setdefault("_mvc_cache", {})
@@ -726,7 +756,7 @@ class AuthDetector:
             return _ev("test-code", "테스트/예제 코드 안의 라우트 — 운영 진입점 아님", e.get("file") or fn["file"], e.get("line") or fn["line"], fn["repo"])
         if fw == "php-file":
             head = "\n".join((self.g._file_lines(fn["repo"], fn["file"]) or [])[:120]).replace("\r", "")
-            if self._PHP_DIRECT_GUARD.search(head):
+            if self._php_direct_guard(head):
                 return _ev("php-direct-guard", "직접 접근 차단 상수 검사(defined('BASEPATH') or exit 등) — URL 로 바로 실행되지 않는 포함 파일",
                            fn["file"], 1, fn["repo"])
             # 프론트 컨트롤러(index.php) 기반 MVC 앱의 뷰/언어/설정/라이브러리 파일은 URL 로 바로 실행되는 스크립트가 아님

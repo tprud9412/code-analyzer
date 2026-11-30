@@ -142,7 +142,7 @@ class State:
         (run_dir / "run.json").write_text(json.dumps({"root": str(root), "only": only, "name": name,
                                                       "created": time.time()}, ensure_ascii=False), encoding="utf-8")
         g, inventory = self._build_graph(root, run_dir, only)
-        findings = trace_all(g)
+        findings = trace_all(g, ckpt_dir=run_dir)
         print("[report] 정적 리포트(report.html) 생성 중...")
         build_report(g, findings, run_dir, root, inventory)
         self.run_dir, self.only = run_dir, only

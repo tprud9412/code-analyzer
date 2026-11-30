@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from ..common import read_text, walk_files
+from ..common import _yaml_safe_shape, read_text, walk_files
 
 MANIFESTS = {
     "pom.xml": "maven", "build.gradle": "gradle", "build.gradle.kts": "gradle", "package.json": "npm",
@@ -88,6 +88,8 @@ def _load_spec(path: Path):
         d = json.loads(txt) if path.suffix == ".json" else yaml.safe_load(txt)
     except Exception:  # noqa: BLE001
         return None
+    if isinstance(d, dict) and not _yaml_safe_shape(d):
+        return None                 # 자기 참조·별칭 폭탄 명세는 무시
     return d if isinstance(d, dict) and isinstance(d.get("paths"), dict) else None
 
 

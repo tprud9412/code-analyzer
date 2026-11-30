@@ -108,6 +108,22 @@ _NGX_SERVER_NAME = re.compile(r"server_name\s+([^;]+);")
 _NGX_LISTEN = re.compile(r"listen\s+([^;]+);")
 
 
+def _semi_findall(rx, text: str) -> list:
+    """`지시어 값;` 정규식을 ';' 로 끝나는 조각마다 적용 (원래 findall 과 같은 결과).
+    ([^;]+); 는 ';' 를 넘지 않으므로 매칭은 항상 한 조각 안에 있다 — ';' 로 끝나지 않는 꼬리(매칭 불가)를
+    지시어 이름마다 끝까지 다시 훑던 2차 시간 문제를 없앤다 (길이 상한 없이)"""
+    out = []
+    end = text.rfind(";")
+    if end < 0:
+        return out
+    start = 0
+    while start <= end:
+        j = text.find(";", start)
+        out += rx.findall(text, start, j + 1)
+        start = j + 1
+    return out
+
+
 def _block_end(text: str, start: int) -> int:
     depth = 0
     for i in range(start, len(text)):
@@ -123,8 +139,8 @@ def _block_end(text: str, start: int) -> int:
 def parse_nginx(repo: str, rel: str, text: str) -> list[dict]:
     text = re.sub(r"#[^\n]*", "", text)
     upstreams = {m.group(1): _NGX_SERVER_ADDR.findall(m.group(2)) for m in _NGX_UPSTREAM.finditer(text)}
-    server_names = ",".join(n.strip() for n in _NGX_SERVER_NAME.findall(text))
-    listens = ",".join(l.strip() for l in _NGX_LISTEN.findall(text))
+    server_names = ",".join(n.strip() for n in _semi_findall(_NGX_SERVER_NAME, text))
+    listens = ",".join(l.strip() for l in _semi_findall(_NGX_LISTEN, text))
     routes = []
     auth_re = re.compile(r"\b(auth_request|auth_basic|auth_jwt)\s+([^;]+);")
     loc_spans = [(m.start(), _block_end(text, m.end() - 1)) for m in _NGX_LOCATION.finditer(text)]
@@ -134,12 +150,12 @@ def parse_nginx(repo: str, rel: str, text: str) -> list[dict]:
             outside.append(text[pos:a])
             pos = b + 1
     outside = "".join(outside) + text[pos:]
-    server_auth = [f"{d}={v.strip()}" for d, v in auth_re.findall(outside) if v.strip() != "off"]
+    server_auth = [f"{d}={v.strip()}" for d, v in _semi_findall(auth_re, outside) if v.strip() != "off"]
     for m in _NGX_LOCATION.finditer(text):
         body = text[m.end() - 1:_block_end(text, m.end() - 1)]
-        loc_auth = [f"{d}={v.strip()}" for d, v in auth_re.findall(body)]
+        loc_auth = [f"{d}={v.strip()}" for d, v in _semi_findall(auth_re, body)]
         auth = [a for a in loc_auth if not a.endswith("=off")] if loc_auth else server_auth
-        for directive, target in _NGX_PROXY.findall(body):
+        for directive, target in _semi_findall(_NGX_PROXY, body):
             target = target.strip()
             host = re.sub(r"^\w+://", "", target).split("/")[0]
             resolved = upstreams.get(host) or upstreams.get(host.split(":")[0])

@@ -56,9 +56,41 @@ def load_yaml_docs(text: str) -> list:
     if "{{" in text:
         text = strip_helm(text)
     try:
-        return [d for d in yaml.safe_load_all(text) if d is not None]
-    except yaml.YAMLError:
+        # 자기 참조(&a [*a]) 나 별칭 폭탄(billion laughs: 펼치면 수십억 노드) 문서는 버린다 — 설정 순회 함수가 재귀로 끝없이 돈다
+        return [d for d in yaml.safe_load_all(text) if d is not None and _yaml_safe_shape(d)]
+    except (yaml.YAMLError, RecursionError):
         return []
+
+
+def _yaml_safe_shape(obj, limit: int = 200_000) -> bool:
+    """순환이 없고, 공유 참조까지 펼친 노드 수가 limit 이하인가 (메모이즈 DFS — 공유 노드는 한 번만 계산)"""
+    size: dict = {}
+    on_path: set = set()
+    stack = [(obj, False)]
+    while stack:
+        o, done = stack.pop()
+        if not isinstance(o, (dict, list)):
+            continue
+        k = id(o)
+        if done:
+            on_path.discard(k)
+            kids = o.values() if isinstance(o, dict) else o
+            size[k] = 1 + sum(size.get(id(c), 1) for c in kids)
+            if size[k] > limit:
+                return False
+            continue
+        if k in size:
+            continue
+        if k in on_path:
+            return False                  # 순환
+        on_path.add(k)
+        stack.append((o, True))
+        for c in (o.values() if isinstance(o, dict) else o):
+            if isinstance(c, (dict, list)):
+                if id(c) in on_path:
+                    return False
+                stack.append((c, False))
+    return True
 
 
 def expand_dotted(obj):

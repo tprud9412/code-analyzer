@@ -843,6 +843,7 @@ class LogicAnalyzer:
             cands.extend(self._state(fid, p, profiles))
             cands.extend(self._race(fid, p))
         cands.extend(self._state_flows(profiles))
+        cands.extend(self._mount_mw_missing(profiles))
         cands = [c for c in cands if c]
         g.entry_profiles = profiles
         if ck is not None:
@@ -1865,6 +1866,92 @@ class LogicAnalyzer:
                 "evidence": [_ev("check", "확인", rfn["repo"], rfn["file"], no, st), _ev("use", "사용", rfn["repo"], rfn["file"], use[0], use[1].strip())],
                 "facts": {}, "questions": ["확인과 사용 사이에 파일을 바꿔치기할 수 있는가?"], "request_template": "",
             })
+        return out
+
+    _PUBLIC_PREFIX = re.compile(r"(?i)(^|/)(public|ping|health\w*|status|version|login|logout|signin|signup|register|auth\w*|"
+                                r"oauth\w*|sso|saml|verify|webhook\w*|callback|static|assets|docs?|swagger|openapi|metrics|"
+                                r"share\w*|embed|widget|captcha|csrf|password|forgot|reset)\b")
+
+    @staticmethod
+    def _entry_mw(e) -> set:
+        note = e.get("note", "") or ""
+        if not note.startswith("미들웨어:"):
+            return set()
+        return {m.strip().split("(")[0].split(".")[-1] for m in note[5:].split(",") if m.strip()}
+
+    @staticmethod
+    def _perm_mw(m: str) -> bool:
+        return bool(ROLE_RE.search(m) or S.auth_like(m) or re.search(r"(?i)perm|guard|role|auth|admin|acl|owner|access", m))
+
+    def _mount_mw_missing(self, profiles) -> list[dict]:
+        """서브라우터 단위 일관성 (CWE-862): 같은 부모 라우터에 마운트된 형제 서브라우터 대부분은 라우트마다 권한/인증
+        미들웨어를 쓰는데, 이 서브라우터의 라우트에는 하나도 없음 → 마운트 줄(router.use('/files', filesRouter))을 후보로.
+        라우트 단위 규칙(mw_missing)은 같은 파일 안 비교라서, 파일 전체가 빠진 경우를 못 본다."""
+        g = self.g
+        by_file = defaultdict(list)                  # (repo, 라우트 정의 파일) → 진입점
+        for fid, p in profiles.items():
+            e = p["entry"]
+            if (e.get("framework") or "") in ("express", "fastify", "koa", "hono", "nestjs"):
+                by_file[(g.funcs[fid]["repo"], e.get("file"))].append(fid)
+        if not by_file:
+            return []
+        groups = defaultdict(list)                   # (repo, 부모 파일) → [(마운트, 자식 파일)]
+        for m in g.mounts:
+            if m.get("kind") != "mount" or not m.get("target"):
+                continue
+            for rr, ff, _v in g._target_files(m["repo"], m["file"], m["target"]):
+                if (rr, ff) in by_file and ff != m["file"]:
+                    groups[(m["repo"], m["file"])].append((m, ff))
+        out = []
+        for (repo, pfile), kids in groups.items():
+            stat = []
+            for m, ff in kids:
+                fids = by_file[(repo, ff)]
+                mws = set(x for f in fids for x in self._entry_mw(profiles[f]["entry"]))
+                mws |= {str(x).split("(")[0].split(".")[-1] for x in (m.get("middlewares") or [])}
+                has = any(self._perm_mw(x) for x in mws)
+                stat.append((m, ff, fids, has, sorted(x for x in mws if self._perm_mw(x))))
+            judged = [s for s in stat if not self._PUBLIC_PREFIX.search(s[0].get("prefix") or "")]
+            withmw = [s for s in judged if s[3]]
+            if len(judged) < 4 or len(withmw) * 3 < len(judged) * 2:      # 형제 2/3 이상이 미들웨어를 쓸 때만
+                continue
+            common = defaultdict(int)
+            for s in withmw:
+                for x in s[4]:
+                    common[x] += 1
+            top = [x for x, _n in sorted(common.items(), key=lambda kv: -kv[1])[:3]]
+            for m, ff, fids, has, _mws in judged:
+                if has:
+                    continue
+                ps = [profiles[f] for f in fids]
+                if any(pp["role"] or pp["owner_cmp"] for pp in ps):
+                    continue                          # 핸들러 안에서 권한/소유자 확인을 함
+                acting = [f for f, pp in zip(fids, ps) if pp["data"] or pp["state_actions"]]
+                if not acting:
+                    continue
+                writes = [f for f in acting if any(d["op"] == "write" for d in profiles[f]["data"])]
+                f0 = (writes or acting)[0]
+                p0 = profiles[f0]
+                routes = [f"{profiles[f]['entry'].get('method')} {profiles[f]['entry'].get('path')}" for f in fids][:6]
+                score = 7 + (1 if writes else 0)
+                out.append({
+                    "key": _key("AUTHZ", repo, pfile, m.get("line"), "mount-mw"),
+                    "type": "AUTHZ", "cat": "AUTHZ", "priority": "P1" if writes else "P2", "score": score,
+                    "title": f"{m.get('prefix') or ff} — 서브라우터 전체에 권한 미들웨어가 없음 (형제 {len(withmw)}/{len(judged)}개는 있음)",
+                    "repo": repo, "file": pfile, "line": m.get("line") or 0, "fid": f0, "fn": self.label(f0),
+                    "entry": self._entry_info(f0, p0),
+                    "flags": [f"같은 부모 라우터({pfile})에 마운트된 서브라우터 {len(withmw)}/{len(judged)}개는 라우트마다 "
+                              f"권한/인증 미들웨어({', '.join(top)})를 쓰는데, 이 서브라우터({ff})의 라우트에는 하나도 없음",
+                              "핸들러 안에서도 권한/소유자 확인이 보이지 않음" + (" — 데이터 변경까지 도달" if writes else "")],
+                    "evidence": [_ev("mount", f"마운트: {m.get('prefix', '')} → {m.get('target', '')}", repo, pfile, m.get("line") or 0)] +
+                                [_ev("route", r, repo, ff, profiles[f]["entry"].get("line") or 0) for r, f in zip(routes, fids)] +
+                                [_ev("sibling", f"형제 {s[0].get('prefix', '')}: {', '.join(s[4][:2])}", repo, pfile, s[0].get("line") or 0)
+                                 for s in withmw[:3]],
+                    "facts": {"baseline": False, "routes": routes, "siblings_with_mw": len(withmw), "siblings": len(judged)},
+                    "questions": ["낮은 권한의 사용자/API 키로 이 경로의 조회·삭제가 되는가?",
+                                  "권한 검사가 전역 미들웨어나 서비스 계층에 따로 있는가?"],
+                    "request_template": self._request(f0, p0, mode="plain"),
+                })
         return out
 
     def _state_flows(self, profiles) -> list[dict]:

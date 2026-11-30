@@ -1412,6 +1412,11 @@ class FileExtractor:
             if view is None:
                 return
             h = view["text"]
+            if re.fullmatch(r"[A-Za-z_]\w*", h):
+                # signurl_view = SignURL.as_view('signurl'); bp.add_url_rule('/x', view_func=signurl_view)
+                mv = re.search(rb"(?m)^[ \t]*" + re.escape(h.encode()) + rb"[ \t]*=[ \t]*([\w.]+\.as_view\()", self.src)
+                if mv:
+                    h = mv.group(1).decode("utf-8", "replace")
             meth = next((a["text"] for a in args if a.get("name") == "methods"), "")
             cls = re.match(r"^([\w.]+)\.as_view\(", h)
             self.routes.append({"framework": "fastapi/flask", "method": re.sub(r"[\[\]'\" ]", "", meth).upper() or "ANY",
@@ -1419,6 +1424,32 @@ class FileExtractor:
                                 "handler_ref": "" if cls else h.split(".")[-1], "handler_cls": cls.group(1).split(".")[-1] if cls else "",
                                 "as_view": bool(cls), "recv": call["recv"], "file": self.rel, "line": call["line"],
                                 "code": call["code"], "repo": self.repo})
+            return
+        if call["name"] == "add_resource" and len(args) >= 2 and not args[0]["literal"] and \
+                re.fullmatch(r"[\w.]+", args[0]["text"]) and any(a["literal"] and not a.get("name") for a in args[1:]):
+            # Flask-RESTful / Flask-RESTX: api.add_resource(Resource 클래스, '/path', '/path2', endpoint=...)
+            #   → 클래스의 get/post/put/patch/delete 메서드가 진입점
+            for a in args[1:]:
+                if a["literal"] and not a.get("name") and _strip_quotes(a["text"]).startswith("/"):
+                    self.routes.append({"framework": "flask", "method": "ANY", "path": _strip_quotes(a["text"]),
+                                        "handler_ref": "", "handler_cls": args[0]["text"].split(".")[-1], "as_view": True,
+                                        "recv": call["recv"], "file": self.rel, "line": call["line"], "code": call["code"],
+                                        "repo": self.repo})
+            return
+        if call["name"] in ("Route", "WebSocketRoute") and call["recv"] in ("", "routing", "starlette.routing") and \
+                args and args[0]["literal"] and _strip_quotes(args[0]["text"]).startswith("/"):
+            # Starlette: Route("/path", endpoint=self.handler | func | HTTPEndpoint 클래스, methods=[...])
+            view = next((a for a in args if a.get("name") == "endpoint"), None) or (args[1] if len(args) >= 2 and not args[1].get("name") else None)
+            if view is None:
+                return
+            h = view["text"].strip()
+            meth = next((a["text"] for a in args if a.get("name") == "methods"), "")
+            last = h.split(".")[-1]
+            is_cls = bool(re.fullmatch(r"[A-Z]\w*", last)) and not h.startswith("self.")
+            self.routes.append({"framework": "starlette", "method": re.sub(r"[\[\]'\" ]", "", meth).upper() or ("WS" if call["name"] == "WebSocketRoute" else "GET"),
+                                "path": _strip_quotes(args[0]["text"]), "handler_ref": "" if is_cls else last,
+                                "handler_cls": last if is_cls else "", "as_view": is_cls, "recv": call["recv"],
+                                "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
             return
         if call["name"] == "register" and len(args) >= 2 and args[0]["literal"] and re.search(r"(?i)router", call["recv"]):
             self.routes.append({"framework": "drf", "method": "VIEWSET", "path": "/" + _strip_quotes(args[0]["text"]).strip("^/"),
@@ -1909,6 +1940,8 @@ class FileExtractor:
                 self.visit_children(body, self.visit_php)
             self._cls_stack.pop()
             return
+        if ty == "array_creation_expression":
+            self._php_route_tuple(node)
         if ty == "property_declaration" and self._cls_stack:
             tnode = node.child_by_field_name("type")
             for el in node.named_children:
@@ -2020,6 +2053,27 @@ class FileExtractor:
         if ty in ("echo_statement", "print_intrinsic"):
             self.add_call(node, "echo", "", list(node.named_children), kind="output")
         self.visit_children(node, self.visit_php)
+
+    _PHP_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY"}
+
+    def _php_route_tuple(self, node: Node) -> None:
+        """라우트 표 배열: ['GET', '/path', 'Ns\\Controller@method'] (FastRoute 계열 설정 배열 — return [[ 'route' => [...] ], ...])"""
+        els = [c for c in node.named_children if c.type == "array_element_initializer"]
+        if len(els) != 3:
+            return
+        vals = []
+        for e in els:
+            if len(e.named_children) != 1 or e.named_children[0].type not in ("string", "encapsed_string"):
+                return
+            vals.append(_strip_quotes(_t(e.named_children[0], self.src)).strip())
+        verb, path, handler = vals
+        m = re.fullmatch(r"\\?([\w\\]+)(?:@|::)(\w+)", handler)
+        if verb.upper() not in self._PHP_VERBS or not path.startswith("/") or not m:
+            return
+        self.routes.append({"framework": "php-router", "method": verb.upper(), "path": path, "handler_ref": m.group(2),
+                            "handler_cls": m.group(1).split("\\")[-1], "handler_id": "", "middlewares": [],
+                            "file": self.rel, "line": node.start_point[0] + 1, "code": _t(node, self.src)[:200],
+                            "repo": self.repo})
 
     def _php_route_call(self, call: dict | None, anon: list[str]):
         """Laravel: Route::get('/x', [Ctrl::class, 'm']) / 'Ctrl@m' / 클로저, Slim/Lumen: $app->get(...)"""

@@ -1764,10 +1764,20 @@ class FileExtractor:
         else:
             if call["name"] not in self._HTTP_VERBS or not (self._ROUTER_RECV.match(recv) or recv in self._router_vars):
                 return
-            if not arg_nodes or arg_nodes[0].type not in ("string", "template_string"):
+            if not arg_nodes:
                 return
-            path = _strip_quotes(_t(arg_nodes[0], self.src))
-        if not path.startswith("/") and path != "*":
+            if arg_nodes[0].type == "array":
+                # router.put(['/', '/:id'], h) : 경로 배열 → 경로마다 같은 라우트
+                els = arg_nodes[0].named_children
+                if not els or any(e.type not in ("string", "template_string") for e in els):
+                    return
+                path = [_strip_quotes(_t(e, self.src)) for e in els]
+            elif arg_nodes[0].type in ("string", "template_string"):
+                path = _strip_quotes(_t(arg_nodes[0], self.src))
+            else:
+                return
+        paths = [x for x in (path if isinstance(path, list) else [path]) if x.startswith("/") or x == "*"]
+        if not paths:
             return
         handler_ref, handler_id, handler_qual = "", "", ""
         last = arg_nodes[-1]
@@ -1794,7 +1804,8 @@ class FileExtractor:
                     handler_ref, handler_qual = parts[-1], (parts[-2] if len(parts) >= 2 else "")
                     factory = True
         middlewares = [_t(a, self.src)[:60] for a in arg_nodes[1:-1] if a is not None]
-        self.routes.append({"framework": "fastify" if "fastify" in recv.lower() else "express", "method": call["name"].upper(),
+        for path in paths:
+            self.routes.append({"framework": "fastify" if "fastify" in recv.lower() else "express", "method": call["name"].upper(),
                             "path": path, "handler_ref": handler_ref, "handler_id": handler_id, "handler_cls": "",
                             "handler_qual": handler_qual, "middlewares": middlewares, "recv": recv, "factory": factory,
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})

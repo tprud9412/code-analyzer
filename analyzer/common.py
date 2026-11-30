@@ -8,6 +8,46 @@ from typing import Iterator
 
 import yaml
 
+try:                       # 있으면 빠른 JSON 직렬화 (보고서·AI 내보내기처럼 큰 출력용), 없으면 표준 json
+    import orjson as _orjson
+except ImportError:        # pragma: no cover
+    _orjson = None
+
+
+def _json_default(o):
+    if isinstance(o, (set, frozenset, tuple)):
+        return list(o)
+    return str(o)
+
+
+def dumps_bytes(obj) -> bytes:
+    """큰 JSON 출력용 (UTF-8 bytes). orjson 이 있으면 수 배 빠름; 의미는 json.dumps(ensure_ascii=False) 와 같음"""
+    if _orjson is not None:
+        try:
+            return _orjson.dumps(obj, default=_json_default, option=_orjson.OPT_NON_STR_KEYS)
+        except TypeError:
+            pass               # 64bit 넘는 정수 등 orjson 이 못 다루는 값 → 표준 json
+    import json
+    return json.dumps(obj, ensure_ascii=False, default=_json_default).encode("utf-8")
+
+
+def write_json(path, obj) -> None:
+    """큰 JSON 파일 저장 (들여쓰기 포함). orjson 이 있으면 수 배 빠름"""
+    if _orjson is not None:
+        try:
+            Path(path).write_bytes(_orjson.dumps(obj, default=_json_default,
+                                                 option=_orjson.OPT_NON_STR_KEYS | _orjson.OPT_INDENT_2))
+            return
+        except TypeError:
+            pass
+    import json
+    Path(path).write_text(json.dumps(obj, ensure_ascii=False, indent=1, default=_json_default), encoding="utf-8")
+
+
+def dumps_line(obj) -> str:
+    """JSONL 한 줄용 문자열"""
+    return dumps_bytes(obj).decode("utf-8")
+
 # 어디서든 제외 (의존성/도구 폴더)
 SKIP_DIRS = {
     ".git", "node_modules", "vendor", ".gradle", ".idea", ".vscode", "__pycache__", ".venv", "venv", ".next", ".nuxt",

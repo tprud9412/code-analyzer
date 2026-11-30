@@ -502,7 +502,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 <script>/*__VENDOR__*/</script>
 <script id="static-data" type="application/json">__STATIC_DATA__</script>
 <script>
-(function(){
+(async function(){
 "use strict";
 try{ if (window.cytoscapeDagre) cytoscape.use(window.cytoscapeDagre); }catch(e){}
 const $ = s => document.querySelector(s);
@@ -519,7 +519,21 @@ const authBadge = a => a ? `<span class="badge a-${a}" title="인증 판정">${A
 
 /* ================================================================ 데이터 소스 */
 let STATIC = null;
-try { const t = document.getElementById("static-data").textContent; if (t && t.trim()[0] === "{") STATIC = JSON.parse(t); } catch(e) {}
+try {
+  const el = document.getElementById("static-data"), t = el.textContent.trim();
+  if (el.dataset.enc === "gzip-b64" && t) {
+    // 보고서 데이터는 gzip+base64 로 압축되어 있음 → 브라우저 내장 DecompressionStream 으로 풂
+    let bytes;
+    try { bytes = await (await fetch("data:application/octet-stream;base64," + t)).blob(); }
+    catch(e) { const b = atob(t), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); bytes = new Blob([u]); }
+    STATIC = JSON.parse(await new Response(bytes.stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  } else if (t && t[0] === "{") STATIC = JSON.parse(t);
+} catch(e) {
+  console.error(e);
+  if (document.getElementById("static-data").dataset.enc) document.body.insertAdjacentHTML("afterbegin",
+    '<div style="padding:12px;background:#fee;color:#900">보고서 데이터를 풀지 못했습니다 (최신 Chrome/Edge/Firefox 필요). ' +
+    'CA_REPORT_COMPRESS=0 으로 다시 만들면 압축 없이 저장됩니다.</div>');
+}
 const LIVE = !STATIC;
 
 async function jget(path, params){

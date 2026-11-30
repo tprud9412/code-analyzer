@@ -2,7 +2,9 @@
 
 서명(아래 입력이 하나라도 바뀌면 새로 만든다):
   레포 캐시 메타(커밋·버전) · 인벤토리 · 분석 폴더/필터 · 별칭 파일 · 사용자 규칙(rules/*.yml) ·
-  승인된 호출 관계 보정/검증 함수 · 분석기 코드 · 캐시 버전
+  승인된 호출 관계 보정/검증 함수 · 그래프를 만드는 분석기 코드(아래) · 캐시 버전
+분석기 코드는 그래프 생성 모듈(graph.py·sinks.py·review/store.py)에서 import 로 닿는 파일만 본다.
+  → 보고서·인가 분석·DAST·대시보드 코드만 바뀐 업데이트 후 '이어서 하기'는 그래프를 다시 만들지 않는다.
 CA_GRAPH_SNAPSHOT=0 이면 끈다. 저장 중 메모리가 모자라면 저장만 건너뛴다(분석은 계속).
 """
 from __future__ import annotations
@@ -22,11 +24,76 @@ def _enabled() -> bool:
     return os.environ.get("CA_GRAPH_SNAPSHOT", "1") != "0"
 
 
+_PKG = Path(__file__).resolve().parent.parent          # analyzer/
+GRAPH_ROOTS = ("code/graph.py", "code/sinks.py", "review/store.py")   # run._build / server 가 그래프를 만들 때 쓰는 모듈
+
+
+def _imports(path: Path) -> set[Path]:
+    """한 모듈이 import 하는 analyzer 패키지 안의 파일 (함수 안 지연 import 포함)"""
+    import ast
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    out, here = set(), path.parent
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom):
+            if n.level:                                    # from .x import y / from ..x import y
+                base = here
+                for _ in range(n.level - 1):
+                    base = base.parent
+            elif n.module and n.module.split(".")[0] == _PKG.name:
+                base, n_mod = _PKG.parent, n.module      # from analyzer.code.x import y
+            else:
+                continue
+            mod = n.module or ""
+            cands = []
+            stem = base.joinpath(*mod.split(".")) if mod else base
+            cands.append(stem.with_suffix(".py") if mod else stem / "__init__.py")
+            cands.append(stem / "__init__.py")
+            for a in n.names:                              # from . import gsnap → ./gsnap.py
+                cands.append(stem / f"{a.name}.py")
+            out |= {c.resolve() for c in cands if c.is_file()}
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name.split(".")[0] == _PKG.name:
+                    stem = _PKG.parent.joinpath(*a.name.split("."))
+                    for c in (stem.with_suffix(".py"), stem / "__init__.py"):
+                        if c.is_file():
+                            out.add(c.resolve())
+    return out
+
+
+def graph_code_files() -> list[Path]:
+    """그래프 생성에 쓰이는 분석기 파일 (import 로 닿는 범위 전체)"""
+    seen, todo = set(), [(_PKG / r).resolve() for r in GRAPH_ROOTS if (_PKG / r).is_file()]
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        todo += [x for x in _imports(f) if x not in seen]
+        init = f.parent / "__init__.py"                    # 패키지 초기화 코드도 실행된다
+        if init.is_file() and init.resolve() not in seen:
+            todo.append(init.resolve())
+    return sorted(seen)
+
+
+def graph_code_hash() -> str:
+    h = hashlib.sha1()
+    for f in graph_code_files():
+        try:
+            h.update(f.relative_to(_PKG).as_posix().encode())
+            h.update(f.read_bytes())
+        except (OSError, ValueError):
+            h.update(b"?")
+    return h.hexdigest()
+
+
 def signature(root: Path, only, caches: list, inventory: dict, alias_paths: list, rules_dir: Path | None) -> str:
-    from .ckpt import _code_hash
     from .graph import CACHE_VERSION
     h = hashlib.sha1()
-    h.update(f"{CACHE_VERSION}|{_code_hash()}|{Path(root).resolve()}|{only or ''}".encode())
+    h.update(f"{CACHE_VERSION}|{graph_code_hash()}|{Path(root).resolve()}|{only or ''}".encode())
     for c in sorted(str(x) for x in caches):
         p = Path(c)
         meta = p.with_suffix(".meta")

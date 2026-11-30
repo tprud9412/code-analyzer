@@ -77,6 +77,21 @@ _CMP_RX = re.compile(r"([$@\w.\[\]'\"()>-]+)\s*(===?|!==?|\bis\s+not\b|\bis\b)\s
 _LIT = {"true", "false", "null", "nil", "none", "undefined"}
 
 
+# 확인-후-쓰기(check-then-act) 판정용 (_race_scan)
+_CTA_SKIP = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\s*\.\s*(includes|has|contains|containsKey|indexOf)\(|\)\s*(continue|next)\b\s*;?\s*$")
+_CTA_RE = re.compile(r"if\s*\(?\s*(!|not\s+)?\s*[\w$.\[\]'\"]+\.(includes|has|contains|exists|containsKey|indexOf|some|find)\(|"
+                             r"if\s*\(?\s*(!|not\s+)\s*(await\s+)?[\w$.]*(exists|findOne|find_one|count|isPresent|first)\w*\(|"
+                             r"if\s*\(?.*\b(count|length|size)\w*\(?\)?\s*(===?|==|<)\s*0|"
+                             # 개수 변수로 확인: const taken = await repo.countActiveInSlot(..); if (taken > 0) throw
+                             r"if\s*\(?\s*!?\s*(taken|existing|exists|conflicts?|clash\w*|dup\w*|already\w*|overlap\w*|booked)\s*(\)|>|>=|!=|==|:|$)|"
+                             # 개수 대 한도: if taken >= course.seat_limit / if Model.objects.filter(..).count() >= cap
+                             r"if\s*\(?.*(\.count\(\)|\bcount\b|\btaken\b|\bused\b|\b\w*_count\b)\s*(>=|>)\s*[\w.]*(limit|cap\w*|max\w*|quota|seats?)\w*|"
+                             # repo.overlapping_bookings(...) > 0 / exists_by_x(...) / conflicts(...).Any()
+                             r"if\s*\(?.*\b\w*(count|overlap|exist|conflict|duplicate|taken|clash|booked|reserved)\w*\s*\([^)]*\)\s*"
+                             r"(\)\s*)?(>|>=|!=|==)\s*0|"
+                             # 상태 확인 후 갱신: if (expense.Status != Approved) return / if order.state == 'paid': raise
+                             r"if\s*\(?.*\.\s*(status|state|Status|State|is_?paid|IsPaid|paid|used|redeemed|processed)\b\s*(!==?|==|!=|is\s+not|is)\s*")
+
 class _LiteralCmp:
     """비교식이 모두 null/불리언 상수와의 비교인 줄 (로그인 여부·플래그 확인 → 소유자 비교 아님).
     다른 값과의 비교(== $id 등)가 하나라도 있으면 해당 없음."""
@@ -271,6 +286,8 @@ class LogicAnalyzer:
         self.src = SourceCache(g.root)
         self.call_idx = {id(c): i for i, c in enumerate(g.calls)}
         self.cls_by_fid = {}
+        self._race_cache: dict = {}         # _race_scan: 함수별 스캔 결과 (진입점 사이 공유)
+        self._version_classes = None        # repo → @Version 필드가 있는 엔티티 클래스
         for lst in g.classes.values():
             for c in lst:
                 for m in c["methods"]:
@@ -1690,53 +1707,85 @@ class LogicAnalyzer:
         return out
 
     # ------------------------------------------------------------ 후보: 경쟁 조건 / 트랜잭션 / TOCTOU
+    def _race_scan(self, rf) -> dict:
+        """_race 용 함수별 스캔 결과 (진입점과 무관 → 캐시): 트랜잭션/잠금/RMW/TOCTOU/확인-후-쓰기 줄"""
+        hit = self._race_cache.get(rf)
+        if hit is not None:
+            return hit
+        rfn = self.g.funcs[rf]
+        body = self.src.body(rfn)
+        sc = {"ann_tx": None, "ann_lock": None, "tx_line": None, "locks": [], "rmw": [], "toctou": [],
+              "cta": [], "writer": False}
+        annos = " ".join("@" + a["name"] + "(" + " ".join(map(str, a.get("args", []))) + ")" for a in rfn.get("annotations", []))
+        c = self.cls_by_fid.get(rf)
+        cann = " ".join("@" + a["name"] for a in (c["annotations"] if c else []))
+        if TX_RE.search(annos + " " + cann):
+            sc["ann_tx"] = _ev("transaction", f"{self.label(rf)}: {annos or cann}"[:160], rfn["repo"], rfn["file"], rfn["line"])
+        if re.search(r"(?i)isolation\s*=\s*Isolation\.SERIALIZABLE|@Lock\b", annos):
+            sc["ann_lock"] = _ev("lock", f"{self.label(rf)}: {annos[:120]}", rfn["repo"], rfn["file"], rfn["line"])
+        for no, line in body:
+            st = line.strip()
+            if not st or st.startswith(("//", "#", "*")):
+                continue
+            if sc["tx_line"] is None and TX_RE.search(st):
+                sc["tx_line"] = _ev("transaction", st[:120], rfn["repo"], rfn["file"], no, st)
+            am = ATOMIC_SQL.search(st)
+            if LOCK_RE.search(st) or (am and re.search(r"(?i)\bWHERE\b.*\b" + re.escape(am.group(1)) + r"\b\s*(>=|>|<=|<)", st)):
+                sc["locks"].append(_ev("lock", "잠금/원자적 갱신", rfn["repo"], rfn["file"], no, st))
+            # (SET qty = qty - ? 이지만 WHERE qty >= ? 조건이 없으면 보호로 치지 않음: 앞단 확인과 분리돼 초과 차감 가능)
+            st_nostr = _STR_LIT.sub('""', st)
+            # 제네릭 타입 표기(Promise<Appointment>, List<Item>)는 비교 연산자가 아니다
+            st_nostr = re.sub(r"<\s*[A-Z][\w.]*(?:\s*(?:<|>|,|\[\]|\?)(?:\s*[\w.]+)?)*\s*>+", " ", st_nostr)   # 빈 단어 뒤 \s* 겹침 제거
+            if _counter_hit(st_nostr) and ARITH_RE.search(st_nostr):
+                sc["rmw"].append(_ev("read-modify-write", "한정 자원 값 계산/비교", rfn["repo"], rfn["file"], no, st))
+            if EXISTS_RE.search(st):
+                sc["toctou"].append((rf, no, st))
+        for no, line in body:
+            if _CTA_SKIP.search(line):
+                continue
+            if _CTA_RE.search(line):
+                sc["cta"].append((rf, no, line.strip()))
+        sc["writer"] = any(dc["op"] == "write" for dc in self.data_calls(rf))
+        self._race_cache[rf] = sc
+        return sc
+
     def _race(self, fid, p) -> list[dict]:
         g, fn, e = self.g, self.g.funcs[fid], p["entry"]
         out = []
         reach = [(rf, d) for rf, d, _ in self.reach(fid) if d <= 3]
         texts, prot, tx_ev, rmw, toctou, writers = {}, [], [], [], [], set()
+        cta = []
         for rf, d in reach:
             rfn = g.funcs[rf]
             if rfn.get("kind") == "mybatis":
                 continue
-            body = self.src.body(rfn)
-            texts[rf] = body
-            annos = " ".join("@" + a["name"] + "(" + " ".join(map(str, a.get("args", []))) + ")" for a in rfn.get("annotations", []))
-            c = self.cls_by_fid.get(rf)
-            cann = " ".join("@" + a["name"] for a in (c["annotations"] if c else []))
-            if TX_RE.search(annos + " " + cann):
-                tx_ev.append(_ev("transaction", f"{self.label(rf)}: {annos or cann}"[:160], rfn["repo"], rfn["file"], rfn["line"]))
-            if re.search(r"(?i)isolation\s*=\s*Isolation\.SERIALIZABLE|@Lock\b", annos):
-                prot.append(_ev("lock", f"{self.label(rf)}: {annos[:120]}", rfn["repo"], rfn["file"], rfn["line"]))
-            for no, line in body:
-                st = line.strip()
-                if not st or st.startswith(("//", "#", "*")):
-                    continue
-                if TX_RE.search(st) and not tx_ev:
-                    tx_ev.append(_ev("transaction", st[:120], rfn["repo"], rfn["file"], no, st))
-                am = ATOMIC_SQL.search(st)
-                if LOCK_RE.search(st) or (am and re.search(r"(?i)\bWHERE\b.*\b" + re.escape(am.group(1)) + r"\b\s*(>=|>|<=|<)", st)):
-                    prot.append(_ev("lock", "잠금/원자적 갱신", rfn["repo"], rfn["file"], no, st))
-                # (SET qty = qty - ? 이지만 WHERE qty >= ? 조건이 없으면 보호로 치지 않음: 앞단 확인과 분리돼 초과 차감 가능)
-                st_nostr = _STR_LIT.sub('""', st)
-                # 제네릭 타입 표기(Promise<Appointment>, List<Item>)는 비교 연산자가 아니다
-                st_nostr = re.sub(r"<\s*[A-Z][\w.]*(?:\s*(?:<|>|,|\[\]|\?)(?:\s*[\w.]+)?)*\s*>+", " ", st_nostr)   # 빈 단어 뒤 \s* 겹침 제거
-                if _counter_hit(st_nostr) and ARITH_RE.search(st_nostr):
-                    rmw.append(_ev("read-modify-write", "한정 자원 값 계산/비교", rfn["repo"], rfn["file"], no, st))
-                if EXISTS_RE.search(st):
-                    toctou.append((rf, no, st))
-            for dc in self.data_calls(rf):
-                if dc["op"] == "write":
-                    writers.add(rf)
+            sc = self._race_scan(rf)
+            texts[rf] = self.src.body(rfn)        # 본문은 캐시하지 않음 (메모리)
+            if sc["ann_tx"]:
+                tx_ev.append(dict(sc["ann_tx"]))
+            if sc["ann_lock"]:
+                prot.append(dict(sc["ann_lock"]))
+            if sc["tx_line"] and not tx_ev:
+                tx_ev.append(dict(sc["tx_line"]))
+            prot += [dict(x) for x in sc["locks"]]
+            rmw += [dict(x) for x in sc["rmw"]]
+            toctou += sc["toctou"]
+            cta += sc["cta"]
+            if sc["writer"]:
+                writers.add(rf)
         # @Version 필드가 있는 엔티티를 쓰는지
-        for lst in g.classes.values():
-            for c in lst:
-                if c["repo"] == fn["repo"] and any(a.get("name") == "Version" for v in (c.get("field_annos") or {}).values() for a in v):
-                    # 원문 SQL 로 갱신하면(jdbc.update("UPDATE items SET ...")) JPA @Version 이 적용되지 않는다
-                    if any(re.search(r"(?i)[\"']\s*UPDATE\s+\w+\s+SET\b", l) for b in texts.values() for _, l in b):
-                        continue
-                    if any(c["name"] in " ".join(l for _, l in b) for b in texts.values()):
-                        prot.append(_ev("lock", f"엔티티 {c['name']} @Version (낙관적 잠금)", c["repo"], c["file"], c["line"]))
+        if self._version_classes is None:
+            self._version_classes = {}
+            for lst in g.classes.values():
+                for c in lst:
+                    if any(a.get("name") == "Version" for v in (c.get("field_annos") or {}).values() for a in v):
+                        self._version_classes.setdefault(c["repo"], []).append(c)
+        for c in self._version_classes.get(fn["repo"], ()):
+            # 원문 SQL 로 갱신하면(jdbc.update("UPDATE items SET ...")) JPA @Version 이 적용되지 않는다
+            if any(re.search(r"(?i)[\"']\s*UPDATE\s+\w+\s+SET\b", l) for b in texts.values() for _, l in b):
+                continue
+            if any(c["name"] in " ".join(l for _, l in b) for b in texts.values()):
+                prot.append(_ev("lock", f"엔티티 {c['name']} @Version (낙관적 잠금)", c["repo"], c["file"], c["line"]))
         reads = [d for d in p["data"] if d["op"] == "read"]
         writes = [d for d in p["data"] if d["op"] == "write"]
         base_score = (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + \
@@ -1780,26 +1829,6 @@ class LogicAnalyzer:
                               "같은 요청을 동시에 보내면 중복 처리되는가?"],
                 "request_template": self._request(fid, p, mode="plain") + "\n\n# DAST: 동시 전송 / 중간 단계 실패 유도 (잘못된 값으로 뒷 단계 실패)",
             })
-        cta = []
-        for rf, body in texts.items():
-            rfn = g.funcs[rf]
-            for no, line in body:
-                # 메모리 상수 컬렉션 검사 / 루프 필터 (if (FORBIDDEN_KEYS.has(k)) continue) 는 저장소 상태 확인이 아니다
-                if re.search(r"\b[A-Z][A-Z0-9_]{2,}\s*\.\s*(includes|has|contains|containsKey|indexOf)\(|\)\s*(continue|next)\b\s*;?\s*$", line):
-                    continue
-                if re.search(r"if\s*\(?\s*(!|not\s+)?\s*[\w$.\[\]'\"]+\.(includes|has|contains|exists|containsKey|indexOf|some|find)\(|"
-                             r"if\s*\(?\s*(!|not\s+)\s*(await\s+)?[\w$.]*(exists|findOne|find_one|count|isPresent|first)\w*\(|"
-                             r"if\s*\(?.*\b(count|length|size)\w*\(?\)?\s*(===?|==|<)\s*0|"
-                             # 개수 변수로 확인: const taken = await repo.countActiveInSlot(..); if (taken > 0) throw
-                             r"if\s*\(?\s*!?\s*(taken|existing|exists|conflicts?|clash\w*|dup\w*|already\w*|overlap\w*|booked)\s*(\)|>|>=|!=|==|:|$)|"
-                             # 개수 대 한도: if taken >= course.seat_limit / if Model.objects.filter(..).count() >= cap
-                             r"if\s*\(?.*(\.count\(\)|\bcount\b|\btaken\b|\bused\b|\b\w*_count\b)\s*(>=|>)\s*[\w.]*(limit|cap\w*|max\w*|quota|seats?)\w*|"
-                             # repo.overlapping_bookings(...) > 0 / exists_by_x(...) / conflicts(...).Any()
-                             r"if\s*\(?.*\b\w*(count|overlap|exist|conflict|duplicate|taken|clash|booked|reserved)\w*\s*\([^)]*\)\s*"
-                             r"(\)\s*)?(>|>=|!=|==)\s*0|"
-                             # 상태 확인 후 갱신: if (expense.Status != Approved) return / if order.state == 'paid': raise
-                             r"if\s*\(?.*\.\s*(status|state|Status|State|is_?paid|IsPaid|paid|used|redeemed|processed)\b\s*(!==?|==|!=|is\s+not|is)\s*", line):
-                    cta.append((rf, no, line.strip()))
         cta_prot = [x for x in prot if not re.search(r"\$inc|increment|decrement|Atomic|SET\s+\w+\s*=\s*\w+\s*[-+]",
                                                      str(x.get("code", "")) + str(x.get("detail", "")), re.I)]
         if cta and (writes or any(re.search(r"\.(update|save|insert|create|push|set)\w*\(", l) for b in texts.values() for _n, l in b)) \

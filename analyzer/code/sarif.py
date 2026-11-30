@@ -13,6 +13,8 @@ import json
 import re
 from pathlib import Path
 
+from ..common import write_json
+
 CWE = {"SQLI": 89, "NOSQLI": 943, "GRAPHQL": 943, "CMDI": 78, "PATH": 22, "LFI": 98, "SSRF": 918, "XSS": 79, "SSTI": 1336, "XXE": 611,
        "DESER": 502, "CODE": 94, "LDAP": 90, "XPATH": 643, "PROTO": 1321, "REDIRECT": 601, "HEADER": 113, "JNDI": 917,
        "REFLECT": 470, "AUTHZ": 285, "IDOR": 639, "MASS_ASSIGN": 915, "AUTH": 287, "CONFIG": 16, "DOS": 400, "RACE": 362,
@@ -168,5 +170,5 @@ def build_sarif(findings: list[dict], candidates: list[dict] | None = None, verd
 
 def write_sarif(path: Path, findings, candidates=None, verdicts=None, root: str = "") -> int:
     doc = build_sarif(findings, candidates, verdicts, root=root)
-    Path(path).write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(path, doc)
     return len(doc["runs"][0]["results"])

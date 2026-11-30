@@ -16,6 +16,8 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+from ..common import write_json
+
 SCHEMA = "code-analyzer/dast-targets@1"
 MARK = "dast7x31"                 # 반사 확인용 고유 문자열
 CALC, CALC_RES = "1337*7", "9359"  # 식 평가 확인 (SSTI/코드 실행)
@@ -208,6 +210,7 @@ class _Builder:
         self.priorities = set(priorities)
         self.profiles = getattr(g, "entry_profiles", None) or {}
         self.la = getattr(g, "_logic", None)
+        self._entry_spans = None
 
     # ------------------------------------------------------------ 공통
     def entry_of(self, c) -> str | None:
@@ -223,13 +226,18 @@ class _Builder:
                 if hit:
                     return hit
         # 템플릿 후보: 그 줄을 감싸는 함수가 진입점이면
-        best = None
-        for fid, fn in self.g.funcs.items():
-            if fn.get("repo") == c.get("repo") and fn.get("file") == c.get("file") and fid in self.g.entries and \
-                    fn["line"] <= int(c.get("line") or 0) <= (fn.get("end_line") or fn["line"]):
-                if best is None or fn["line"] > self.g.funcs[best]["line"]:
-                    best = fid
-        return best
+        if self._entry_spans is None:          # (repo, file) → 진입점 함수 범위 (후보마다 전체 함수를 훑지 않도록 한 번만 색인)
+            self._entry_spans = {}
+            for fid in self.g.entries:
+                fn = self.g.funcs.get(fid)
+                if fn:
+                    self._entry_spans.setdefault((fn.get("repo"), fn.get("file")), []).append(
+                        (fn["line"], fn.get("end_line") or fn["line"], fid))
+        best, ln = None, int(c.get("line") or 0)
+        for start, end, fid in self._entry_spans.get((c.get("repo"), c.get("file")), ()):
+            if start <= ln <= end and (best is None or start > best[0]):
+                best = (start, fid)
+        return best[1] if best else None
 
     def role_of(self, efid) -> str | None:
         p = self.profiles.get(efid) or {}
@@ -505,5 +513,5 @@ def _raw(req, auth) -> str:
 
 def write_dast(out_dir: Path, g, findings, cands, priorities=("P1", "P2"), name="dast_targets.json") -> dict:
     doc = _Builder(g, findings, cands, priorities).build()
-    (out_dir / name).write_text(json.dumps(doc, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    write_json(out_dir / name, doc)
     return doc["summary"]

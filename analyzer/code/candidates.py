@@ -10,6 +10,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from ..common import dumps_line, write_json
 from .logic import SourceCache, _ev, _key, analyze_logic
 
 PRIO_BY_VERDICT = {"STORED": "P1", "CONFIG": "P3", "CLIENT_SIDE": "P2", "EXTERNAL": "P1", "FRONTEND_CALLED": "P1", "DIRECT_FILE": "P1", "EXPOSURE_UNKNOWN": "P1", "INTERNAL_ENTRY": "P2",
@@ -225,34 +226,33 @@ def write_ai_export(g, cands: list[dict], blind: dict, out: Path) -> None:
     src = SourceCache(g.root)
     with open(ai / "candidates.jsonl", "w", encoding="utf-8") as fh:
         for c in cands:
-            fh.write(json.dumps({**c, "type_label": TYPE_LABEL.get(c["type"], c["type"]), "snippets": _snippets(src, c)},
-                                ensure_ascii=False) + "\n")
+            fh.write(dumps_line({**c, "type_label": TYPE_LABEL.get(c["type"], c["type"]), "snippets": _snippets(src, c)}) + "\n")
     with open(ai / "entries.jsonl", "w", encoding="utf-8") as fh:
         for fid, p in (getattr(g, "entry_profiles", None) or {}).items():
-            fh.write(json.dumps({"fid": fid, "method": p["entry"].get("method"), "path": p["entry"].get("path"),
+            fh.write(dumps_line({"fid": fid, "method": p["entry"].get("method"), "path": p["entry"].get("path"),
                                  "repo": p["entry"].get("repo"), "file": p["entry"].get("file"), "line": p["entry"].get("line"),
                                  "framework": p["entry"].get("framework"), "exposure": p["exposure"], "external_paths": p["ext_paths"],
                                  "auth": p["auth"]["status"], "auth_evidence": (p["auth"].get("evidence") or [])[:3],
                                  "inputs": p["inputs"], "role_checks": p["role"][:5], "principal_uses": p["principal"][:5],
                                  "owner_compares": p["owner_cmp"][:5], "data": [{k: v for k, v in d.items() if k != "fid"} for d in p["data"][:20]],
                                  "state_actions": p["state_actions"][:10], "session_reads": p["sess_r"][:10],
-                                 "session_writes": p["sess_w"][:10], "siblings": p.get("siblings", [])}, ensure_ascii=False) + "\n")
+                                 "session_writes": p["sess_w"][:10], "siblings": p.get("siblings", [])}) + "\n")
     with open(ai / "functions.jsonl", "w", encoding="utf-8") as fh:
         for fid, fn in g.funcs.items():
-            fh.write(json.dumps({"id": fid, "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "end_line": fn.get("end_line"),
+            fh.write(dumps_line({"id": fid, "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "end_line": fn.get("end_line"),
                                  "name": fn["name"], "cls": fn.get("cls"), "kind": fn["kind"], "lang": fn["lang"],
-                                 "params": fn.get("params"), "entry": bool(g.entries.get(fid))}, ensure_ascii=False) + "\n")
+                                 "params": fn.get("params"), "entry": bool(g.entries.get(fid))}) + "\n")
     with open(ai / "edges.jsonl", "w", encoding="utf-8") as fh:
         for e in g.edges:
-            fh.write(json.dumps({k: e.get(k) for k in ("src", "dst", "type", "confidence", "reason", "how", "repo", "file", "line", "code")
-                                 if e.get(k) not in (None, "")}, ensure_ascii=False) + "\n")
+            fh.write(dumps_line({k: e.get(k) for k in ("src", "dst", "type", "confidence", "reason", "how", "repo", "file", "line", "code")
+                                 if e.get(k) not in (None, "")}) + "\n")
     with open(ai / "unresolved.jsonl", "w", encoding="utf-8") as fh:
         for u in g.unresolved:
-            fh.write(json.dumps(u, ensure_ascii=False, default=str) + "\n")
+            fh.write(dumps_line(u) + "\n")
     with open(ai / "dropped.jsonl", "w", encoding="utf-8") as fh:      # 후보에서 빠진 항목 (다시 확인용)
         for d in getattr(g, "dropped", None) or []:
-            fh.write(json.dumps(d, ensure_ascii=False, default=str) + "\n")
-    (ai / "blindspots.json").write_text(json.dumps(blind, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            fh.write(dumps_line(d) + "\n")
+    write_json(ai / "blindspots.json", blind)
     guide = (Path(__file__).resolve().parent.parent / "review" / "AI_GUIDE.md")
     if guide.exists():
         (ai / "AI_GUIDE.md").write_text(guide.read_text(encoding="utf-8"), encoding="utf-8")

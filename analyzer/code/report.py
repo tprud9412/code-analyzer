@@ -1,11 +1,15 @@
 """분석 결과를 JSON + 단일 HTML 뷰어로 출력."""
 from __future__ import annotations
 
+import base64
 import csv
+import gzip
 import json
+import os
 from collections import defaultdict
 from pathlib import Path
 
+from ..common import dumps_bytes, write_json
 from .graph import Graph
 
 VIEWER_DIR = Path(__file__).resolve().parent.parent / "viewer"
@@ -59,7 +63,7 @@ def _step_nodes(findings: list[dict]) -> set[str]:
 def write_findings(findings: list[dict], out_dir: Path) -> None:
     """findings.json / findings.csv — trace 직후 한 번(뒤 단계에서 멈춰도 결과가 남도록), 보고서 끝에서 다시 쓴다"""
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "findings.json").write_text(json.dumps(findings, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(out_dir / "findings.json", findings)
     with open(out_dir / "findings.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["score", "verdict", "category", "severity", "confidence", "source_confirmed", "auth",
@@ -210,7 +214,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     from .candidates import blind_spots, build_candidates, write_ai_export
     cands = build_candidates(g, findings, ckpt_dir=out_dir)
     blind = blind_spots(g, findings)
-    (out_dir / "candidates.json").write_text(json.dumps(cands, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(out_dir / "candidates.json", cands)
     try:
         from .sarif import write_sarif
         n_sarif = write_sarif(out_dir / "results.sarif", findings, cands, root=str(root))
@@ -224,7 +228,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
         print(f"[dast] DAST 입력 → {out_dir / 'dast_targets.json'} (대상 {ds['targets']}건, 전수 점검용 dast_targets_all.json)")
     except Exception as e:  # noqa: BLE001
         print(f"[dast] 생성 실패: {e}")
-    (out_dir / "blindspots.json").write_text(json.dumps(blind, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    write_json(out_dir / "blindspots.json", blind)
     with open(out_dir / "candidates.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["priority", "score", "type", "category", "title", "repo", "file", "line", "function", "method", "path",
@@ -295,11 +299,22 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     tpl = (VIEWER_DIR / "dashboard.html").read_text(encoding="utf-8")
     vendor = "\n".join((VIEWER_DIR / "vendor" / n).read_text(encoding="utf-8")
                        for n in ("cytoscape.min.js", "dagre.min.js", "cytoscape-dagre.js"))
-    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    raw = dumps_bytes(data)
     # 데이터를 먼저 넣으면 vendor 코드 안의 우연한 문자열과 충돌할 수 있으므로 자리표시자를 분리해서 치환
     head, tail = tpl.split("__STATIC_DATA__", 1)
-    html = head.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script")) + payload + tail
+    head = head.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script"))
+    if os.environ.get("CA_REPORT_COMPRESS", "1") != "0":
+        # 큰 JSON 을 gzip+base64 로 내장 (보통 1/8~1/10 크기) → 브라우저가 열 때 DecompressionStream 으로 풀어 사용
+        payload = base64.b64encode(gzip.compress(raw, compresslevel=3))
+        mark = '<script id="static-data" type="application/json">'
+        assert head.endswith(mark)
+        head = head[:-len(mark)] + '<script id="static-data" type="application/json" data-enc="gzip-b64">'
+    else:
+        payload = raw.replace(b"</", b"<\\/")
     out = out_dir / "report.html"
-    out.write_text(html, encoding="utf-8")
-    print(f"[report] {out}  ({out.stat().st_size / 1e6:.1f} MB, 취약점 {len(shown)}건 표시)")
+    with open(out, "wb") as fh:
+        fh.write(head.encode("utf-8"))
+        fh.write(payload)
+        fh.write(tail.encode("utf-8"))
+    print(f"[report] {out}  ({out.stat().st_size / 1e6:.1f} MB, 데이터 원본 {len(raw) / 1e6:.1f} MB, 취약점 {len(shown)}건 표시)")
     return out

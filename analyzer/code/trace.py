@@ -35,7 +35,8 @@ VERDICT_LABEL = {
     "LIMIT": "탐색 한도 도달",
 }
 AUTH_WEIGHT = {"REQUIRED": 0.55, "LIKELY": 0.75, "UNKNOWN": 1.0, "PUBLIC": 1.15}
-AUTH_LABEL = {"REQUIRED": "인증 필요", "LIKELY": "인증 추정", "UNKNOWN": "인증 미확인", "PUBLIC": "인증 없음(공개)"}
+AUTH_LABEL = {"REQUIRED": "인증 필요", "LIKELY": "인증 추정", "UNKNOWN": "인증 미확인", "PUBLIC": "인증 없음(공개)",
+              "NONE": "인증 장치 없음", "N/A": "해당 없음(비 HTTP·테스트)", "UNPROTECTED": "인증 미적용(공개 추정)"}
 MAX_DEPTH = 25
 MAX_STATES = 3000
 MAX_TERMINALS = 40
@@ -344,7 +345,13 @@ def _const_call_idents(fn: dict, a: dict, ids: list, cat: str) -> list:
             drop.update(c.get("idents") or [])        # dto.getAge() 인데 age 에 @Min/@Pattern 등 검증이 있음
             rest = rest.replace(c.get("text", "") or "\x00", " ")
             continue
-        callee, rec = _callee_of(fn, a.get("line", 0), c["name"])
+        callee, rec = _callee_of(fn, c.get("line") or a.get("line", 0), c["name"])
+        if callee is None and not c.get("line"):
+            # 여러 줄 대입식 (const sql = '...' +\n  orderClause(sort) +\n ' LIMIT ?'): 호출 줄이 대입 시작 줄과 다르다
+            for ln in range(a.get("line", 0) + 1, a.get("line", 0) + 12):
+                callee, rec = _callee_of(fn, ln, c["name"])
+                if callee is not None:
+                    break
         rf = _ret_flow(callee, cat) if callee else None
         if rf is not None and not rf[1] and rec is not None:
             # 반환값이 특정 파라미터에서만 온다 → 그 인자 식별자만 남기고 나머지(수신자, 다른 인자)는 버림
@@ -763,7 +770,7 @@ class Tracer:
                   "code": e["code"], "confidence": e["confidence"],
                   "label": f"{e['method']} {e['path']}",
                   "detail": f"{e['framework']} 진입점" + (f" / {e['note']}" if e["note"] else ""),
-                  "auth": au["status"], "auth_detail": ad.get("detail", ""),
+                  "auth": au["status"], "auth_sub": au.get("sub"), "auth_detail": ad.get("detail", ""),
                   "auth_evidence": au.get("evidence", [])}]
         status = ex["status"]
         if status == "EXTERNAL" and not ex.get("matches"):
@@ -851,7 +858,7 @@ class Tracer:
                                   "confidence": min([conf] + [s.get("confidence", "high") for s in tsteps],
                                                     key=lambda c: CONF_RANK.get(c, 3)),
                                   "source": src_hit or bool(idx) or mode == "taint",
-                                  "auth": tsteps[0].get("auth", "UNKNOWN")})
+                                  "auth": tsteps[0].get("auth", "UNKNOWN"), "auth_sub": tsteps[0].get("auth_sub")})
                 if verdict in ("EXTERNAL", "FRONTEND_CALLED", "DIRECT_FILE"):
                     continue
                 callers = [e for e in g.rev.get(fid, []) if e["type"] in ("http", "event")]
@@ -961,7 +968,8 @@ class Tracer:
         best = terminals[0]
         return {"verdict": best["verdict"], "verdict_label": VERDICT_LABEL[best["verdict"]],
                 "confidence": best["confidence"], "source_confirmed": any(t["source"] for t in terminals),
-                "auth": best.get("auth", "UNKNOWN"), "auth_label": AUTH_LABEL.get(best.get("auth", "UNKNOWN")),
+                "auth": best.get("auth", "UNKNOWN"), "auth_sub": best.get("auth_sub"),
+                "auth_label": AUTH_LABEL.get(best.get("auth_sub") or best.get("auth", "UNKNOWN")),
                 "sanitized_paths": sum(1 for t in terminals if t["verdict"] == "SANITIZED"),
                 "paths": terminals[:12], "path_count": len(terminals), "pruned": pruned[:20],
                 "pruned_count": len(pruned), "states": states}

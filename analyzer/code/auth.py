@@ -19,9 +19,39 @@ from . import sinks as S
 REQ_ANNOS = {"PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed", "Authenticated", "RequiresAuthentication",
              "RequiresPermissions", "RequiresRoles", "RequiresUser", "login_required", "permission_required",
              "jwt_required", "user_passes_test", "staff_member_required", "auth_required", "token_required",
-             "requires_auth", "UseGuards", "Roles", "Auth", "Authorized", "Authorize", "Security", "IsGranted"}
+             "requires_auth", "UseGuards", "Roles", "Auth", "Authorized", "Authorize", "Security", "IsGranted",
+             # Sa-Token / RuoYi / JeecgBoot / 사내 공통 프레임워크에서 흔한 이름
+             "SaCheckLogin", "SaCheckRole", "SaCheckPermission", "SaCheckSafe", "SaCheckBasic", "SaCheckOr",
+             "LoginRequired", "NeedLogin", "RequireLogin", "RequiresLogin", "CheckLogin", "LoginCheck", "Login",
+             "UserLoginToken", "LoginUser", "AuthCheck", "CheckAuth", "Authentication", "RequireAuth", "Authenticate",
+             "HasPermission", "HasRole", "HasAnyRole", "RequirePermission", "RequireRole", "PermissionCheck", "Permission",
+             "AdminOnly", "AdminRequired", "Protected", "Secure", "Secured", "AuthRequired", "TokenRequired", "JwtAuth",
+             "ApiAuth", "AccessControl", "PreAuth", "RequiresUser",
+             # Python / Ruby / PHP 데코레이터·필터
+             "admin_required", "staff_required", "superuser_required", "login_required_api", "fresh_jwt_required",
+             "jwt_optional_required", "verify_jwt_in_request", "auth_token_required", "roles_required", "roles_accepted",
+             "permissions_required", "http_auth_required", "requires_login", "authorized", "api_key_required",
+             "require_api_key", "require_oauth", "oauth_required", "protected", "secured"}
 PUB_ANNOS = {"PermitAll", "Public", "AllowAnonymous", "AnonymousAllowed", "SkipAuth", "NoAuth", "IgnoreAuth",
-             "csrf_exempt_public"}
+             "csrf_exempt_public",
+             "Anonymous", "AnonymousAccess", "PassToken", "SkipLogin", "NoLogin", "NotLogin", "NoNeedLogin", "WithoutLogin",
+             "AuthIgnore", "IgnoreToken", "IgnoreLogin", "LoginIgnore", "SaIgnore", "RequiresGuest", "IgnoreSecurity",
+             "PublicApi", "PublicEndpoint", "Unsecured", "Unauthenticated", "NoAuthentication", "NoToken", "OpenApi",
+             "NoAuthRequired", "AuthExempt", "auth_exempt", "public_route", "no_auth", "skip_auth", "allow_anonymous"}
+# Laravel 미들웨어 이름: 인증 또는 인증을 전제하는 역할/권한/검증 미들웨어 (guest 는 비로그인 전용 = 공개)
+_LARAVEL_AUTH_MW = re.compile(r"(?i)^(auth(\.\w+)?(:.*)?|admin\w*|role(:.*)?|roles?|permission(:.*)?|can:.+|ability:.+|abilities:.+|"
+                              r"scopes?:.+|verified|twofactor|2fa|mfa|password\.confirm|staff|moderator|superadmin|"
+                              r"auth\.(basic|session|jwt)|jwt(\.\w+)?|sanctum|passport|api_?key)$")
+# HTTP 요청이 아닌 진입점: 로그인 인증 대상이 아님 (메시지 소비자 / 모바일 컴포넌트 / 데스크톱 IPC / 배치)
+NON_HTTP_FW = {"message", "android", "ios", "electron", "cron", "scheduler", "batch", "cli", "task", "event", "ipc", "mq",
+               "kafka", "rabbitmq", "sqs", "jms", "celery", "sidekiq", "quartz"}
+# 라우트 단위 인증 적용 방식을 모두 모델링한 프레임워크 — 아무것도 안 걸리면 '인증 미적용(공개 추정)'
+_MODELED_FW = {"express", "fastify", "koa", "hapi", "nestjs", "fastapi/flask", "flask", "fastapi", "starlette", "litestar",
+               "bottle", "sanic", "aiohttp", "falcon", "tornado", "laravel", "slim", "rails", "sinatra", "grape", "gin", "echo",
+               "fiber", "chi", "gorilla", "go", "net/http", "aspnet", "aspnet-minimal", "nextjs-api", "nextjs-page"}
+# 테스트/예제 코드 안의 라우트 (운영 진입점 아님)
+_TEST_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|specs|testing|e2e|fixtures?|examples?|samples?|demo)(/|$)|"
+                        r"\.(test|spec)\.[jt]sx?$|_test\.(go|py)$|(^|/)test_[^/]+\.py$|Tests?\.(java|kt|cs|php)$")
 DECISIONS = {"permitAll": "PUBLIC", "anonymous": "PUBLIC", "authenticated": "REQUIRED", "fullyAuthenticated": "REQUIRED",
              "hasRole": "REQUIRED", "hasAnyRole": "REQUIRED", "hasAuthority": "REQUIRED", "hasAnyAuthority": "REQUIRED",
              "access": "REQUIRED", "denyAll": "REQUIRED", "rememberMe": "REQUIRED", "hasIpAddress": "REQUIRED"}
@@ -36,7 +66,10 @@ def _ant_regex(p: str) -> re.Pattern:
     p = p.strip()
     out, i = "", 0
     while i < len(p):
-        if p.startswith("**", i):
+        if p.startswith("/**/", i):
+            out += "(?:/.*)?/"             # Ant: /**/ 는 0개 이상 디렉터리 (/**/* 는 /queues 와도 맞음)
+            i += 4
+        elif p.startswith("**", i):
             out += ".*"
             i += 2
         elif p[i] == "*":
@@ -88,6 +121,7 @@ class AuthDetector:
         # 수신자 텍스트가 짧은(체인 앞쪽) 호출이 먼저 오도록 정렬한다 → 선언 순서 = 평가 순서
         calls_sorted = sorted(enumerate(g.calls), key=lambda x: (g.funcs.get(x[1]["caller"], {}).get("file", ""),
                                                                  x[1]["line"], len(x[1]["recv"])))
+        inter_lines, bare_inter = set(), []
         for _, c in calls_sorted:
             fn = g.funcs.get(c["caller"])
             if fn is None:
@@ -122,17 +156,40 @@ class AuthDetector:
                 im = re.search(r"addInterceptor\(\s*(?:new\s+)?([\w.]+)", recv)
                 iname = im.group(1) if im else recv
                 if S.auth_like(iname):
-                    pats = [_strip(a["text"]) for a in c["args"] if a["literal"]]
-                    pats += [p for a in c["args"] if not a["literal"] for p in re.findall(r"[\"'](/[^\"']*)", a["text"])]
+                    pats = self._pattern_args(repo, fn["file"], [a["text"] for a in c["args"]])
                     inc = pats if c["name"] == "addPathPatterns" else []
                     exc = pats if c["name"] == "excludePathPatterns" else []
                     if c["name"] == "excludePathPatterns":
                         im2 = re.search(r"addPathPatterns\(([^)]*)\)", recv)
                         if im2:
-                            inc = re.findall(r"[\"']([^\"']+)", im2.group(1))
+                            inc = self._pattern_args(repo, fn["file"], re.split(r",(?![^(]*\))", im2.group(1)))
                     self.inter_rules[repo].append((inc, exc, _ev(
                         "interceptor", f"{iname}: 포함 {inc or '-'} / 제외 {exc or '-'}", fn["file"], c["line"], repo,
                         c["code"])))
+                    inter_lines.add((repo, fn["file"], c["line"]))
+            # registry.addInterceptor(new AuthInterceptor()) — 경로 지정이 없으면 모든 요청에 적용
+            if c["name"] == "addInterceptor" and fn["lang"] in ("java", "kotlin") and c["args"]:
+                iname = re.sub(r"^new\s+|\(.*$", "", c["args"][0]["text"].strip())
+                if S.auth_like(iname.split(".")[-1]):
+                    bare_inter.append((repo, fn, c, iname))
+            # Apache Shiro: filterChainDefinitionMap.put("/api/**", "authc") / chainDefinition.addPathDefinition(..)
+            if c["name"] in ("put", "addPathDefinition") and len(c["args"]) >= 2 and c["args"][0]["literal"] and \
+                    c["args"][1]["literal"] and re.search(r"(?i)filterchain|chaindefinition|shiro|filterMap|definition", recv + " " + fn["name"]):
+                from .configs import _shiro_decision
+                pat, chain = _strip(c["args"][0]["text"]), _strip(c["args"][1]["text"])
+                dec = _shiro_decision(chain)
+                if dec and pat.startswith("/"):
+                    self.path_rules[repo].append(([pat], dec, _ev("shiro", f"Shiro 필터 체인 {pat} = {chain}", fn["file"], c["line"], repo, c["code"])))
+            # Spring Boot FilterRegistrationBean: reg.setFilter(new JwtFilter()); reg.addUrlPatterns("/api/*")
+            if c["name"] in ("addUrlPatterns", "setUrlPatterns") and fn["lang"] in ("java", "kotlin"):
+                body = " ".join(x["code"] for x in g._calls_by_caller.get(fn["id"], []))
+                fm = re.search(r"(?:setFilter\(\s*|FilterRegistrationBean\s*(?:<[^>]*>)?\s*\(\s*)(?:new\s+)?([\w.]+)", body)
+                if fm and S.auth_like(fm.group(1).split(".")[-1]):
+                    pats = [x for a in c["args"] for x in (re.findall(r"[\"']([^\"']+)", a["text"]) or [])]
+                    pats = [p[:-2] + "/**" if p.endswith("/*") else p for p in pats]
+                    if pats:
+                        self.inter_rules[repo].append((pats, [], _ev("filter-registration", f"FilterRegistrationBean {fm.group(1)} → {pats}",
+                                                                     fn["file"], c["line"], repo, c["code"])))
             # Express/Koa router.use(auth)
             if c["name"] == "use" and fn["lang"] in ("javascript", "typescript", "tsx"):
                 mws = [a["text"] for a in c["args"] if not a["literal"]]
@@ -143,6 +200,57 @@ class AuthDetector:
                     self.router_mw[(repo, fn["file"], recv)].append((c["line"], ev, path_lit))
                     if recv in ("app", "server") and not path_lit:
                         self.app_mw[repo].append(ev)
+        for repo, fn, c, iname in bare_inter:
+            chained = any(x["name"] in ("addPathPatterns", "excludePathPatterns") and "addInterceptor(" in (x.get("recv") or "") and
+                          iname.split(".")[-1] in x["recv"] for x in g._calls_by_caller.get(fn["id"], []))
+            if not chained:
+                self.inter_rules[repo].append((["/**"], [], _ev("interceptor", f"{iname}: 경로 지정 없음 → 모든 요청", fn["file"],
+                                                               c["line"], repo, c["code"])))
+        # 클래스 단위 전역 인증 필터
+        #   Servlet @WebFilter("/*") / @WebFilter(urlPatterns = {"/api/*"}) 인증 필터
+        #   JAX-RS @Provider ContainerRequestFilter (이름 바인딩 없으면 전역, 있으면 그 어노테이션이 붙은 리소스만)
+        #   Spring @Component OncePerRequestFilter/GenericFilterBean/Filter 인증 필터 (모든 요청에 등록됨 → 거부 여부는 본문에 달림: LIKELY)
+        self.name_bound = defaultdict(dict)     # repo -> {어노테이션 이름: ev}
+        self.global_filter = {}                  # repo -> ev (LIKELY)
+        for lst in g.classes.values():
+            for c in lst:
+                if not c["file"].endswith((".java", ".kt")):
+                    continue
+                anames = {a["name"] for a in c.get("annotations", [])}
+                bases = " ".join(c.get("bases") or [])
+                if not S.auth_like(c["name"]) and not re.search(r"(?i)auth|login|token|jwt|session|security|sso|permission", c["name"]):
+                    continue
+                if "WebFilter" in anames:
+                    a = next(a for a in c["annotations"] if a["name"] == "WebFilter")
+                    txt = " ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, (a.get("kv") or {}).values()))
+                    pats = [p[:-2] + "/**" if p.endswith("/*") else p for p in re.findall(r"(/[^\s\"',}\]]*)", txt)] or ["/**"]
+                    self.inter_rules[c["repo"]].append((pats, [], _ev("webfilter", f"@WebFilter {c['name']} → {pats}", c["file"], c["line"], c["repo"])))
+                elif re.search(r"\bContainerRequestFilter\b", bases) and ("Provider" in anames or "Component" in anames):
+                    binds = sorted(anames - {"Provider", "Priority", "PreMatching", "Component", "Singleton", "ApplicationScoped",
+                                             "Slf4j", "Named", "Inject", "Override", "SuppressWarnings", "Deprecated"})
+                    ev = _ev("jaxrs-filter", f"JAX-RS 인증 필터 {c['name']}" + (f" (@{', @'.join(binds)} 가 붙은 리소스)" if binds else " (전역)"),
+                             c["file"], c["line"], c["repo"])
+                    if binds:
+                        for b in binds:
+                            self.name_bound[c["repo"]][b] = ev
+                    else:
+                        self.inter_rules[c["repo"]].append((["/**"], [], ev))
+                elif re.search(r"\b(OncePerRequestFilter|GenericFilterBean|Filter|HandlerInterceptor\w*|AbstractAuthenticationProcessingFilter)\b", bases) and \
+                        anames & {"Component", "Service", "Configuration"}:
+                    self.global_filter.setdefault(c["repo"], _ev("global-filter", f"전역 등록 인증 필터 {c['name']} ({bases[:40]})",
+                                                                 c["file"], c["line"], c["repo"]))
+        # ASP.NET Core 전역 인증: FallbackPolicy = RequireAuthenticatedUser / Filters.Add(new AuthorizeFilter()) /
+        # MapControllers().RequireAuthorization() — [AllowAnonymous] 가 없는 모든 엔드포인트에 적용
+        self.cs_global = {}
+        for repo, file in sorted({(f["repo"], f["file"]) for f in g.funcs.values() if f["file"].endswith(".cs")}):
+            if repo in self.cs_global:
+                continue
+            lines = g._file_lines(repo, file) or []
+            txt = "\n".join(lines)
+            m = re.search(r"FallbackPolicy\s*=\s*[^;]*RequireAuthenticatedUser|Filters\.Add\(\s*new\s+AuthorizeFilter|"
+                          r"Map(Controllers|RazorPages|ControllerRoute|DefaultControllerRoute|Hub<[^>]*>)\([^;]*\)\s*\.RequireAuthorization\(", txt)
+            if m:
+                self.cs_global[repo] = _ev("aspnet-global", f"전역 인증 정책: {m.group(0)[:80]}", file, txt.count("\n", 0, m.start()) + 1, repo)
         # Flask/Quart before_request (블루프린트/앱 단위 공통 검사)
         self.before_req = defaultdict(list)
         for fid, fn in g.funcs.items():
@@ -218,6 +326,42 @@ class AuthDetector:
                         "interceptor-xml", f"<mvc:interceptor> {it['cls']} 포함 {it['include']} 제외 {it['exclude']}",
                         it["file"], it["line"], repo)))
 
+    def _pattern_args(self, repo: str, file: str, texts) -> list:
+        """경로 패턴 인자들: "/api/**" 리터럴 / 상수 이름(LOGIN_PATH, Const.WHITE_LIST) / 배열·목록 식 안의 리터럴"""
+        out = []
+        for t in texts:
+            t = (t or "").strip()
+            if re.fullmatch(r"[\"'][^\"']*[\"']", t):
+                out.append(_strip(t))
+            elif re.fullmatch(r"[\w.]+", t) and not re.fullmatch(r"\d+", t):
+                out += self._const_strings(repo, file, t.split(".")[-1])
+            else:
+                out += re.findall(r"[\"'](/[^\"']*|\*[^\"']*)[\"']", t)
+        return out
+
+    def _const_strings(self, repo: str, file: str, name: str) -> list:
+        """상수 이름의 문자열 값(들): static final String X = "/api/**"; / String[] X = {"/a", "/b"}; / List.of(...) / Arrays.asList(...)
+        같은 파일 먼저, 없으면 레포의 Java/Kotlin 파일 (캐시)"""
+        cache = self.__dict__.setdefault("_cs_cache", {})
+        k = (repo, name)
+        if k in cache:
+            return cache[k]
+        rx = re.compile(rf"\b{re.escape(name)}\s*(?::\s*[\w<>\[\]]+\s*)?=\s*(?:new\s+String\s*\[\s*\]\s*)?"
+                        r"(\"[^\"]*\"|\{[^}]*\}|(?:List|Set|Arrays|Lists|ImmutableList|Sets)\.\w+\([^)]*\)|(?:listOf|arrayOf|setOf)\([^)]*\))")
+        files = [file] + sorted({f["file"] for f in self.g.funcs.values() if f["repo"] == repo and f["file"].endswith((".java", ".kt"))
+                                 and f["kind"] == "file" and f["file"] != file})
+        out = []
+        for fl in files:
+            txt = "\n".join(self.g._file_lines(repo, fl) or [])
+            if name not in txt:
+                continue
+            m = rx.search(txt)
+            if m:
+                out = [p for p in re.findall(r"\"([^\"]*)\"", m.group(1)) if p.startswith("/")]
+                break
+        cache[k] = out
+        return out
+
     # ---------------------------------------------------------------- 판정
     def _anno_decision(self, annos, where, fn) -> tuple[str, dict] | None:
         for a in annos:
@@ -286,6 +430,13 @@ class AuthDetector:
         d = self._anno_decision(annos, "메서드", fn)
         if d:
             return result(*d)
+        # 1-1. JAX-RS 이름 바인딩 인증 필터: @Secured(사용자 정의) 가 메서드/클래스에 붙음
+        nb = self.name_bound.get(repo) or {}
+        if nb:
+            cann = [a["name"] for cc in (self.g._chain_of(c) if c else []) for a in cc["annotations"]]
+            hit = next((x for x in [a["name"] for a in annos] + cann if x in nb), None)
+            if hit:
+                return result("REQUIRED", {**nb[hit], "detail": f"@{hit} → {nb[hit]['detail']}"})
         for p, dv in list((fn.get("param_defaults") or {}).items()) + list((fn.get("param_types") or {}).items()):
             dv = str(dv)
             if re.search(r"\b(Depends|Security)\(", dv) and S.auth_like(re.sub(r"^.*?(Depends|Security)\(", "", dv)):
@@ -324,15 +475,40 @@ class AuthDetector:
             for cc in chain:
                 for mid in self.g.methods.get((cc["repo"], cc["name"], "__construct"), []):
                     for call in g._calls_by_caller.get(mid, []):
-                        if call["name"] == "middleware" and any(S.auth_like(_strip(a["text"])) for a in call["args"]):
+                        if call["name"] == "middleware" and any(_mw_auth(a["text"]) for a in call["args"]):
                             return result("REQUIRED", _ev("laravel", f"{cc['name']} 생성자 middleware", g.funcs[mid]["file"],
                                                           call["line"], repo, call["code"]))
+            # 생성자/초기화 훅에서 인증 호출 또는 로그인 확인 후 거부 (모든 액션보다 먼저 실행)
+            #   CodeIgniter $this->api->auth() / if (!$this->session->userdata('logged_in')) redirect('login')
+            #   Yii/Cake beforeAction·beforeFilter, Python __init__/dispatch, Java 생성자
+            for cc in chain:
+                for mname in ("__construct", "__init__", "initialize", "init", "beforeAction", "beforeFilter", "dispatch",
+                              "_remap", "before", "setup", cc["name"]):
+                    for mid in self.g.methods.get((cc["repo"], cc["name"], mname), []):
+                        mf = g.funcs.get(mid)
+                        if mf is None or mid == fid:
+                            continue
+                        for call in g._calls_by_caller.get(mid, []):
+                            nm = call["name"]
+                            if nm in ("__construct", "parent", "load", "library", "model", "helper", "database"):
+                                continue
+                            # 동사형 인증 호출만 (생성자의 DI·클라이언트 생성 new AuthClient() 같은 것은 제외)
+                            if (S.auth_like(nm) and re.match(r"(?i)^(check|require|ensure|verify|validate|assert|must|auth|is_?log|"
+                                                             r"login|authenticate|authorize|guard|protect)", nm)) or \
+                                    re.match(r"(?i)^(auth|authenticate|authorize|check_?(auth|login|session|token|permission)\w*|"
+                                                           r"require_?(login|auth|user)\w*|ensure_?(login|auth)\w*|verify_?(token|session)\w*|"
+                                                           r"is_?logged_?in_?or_?\w+|login_?required)$", nm):
+                                return result("REQUIRED", _ev("constructor", f"{cc['name']}.{mname}() 에서 인증 호출 {call['recv'] + '.' if call['recv'] else ''}{nm}()",
+                                                              mf["file"], call["line"], repo, call["code"]))
+                        bg = self._body_guard(mf, 1)
+                        if bg:
+                            return result("REQUIRED", {**bg, "detail": f"{cc['name']}.{mname}(): {bg['detail']}"})
         # 3. 라우트 미들웨어 (Express/Laravel)
         note = e.get("note", "")
         if note.startswith("미들웨어:"):
             mws = [m.strip() for m in note[5:].split(",")]
             pub = [m for m in mws if S.public_like(m)]
-            am = [m for m in mws if not S.public_like(m) and (S.auth_like(m.split("(")[0]) or
+            am = [m for m in mws if not S.public_like(m) and (S.auth_like(m.split("(")[0]) or _mw_auth(m) or
                   any(S.auth_like(t) for t in re.findall(r"[A-Za-z_][\w:]*", m)))]
             # 라우트 단위 명시적 예외(AllowAnonymous / withoutMiddleware / auth:false / nopriv / unless·ignore 경로)는 그룹 인증보다 우선
             explicit = [m for m in mws if re.match(r"(?i)(AllowAnonymous|withoutMiddleware|public\(|optional_auth)", m)]
@@ -349,6 +525,8 @@ class AuthDetector:
         # 3-1. 프레임워크 전역 설정
         if e["framework"] == "nestjs" and repo in self.global_guard:
             return result("REQUIRED", self.global_guard[repo])
+        if fn["file"].endswith((".cs", ".cshtml")) and repo in self.cs_global:
+            return result("REQUIRED", self.cs_global[repo])
         if e["framework"] in ("drf", "django") and repo in self.drf_default:
             return result("REQUIRED", self.drf_default[repo], evid)
         if fn["lang"] == "python":
@@ -391,6 +569,8 @@ class AuthDetector:
         # 8. 추정
         if evid:
             return result("LIKELY", evid[0], evid)
+        if self.global_filter.get(repo) and fn["lang"] in ("java", "kotlin"):
+            return result("LIKELY", self.global_filter[repo])
         if c:
             for cc in self.g._chain_of(c)[1:]:
                 if S.auth_like(cc["name"]):
@@ -416,13 +596,22 @@ class AuthDetector:
                     return result("LIKELY", _ev("php-include", "인증/세션 체크 파일 include", fn["file"], call["line"], repo, call["code"]))
                 if "$_SESSION" in call["code"] and re.search(r"(?i)header|exit|die|redirect|location", call["code"]):
                     return result("LIKELY", _ev("php-session", "세션 검사 후 리다이렉트/종료", fn["file"], call["line"], repo, call["code"]))
+        # 9. 로그인 인증 대상이 아닌 진입점: HTTP 가 아님 / 테스트·예제 코드 / 직접 접근이 막힌 PHP 파일
+        na = self._not_applicable(fn, e)
+        if na:
+            return {"status": "UNKNOWN", "sub": "N/A", "decisive": na, "evidence": [na]}
         return {"status": "UNKNOWN", "decisive": None, "evidence": []}
 
     # 강한 주체: 그 자체가 로그인 상태 (어떤 거부든 인증 검사)
     _BG_STRONG = re.compile(r"(?i)(\bsession\b|getServerSession|getSession|\bauth\(\)|is_?authenticated|logged_?in|isLoggedIn|"
                             r"ForContext|\$_SESSION|Auth::check|is_user_logged_in|current_?user|currentUser|"
                             r"(req|request|ctx|context|locals|ctx\.state)\.(user|session|auth|principal|identity)\b|"
-                            r"context\[:current_user\]|\bprincipal\b|\bclaims\b|\bidentity\b)")
+                            r"context\[:current_user\]|\bprincipal\b|\bclaims\b|\bidentity\b|"
+                            # Java/Spring/Servlet · Shiro · Rails/Devise · Laravel · CodeIgniter · Django · Go
+                            r"getAuthentication\(|SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|isUserInRole\(|"
+                            r"getSubject\(\)|isAnonymous|is_anonymous|user_signed_in\?|signed_in\?|logged_in\?|"
+                            r"Auth::guest|auth\(\)->guest|auth\(\)->check|->logged_in\(|userdata\(|is_?guest|isGuest|"
+                            r"request\.user\.is_authenticated|UserFromContext|FromContext\(|GetUser\(|MustGetUser)")
     # 약한 주체(user 등): 거부가 401/403/로그인 이동이어야 인증 검사 (404·일반 예외는 조회 실패일 수 있음)
     _BG_WEAK = re.compile(r"(?i)\b(user|token|jwt|auth)\b")
     _BG_EXIT_AUTH = re.compile(r"(?i)\b(401|403|unauthori[sz]ed|unauthenticated|forbidden|not_?authenticated|"
@@ -433,7 +622,14 @@ class AuthDetector:
                           r"ensure_logged_in|requireAuth\w*|ensureAuth\w*|checkLogin|check_login|requireLogin|auth_required|"
                           r"requireUser\w*|assertLoggedIn|must_login|auth_redirect|require_authentication|protected!|"
                           r"authorize!|requireSession|require_?(user_?)?session|ensure_?(user|session|signed_?in)\w*|"
-                          r"verify_?(jwt|token|session)\w*|login_required!?)(?![\w])")
+                          r"verify_?(jwt|token|session)\w*|login_required!?|"
+                          # Sa-Token / Shiro / 사내 공통 유틸 / Laravel / Django / Go
+                          r"StpUtil\.check\w+|StpUtil\.checkLogin|SecurityUtils\.getSubject\(\)\.check\w+|checkPermission|"
+                          r"checkRole|check_?permission|check_?role|requirePermission|require_?role|assertAuth\w*|"
+                          r"authorize|Gate::authorize|\$this->authorize|verifyToken|validateToken|checkToken|check_?token|"
+                          r"authenticateRequest|ensureAuthenticated|isAuthenticatedOrFail|mustAuth\w*|MustLogin|RequireLogin|"
+                          r"LoginRequired|CheckAuth|checkAuth|check_?auth|auth_?check|loginCheck|chkLogin|chk_?login|sessionCheck|"
+                          r"session_?check|is_?login_?check)(?![\w])")
     # 본문 앞에서 이미 위험한 일을 한 뒤의 검사는 보호가 아니다 (apollo resolver 가 실행 후 user 확인 등)
     _BG_DANGER = re.compile(r"\b(exec\w*|spawn\w*|system|popen|shell_exec|passthru|query|execute|eval|getoutput|check_output|"
                             r"Command|Start|run|write|send|fetch|unlink|rm|delete\w*|save|update\w*)\s*[(`]")
@@ -447,7 +643,9 @@ class AuthDetector:
             src = self.g._fn_src(fn) or ""
         except Exception:  # noqa: BLE001
             return None
-        lines = [ln for ln in src.split("\n") if ln.strip() and not ln.strip().startswith(("//", "#", "*", "/*"))][:13]
+        # 레거시 PHP 파일은 include/변수 준비 뒤에 세션 검사가 오는 경우가 많아 더 길게 본다
+        nmax = 40 if fn.get("kind") == "file" else 13
+        lines = [ln for ln in src.split("\n") if ln.strip() and not ln.strip().startswith(("//", "#", "*", "/*"))][:nmax]
         for i, ln in enumerate(lines):
             st = ln.strip()
             seg = re.sub(r"^.*?\{\s*(?=if\b)", "", st) if i == 0 else st     # 한 줄 람다: (req,res) => { if (!req.user) …
@@ -466,8 +664,12 @@ class AuthDetector:
                                        fn["line"] + i, fn["repo"], st)
             if not re.search(r"(?i)^\s*(if|unless|guard)\b|\bunless\b|\bor\s+(raise|abort|halt)\b", seg):
                 continue
-            if not re.search(r"(?i)!|\bnot\b|\bunless\b|==\s*(nil|null|None|false)|===\s*(null|undefined)|is\s+None|\bempty\(", seg):
+            if not re.search(r"(?i)!|\bnot\b|\bunless\b|==\s*(nil|null|None|false)|===\s*(null|undefined)|is\s+None|\bempty\(|"
+                             r"\bcannot\(|\bdenies\(|is_?guest|isGuest|guest\(\)|isAnonymous|is_anonymous", seg):
                 continue
+            if re.search(r"(?i)\bcannot\(|\bdenies\(", seg) and re.search(r"(?i)\b(403|abort|redirect|forbidden|login|deny|exit|die)\b",
+                                                                        " ".join(x.strip() for x in lines[i:i + 8])):
+                return _ev("body-guard", f"본문 권한 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
             if re.search(r"(?i)passw|passwd|\bpwd\b|password_hash|check_password|verify_password|bcrypt|compare\w*\(|credential", seg):
                 continue    # 로그인 처리 자체의 자격 증명 확인 (if user is None or user.password != …) 은 '이미 로그인했는지' 검사가 아님
             win = " ".join(x.strip() for x in lines[i:i + 3])
@@ -478,12 +680,48 @@ class AuthDetector:
                 return _ev("body-guard", f"본문 로그인 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
         return None
 
+    _PHP_DIRECT_GUARD = re.compile(r"(?is)^\s*<\?php\b(?:\s*/\*.*?\*/|\s*//[^\n]*|\s*#[^\n]*|\s*declare\([^)]*\);|\s*namespace\s+[^;]+;|"
+                                   r"\s*use\s+[^;]+;)*\s*(?:defined\s*\(\s*['\"](BASEPATH|ABSPATH|_JEXEC|JPATH_BASE|SYSPATH|APPPATH|"
+                                   r"IN_\w+|\w+_INCLUDED|\w+_ROOT|\w+_PATH)['\"]\s*\)\s*(or|\|\|)\s*(exit|die)|"
+                                   r"if\s*\(\s*!\s*defined\s*\(\s*['\"]\w+['\"]\s*\)\s*\)\s*\{?\s*(exit|die|header))")
+
+    def _php_mvc_repo(self, repo: str) -> bool:
+        cache = self.__dict__.setdefault("_mvc_cache", {})
+        if repo not in cache:
+            fws = set((self.g.inventory.get(repo) or {}).get("frameworks") or [])
+            files = {f["file"] for f in self.g.funcs.values() if f["repo"] == repo and f["kind"] == "file" and f["lang"] == "php"}
+            cache[repo] = bool(fws & {"laravel", "symfony", "codeigniter", "yii", "slim", "cakephp"} or
+                               any(re.search(r"(?i)(^|/)(system/core/CodeIgniter\.php|application/config/routes\.php|artisan|"
+                                             r"app/Config/Routes\.php|config/bundles\.php|yii)$", x) for x in files) or
+                               any(x.endswith("artisan") for x in files))
+        return cache[repo]
+
+    def _not_applicable(self, fn, e):
+        fw = (e.get("framework") or "").lower()
+        if fw in NON_HTTP_FW:
+            return _ev("non-http", f"HTTP 요청이 아닌 진입점({fw}) — 로그인 인증 대상 아님 (메시지 발행자·호출 앱의 신뢰 여부는 따로 확인)",
+                       fn["file"], fn["line"], fn["repo"])
+        if _TEST_PATH.search(fn["file"] or "") or _TEST_PATH.search(e.get("file") or ""):
+            return _ev("test-code", "테스트/예제 코드 안의 라우트 — 운영 진입점 아님", e.get("file") or fn["file"], e.get("line") or fn["line"], fn["repo"])
+        if fw == "php-file":
+            head = "\n".join((self.g._file_lines(fn["repo"], fn["file"]) or [])[:120]).replace("\r", "")
+            if self._PHP_DIRECT_GUARD.search(head):
+                return _ev("php-direct-guard", "직접 접근 차단 상수 검사(defined('BASEPATH') or exit 등) — URL 로 바로 실행되지 않는 포함 파일",
+                           fn["file"], 1, fn["repo"])
+            # 프론트 컨트롤러(index.php) 기반 MVC 앱의 뷰/언어/설정/라이브러리 파일은 URL 로 바로 실행되는 스크립트가 아님
+            if self._php_mvc_repo(fn["repo"]) and re.search(
+                    r"(?i)(^|/)(views?|templates?|layouts?|language|lang|config|system|libraries|helpers|models?|core|"
+                    r"third_party|vendor|resources|storage|bootstrap|database|migrations|src|app|tests?)/", fn["file"]):
+                return _ev("php-mvc-file", "프론트 컨트롤러(index.php) MVC 앱의 내부 파일(뷰·언어·설정·클래스) — URL 로 직접 실행되는 진입점 아님",
+                           fn["file"], 1, fn["repo"])
+        return None
+
     def _laravel_route(self, e, fn):
         g = self.g
         repo, file = e["repo"], e["file"]
         for c in self._calls_by_file_line.get((repo, file, e["line"]), []):
             if c["name"] in ("middleware", "withoutMiddleware"):
-                if any(S.auth_like(_strip(a["text"])) for a in c["args"]):
+                if any(_mw_auth(a["text"]) for a in c["args"]):
                     return ("PUBLIC" if c["name"] == "withoutMiddleware" else "REQUIRED",
                             _ev("laravel", f"라우트 ->{c['name']}(...)", file, c["line"], repo, c["code"]))
         # 그룹: Route::middleware('auth')->group(function(){...})  /  Route::group(['middleware'=>'auth'], fn)
@@ -491,13 +729,24 @@ class AuthDetector:
             if f["repo"] == repo and f["file"] == file and f["kind"] == "anon" and f["line"] <= e["line"] <= f["end_line"]:
                 for c in g._calls_by_caller.get(next((x["caller"] for x in g.calls if x.get("target") == f["id"]), ""), []):
                     if c["name"] == "group" and f["line"] in (c["line"], c["line"] - (c.get("recv") or "").count("\n")) and (
-                            S.auth_like(c["recv"]) or any("middleware" in a["text"] and S.auth_like(a["text"]) for a in c["args"])):
+                            S.auth_like(c["recv"]) or _mw_auth_recv(c["recv"]) or any("middleware" in a["text"] and (S.auth_like(a["text"]) or _mw_auth(a["text"])) for a in c["args"])):
                         return "REQUIRED", _ev("laravel", "auth 미들웨어 그룹 안의 라우트", file, c["line"], repo, c["code"])
         return None
 
 
 def _strip(s: str) -> str:
     return (s or "").strip().strip("\"'`")
+
+
+def _mw_auth(text: str) -> bool:
+    """미들웨어 인자 텍스트('auth' / ['auth:sanctum', 'verified'] / 'admin')에 인증·역할 미들웨어가 있는가"""
+    names = re.findall(r"['\"]([^'\"]+)['\"]", text or "") or [_strip(text)]
+    return any(S.auth_like(n.split(":")[0]) or _LARAVEL_AUTH_MW.match(n.strip()) for n in names if n)
+
+
+def _mw_auth_recv(recv: str) -> bool:
+    """체인 수신자 Route::domain(..)->middleware(['admin', 'verified'])->prefix(..) 의 middleware(...) 인자"""
+    return any(_mw_auth(m) for m in re.findall(r"middleware\(\s*(\[[^\]]*\]|['\"][^'\"]+['\"])", recv or ""))
 
 
 def detect_auth(g) -> None:
@@ -508,5 +757,28 @@ def detect_auth(g) -> None:
     for fid in g.entries:
         r = det.decide(fid)
         g.auth[fid] = r
-        cnt[r["status"]] += 1
+    # 레포 전체에서 인증 장치(보안 설정·필터·인터셉터·미들웨어·가드·데코레이터·본문 검사)를 하나도 못 찾았으면
+    # '미확인' 대신 '인증 장치 없음' — 적용 여부를 모르는 것이 아니라 코드에 인증 구현이 보이지 않는 것
+    has_mech = set(det.path_rules) | set(det.inter_rules) | set(det.app_mw) | {k[0] for k in det.router_mw} | \
+        set(det.global_guard) | set(det.drf_default) | {k[0] for k in det.before_req} | set(det.global_filter) | \
+        {r for r, v in det.name_bound.items() if v}
+    for fid, r in g.auth.items():
+        if r["status"] in ("REQUIRED", "LIKELY", "PUBLIC"):
+            has_mech.add(g.funcs[fid]["repo"])
+    for fid, r in g.auth.items():
+        repo = g.funcs[fid]["repo"]
+        if r["status"] == "UNKNOWN" and not r.get("sub") and repo not in has_mech:
+            fn = g.funcs[fid]
+            ev = _ev("no-auth-mechanism", "레포 전체에서 인증 장치(보안 설정·필터·미들웨어·가드·인증 데코레이터·로그인 검사)를 찾지 못함 — "
+                                          "게이트웨이/외부 프록시가 인증하는지 확인", fn["file"], fn["line"], repo)
+            g.auth[fid] = {"status": "UNKNOWN", "sub": "NONE", "decisive": ev, "evidence": [ev]}
+        elif r["status"] == "UNKNOWN" and not r.get("sub") and (g.entries[fid].get("framework") or "") in _MODELED_FW:
+            # 인증 적용 방식을 전부 보는 프레임워크(라우트 미들웨어·데코레이터·가드·전역 설정)에서 아무것도 안 걸림 = 기본값 공개
+            fn = g.funcs[fid]
+            e = g.entries[fid]
+            ev = _ev("unprotected", f"레포에는 인증 장치가 있지만 이 라우트에는 적용되지 않음 ({e.get('framework')}: 미들웨어·데코레이터·가드 없음)",
+                     e.get("file") or fn["file"], e.get("line") or fn["line"], repo)
+            g.auth[fid] = {"status": "UNKNOWN", "sub": "UNPROTECTED", "decisive": ev, "evidence": [ev]}
+    for r in g.auth.values():
+        cnt[r.get("sub") or r["status"]] += 1
     print(f"[graph] 인증 판정 {dict(cnt)}")

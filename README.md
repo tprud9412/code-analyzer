@@ -297,6 +297,10 @@ API 키는 이 DB 에 넣지 않는다 (`~/.code-analyzer/settings.env`). DB 에
 - **Java 코드로 정의한 게이트웨이 라우트**(`RouteLocatorBuilder` 의 `.route(r -> r.path(..).filters(f -> f.stripPrefix(n)).uri(..))`)도 읽는다.
 - **배포 설정 레포**(k8s 매니페스트, helm values, docker-compose)의 워크로드 환경변수는 해당 서비스 레포의 설정값으로 합쳐진다.
   서비스 코드의 `${X}`, `process.env.X`, `@Value("${x}")` 가 다른 레포에 정의된 URL 로 해석된다.
+- **코드가 없는 레포**(k8s/Helm/Terraform/Jenkinsfile/Kong 설정, SQL, 셸 스크립트, 문서, 정적 리소스만 있는 레포)도 `inventory.csv` 에
+  내용 유형(`primary_language` = `Kubernetes YAML`·`Helm`·`Terraform`·`Jenkinsfile`·`Kong 설정`·`SQL`·`Shell`·`문서`·`정적 리소스`…,
+  `content_types` = 유형별 파일 수)과 역할(`infra`·`ci`·`gateway`·`database`·`scripts`·`config`·`docs`·`static`)로 표시된다.
+  이 레포들은 진입점이 없는 것이 정상이라 사각지대 경고에서 빠진다.
 - **대상 미확인 라우트**: 대상 레포를 못 찾은 라우트는 조용히 빠지지 않고 `unmatched_routes.csv` 와 서비스 맵 패널에 사유(IP 주소, 템플릿 값, 이름 없음)와 비슷한 이름 후보로 나온다.
 - **수동 매핑** `aliases.yml`: `rules/aliases.yml`, 분석 폴더의 `aliases.yml`, 또는 `--aliases 파일` (`rules/aliases.yml.example` 참고)
   ```yaml
@@ -317,16 +321,30 @@ API 키는 이 DB 에 넣지 않는다 (`~/.code-analyzer/settings.env`). DB 에
 | 끊긴 체인 | 호출자를 못 찾음 (미사용, DI/리플렉션, 마이그레이션 중 끊김, 미지원 패턴) |
 | sanitizer 처리 | 모든 경로에서 값이 sanitizer 를 거침 (점수 낮음, 근거는 그대로 표시) |
 
-**인증 판정**: 인증 필요 / 인증 추정 / 인증 없음(명시적 공개) / 인증 미확인 — 근거 위치와 코드를 함께 표시하고 점수에 반영한다.
+**인증 판정**: 근거 위치와 코드를 함께 표시하고 점수에 반영한다.
+
+| 판정 | 뜻 |
+|---|---|
+| 인증 필요 | 아래 근거 중 하나가 이 진입점에 적용됨 |
+| 인증 추정 | 인증 관련 상위 클래스·전역 등록 필터·로그인 사용자 주입 등 간접 근거 |
+| 인증 없음(공개) | `@PermitAll`/`AllowAnonymous`/`permitAll()`/`anon`/`withoutMiddleware` 등 명시적 공개 |
+| 인증 미적용(공개 추정) | 레포에 인증 장치는 있지만 이 라우트에는 하나도 안 걸림 (Express·Flask/FastAPI·Laravel·Rails·Go·NestJS·ASP.NET — 라우트 단위 적용을 모두 보는 프레임워크) |
+| 인증 장치 없음 | 레포 전체에서 인증 구현(보안 설정·필터·미들웨어·가드·데코레이터·로그인 검사)을 못 찾음 — 게이트웨이/외부 프록시 인증 여부 확인 |
+| 해당 없음 | HTTP 가 아닌 진입점(메시지 소비자·모바일 컴포넌트·배치), 테스트/예제 코드, 직접 실행되지 않는 PHP 포함 파일(`defined('BASEPATH') or exit`, MVC 앱의 뷰/언어/설정 파일) |
+| 인증 미확인 | 위 어디에도 해당하지 않음 (인증 장치는 있으나 적용 여부를 정할 수 없음) |
+
+`인증 미적용`·`인증 장치 없음`·`해당 없음`은 화면 구분용이며 점수는 `인증 미확인`과 같게 매긴다.
 
 | 근거 | 예 |
 |---|---|
-| 어노테이션/데코레이터 | `@PreAuthorize`, `@Secured`, `@RolesAllowed`, `@PermitAll`, NestJS `@UseGuards`, `@login_required`, FastAPI `Depends(get_current_user)`, DRF `permission_classes` |
-| 보안 설정 경로 규칙 | Spring Security `requestMatchers(..).permitAll()` / `anyRequest().authenticated()`, `<intercept-url>`, `security="none"` |
-| 필터/인터셉터 | `addInterceptor(..).addPathPatterns/excludePathPatterns`, `<mvc:interceptor>`, web.xml 인증 필터 |
-| 미들웨어 | Express 라우트 미들웨어, `router.use(auth)`, Laravel `->middleware('auth')`, 그룹, 생성자 |
+| 어노테이션/데코레이터 | `@PreAuthorize`, `@Secured`, `@RolesAllowed`, `@PermitAll`, Sa-Token `@SaCheckLogin`/`@SaCheckRole`, `@Anonymous`/`@PassToken`/`@IgnoreAuth`, NestJS `@UseGuards`, `@login_required`, FastAPI `Depends(get_current_user)`, DRF `permission_classes`, JAX-RS 이름 바인딩 필터 어노테이션 |
+| 보안 설정 경로 규칙 | Spring Security `requestMatchers(..).permitAll()` / `anyRequest().authenticated()`, `<intercept-url>`, `security="none"`, Apache Shiro `filterChainDefinitionMap.put("/api/**", "authc")`·`shiro.ini [urls]`, web.xml `<security-constraint>`, Quarkus/Micronaut/Symfony/CI4 설정, ASP.NET `FallbackPolicy`·`AuthorizeFilter`·`MapControllers().RequireAuthorization()` |
+| 필터/인터셉터 | `addInterceptor(..).addPathPatterns/excludePathPatterns` (상수 경로 포함, 경로 지정 없으면 전체), `<mvc:interceptor>`, web.xml 인증 필터, `FilterRegistrationBean.addUrlPatterns`, `@WebFilter`, JAX-RS `ContainerRequestFilter` |
+| 미들웨어 | Express 라우트 미들웨어(`router.route(..).post(validateToken, h)` 포함), `router.use(auth)`, Laravel `->middleware('auth'/'admin'/'can:..'/'verified')`, 그룹, 생성자 |
+| 생성자/초기화 훅 | `__construct`/`__init__`/`beforeAction` 에서 인증 호출(`$this->api->auth()`) 또는 로그인 확인 후 거부 |
+| 본문 첫머리 검사 | `if (!session/user) return 401/redirect('login')`, `if (cannot('view', ..)) abort(403)`, `if request.user.is_anonymous: return HttpResponseForbidden()`, `StpUtil.checkLogin()` |
 | 게이트웨이 | SCG 필터/default-filters, Kong jwt/key-auth/oauth2 플러그인, nginx `auth_request`/`auth_basic` |
-| 추정 | 인증 관련 상위 클래스, 생성자 세션 검사, 레거시 PHP 세션 체크 include |
+| 추정 | 인증 관련 상위 클래스, 전역 등록 인증 필터(`@Component OncePerRequestFilter`), 레거시 PHP 세션 체크 include |
 
 ## 값 흐름과 sanitizer
 

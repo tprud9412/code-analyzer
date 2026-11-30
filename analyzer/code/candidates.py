@@ -171,7 +171,7 @@ def blind_spots(g, findings) -> dict:
             notes.append({"repo": repo, "level": "mid", "msg": f"일부 파일 미지원: {r['unsupported']}"})
         if r["skipped"]:
             notes.append({"repo": repo, "level": "mid", "msg": f"건너뛴 파일: {r['skipped']}"})
-        if r["parsed_files"] and not r["entries"] and g.role(repo) not in ("frontend", "gateway", "proxy", "infra", "library"):
+        if r["parsed_files"] and not r["entries"] and g.role(repo) not in ("frontend", "gateway", "proxy", "infra", "library", "ci", "database", "scripts", "config", "static", "docs"):
             notes.append({"repo": repo, "level": "low", "msg": "진입점을 못 찾음 (라이브러리이거나 지원 안 되는 프레임워크)"})
     try:
         from .modules import analyze_modules_and_specs

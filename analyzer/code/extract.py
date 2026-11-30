@@ -646,6 +646,14 @@ class FileExtractor:
                                                              and len(vn.named_children) > 1 else None)
             if cond is not None and self._GUARD_FN.search(_t(cond, self.src)):
                 entry["guarded"] = True     # allowlist 삼항: 허용 목록에 있을 때만 그 값
+            if vn.type == "conditional_expression" and self.family == "python" and len(vn.named_children) == 3:
+                br = [vn.named_children[0], vn.named_children[2]]
+            else:
+                br = [vn.child_by_field_name("consequence"), vn.child_by_field_name("alternative")]
+            # 양쪽 분기가 모두 리터럴: dir === 'asc' ? 'ASC' : 'DESC' → 값은 두 상수 중 하나 (조건의 입력은 값으로 흐르지 않음)
+            if all(b is not None and self._unwrap(b) is not None and self._unwrap(b).type in self._LIT_TYPES and
+                   not any(c.type in ("interpolation", "template_substitution") for c in self._unwrap(b).children) for b in br):
+                entry["idents"], entry["free"], entry["sources"], entry["calls"] = [], [], [], []
         if vn is not None and vn.type == "subscript" and self.family == "python":
             obj = vn.child_by_field_name("value")
             if obj is not None and re.match(r"^[A-Z_]{2,}$", _t(obj, self.src)):

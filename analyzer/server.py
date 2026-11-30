@@ -686,12 +686,12 @@ class Handler(BaseHTTPRequestHandler):
                 a = g.auth.get(fid) or {"status": "UNKNOWN"}
                 if x and exs.get("status") != x:
                     continue
-                if au and a["status"] != au:
+                if au and (a.get("sub") or a["status"]) != au:
                     continue
                 if qq and qq not in (e["repo"] + " " + e["path"] + " " + e["file"]).lower():
                     continue
                 mm = (exs.get("matches") or [None])[0]
-                rows.append({**e, "label": st.fn_label(fid), "exposure": exs.get("status"), "auth": a["status"],
+                rows.append({**e, "label": st.fn_label(fid), "exposure": exs.get("status"), "auth": a.get("sub") or a["status"],
                              "auth_detail": (a.get("decisive") or {}).get("detail", ""),
                              "route": f"{mm['route']['kind']} {mm['route']['path']} ({mm['route']['repo']})" if mm else ""})
             rows.sort(key=lambda r: (r["repo"], r["path"]))

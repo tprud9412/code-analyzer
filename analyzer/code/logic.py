@@ -426,7 +426,12 @@ class LogicAnalyzer:
                                 and not re.search(r"==|!=|\b(filter|filter_by|where|find|get|query|if)\b", st))
                 # null/true/false 와의 비교(로그인 여부·플래그 확인)는 소유자 비교가 아니다
                 # (kimai: if (null !== $query->getCurrentUser()) / if ($this->initializedFromUser === false))
-                if not owner_assign and not _LITERAL_CMP_RE.search(st) and \
+                # 자기 자신 배제: if (expense.EmployeeId == CurrentEmployeeId) return BadRequest("cannot approve your own")
+                # — 같을 때 거부하는 조건은 '남의 것'을 허용하는 검사라 소유/권한 제한이 아니다
+                self_excl = bool(re.search(r"(?<![!=<>])===?(?!=)", st) and not re.search(r"!==?|!\s*\(|\bnot\b|\bis\s+not\b|\|\||&&|\band\b|\bor\b", st) and
+                                 re.search(r"(?i)\b(return\s+(BadRequest|Conflict|Forbid|UnprocessableEntity|Problem)\w*\(|throw\b|raise\b|"
+                                           r"abort\(|return\s+res\.status\(4\d\d|return\s+response\(.*4\d\d|ValidationProblem)", st))
+                if not owner_assign and not self_excl and not _LITERAL_CMP_RE.search(st) and \
                         (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)):
                     r["owner_cmp"].append(_ev("code", "로그인 사용자와 비교/조건", fn["repo"], fn["file"], no, st))
             elif OWNER_CMP_RE.search(st) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
@@ -1344,6 +1349,29 @@ class LogicAnalyzer:
         writable = set(re.findall(r"""['"](\w+)['"]""", fm.group(1))) - set(re.findall(r"""['"](\w+)['"]""", ro.group(1) if ro else ""))
         return not any(SENSITIVE_FIELD_RE.match(f) for f in writable)
 
+    def _nest_whitelist(self, repo):
+        """NestJS ValidationPipe 설정: True = whitelist/forbidNonWhitelisted 사용, False = ValidationPipe 는 있으나 없음 / 없음,
+        None = NestJS 가 아니거나 판단 불가"""
+        cache = self.__dict__.setdefault("_nest_wl", {})
+        if repo in cache:
+            return cache[repo]
+        files = {f["file"] for f in self.g.funcs.values() if f["repo"] == repo and f["lang"] in ("typescript", "tsx")}
+        nest, pipes = False, []
+        for fl in sorted(files):
+            txt = "\n".join(self.g._file_lines(repo, fl))
+            if "@nestjs/" in txt:
+                nest = True
+            for m in re.finditer(r"new\s+ValidationPipe\s*\(([^;]{0,400}?)\)\s*\)?", txt):
+                pipes.append(m.group(1))
+        if not nest:
+            res = None
+        elif any(re.search(r"\b(whitelist|forbidNonWhitelisted)\s*:\s*true", a) for a in pipes):
+            res = True
+        else:
+            res = False if pipes else None      # 파이프가 아예 없으면 검증 자체가 없음 — 다른 근거로 판단
+        cache[repo] = res
+        return res
+
     def _mass_assign(self, fid, p) -> list[dict]:
         g, fn, e = self.g, self.g.funcs[fid], p["entry"]
         out = []
@@ -1387,6 +1415,12 @@ class LogicAnalyzer:
                 if info is None and not flows:
                     continue
                 fields, excluded, cls = info if info else ({}, [], None)
+                # NestJS: ValidationPipe 에 whitelist 가 없으면 DTO 에 선언되지 않은 속성도 그대로 남아 서비스로 전달된다
+                nest_wl = self._nest_whitelist(fn["repo"]) if fn["lang"] in ("typescript", "tsx") and inp["type"] else None
+                if nest_wl is True and flows and not any(SENSITIVE_FIELD_RE.match(f) for f in fields):
+                    continue                     # whitelist: true → 미선언 필드는 제거됨, 선언 필드에 민감 필드 없음
+                if nest_wl is False and flows:
+                    inp = {**inp, "nest_no_whitelist": True}
             entity = bool(cls and any(a["name"] in ("Entity", "Document", "Table") for a in cls["annotations"]))
             setter = bool(cls and (any(a["name"] in ("Data", "Setter", "Value") for a in cls["annotations"]) or
                                    cls.get("kind") == "record" or
@@ -1403,6 +1437,8 @@ class LogicAnalyzer:
                 (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + (1 if unsent else 0)
             if not fields and var == "(요청 본문 전체)":
                 score += 2
+            if inp.get("nest_no_whitelist"):
+                score += 2
             prio = "P1" if score >= 9 else "P2" if score >= 6 else "P3"
             flags = []
             if entity:
@@ -1413,6 +1449,9 @@ class LogicAnalyzer:
                 flags.append("민감해 보이는 필드를 받을 수 있음" + (" (프론트는 안 보냄)" if fe_known else "") + ": " + ", ".join(hidden_sensitive))
             if unsent:
                 flags.append("DTO 에는 있지만 프론트 요청에는 없는 필드: " + ", ".join(unsent))
+            if inp.get("nest_no_whitelist"):
+                flags.append("ValidationPipe 에 whitelist/forbidNonWhitelisted 가 없음 — DTO 에 선언되지 않은 필드(상태·금액 등)도 "
+                             "그대로 통과해 병합/저장됨")
             if not setter and cls:
                 flags.append("setter/@Data 를 못 찾음 (실제 바인딩 여부 확인 필요)")
             ev = [_ev("binding", inp["detail"], fn["repo"], fn["file"], inp["line"], inp["detail"])]

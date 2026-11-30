@@ -1072,7 +1072,15 @@ AUTH_WORDS += [r"auth(?!or)", r"login", r"logon", r"signin", r"sso", r"jwt", r"o
                r"require_\w*(auth|login|user|token|role|admin)", r"is_?authenticated", r"bearer", r"authenticate",
                r"^requireauthorization", r"^authorize[ds]?$", r"requires?_?(user|login|admin|auth|session|token)",
                r"check_?(api_?key|token|auth|session|login|user)", r"(superuser|staff|admin|user|member|role|perm\w*|scope)s?_required",
-               r"basic_?auth", r"http_?(basic|digest)", r"^protected!?$"]
+               r"basic_?auth", r"http_?(basic|digest)", r"^protected!?$",
+               # 토큰/세션/역할 검사 미들웨어·필터의 흔한 이름 (언어 공통)
+               r"validate_?(token|jwt|session|user|api_?key|access)", r"token_?(required|validator|verifier|check)",
+               r"(check|validate|verify|require|ensure|assert)_?(admin|role|perm\w*|scope|owner|access|authority|privilege)",
+               r"has_?(role|any_?role|permission|perm|scope|authority|access)", r"^is_?(admin|staff|superuser|manager|member|owner)$",
+               r"chk_?(session|login|auth|token|user|admin)", r"(session|login|token|jwt)_?(validator|verifier|check(er)?)",
+               r"must_?(login|auth|be_?logged)", r"(require|need|needs)_?login", r"(keycloak|okta|cognito|clerk|supabase)\w*(protect|guard|middleware|verify)",
+               r"firebase_?auth", r"access_?(check|control|guard|filter|interceptor)", r"rbac", r"abac", r"casbin",
+               r"(api|access)_?token_?(check|guard|filter|interceptor|middleware)"]
 PUBLIC_WORDS += [r"^public$", r"^public\(",r"permitall", r"allowanonymous", r"anonymous", r"skipauth", r"noauth", r"noLogin",
                  r"withoutauth", r"ignoreauth", r"allowany", r"optional_?auth", r"auth_?optional", r"maybe_?auth",
                  r"try_?auth", r"soft_?auth", r"authenticate\(\s*['\"](local|google|github|facebook|saml|kakao|naver)"]

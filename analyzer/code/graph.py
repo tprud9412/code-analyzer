@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "155"
+CACHE_VERSION = "157"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1673,7 +1673,7 @@ class Graph:
             elif routes_by_target.get(repo):
                 status = "NOT_ROUTED"
             elif not any(x["type"] == "http" for x in self.rev.get(fid, [])) and \
-                    (self.role(repo) not in ("library", "infra") or
+                    (self.role(repo) not in ("library", "infra", "ci", "database", "scripts", "config", "static", "docs") or
                      # 라이브러리로 분류됐어도 웹 프레임워크 라우트가 있으면 앱일 가능성이 크다 (의존성 파일 감지 누락 대비)
                      self.role(repo) == "library" and e["framework"] not in ("message", "lambda", "cli", "android", "ios")) \
                     and not any(r for r in self.edge_routes):
@@ -1844,8 +1844,20 @@ class Graph:
                         break
                     del self.sinks[j]
                 seen_line.add(k)
+                sline, scode = call["line"], call["code"]
+                if cat2 == "CONFIG" and r.get("ctx") and r.get("always"):
+                    # 여러 줄 설정 호출: 문제 인자가 있는 줄(allow_origin_regex=".*")로 보고 위치를 맞춘다
+                    flines = self._file_lines(fn["repo"], fn["file"])
+                    ind0 = len(flines[call["line"] - 1]) - len(flines[call["line"] - 1].lstrip()) if call["line"] <= len(flines) else 0
+                    for ln in range(call["line"], min(len(flines), call["line"] + 25) + 1):
+                        s_ = flines[ln - 1]
+                        if ln > call["line"] and s_.strip() and len(s_) - len(s_.lstrip()) <= ind0:
+                            break                      # 호출이 끝남 (들여쓰기 복귀)
+                        if S._rx(r["ctx"]).search(flines[ln - 1]):
+                            sline, scode = ln, flines[ln - 1].strip()[:200]
+                            break
                 self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": cat2, "sev": sev,
-                                   "file": fn["file"], "line": call["line"], "code": call["code"],
+                                   "file": fn["file"], "line": sline, "code": scode,
                                    "repo": fn["repo"], "args": args, "require_source": bool(r.get("require_source")),
                                    "detail": detail, "ctl": call.get("ctl"),
                                    **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})

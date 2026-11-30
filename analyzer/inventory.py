@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import json
 import subprocess
 from collections import Counter
@@ -16,6 +17,30 @@ EXT_LANG = {
     ".vue": "Vue", ".py": "Python", ".go": "Go", ".rb": "Ruby", ".php": "PHP", ".cs": "C#",
     ".rs": "Rust", ".c": "C", ".cpp": "C++", ".swift": "Swift", ".dart": "Dart",
 }
+
+# 프로그래밍 언어가 아닌 내용 유형 (인프라/설정/문서/정적 리소스/SQL/스크립트만 있는 레포도 무엇인지 보이게)
+CONTENT_EXT = {
+    ".tf": "Terraform", ".tfvars": "Terraform", ".hcl": "Terraform",
+    ".sql": "SQL", ".ddl": "SQL", ".pls": "SQL", ".pck": "SQL", ".prc": "SQL",
+    ".sh": "Shell", ".bash": "Shell", ".zsh": "Shell", ".ksh": "Shell",
+    ".ps1": "PowerShell", ".psm1": "PowerShell", ".bat": "Batch", ".cmd": "Batch",
+    ".md": "문서", ".markdown": "문서", ".rst": "문서", ".adoc": "문서", ".asciidoc": "문서",
+    ".html": "정적 리소스", ".htm": "정적 리소스", ".css": "정적 리소스", ".scss": "정적 리소스", ".sass": "정적 리소스",
+    ".less": "정적 리소스", ".png": "정적 리소스", ".jpg": "정적 리소스", ".jpeg": "정적 리소스", ".gif": "정적 리소스",
+    ".svg": "정적 리소스", ".ico": "정적 리소스", ".webp": "정적 리소스", ".woff": "정적 리소스", ".woff2": "정적 리소스",
+    ".ttf": "정적 리소스", ".eot": "정적 리소스",
+    ".json": "설정", ".toml": "설정", ".ini": "설정", ".conf": "설정", ".cfg": "설정", ".properties": "설정",
+    ".env": "설정", ".xml": "설정",
+}
+# 같은 레포에 여러 유형이 섞이면 이 순서로 대표 유형을 고른다 (개수보다 의미가 큰 쪽: 문서 몇 장 + Terraform 이면 Terraform)
+CONTENT_PRIORITY = ["Helm", "Kubernetes YAML", "Terraform", "Kong 설정", "Jenkinsfile", "CI 설정", "Ansible", "Docker", "SQL", "Shell",
+                    "PowerShell", "Batch", "YAML", "정적 리소스", "설정", "문서"]
+# 내용 유형 → 역할 (프로그래밍 언어 코드가 없을 때)
+CONTENT_ROLE = {"Helm": "infra", "Kubernetes YAML": "infra", "Terraform": "infra", "Ansible": "infra", "Docker": "infra",
+                "Jenkinsfile": "ci", "CI 설정": "ci", "Kong 설정": "gateway", "SQL": "database", "Shell": "scripts", "PowerShell": "scripts",
+                "Batch": "scripts", "YAML": "config", "설정": "config", "정적 리소스": "static", "문서": "docs"}
+# 코드가 없는 레포 역할 (진입점 없음이 정상)
+NONCODE_ROLES = {"infra", "ci", "database", "scripts", "config", "static", "docs"}
 
 BUILD_FILES = {
     "pom.xml": "maven", "build.gradle": "gradle", "build.gradle.kts": "gradle",
@@ -84,6 +109,44 @@ def _git_commit(repo: Path) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def _is_jenkinsfile(low: str) -> bool:
+    return low == "jenkinsfile" or low.startswith("jenkinsfile.") or low.endswith((".jenkinsfile", ".jenkins"))
+
+
+_K8S_HEAD = re.compile(r"(?m)^apiVersion:\s*\S+[\s\S]{0,400}?^kind:\s*\w+|^kind:\s*\w+[\s\S]{0,400}?^apiVersion:")
+
+
+def _content_type(f: Path, low: str, rel: str) -> str:
+    """파일 하나의 비(非)코드 내용 유형: Kubernetes YAML / Helm / Kong 설정 / Ansible / YAML / Terraform / Jenkinsfile / Docker /
+    SQL / Shell / 문서 / 정적 리소스 / 설정. 해당 없으면 ''"""
+    if _is_jenkinsfile(low):
+        return "Jenkinsfile"
+    if low == "dockerfile" or low.startswith("dockerfile.") or low.endswith(".dockerfile") or \
+            low in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+        return "Docker"
+    if low in ("kustomization.yaml", "kustomization.yml"):
+        return "Kubernetes YAML"
+    if low.endswith((".yml", ".yaml")):
+        if low in ("kong.yml", "kong.yaml") or "kong" in rel.lower():
+            return "Kong 설정"
+        if low == "chart.yaml" or "/templates/" in "/" + rel and "{{" in (read_text(f) or "")[:4000]:
+            return "Helm"
+        head = (read_text(f) or "")[:8000]
+        if _K8S_HEAD.search(head):
+            return "Kubernetes YAML"
+        if re.search(r"(?m)^-?\s*hosts:\s*\S+", head) and re.search(r"(?m)^\s*(tasks|roles|become):", head) or \
+                re.search(r"(?:^|/)(roles/[^/]+/tasks|playbooks?)/", rel):
+            return "Ansible"
+        if rel.startswith(".github/workflows/") or low in (".gitlab-ci.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml"):
+            return "CI 설정"
+        return "YAML"
+    if low.startswith(".env"):
+        return "설정"
+    if low in ("makefile",):
+        return "Shell"
+    return CONTENT_EXT.get(f.suffix.lower(), "")
+
+
 def scan_repo(repo: Path, root: Path) -> dict:
     langs: Counter = Counter()
     build_tools: set[str] = set()
@@ -91,7 +154,9 @@ def scan_repo(repo: Path, root: Path) -> dict:
     deploy: set[str] = set()
     k8s_kinds: Counter = Counter()
     config_files: list[str] = []
+    contents: Counter = Counter()
     has_main = False
+    helm_chart = (repo / "Chart.yaml").exists() or any(repo.glob("*/Chart.yaml")) or any(repo.glob("charts/*/Chart.yaml"))
 
     for f in walk_files(repo):
         name = f.name
@@ -100,6 +165,9 @@ def scan_repo(repo: Path, root: Path) -> dict:
         lang = EXT_LANG.get(f.suffix.lower())
         if lang:
             langs[lang] += 1
+        ct = _content_type(f, low, rel)
+        if ct:
+            contents[ct] += 1
         if name in BUILD_FILES or low.endswith((".csproj", ".fsproj")):
             build_tools.add(BUILD_FILES.get(name, "dotnet"))
             text = read_text(f) or ""
@@ -118,8 +186,11 @@ def scan_repo(repo: Path, root: Path) -> dict:
             deploy.add("nginx")
         elif low in ("kong.yml", "kong.yaml") or "kong" in rel.lower() and low.endswith((".yml", ".yaml")):
             deploy.add("kong")
-        elif low == "jenkinsfile" or low == ".gitlab-ci.yml":
+        elif _is_jenkinsfile(low) or low in (".gitlab-ci.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml") or \
+                rel.startswith(".github/workflows/"):
             deploy.add("ci")
+        if low.endswith(".tf") or low.endswith(".tfvars"):
+            deploy.add("terraform")
         if low.endswith((".yml", ".yaml")):
             if low.startswith(("application", "bootstrap")):
                 config_files.append(rel)
@@ -145,12 +216,30 @@ def scan_repo(repo: Path, root: Path) -> dict:
 
     if k8s_kinds:
         deploy.add("k8s")
+    if helm_chart:
+        # Helm 차트의 templates/*.yaml 은 Kubernetes YAML 이 아니라 Helm 으로 센다
+        n = contents.pop("Kubernetes YAML", 0) + contents.pop("YAML", 0)
+        if n:
+            contents["Helm"] += n
     role = guess_role(frameworks, deploy, k8s_kinds, has_main, repo)
+    code_n = sum(langs.values())
+    top_content = next((c for c in CONTENT_PRIORITY if contents.get(c)), "")
+    # 코드가 없거나(또는 보조 스크립트 몇 개뿐이고) 인프라/설정/문서/SQL 위주면 그 내용 유형으로 표시
+    noncode = bool(top_content) and not frameworks and not has_main and (
+        code_n == 0 or (code_n <= 3 and contents[top_content] >= 3 * code_n and CONTENT_ROLE.get(top_content) in ("infra", "ci", "database", "gateway")))
+    if noncode:
+        if role not in ("gateway", "proxy", "infra"):
+            role = CONTENT_ROLE.get(top_content, "config")
+        primary = top_content
+    else:
+        primary = langs.most_common(1)[0][0] if langs else (top_content or "")
     return {
         "repo": repo.relative_to(root).as_posix(),
         "commit": _git_commit(repo),
         "role": role,
-        "primary_language": langs.most_common(1)[0][0] if langs else "",
+        "primary_language": primary,
+        "code_language": langs.most_common(1)[0][0] if langs else "",
+        "content_types": dict(contents.most_common()),
         "languages": dict(langs.most_common()),
         "build_tools": sorted(build_tools),
         "frameworks": sorted(frameworks),
@@ -196,9 +285,9 @@ def run_inventory(root: Path, out_dir: Path, workers: int = 4) -> list[dict]:
     (out_dir / "inventory.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(out_dir / "inventory.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
-        w.writerow(["repo", "role", "primary_language", "frameworks", "deploy", "k8s_kinds", "exposed_by_k8s", "commit"])
+        w.writerow(["repo", "role", "primary_language", "content_types", "frameworks", "deploy", "k8s_kinds", "exposed_by_k8s", "commit"])
         for r in results:
-            w.writerow([r["repo"], r["role"], r["primary_language"], ";".join(r["frameworks"]),
+            w.writerow([r["repo"], r["role"], r["primary_language"], ";".join(f"{k}:{v}" for k, v in r.get("content_types", {}).items()), ";".join(r["frameworks"]),
                         ";".join(r["deploy"]), ";".join(f"{k}:{v}" for k, v in r["k8s_kinds"].items()),
                         r["exposed_by_k8s"], r["commit"][:10]])
     print_summary(results)
@@ -211,6 +300,6 @@ def print_summary(results: list[dict]) -> None:
         for k, v in counter.most_common():
             print(f"  {k:28} {v}")
     show("역할", Counter(r["role"] for r in results))
-    show("주 언어", Counter(r["primary_language"] or "(없음)" for r in results))
+    show("주 언어 / 내용", Counter(r["primary_language"] or "(분류 안 됨: 파일 없음)" for r in results))
     show("프레임워크", Counter(fw for r in results for fw in r["frameworks"]))
     show("배포 설정", Counter(d for r in results for d in r["deploy"]))

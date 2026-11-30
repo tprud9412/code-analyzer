@@ -374,7 +374,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
         <input class="f full" id="fq" placeholder="검색: 함수, 파일, 코드, 레포">
         <select class="f" id="fverdict"><option value="">도달 판정 전체</option></select>
         <select class="f" id="fcat"><option value="">유형 전체</option></select>
-        <select class="f" id="fauth"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
+        <select class="f" id="fauth"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="UNPROTECTED">인증 미적용(공개 추정)</option><option value="NONE">인증 장치 없음</option><option value="N/A">해당 없음(비 HTTP·테스트)</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
         <select class="f" id="frepo"><option value="">레포 전체</option></select>
         <select class="f live-only" id="frev"><option value="">AI/검증 상태 전체</option><option value="none">미검증</option><option value="any">검증됨</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">오탐</option><option value="UNSURE">판단 보류</option></select>
       </div>
@@ -458,7 +458,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
     <div class="toolbar" style="border:1px solid var(--line);border-radius:8px;margin-bottom:10px">
       <input class="f" id="eq" placeholder="경로, 레포, 파일 검색" style="max-width:280px">
       <select class="f" id="eexp" style="max-width:180px"><option value="">노출 판정 전체</option></select>
-      <select class="f" id="eauth" style="max-width:180px"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
+      <select class="f" id="eauth" style="max-width:180px"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="UNPROTECTED">인증 미적용(공개 추정)</option><option value="NONE">인증 장치 없음</option><option value="N/A">해당 없음(비 HTTP·테스트)</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
       <span class="small" id="ecount"></span>
     </div>
     <div class="note small">외부 노출 + 인증 없음/미확인 조합이 가장 먼저 볼 대상입니다. 행을 누르면 탐색 탭에서 호출 그래프와 소스를 엽니다.</div>
@@ -512,7 +512,7 @@ const short = p => { const s = String(p||"").split("/"); return s.length > 3 ? "
 const toast = (m, ms) => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms || 2600); };
 const VL = {STORED:"저장형", CONFIG:"설정 점검", CLIENT_SIDE:"브라우저 코드", EXPOSURE_UNKNOWN:"노출 미확인", UNKNOWN:"노출 미확인", EXTERNAL:"외부 노출 도달",FRONTEND_CALLED:"프론트 호출",DIRECT_FILE:"PHP 직접접근",INTERNAL_ENTRY:"내부 전용",
   NOT_ROUTED:"라우트 미포함",NO_CALLER:"끊긴 체인",LIMIT:"탐색 한도",INTERNAL:"내부 전용",SANITIZED:"sanitizer 처리",ROUTE:"라우트 설정"};
-const AL = {REQUIRED:"인증 필요",LIKELY:"인증 추정",PUBLIC:"인증 없음",UNKNOWN:"인증 미확인"};
+const AL = {REQUIRED:"인증 필요",LIKELY:"인증 추정",PUBLIC:"인증 없음",UNKNOWN:"인증 미확인",NONE:"인증 장치 없음",UNPROTECTED:"인증 미적용(공개 추정)","N/A":"해당 없음(비 HTTP·테스트)"};
 const KL = {internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",
   frontend:"프론트엔드",stop:"끊김",sanitizer:"Sanitizer"};
 const authBadge = a => a ? `<span class="badge a-${a}" title="인증 판정">${AL[a] || a}</span>` : "";
@@ -934,7 +934,7 @@ async function exploreHome(){
   if (!xEntries) { try { xEntries = (await API.entries({})).items; } catch(e) { xEntries = []; } }
   let cands = []; try { cands = (await API.candidates({limit:3000})).items; } catch(e) {}
   const ext = xEntries.filter(e => e.exposure === "EXTERNAL" || e.exposure === "FRONTEND_CALLED" || e.exposure === "DIRECT_FILE");
-  const noauth = ext.filter(e => e.auth === "PUBLIC" || e.auth === "UNKNOWN");
+  const noauth = ext.filter(e => e.auth === "PUBLIC" || e.auth === "UNKNOWN" || e.auth === "NONE" || e.auth === "UNPROTECTED");
   const seen = new Set(), top = [];
   cands.filter(c => c.priority === "P1" && c.fid).forEach(c => { if (!seen.has(c.fid)) { seen.add(c.fid); top.push(c); } });
   const ent = e => `<div class="item" data-fn="${esc(e.fid)}" style="border:1px solid var(--line);border-radius:8px;margin:4px 0;background:var(--panel)"><div class="t"><span class="badge b-${e.exposure}">${VL[e.exposure] || e.exposure}</span>${authBadge(e.auth)}<span class="small">${esc(e.repo)}</span></div><div class="fn mono">${esc(e.method)} ${esc(e.path)}</div><div class="loc">${esc(e.label || "")} · ${esc(short(e.file))}:${e.line}</div></div>`;

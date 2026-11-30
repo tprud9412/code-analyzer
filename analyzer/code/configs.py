@@ -405,7 +405,26 @@ def parse_security_conf(text: str, rel: str, low: str) -> list[dict]:
                 exc = ["/" + p.strip().lstrip("/").replace("*", "**") for p in re.findall(r"['\"]([^'\"]+)['\"]", am.group(3) or "")]
                 add(exc, "PUBLIC", "ci4-filters", f"Filters::$globals {am.group(1)} except {exc}", gm.start())
                 add(["/**"], "REQUIRED", "ci4-filters", f"Filters::$globals before {am.group(1)}", gm.start())
+    if ".ini" in low and "[urls]" in text:
+        # Apache Shiro shiro.ini [urls]: /api/version = anon / /api/** = authc (먼저 나온 규칙 우선)
+        sm = re.search(r"(?ms)^\[urls\]\s*$(.*?)(?=^\[|\Z)", text)
+        for m in re.finditer(r"(?m)^\s*(/[^\s=#]*)\s*=\s*([^#\n]+)$", sm.group(1) if sm else ""):
+            dec = _shiro_decision(m.group(2))
+            if dec:
+                add([m.group(1)], dec, "shiro.ini", f"[urls] {m.group(1)} = {m.group(2).strip()}", (sm.start(1) if sm else 0) + m.start())
     return out
+
+
+def _shiro_decision(chain: str):
+    """Shiro 필터 체인 문자열 → 인증 판정: anon = 공개, logout/noSessionCreation 만 = 판단 안 함, 그 밖(authc/user/roles[..]/perms[..]/사용자 정의) = 필요"""
+    names = [re.split(r"[\[\s]", x.strip())[0] for x in re.split(r",(?![^\[]*\])", chain) if x.strip()]
+    if not names:
+        return None
+    if "anon" in names:
+        return "PUBLIC"
+    if all(n in ("logout", "noSessionCreation", "ssl", "port", "rest", "cors") for n in names):
+        return None
+    return "REQUIRED"
 
 
 def scan_configs(repo_dir: Path) -> dict:
@@ -429,6 +448,11 @@ def scan_configs(repo_dir: Path) -> dict:
                 d = Path(rel).parent.as_posix()
                 res["npm"].append({"name": cfg["name"], "dir": "" if d == "." else d,
                                    "main": cfg.get("main") or cfg.get("module") or cfg.get("types") or ""})
+            continue
+        if (low.endswith(".ini") or ".ini." in low) and "shiro" in low:
+            text = read_text(f) or ""
+            if "[urls]" in text:
+                res["security"] += parse_security_conf(text, rel, low)
             continue
         if low.endswith(SQL_EXT):
             text = read_text(f)

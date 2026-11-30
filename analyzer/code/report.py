@@ -165,7 +165,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
         ex = g.exposure.get(fid, {})
         m = (ex.get("matches") or [{}])[0]
         au = g.auth.get(fid, {})
-        entries_list.append({**e, "exposure": ex.get("status"), "auth": au.get("status", "UNKNOWN"),
+        entries_list.append({**e, "exposure": ex.get("status"), "auth": au.get("sub") or au.get("status", "UNKNOWN"),
                              "auth_detail": (au.get("decisive") or {}).get("detail", ""),
                              "route": f"{m['route']['kind']} {m['route']['path']} ({m['route']['repo']})" if m else ""})
     stats["auth"] = {}

@@ -451,11 +451,14 @@ class LogicAnalyzer:
                 self_excl = bool(re.search(r"(?<![!=<>])===?(?!=)", st) and not re.search(r"!==?|!\s*\(|\bnot\b|\bis\s+not\b|\|\||&&|\band\b|\bor\b", st) and
                                  re.search(r"(?i)\b(return\s+(BadRequest|Conflict|Forbid|UnprocessableEntity|Problem)\w*\(|throw\b|raise\b|"
                                            r"abort\(|return\s+res\.status\(4\d\d|return\s+response\(.*4\d\d|ValidationProblem)", st))
-                if not owner_assign and not self_excl and not _LITERAL_CMP_RE.search(st) and \
+                # 비교/조회 문맥이 있어야 비교: 키워드 인자·사전 항목으로 넘기는 것(update_meta(..., user_id=user.id) /
+                # {"user_id": user.id})은 생성·기록용 값 전달이지 대상 객체를 거르는 조건이 아니다 (CVE-2026-44504 Aegra)
+                cmp_ctx = self._cmp_context(st)
+                if not owner_assign and not self_excl and not _LITERAL_CMP_RE.search(st) and cmp_ctx and \
                         (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)):
                     r["owner_cmp"].append(_ev("code", "로그인 사용자와 비교/조건", fn["repo"], fn["file"], no, st))
-            elif OWNER_CMP_RE.search(st) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
-                    not _LITERAL_CMP_RE.search(st):
+            elif OWNER_CMP_RE.search(_STR_LIT.sub('""', st)) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
+                    not _LITERAL_CMP_RE.search(st) and not self._presence_only(st):
                 r["owner_cmp"].append(_ev("code", "소유자 비교로 보이는 조건", fn["repo"], fn["file"], no, st))
             elif pvars and self._pvar_owner_cmp(st, pvars, prev) and not _LITERAL_CMP_RE.search(st):
                 # 로그인 사용자에서 꺼낸 지역 변수와 객체 소유자 필드 비교 ($profile = Auth::user()->profile; …
@@ -654,6 +657,38 @@ class LogicAnalyzer:
                 return (f"요청 값으로 고르는 switch 의 case {len(checked)}/{len(using)}개는 {v} 에 대한 권한 확인을 하는데 "
                         f"'{c['label']}'(L{c['line']}) 는 확인 없이 {v} 로 동작")
         return None
+
+    _QUERY_PREFIX = ("filter", "where", "find", "get", "query", "select", "fetch", "load", "lookup", "exists", "first", "owned",
+                     "for_user", "for_owner", "equals")
+
+    @classmethod
+    def _cmp_context(cls, st: str) -> bool:
+        """비교 연산자나 조회 호출이 있는 줄 (값 전달·대입만 있는 줄과 구분)"""
+        if re.search(r"==|!=|\.eq\(|\b(if|is|unless)\b", st):
+            return True
+        return any(m.group(1).lower().startswith(cls._QUERY_PREFIX) for m in cls._CALL_NAME.finditer(st))
+
+    @staticmethod
+    def _presence_only(st: str) -> bool:
+        """값이 있는지만 보는 조건 (if not user_id: / if ($userId === null) / unless owner): 다른 값과 비교하지 않음
+        (정규식 하나로 묶으면 역추적이 커져 단계별로 검사)"""
+        for m in re.finditer(r"[!=]==?", st):
+            nxt = re.match(r"([\w$'\"]+)", st[m.end():].lstrip())
+            if nxt and nxt.group(1) not in ("null", "None", "nil", "undefined"):
+                return False
+        if re.search(r"[<>]|\.equals|\.eq\(|\bin\b", st):
+            return False
+        m = re.search(r"\b(if|elif|unless)\b", st)
+        if not m:
+            return False
+        rest = re.sub(r"\bis\s+not\s+None\b|\bis\s+None\b|[!=]==?\s*(?:null|None|nil|undefined)\b", " ", st[m.end():])
+        rest = re.sub(r"\bnot\b|!", " ", rest).strip()
+        rest = rest.lstrip("( ")
+        m2 = re.match(r"\$?[\w.>-]+", rest)
+        if not m2:
+            return False
+        tail = rest[m2.end():].lstrip(") ")
+        return tail == "" or tail.startswith((":", "{", "then", "raise", "throw", "abort"))
 
     @staticmethod
     def _pvar_owner_cmp(st: str, pvars: set, prev: str) -> bool:

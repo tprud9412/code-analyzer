@@ -2120,6 +2120,7 @@ class Graph:
         self._proto_key_auth_sinks()
         self._fail_open_diff_sinks()
         self._unjoined_filter_sinks()
+        self._payload_override_sinks()
         self._log_secret_sinks(seen_line)
         self._log_view_xss_sinks(seen_line)
         self._drop_neutralized_log_sinks()
@@ -3652,6 +3653,61 @@ class Graph:
                     break
         if n:
             print(f"[graph] 조인 없는 다른 모델 범위 조건 후보 {n}개")
+
+    _PL_OPS = {"find", "findByID", "create", "update", "delete", "count", "findGlobal", "updateGlobal", "findVersions",
+               "findVersionByID", "restoreVersion", "duplicate"}
+
+    _PL_AUTH = re.compile(r"\b(?:req|request)\.user\b|\.allowed\b|\bisAuthorized\b")
+    _PL_CALL = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(?=\s*\()")
+    _PL_AUTH_FN = ("authenticat", "authoriz", "authoris", "checkAccess", "checkPermission", "checkAuth", "getCurrentUser")
+
+    @classmethod
+    def _pl_has_auth(cls, text: str) -> bool:
+        """사용자 인증·인가 확인 흔적 (req.user 확인, authenticate()/canList()/checkAccess() 호출 …)"""
+        if cls._PL_AUTH.search(text):
+            return True
+        for m in cls._PL_CALL.finditer(text):
+            nm = m.group(1)
+            if nm.startswith(cls._PL_AUTH_FN) or (nm.startswith("can") and nm[3:4].isupper()):
+                return True
+        return False
+
+    def _payload_override_sinks(self) -> None:
+        """Payload CMS 로컬 API 는 기본값이 overrideAccess: true (컬렉션 access 규칙을 건너뜀).
+        요청 핸들러(req/request 파라미터) 안에서 overrideAccess 를 지정하지 않고 req.payload.find/update/... 를 부르면
+        접근 규칙 없이 조회·변경 (CWE-862/285). 공식 문서: 사용자 요청 처리 시 overrideAccess: false + req/user 전달."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if S.family(fn.get("lang") or "") != "js":
+                continue
+            if not set(fn.get("params") or []) & {"req", "request"}:
+                continue
+            for c in self._calls_by_caller.get(fid, []):
+                if c.get("name") not in self._PL_OPS or not re.search(r"(^|\.)payload$", c.get("recv") or ""):
+                    continue
+                txt = " ".join(a.get("text") or "" for a in c.get("args") or [])
+                if "overrideAccess" in txt or not txt.lstrip().startswith("{"):
+                    continue
+                # 호출 전에 직접 인증·인가를 함 (if (!req.user) 401 / auth.canList(user) 후 거부) → 의도된 우회
+                ls = self._file_lines(fn["repo"], fn["file"]) or []
+                before = "\n".join(ls[max(0, fn["line"] - 1):max(0, c["line"] - 1)])
+                if self._pl_has_auth(before):
+                    continue
+                # 도우미 함수: 부르는 쪽이 모두 인증을 확인한 뒤 호출 → 의도된 내부 조회
+                callers = [e["src"] for e in self.rev.get(fid, []) if e["src"] in self.funcs]
+                if callers and all(self._pl_has_auth("\n".join((self._file_lines(self.funcs[s]["repo"], self.funcs[s]["file"]) or [])
+                                                               [max(0, self.funcs[s]["line"] - 1):(self.funcs[s].get("end_line") or self.funcs[s]["line"])]))
+                                   for s in callers[:8]):
+                    continue
+                self.sinks.append({"fid": fid, "rule": "payload-local-api-override-access", "cat": "AUTH", "sev": "high",
+                                   "file": fn["file"], "line": c["line"], "code": c["code"][:200], "repo": fn["repo"],
+                                   "args": [], "lib_fallback": True,
+                                   "detail": f"요청 핸들러에서 Payload 로컬 API {c['name']}() 를 overrideAccess 지정 없이 호출 — 기본값 true 라 "
+                                             "컬렉션 접근 규칙이 적용되지 않음 (미인증/권한 없는 사용자도 조회·변경). "
+                                             "overrideAccess: false 와 req(또는 user)를 넘겨야 함"})
+                n += 1
+        if n:
+            print(f"[graph] Payload 로컬 API 접근 규칙 우회 후보 {n}개")
 
     def _const_token_sinks(self) -> None:
         """서버가 요청 값을 클라이언트에서도 계산 가능한 고정 토큰(md5('x') 등)과 비교 → 브라우저 로직만으로 우회"""

@@ -658,6 +658,99 @@ class LogicAnalyzer:
                         f"'{c['label']}'(L{c['line']}) 는 확인 없이 {v} 로 동작")
         return None
 
+    _DENY = re.compile(r"\b403\b|PermissionDenied|Forbidden|AccessDenied|NotAuthori[sz]ed|Unauthori[sz]ed|not authori[sz]ed")
+    _AUTHISH = re.compile(r"(?i)user|role|perm|auth|admin|owner|can|allow|access|login|session|token|grant|polic|member|staff|"
+                          r"super|method|post|get|request|debug|setting|config|enable|feature|flag")
+    _HDR = re.compile(r"(?:\}\s*)?(if|elif|else\s+if|else)\b")
+    _TERM = re.compile(r"(return|raise|abort|throw|exit|die|continue|break)\b")
+
+    def _conditional_check(self, fid) -> str | None:
+        """경로에 따라 빠지는 권한 검사 (CWE-862, 경로 민감 누락 검사): 권한 확인(→403)이 권한과 무관한 조건
+        (if plugin.requires_key:) 블록 안에만 있고, 그 블록이 끝난 뒤 공통 경로에서 같은 객체로 민감 동작을 함
+        → 조건이 거짓인 경로는 검사 없이 통과 (Lemur CertificateExport: requires_key=False 플러그인은 권한 확인 생략)."""
+        fn = self.g.funcs[fid]
+        body = self.src.body(fn)
+        if len(body) < 4 or not any(self._DENY.search(l) for _n, l in body):
+            return None
+        # 문서 문자열·주석 제외
+        rows, in_doc = [], None
+        for no, l in body[1:]:
+            s = l.strip()
+            if in_doc:
+                if in_doc in s:
+                    in_doc = None
+                continue
+            q = s[:3]
+            if q in ('"""', "'''"):
+                if s.count(q) == 1:
+                    in_doc = q
+                continue
+            if not s or s.startswith(("#", "//", "*", "/*")):
+                continue
+            rows.append((no, len(l) - len(l.lstrip()), s))
+        if not rows:
+            return None
+        base = min(r[1] for r in rows)
+        for di, (dno, dind, ds) in enumerate(rows):
+            if not self._DENY.search(ds):
+                continue
+            # 거부 줄을 감싸는 블록 머리줄 (안쪽 → 바깥쪽)
+            anc, cur = [], dind
+            for j in range(di - 1, -1, -1):
+                no, ind, s = rows[j]
+                if ind < cur and self._HDR.match(s):
+                    anc.append(j)
+                    cur = ind
+                    if ind <= base:
+                        break
+                elif ind < cur:
+                    cur = ind
+                    if ind <= base:
+                        break
+            if len(anc) < 2:
+                continue
+            top = anc[-1]
+            tno, tind, ts = rows[top]
+            if tind != base or not ts.startswith("if") or self._AUTHISH.search(ts):
+                continue
+            inner = [rows[j][2] for j in anc[:-1]]
+            if not any(self._has_check_call(s) or re.search(r"!=|==", s) and re.search(r"(?i)user|owner", s) for s in inner):
+                continue
+            # 최상위 if 블록의 범위와 형제 분기(elif/else)
+            end, sib_deny = len(rows), False
+            for k in range(top + 1, len(rows)):
+                if rows[k][1] <= tind:
+                    if self._HDR.match(rows[k][2]) and not rows[k][2].startswith("if"):
+                        # 형제 분기: 그 안에도 거부가 있으면 양쪽 모두 검사
+                        for m in range(k + 1, len(rows)):
+                            if rows[m][1] <= tind:
+                                break
+                            if self._DENY.search(rows[m][2]):
+                                sib_deny = True
+                        continue
+                    if rows[k][2].startswith("}") and not self._HDR.match(rows[k][2]):
+                        continue
+                    end = k
+                    break
+            if sib_deny or end >= len(rows):
+                continue
+            last = rows[end - 1][2]
+            if self._TERM.match(last):          # 블록이 항상 끝나면 뒤쪽은 다른 동작 경로
+                continue
+            # 같은 함수 최상위에 다른 무조건 권한 검사가 있으면 제외
+            if any(rows[k][1] == base and self._DENY.search(rows[k][2]) for k in range(len(rows)) if not (top <= k < end)):
+                continue
+            # 검사 조건에 쓰인 객체가 블록 뒤 공통 경로에서 호출 인자/대상으로 쓰임
+            objs = {v for s in inner for v in re.findall(r"\b([a-z_]\w*)\.\w+", s)} - {"self", "this", "g", "request", "req"}
+            after = [rows[k] for k in range(end, len(rows))]
+            use = next(((no, s) for no, _i, s in after for v in objs
+                        if re.search(r"\b" + re.escape(v) + r"\b", s) and "(" in s), None)
+            if not use:
+                continue
+            return (f"권한 확인(L{dno})이 권한과 무관한 조건 '{ts[:60]}'(L{tno}) 블록 안에만 있음 — 조건이 거짓인 경로는 "
+                    f"검사 없이 L{use[0]} '{use[1][:60]}' 에 도달")
+        return None
+
     _QUERY_PREFIX = ("filter", "where", "find", "get", "query", "select", "fetch", "load", "lookup", "exists", "first", "owned",
                      "for_user", "for_owner", "equals")
 
@@ -982,6 +1075,7 @@ class LogicAnalyzer:
         cands.extend(self._state_flows(profiles))
         cands.extend(self._mount_mw_missing(profiles))
         cands.extend(self._route_acl_gaps(profiles))
+        cands.extend(self._owner_list_gaps())
         cands = [c for c in cands if c]
         g.entry_profiles = profiles
         if ck is not None:
@@ -1353,6 +1447,10 @@ class LogicAnalyzer:
         if sw:
             score += 5
             flags.append(sw)
+        cc = self._conditional_check(fid) if not public_flow else None
+        if cc:
+            score += 5
+            flags.append(cc)
         pc = self._parent_child_mismatch(fid, p, ids)
         if pc:
             score += 5
@@ -2130,6 +2228,159 @@ class LogicAnalyzer:
                                r"request\(\)->route\(\)->getName\(\))\s*\]\s*\)")
     _ACL_ROUTE = re.compile(r"""['"]route['"]\s*=>\s*['"]([\w.\-]+)['"]""")
     _ROUTE_NAME = re.compile(r"""->name\(\s*['"]([\w.\-]+)['"]\s*\)""")
+
+    _OWL_PAIR = re.compile(r"""\(\s*([A-Z]\w*)\s*,\s*['"](\w+)['"]\s*\)""")
+    _OWL_FK = re.compile(r"""^(\w+)\s*=\s*(?:models\.)?(?:ForeignKey|OneToOneField)\(\s*['"]?([\w.]+)""")
+
+    def _py_class_body(self, c) -> list[str]:
+        ls = self.src.lines(c["repo"], c["file"]) or []
+        i = c["line"] - 1
+        if i >= len(ls):
+            return []
+        ind = len(ls[i]) - len(ls[i].lstrip())
+        out = []
+        for l in ls[i + 1:]:
+            s = l.strip()
+            if s and not s.startswith("#") and len(l) - len(l.lstrip()) <= ind:
+                break
+            out.append(l)
+        return out
+
+    @staticmethod
+    def _assign_rhs(lines, name) -> str | None:
+        """클래스 본문에서 'name = 값' 줄의 값 (정규식 없이)"""
+        for l in lines:
+            s = l.strip()
+            if s.startswith(name):
+                rest = s[len(name):].lstrip()
+                if rest.startswith("=") and not rest.startswith("=="):
+                    return rest[1:].strip()
+        return None
+
+    @staticmethod
+    def _assign_seq(lines, name) -> list[str] | None:
+        """'name = (\'a\', \'b\', ...)' 여러 줄 튜플/리스트의 문자열 항목"""
+        for k, l in enumerate(lines):
+            s = l.strip()
+            if not s.startswith(name):
+                continue
+            rest = s[len(name):].lstrip()
+            if not rest.startswith("=") or rest.startswith("=="):
+                continue
+            buf = []
+            for x in lines[k:k + 80]:
+                buf.append(x)
+                if ")" in x or "]" in x:
+                    break
+            return re.findall(r"""['"](\w+)['"]""", " ".join(buf).split("=", 1)[1])
+        return None
+
+    def _owl_class(self, repo, name):
+        c = self.g._class(repo, name.split(".")[-1])
+        return c if c and str(c.get("file", "")).endswith(".py") else None
+
+    def _owl_owned(self, repo, name, cache) -> bool:
+        """사용자 소유 모델: user 외래키가 있거나 get_owner_object() 가 실제 소유 객체를 돌려줌 (return None 이 아님)"""
+        if name in cache:
+            return cache[name]
+        cache[name] = False
+        c = self._owl_class(repo, name)
+        if c is None:
+            return False
+        body = self._py_class_body(c)
+        own = False
+        for k, l in enumerate(body):
+            s = l.strip()
+            m = self._OWL_FK.match(s)
+            if m and m.group(1) in ("user", "owner"):
+                own = True
+                break
+            if s.startswith("def get_owner_object("):
+                rets = [x.strip() for x in body[k + 1:k + 12] if x.strip().startswith("return")]
+                if rets and rets[0] not in ("return None", "return", "return False"):
+                    own = True
+                break
+        cache[name] = own
+        return own
+
+    def _owner_list_gaps(self) -> list[dict]:
+        """소유권 확인 목록 불완전 (CWE-639/862): 뷰셋이 '요청 값으로 받는 외래키 중 소유권을 확인할 것' 목록
+        [(Routine, 'routine'), ...] 을 두는데, 직렬화기가 쓰기 가능하게 받는 다른 사용자 소유 모델 외래키
+        (slot_entry → SlotEntry) 가 목록에서 빠짐 → 남의 객체를 가리키도록 저장 가능 (wger WorkoutLog.slot_entry)."""
+        g = self.g
+        out, cache = [], {}
+        for fid, fn in g.funcs.items():
+            if fn.get("lang") != "python" or fn.get("kind") != "method" or "owner" not in fn["name"].rsplit(".", 1)[-1].lower():
+                continue
+            body = self.src.body(fn)
+            txt = " ".join(l.strip() for _n, l in body)
+            if "return" not in txt:
+                continue
+            listed = {f: m for m, f in self._OWL_PAIR.findall(txt)}
+            if not listed:
+                continue
+            repo = fn["repo"]
+            if not all(self._owl_owned(repo, m, cache) for m in listed.values()):
+                continue                      # 목록이 소유 모델 확인용이 아님
+            # 이 메서드가 속한 클래스와 그 serializer_class
+            ls = self.src.lines(repo, fn["file"]) or []
+            find = len(ls[fn["line"] - 1]) - len(ls[fn["line"] - 1].lstrip()) if fn["line"] <= len(ls) else 0
+            cname = None
+            for j in range(fn["line"] - 2, -1, -1):
+                l = ls[j]
+                if l.strip() and len(l) - len(l.lstrip()) < find:
+                    m = re.match(r"\s*class\s+(\w+)", l)
+                    cname = m.group(1) if m else None
+                    break
+            vc = self._owl_class(repo, cname) if cname else None
+            if vc is None:
+                continue
+            ser = self._assign_rhs(self._py_class_body(vc), "serializer_class")
+            ser = ser if ser and ser.isidentifier() else None
+            sc = self._owl_class(repo, ser) if ser else None
+            if sc is None:
+                continue
+            sbody = self._py_class_body(sc)
+            model = self._assign_rhs(sbody, "model")
+            fields = self._assign_seq(sbody, "fields")
+            if not model or not model.isidentifier() or not fields:
+                continue
+            ro = set(self._assign_seq(sbody, "read_only_fields") or [])
+            for l in sbody:
+                s = l.strip()
+                if "serializers." in s and "read_only=True" in s.replace(" ", "") and "=" in s:
+                    ro.add(s.split("=", 1)[0].strip())
+            mc = self._owl_class(repo, model)
+            if mc is None:
+                continue
+            mbody = self._py_class_body(mc)
+            fks = {}
+            for k, l in enumerate(mbody):
+                s = " ".join(x.strip() for x in mbody[k:k + 3])
+                m = self._OWL_FK.match(s)
+                if m:
+                    fks[m.group(1)] = model if m.group(2) == "self" else m.group(2)
+            missing = [f for f in fields if f in fks and f not in listed and f not in ro and f not in ("user", "owner")
+                       and self._owl_owned(repo, fks[f], cache)]
+            if not missing:
+                continue
+            out.append({
+                "key": _key("AUTHZ", repo, fn["file"], fn["line"], "owner-list-gap", ",".join(missing)),
+                "type": "AUTHZ", "cat": "AUTHZ", "priority": "P1", "score": 9,
+                "title": f"{self.label(fid)} — 소유권 확인 목록에 외래키 {', '.join(missing)} 가 빠짐",
+                "repo": repo, "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
+                "entry": {"method": None, "path": None, "framework": "django-rest-framework", "file": fn["file"], "line": fn["line"],
+                          "exposure": "", "auth": "", "auth_detail": "", "external_paths": []},
+                "flags": [f"요청 값의 외래키 소유권을 확인하는 목록({', '.join(f'{m}:{f}' for f, m in listed.items())})에 "
+                          f"직렬화기 {ser} 가 쓰기 가능하게 받는 사용자 소유 모델 외래키 "
+                          f"{', '.join(f'{f}→{fks[f]}' for f in missing)} 가 없음 — 다른 사용자의 객체를 가리키도록 저장 가능"],
+                "evidence": [_ev("owner-list", "소유권 확인 목록", repo, fn["file"], fn["line"], txt[:200]),
+                             _ev("serializer", f"{ser}.Meta.fields", repo, sc["file"], sc["line"], ", ".join(fields)[:200])],
+                "facts": {"baseline": False, "missing_fields": missing},
+                "questions": [f"{missing[0]} 에 다른 사용자 소유 객체의 id 를 넣어 저장하면 받아들여지는가?"],
+                "request_template": "",
+            })
+        return out
 
     def _route_acl_gaps(self, profiles) -> list[dict]:
         """라우트 이름 → 권한 키 ACL 표 + fail-open 권한 미들웨어 (CWE-862): 미들웨어가 '현재 라우트 이름이 ACL 표에 있을 때만'

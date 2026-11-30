@@ -583,6 +583,34 @@ class Graph:
         """'METHOD /path' 가 같은 진입점 fid 들 (entries 순서)"""
         return self._entry_index()[2].get(label, [])
 
+    def _call_index(self):
+        """호출 색인 (전체 호출 순서 유지): 레포 → 호출, (레포, 파일) → 호출, 첫 인자 문자열 → [(번호, 호출)].
+        호출이 추가되면(개수 변화) 다시 만든다. 항목마다 self.calls 전체(수백만)를 훑던 루프를 대신한다"""
+        cur = self.__dict__.get("_cidx")
+        if cur is not None and cur[0] == len(self.calls):
+            return cur
+        by_repo, by_file, by_lit = defaultdict(list), defaultdict(list), defaultdict(list)
+        for i, c in enumerate(self.calls):
+            fn = self.funcs.get(c["caller"])
+            if fn is not None:
+                by_repo[fn["repo"]].append(c)
+                by_file[(fn["repo"], fn["file"])].append(c)
+            a = c["args"][0] if c.get("args") else None
+            if a is not None and a.get("literal"):
+                by_lit[(a.get("text") or "").strip("\"'")].append((i, c))
+        cur = self._cidx = (len(self.calls), by_repo, by_file, by_lit)
+        return cur
+
+    def calls_in_repo(self, repo: str) -> list:
+        return self._call_index()[1].get(repo, [])
+
+    def calls_in_file(self, repo: str, file: str) -> list:
+        return self._call_index()[2].get((repo, file), [])
+
+    def calls_with_literal(self, lit: str) -> list:
+        """첫 인자가 문자열 리터럴 lit 인 호출 [(번호, 호출)]"""
+        return self._call_index()[3].get(lit, [])
+
     def fwd_by_call(self, fid: str) -> dict:
         """함수 fid 의 forward 엣지를 호출 번호(call_idx)별로 (원래 순서 유지). 호출마다 엣지 전체를 거르던 것을 대신한다"""
         cache = self.__dict__.setdefault("_fbc", {})
@@ -730,9 +758,9 @@ class Graph:
                 n += 1
             # 2) iBatis/SqlSession 문자열 호출: queryForList("ns.id", p)
             key_full, key_short = f"{st['namespace']}.{st['id']}", st["id"]
-            for idx, c in enumerate(self.calls):
-                if not c["args"] or not c["args"][0]["literal"]:
-                    continue
+            # MyBatis 문 하나마다 전체 호출을 훑던 것을 첫 인자 리터럴 색인으로 (번호 순서 유지)
+            for idx, c in sorted(self.calls_with_literal(key_full) + (self.calls_with_literal(key_short) if key_short != key_full else []),
+                                 key=lambda x: x[0]):
                 lit = c["args"][0]["text"].strip("\"'")
                 if lit == key_full or (lit == key_short and c["name"] in (
                         "selectList", "selectOne", "selectMap", "insert", "update", "delete", "queryForList",
@@ -939,9 +967,17 @@ class Graph:
                     val = self._java_const(c["repo"], c["name"], c["consts"][fname], depth + 1)
                     break
             if val is None and not cname:
-                for lst in self.classes.values():
+                # 상수를 못 찾을 때마다 전체 클래스를 훑지 않도록 레포별 (같은 순서의) 클래스 묶음 색인
+                cbr = self.__dict__.get("_cls_by_repo")
+                if cbr is None or cbr[0] != len(self.classes):
+                    m = defaultdict(list)
+                    for _lst in self.classes.values():
+                        for _r in sorted({c["repo"] for c in _lst}):
+                            m[_r].append([c for c in _lst if c["repo"] == _r])
+                    cbr = self._cls_by_repo = (len(self.classes), m)
+                for lst in cbr[1].get(repo, []):
                     for c in lst:
-                        if c["repo"] == repo and fname in (c.get("consts") or {}):
+                        if fname in (c.get("consts") or {}):
                             val = self._java_const(repo, c["name"], c["consts"][fname], depth + 1)
                             break
                     if val is not None:

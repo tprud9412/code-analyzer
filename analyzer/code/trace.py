@@ -1080,10 +1080,7 @@ class Tracer:
 
     def _local_list_callback(self, anon: dict) -> bool:
         """익명 콜백이 넘겨진 호출의 수신자가 로컬 디렉터리 목록인지 (같은 파일, 콜백 시작 줄 근처의 반복 호출)"""
-        for c in self.g.calls:
-            caller = self.g.funcs.get(c["caller"])
-            if not caller or caller["file"] != anon["file"] or caller["repo"] != anon["repo"]:
-                continue
+        for c in self.g.calls_in_file(anon["repo"], anon["file"]):     # sink 마다 전체 호출을 훑지 않도록
             if c["name"] in ("forEach", "map", "filter", "reduce", "some", "every", "flatMap", "find", "each") and \
                     c["line"] <= anon["line"] <= c["line"] + 2 and self._LOCAL_LIST.search(c.get("recv") or c.get("code") or ""):
                 return True
@@ -1152,10 +1149,8 @@ def _proto_gadgets(g, findings):
             by_repo.setdefault(f["sink"]["repo"], []).append(f)
     for repo, fl in by_repo.items():
         gadgets = []
-        for c in g.calls:
-            fn = g.funcs.get(c["caller"])
-            if not fn or fn["repo"] != repo:
-                continue
+        for c in g.calls_in_repo(repo):
+            fn = g.funcs[c["caller"]]
             for nrx, rrx, desc in _GADGETS:
                 if nrx.match(c["name"]) and rrx.search(c["recv"] or ""):
                     gadgets.append(f"{desc} @ {fn['file']}:{c['line']}")

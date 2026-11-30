@@ -442,9 +442,8 @@ class _Fw:
                                  _q(c["args"][0]["text"]), "aiohttp", file, c["line"], c["code"], self.mw(wraps))
             # Pyramid: config.add_route("name", "/path") + @view_config(route_name="name", permission="edit")
             rmap = {}
-            for c in g.calls:
-                if c["name"] == "add_route" and len(c["args"]) >= 2 and c["args"][0]["literal"] and c["args"][1]["literal"] and \
-                        g.funcs.get(c["caller"], {}).get("repo") == repo:
+            for c in g.calls_in_repo(repo):          # 파일마다 전체 호출을 훑지 않도록 (레포 호출 색인, 원래 순서)
+                if c["name"] == "add_route" and len(c["args"]) >= 2 and c["args"][0]["literal"] and c["args"][1]["literal"]:
                     rmap[_q(c["args"][0]["text"])] = _q(c["args"][1]["text"])
             # Sanic/Quart/Flask 블루프린트 단위 요청 훅: @bp.on_request / @bp.middleware("request") / @bp.before_request
             bp_guard = {}
@@ -469,8 +468,8 @@ class _Fw:
                         rn = _q(str(kv.get("route_name", "")))
                         perm = _q(str(kv.get("permission", "")))
                         dperm = None
-                        for c in g.calls:
-                            if c["name"] == "set_default_permission" and c["args"] and g.funcs.get(c["caller"], {}).get("repo") == repo:
+                        for c in g.calls_in_repo(repo):  # @view_config 마다 전체 호출을 훑지 않도록
+                            if c["name"] == "set_default_permission" and c["args"]:
                                 dperm = _q(c["args"][0]["text"])
                         if perm == "NO_PERMISSION_REQUIRED" or (not perm and not dperm):
                             note = self.mw(["public(NO_PERMISSION_REQUIRED)"]) if perm else ""
@@ -560,9 +559,8 @@ class _Fw:
             # Laravel: Route::get(...)->withoutMiddleware('auth') — 그룹 인증 예외
             for c in calls:
                 if c["name"] == "withoutMiddleware" and c["args"] and any(re.search(r"(?i)auth|verified|login", a["text"]) for a in c["args"]):
-                    for e in g.entries.values():
-                        if e["repo"] == repo and e["file"] == file and \
-                                c["line"] - (c["recv"] or "").count("\n") <= e["line"] <= c["line"]:
+                    for e in g.entries_in_file(repo, file):     # 호출마다 전체 진입점을 훑지 않도록
+                        if c["line"] - (c["recv"] or "").count("\n") <= e["line"] <= c["line"]:
                             self.note(e, f"withoutMiddleware({_q(c['args'][0]['text'])})")
             # WordPress: add_action('wp_ajax_nopriv_x', 'cb') / register_rest_route(ns, '/x', ['callback'=>…, 'permission_callback'=>…])
             for c in calls:
@@ -786,8 +784,8 @@ class _Fw:
                 wrap, inner = hm.group(2), hm.group(3)
                 if not re.search(r"(?i)auth|jwt|login|session|guard|protect|token|basic", wrap):
                     continue
-                for e in g.entries.values():
-                    if e["repo"] == repo and e["file"] == file and re.match(rf"^\s*{inner}\.Handle(Func)?\(", e.get("code") or ""):
+                for e in g.entries_in_file(repo, file):
+                    if re.match(rf"^\s*{inner}\.Handle(Func)?\(", e.get("code") or ""):
                         self.note(e, f"auth_wrapper({wrap} → {inner})")
 
     # ------------------------------------------------------------------ Ruby

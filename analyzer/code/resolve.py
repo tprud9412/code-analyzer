@@ -371,13 +371,28 @@ class Resolver:
         if kind == "include":
             a = call["args"][0] if call["args"] else None
             if a and a["literal"]:
-                target = re.sub(r"^[\"']|[\"']$", "", a["text"].split("__DIR__")[-1].strip(" .'\"()"))
+                raw = re.sub(r"^[\"']|[\"']$", "", a["text"].split("__DIR__")[-1].strip(" '\"()"))
+                target = raw.lstrip(".")
                 base = target.split("/")[-1]
-                cands = [g.file_scope[(repo, f)] for f in g.repo_files[repo]
-                         if (f.endswith("/" + target.lstrip("./")) or f.split("/")[-1] == base)
-                         and (repo, f) in g.file_scope]
-                if cands:
-                    return cands[:3], "medium", f"include 파일명 일치: {target}", "include"
+                # 우선순위: ① 호출 파일 기준 상대 경로와 정확히 일치 ② 경로 끝 일치 ③ 파일명만 일치 — 같은 단계는 호출 파일과
+                # 가까운 디렉터리 순. (예전에는 레포 파일 set 에서 파일명 같은 것 3개를 아무거나 골라 home.php 가 여럿인
+                # 레포에서 실행마다 다른 파일에 연결됐다)
+                import posixpath
+                cdir = posixpath.dirname(caller["file"])
+                rel = posixpath.normpath(posixpath.join(cdir, raw.lstrip("/"))) if not raw.startswith("/") else raw.lstrip("/")
+                tail = "/" + target.lstrip("./")
+
+                def _near(f):
+                    return -len(posixpath.commonprefix([posixpath.dirname(f) + "/", cdir + "/"]))
+                files = [f for f in g.repo_files[repo] if (repo, f) in g.file_scope]
+                exact = [f for f in files if f == rel]
+                ends = sorted((f for f in files if f not in exact and ("/" + f).endswith(tail)), key=lambda f: (_near(f), f))
+                same = sorted((f for f in files if f not in exact and f not in ends and f.split("/")[-1] == base),
+                              key=lambda f: (_near(f), f))
+                picked = (exact or ends or same)[:3]
+                if picked:
+                    return [g.file_scope[(repo, f)] for f in picked], "medium", \
+                        f"include {'경로' if exact else '파일명'} 일치: {target}", "include"
             return [], "", "", ""
 
         # 2. this/self/super

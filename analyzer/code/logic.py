@@ -1076,6 +1076,7 @@ class LogicAnalyzer:
         cands.extend(self._mount_mw_missing(profiles))
         cands.extend(self._route_acl_gaps(profiles))
         cands.extend(self._owner_list_gaps())
+        cands.extend(self._pair_check_gaps())
         cands = [c for c in cands if c]
         g.entry_profiles = profiles
         if ck is not None:
@@ -2380,6 +2381,92 @@ class LogicAnalyzer:
                 "questions": [f"{missing[0]} 에 다른 사용자 소유 객체의 id 를 넣어 저장하면 받아들여지는가?"],
                 "request_template": "",
             })
+        return out
+
+    @classmethod
+    def _recv_calls(cls, l: str):
+        """줄의 'recv.meth(' 호출 → (recv, meth) (정규식 하나로 묶지 않고 메서드 이름 앞에서 수신자를 거꾸로 읽음)"""
+        for m in cls._CALL_NAME.finditer(l):
+            s = m.start()
+            if s < 2 or l[s - 1] != ".":
+                continue
+            j = s - 1
+            while j > 0 and (l[j - 1].isalnum() or l[j - 1] == "_"):
+                j -= 1
+            recv = l[j:s - 1]
+            if recv and not recv[0].isdigit() and (j == 0 or l[j - 1] not in ".$"):
+                yield recv, m.group(1)
+
+    @staticmethod
+    def _call_has_arg(txt: str, meth: str, var: str) -> bool:
+        i = txt.find(meth + "(")
+        while i >= 0:
+            e = txt.find(")", i)
+            seg = txt[i + len(meth) + 1:e if e >= 0 else len(txt)]
+            if re.search(r"\b" + re.escape(var) + r"\b", seg):
+                return True
+            i = txt.find(meth + "(", i + 1)
+        return False
+    _PAIR_PFX = (("source_", "target_"), ("src_", "dst_"), ("from_", "to_"), ("source_", "dest_"), ("src_", "dest_"),
+                 ("source", "target"), ("src", "dst"), ("from", "to"))
+
+    def _pair_check_gaps(self) -> list[dict]:
+        """짝 객체 비대칭 권한 검사 (CWE-862/285): 원본·대상 두 객체(source_x / target_x)를 다루는 함수가 한쪽에만
+        사용자 권한 확인 메서드(target_x.check_source(request.user))를 부르고, 다른 쪽은 같은 확인 없이 읽거나 바꿈
+        → 권한 없는 객체를 원본으로 지정해 내용 복사·이동 (django CMS 클립보드 복사: 원본 placeholder 확인 누락)."""
+        g = self.g
+        out = []
+        for fid, fn in g.funcs.items():
+            if fn.get("kind") == "file":
+                continue
+            body = self.src.body(fn)
+            if len(body) < 3:
+                continue
+            txt = "\n".join(l for _n, l in body[1:])
+            if "user" not in txt.lower():
+                continue
+            calls = defaultdict(set)          # 변수 → 호출한 메서드
+            checks = []
+            for no, l in body[1:]:
+                for v, meth in self._recv_calls(l):
+                    calls[v].add(meth)
+                    if self._has_check_call(meth + "(") and "exist" not in meth.lower() and re.search(r"(?i)\buser\b|\.user\b|principal|actor", l):
+                        checks.append((no, v, meth, l.strip()))
+            for no, v, meth, line in checks:
+                partner = None
+                for a, b in self._PAIR_PFX:
+                    # 대상 쪽만 확인하고 원본은 확인 안 함 → 권한 없는 원본에서 복사·유출 (원본만 확인하는 송금 등은 정상)
+                    for x, y in ((b, a),):
+                        if v.startswith(x) and len(v) > len(x):
+                            suf = v[len(x):]
+                            if x.endswith("_") or suf[:1].isupper():
+                                partner = y + suf
+                                break
+                    if partner:
+                        break
+                if not partner or partner not in calls:
+                    continue          # 짝 객체가 이 함수에서 쓰이지 않음
+                if meth in calls[partner] or self._call_has_arg(txt, meth, partner):
+                    continue          # 짝 객체도 같은 확인을 받음
+                cnames = {m.group(1) for m in self._CALL_NAME.finditer(txt)}
+                if any(self._has_check_call(c + "(") and "exist" not in c.lower() and self._call_has_arg(txt, c, partner)
+                       for c in cnames):
+                    continue          # 짝 객체가 다른 권한 확인 호출의 인자로 쓰임 (has_copy_from_placeholder_permission(req, source, …))
+                out.append({
+                    "key": _key("AUTHZ", fn["repo"], fn["file"], fn["line"], "pair-check-gap", partner, meth),
+                    "type": "AUTHZ", "cat": "AUTHZ", "priority": "P2", "score": 8,
+                    "title": f"{self.label(fid)} — {v} 에만 권한 확인 {meth}() 가 있고 {partner} 에는 없음",
+                    "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
+                    "entry": {"method": None, "path": None, "framework": "", "file": fn["file"], "line": fn["line"],
+                              "exposure": "", "auth": "", "auth_detail": "", "external_paths": []},
+                    "flags": [f"원본·대상 짝 객체 중 {v} 만 사용자 권한 확인 {meth}()(L{no})을 받고, {partner} 는 같은 확인 없이 "
+                              f"사용됨 ({', '.join(sorted(calls[partner]))[:60]}) — 권한 없는 객체를 {partner} 로 지정 가능"],
+                    "evidence": [_ev("check", f"{v}.{meth}()", fn["repo"], fn["file"], no, line[:200])],
+                    "facts": {"baseline": False, "checked": v, "unchecked": partner, "method": meth},
+                    "questions": [f"{partner} 에 권한이 없는 객체를 지정하면 동작이 실행되는가?"],
+                    "request_template": "",
+                })
+                break
         return out
 
     def _route_acl_gaps(self, profiles) -> list[dict]:

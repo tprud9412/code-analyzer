@@ -1964,7 +1964,14 @@ class Graph:
             return imp["name"]
         return call["name"]
 
+    @staticmethod
+    def _drop_rec(s: dict, stage: str, reason: str, **extra) -> dict:
+        """탈락 기록 한 건 (다시 찾아보기용): 어느 단계에서 왜 빠졌는지 + 위치"""
+        return {"stage": stage, "reason": reason, "repo": s.get("repo"), "file": s.get("file"), "line": s.get("line"),
+                "rule": s.get("rule"), "cat": s.get("cat"), "sev": s.get("sev"), "code": (s.get("code") or "")[:200], **extra}
+
     def find_sinks(self) -> None:
+        self.dropped = []      # 후보에서 빠진 sink (단계·사유와 함께 dropped.jsonl 로 보관)
         seen_line: set = set()
         file_code: dict = {}
         # PHP define("ALGO", "aes-128-cbc") 상수 → 값 문맥에 풀어 넣기
@@ -2104,8 +2111,11 @@ class Graph:
         self._stored_xss_sinks()
         self._const_token_sinks()
         self._log_secret_sinks(seen_line)
+        self._log_view_xss_sinks(seen_line)
         self._drop_neutralized_log_sinks()
         before = len(self.sinks)
+        self.dropped += [self._drop_rec(s, "sink", "테스트/벤치마크/예제 경로") for s in self.sinks
+                         if self._NONPROD_PATH.search(s.get("file") or "")]
         self.sinks = [s for s in self.sinks if not self._NONPROD_PATH.search(s.get("file") or "")]
         if before != len(self.sinks):
             print(f"[graph] 테스트/벤치마크/예제 경로 sink {before - len(self.sinks):,}개 제외")
@@ -2163,6 +2173,9 @@ class Graph:
                 self.log_neutralized[r] = ev
         if self.log_neutralized:
             before = len(self.sinks)
+            self.dropped += [self._drop_rec(s, "sink", "로깅 설정이 메시지 줄바꿈을 무력화 (로그 위조 불가)",
+                                            evidence=self.log_neutralized[s["repo"]])
+                             for s in self.sinks if s.get("cat") == "LOG" and s["repo"] in self.log_neutralized]
             self.sinks = [s for s in self.sinks if not (s.get("cat") == "LOG" and s["repo"] in self.log_neutralized)]
             print(f"[graph] 로그 줄바꿈 무력화 설정이 있는 레포 {len(self.log_neutralized)}개의 로그 위조 sink "
                   f"{before - len(self.sinks):,}개 제외 (예: {next(iter(self.log_neutralized.values()))})")
@@ -3070,6 +3083,101 @@ class Graph:
         return re.sub(r"""["']\s*\.\s*(?:self|static|[A-Z]\w*)::([A-Z_][A-Z0-9_]*)\s*(?:\.\s*["'])?""",
                       lambda m: f" {cls or 'X'}_{m.group(1)} ", t)
 
+    # ---- 로그 파일 뷰어 2차 XSS: 외부 값을 로그에 남기는 앱이, 로그 파일을 읽어 이스케이프 없이 HTML 로 보여 줌
+    _LV_READ = re.compile(r"(?i)\b(?:readFileSync|readFile|readAllLines|readAllBytes|readString|readLines|readlines|"
+                          r"read_text|file_get_contents|fopen|fgets|file|open|lines|newBufferedReader|FileReader|"
+                          r"FileInputStream|createReadStream|tail|IO\.readlines|File\.read|foreach)\s*\(")
+    _LV_PATH = re.compile(r"(?i)\.log\b|[/\\]logs?[/\\'\"]|\blog_?(?:file|path|dir|name)\b|\blogfile\b|catalina\.out|"
+                          r"\baccess_log\b|\berror_log\b|\bLOG_(?:FILE|PATH|DIR)\b|\blogs?Dir\b|\blogFile(?:Path|Name)?\b")
+    _LV_PLAIN = re.compile(r"(?i)text/plain|application/json|setContentType\(\s*['\"]text/plain|mimetype\s*=\s*['\"]text/plain|"
+                           r"\.type\(\s*['\"](?:text|txt|json)['\"]|content_type\s*=\s*['\"]text/plain|"
+                           r"Content-Type['\"]?\s*[:,]\s*['\"]?text/plain")
+
+    def _repo_logs_input(self) -> dict:
+        """외부 값을 로그에 기록하는 위치 (레포 → 최대 3곳): Java LOG sink, 또는 로거 호출 인자에
+        요청 값 / 진입점 파라미터 / 요청 값을 대입받은 지역 변수"""
+        out: dict[str, list] = defaultdict(list)
+        for s in self.sinks:
+            if s.get("cat") == "LOG" and len(out[s["repo"]]) < 3:
+                out[s["repo"]].append({"fid": s["fid"], "repo": s["repo"], "file": s["file"], "line": s["line"],
+                                       "code": (s.get("code") or "")[:160]})
+        for fid, fn in self.funcs.items():
+            if len(out.get(fn["repo"], [])) >= 3:
+                continue
+            tainted = set(fn.get("params") or []) if fid in self.entries else set()
+            tainted |= {v for v, lst in (fn.get("assigns") or {}).items() for a in lst if a.get("sources")}
+            for c in self._calls_by_caller.get(fid, []):
+                recv = c.get("recv") or ""
+                if (recv and self._LS_RECV.search(recv) or (not recv and c.get("name") in ("error_log", "syslog"))) and                         any(a.get("sources") or set(a.get("idents") or []) & tainted for a in c.get("args") or []):
+                    out[fn["repo"]].append({"fid": fid, "repo": fn["repo"], "file": fn["file"], "line": c["line"],
+                                            "code": (c.get("code") or "")[:160]})
+                    break
+        return {r: v for r, v in out.items() if v}
+
+    def _log_view_xss_sinks(self, seen_line: set) -> None:
+        logging_repos = None
+        n = 0
+        for fid, fn in self.funcs.items():
+            asg = fn.get("assigns") or {}
+            calls = self._calls_by_caller.get(fid, [])
+            # 함수 안의 '로그 경로' 변수: 경로 글자에 로그 표시가 있는 대입 (logPath = "/var/log/app.log")
+            logvars = {v for v, lst in asg.items() for a in lst if self._LV_PATH.search(a.get("text", ""))} | \
+                      {v for v in asg if self._LV_PATH.search(v)}
+            read_vars = set()
+            for v, lst in asg.items():
+                for a in lst:
+                    t = a.get("text", "")
+                    if self._LV_READ.search(t) and (self._LV_PATH.search(t) or set(a.get("idents") or []) & logvars):
+                        read_vars.add(v)
+            for c in calls:                       # for line in open(log_path): / Files.lines(logPath).forEach(...)
+                if self._LV_READ.search(c.get("code", "")) and (self._LV_PATH.search(c.get("code", "")) or
+                                                               any(set(a.get("idents") or []) & logvars for a in c.get("args") or [])):
+                    for v, lst in asg.items():
+                        if any(a.get("line") == c["line"] for a in lst):
+                            read_vars.add(v)
+            if not read_vars:
+                continue
+            body = " ".join(c.get("code", "") for c in calls) + " " + " ".join(a.get("text", "") for lst in asg.values() for a in lst)
+            if self._LV_PLAIN.search(body):
+                continue                          # 평문/JSON 응답: 브라우저가 HTML 로 해석하지 않음
+            derived, changed = set(read_vars), True
+            while changed:
+                changed = False
+                for v, lst in asg.items():
+                    if v not in derived and any(set(a.get("idents") or []) & derived and not self._HTML_ESC.search(a.get("text", ""))
+                                                for a in lst):
+                        derived.add(v)
+                        changed = True
+            outs = []
+            for v, lst in asg.items():
+                for a in lst:
+                    if set(a.get("idents") or []) & derived and re.search(r"<\s*[a-zA-Z/]", a.get("text", "")) and \
+                            not self._HTML_ESC.search(a.get("text", "")):
+                        outs.append((a["line"], a.get("text", "")))
+            for c in calls:
+                if c["name"] in self._OUT_CALLS and any(set(x.get("idents") or []) & derived for x in c["args"]) and \
+                        not self._HTML_ESC.search(c["code"]):
+                    outs.append((c["line"], c["code"]))
+            if not outs:
+                continue
+            if logging_repos is None:
+                logging_repos = self._repo_logs_input()
+            if fn["repo"] not in logging_repos:
+                continue                          # 로그에 외부 값이 들어가지 않으면 2차 XSS 아님
+            for line, code in sorted(outs)[:2]:
+                # 같은 줄의 일반 XSS sink 는 '외부 입력 직접 출력' 근거라 따로 둔다 (그쪽은 출처를 못 찾으면 탈락)
+                if (fid, line, "log-view-xss") in seen_line:
+                    continue
+                seen_line.add((fid, line, "log-view-xss"))
+                self.sinks.append({"fid": fid, "rule": "log-view-xss", "cat": "XSS", "sev": "medium", "file": fn["file"],
+                                   "line": line, "code": code[:200], "repo": fn["repo"], "args": [],
+                                   "stored_from": logging_repos[fn["repo"]],
+                                   "detail": "로그 파일 내용을 이스케이프 없이 HTML 로 출력 — 이 앱은 요청 값을 로그에 남기므로 "
+                                             "공격자가 남긴 스크립트가 로그를 보는 관리자 브라우저에서 실행 (2차 XSS)"})
+                n += 1
+        if n:
+            print(f"[graph] 로그 뷰어 2차 XSS 후보 {n}개")
+
     def _stored_xss_sinks(self) -> None:
         """저장형 XSS: 외부 값이 INSERT/UPDATE 되는 테이블 → 다른 곳에서 SELECT 한 값을 이스케이프 없이 HTML 출력"""
         written: dict[str, list] = defaultdict(list)
@@ -3293,15 +3401,26 @@ class Graph:
                           r"!==?\s*(?:undefined|null)|\bnull\s*[!=]=|substring\(\s*0|substr\(\s*0|\[\s*:\s*\d|\.Length|"
                           r"\.Count\b|\bbool\(|!!|typeof|\bisset\(|\bempty\(|\bstrlen\(|\bcount\(|instanceof|getClass|"
                           r"\bexists?\b|Valid|Expir|\.class\b")
-    _LS_SKIP_SEG = re.compile(r"(?i)^(?:get|has|is)?(?:\w*(?:encoder|policy|type|length|len|field|label|name|hint|"
-                              r"pattern|regex|format|expir\w*|count|size|valid\w*|reset\w*|changed|required|"
-                              r"strength|hash\w*|encoded|encrypted|digest|masked|service|manager|provider|repository|"
-                              r"util\w*|helper|store|dao|factory|builder|header|prefix|url|uri|path|file|id))$")
+    # 값이 아니라 설정·도구·메타정보를 가리키는 이름 (passwordEncoder, tokenExpiry, passwordPolicy ...)
+    # 정규식 \w*(...)$ 은 긴 식별자에서 이차 시간 → 같은 판정을 끝말/포함 검사로 (선형)
+    _LS_SKIP_END = ("encoder", "policy", "type", "length", "len", "field", "label", "name", "hint", "pattern", "regex",
+                    "format", "count", "size", "changed", "required", "strength", "encoded", "encrypted", "digest",
+                    "masked", "service", "manager", "provider", "repository", "helper", "store", "dao", "factory",
+                    "builder", "header", "prefix", "url", "uri", "path", "file", "id")
+    _LS_SKIP_IN = ("expir", "valid", "reset", "hash", "util")
+    _WORD_ONLY = re.compile(r"\w+")
+
+    @classmethod
+    def _ls_skip_seg(cls, seg: str) -> bool:
+        if not cls._WORD_ONLY.fullmatch(seg):
+            return False
+        s = seg.lower()
+        return s.endswith(cls._LS_SKIP_END) or any(w in s for w in cls._LS_SKIP_IN)
 
     @classmethod
     def _ls_sensitive(cls, ident: str) -> str | None:
         seg = re.split(r"[.\->:]+", ident.rstrip("()").rstrip("!?"))[-1].lstrip("$@_")
-        if not seg or cls._LS_SKIP_SEG.match(seg) and not cls._LS_SENS.match(seg):
+        if not seg or cls._ls_skip_seg(seg) and not cls._LS_SENS.match(seg):
             return None
         if re.match(r"(?i)^get[A-Z_]", seg) and seg[3:]:
             seg = seg[3:].lstrip("_")
@@ -3319,8 +3438,11 @@ class Graph:
                 nm, recv = c.get("name") or "", c.get("recv") or ""
                 if nm not in names:
                     continue
-                bare_ok = (fam == "php" and nm in ("error_log", "syslog")) or (fam == "python" and nm == "print") or \
-                          (fam == "ruby" and nm == "puts")
+                # print / puts 는 로거가 아님: 웹 진입점이 있는 파일(서버 코드의 표준출력 = 컨테이너 로그)일 때만
+                # (공격 도구·CLI 스크립트가 결과를 화면에 출력하는 것은 로그 노출이 아니다)
+                bare_ok = (fam == "php" and nm in ("error_log", "syslog")) or \
+                          (nm in ("print", "puts") and fam in ("python", "ruby") and
+                           bool(self.entries_in_file(fn["repo"], fn["file"])))
                 if recv:
                     if not self._LS_RECV.search(recv):
                         continue

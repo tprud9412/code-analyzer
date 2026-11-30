@@ -74,6 +74,21 @@ def write_findings(findings: list[dict], out_dir: Path) -> None:
                         f["fn_label"], f["sink"]["code"], entry.get("label", ""), route.get("label", "")])
 
 
+def write_dropped(g, out_dir: Path) -> None:
+    """후보에서 빠진 항목(단계·사유·위치) → dropped.jsonl. 다시 찾아보기(AI 재검토/완화 재추적)의 입력."""
+    rows = getattr(g, "dropped", None) or []
+    with open(out_dir / "dropped.jsonl", "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    if rows:
+        cnt = defaultdict(int)
+        for r in rows:
+            cnt[(r["stage"], r["reason"])] += 1
+        print(f"[dropped] 후보에서 빠진 항목 {len(rows):,}건 → {out_dir / 'dropped.jsonl'}")
+        for (st, rs), n in sorted(cnt.items(), key=lambda x: -x[1])[:6]:
+            print(f"[dropped]   {st}: {rs} — {n:,}건")
+
+
 def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inventory: dict) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     snip = SnippetStore(root)
@@ -241,6 +256,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     # ---------------- 파일 출력
     (out_dir / "summary.json").write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
     write_findings(findings, out_dir)
+    write_dropped(g, out_dir)
     with open(out_dir / "entries.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["repo", "method", "path", "framework", "exposure", "auth", "auth_evidence", "route", "file", "line",

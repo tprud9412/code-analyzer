@@ -12,6 +12,7 @@
 | `functions.jsonl` | 함수 목록 (id = `repo::file::Class.method@line`) |
 | `edges.jsonl` | 호출 관계. type: call(코드 호출) / http(서비스 간) / event(메시지) / mybatis 등, confidence 와 연결 근거(reason) |
 | `unresolved.jsonl` | 후보가 여러 개라 연결하지 않은 호출 → 경로가 끊긴 곳 |
+| `dropped.jsonl` | 분석 중 후보에서 **빠진** 항목과 사유(stage: sink/trace, reason). 출력류인데 외부 입력을 못 찾은 것, 경로를 못 찾은 것 등 — 정적 분석이 놓쳤을 수 있는 곳 |
 | `blindspots.json` | 분석이 못 본 곳: 지원 안 되는 언어 파일, 건너뛴 파일, 대상을 못 찾은 HTTP 호출/라우트, 라우팅 안 된 진입점 |
 
 ## 후보 종류 (`type`)
@@ -51,7 +52,8 @@
 2. `candidates.jsonl` 을 P1 부터: 후보의 `evidence`, `snippets` → 실제 파일을 열어 앞뒤 흐름 확인
 3. 호출 관계는 `edges.jsonl` 로 따라가고, 끊긴 곳은 `unresolved.jsonl` 과 소스 검색으로 이어 붙인다
 4. 판정과 보정을 `verdicts.jsonl` 로 정리해서 대시보드에 가져오기
-5. 보정을 승인하고 다시 분석 → 새로 이어진 경로에서 생긴 후보를 다시 확인
+5. 시간이 남으면 `dropped.jsonl` 에서 위험도 높은 유형(CMDI/SQLI/CODE/PATH 등)의 '경로를 찾지 못함' 항목을 소스로 확인 — 끊긴 호출 때문에 놓친 것이면 보정으로 연결
+6. 보정을 승인하고 다시 분석 → 새로 이어진 경로에서 생긴 후보를 다시 확인
 
 ## 주의
 

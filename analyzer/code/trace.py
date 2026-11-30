@@ -984,20 +984,24 @@ class Tracer:
 
     def trace_sink(self, sink: dict) -> dict | None:
         fn = self.g.funcs[sink["fid"]]
-        if sink.get("rule") == "stored-xss":
+        if sink.get("rule") in ("stored-xss", "log-view-xss"):
+            lv = sink["rule"] == "log-view-xss"
             steps = [{"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
-                      "code": sink["code"], "confidence": "medium", "label": f"[XSS 저장형] {self._fn_label(sink['fid'])}",
+                      "code": sink["code"], "confidence": "medium",
+                      "label": f"[XSS {'로그 뷰어' if lv else '저장형'}] {self._fn_label(sink['fid'])}",
                       "detail": sink["detail"]}]
             for w in sink.get("stored_from") or []:
                 steps.append({"kind": "store", "fid": w.get("fid"), "repo": w["repo"], "file": w["file"], "line": w["line"],
-                              "code": w["code"], "confidence": "medium", "label": "외부 값 저장 (INSERT/UPDATE)",
+                              "code": w["code"], "confidence": "medium",
+                              "label": "외부 값을 로그에 기록" if lv else "외부 값 저장 (INSERT/UPDATE)",
                               "detail": "이 저장 지점의 외부 입력이 출력 지점까지 이어짐"})
             ent = next((self._entry_terminal(w["fid"]) for w in sink.get("stored_from") or [] if w.get("fid") in self.g.entries), None)
             verdict = ent[0] if ent else "STORED"
             if ent:
                 steps += ent[1]
-            return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:stored-xss", "sink": sink, "category": "저장형 XSS",
-                    "score": round(S.SEV_WEIGHT["high"] * VERDICT_WEIGHT.get(verdict, 2.0), 2), "verdict": verdict,
+            return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:{sink['rule']}", "sink": sink,
+                    "category": "로그 뷰어 2차 XSS" if lv else "저장형 XSS",
+                    "score": round(S.SEV_WEIGHT[sink.get("sev") or "high"] * VERDICT_WEIGHT.get(verdict, 2.0), 2), "verdict": verdict,
                     "verdict_label": VERDICT_LABEL.get(verdict, verdict), "confidence": "medium", "source_confirmed": bool(ent),
                     "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
                     "paths": [{"verdict": verdict, "confidence": "medium", "source": bool(ent), "steps": steps}], "path_count": 1,
@@ -1197,23 +1201,40 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
             except (ValueError, IndexError):
                 pass
     reused = 0
+    dropped = getattr(g, "dropped", None)
+    if dropped is None:
+        dropped = g.dropped = []
     for i, s in enumerate(g.sinks):
         hit, r = ck.get(keys[i]) if ck is not None else (False, None)
+        drop = None
         if hit:
             reused += 1
+            if isinstance(r, dict) and "_drop" in r:
+                drop, r = r["_drop"], None
+            elif r is None:
+                drop = {"reason": "탈락 (이전 버전 저장분 — 사유 미기록)"}
         else:
             if ck is not None:
                 ck.start(keys[i])
             r = t.trace_sink(s)
             if r is None and s.get("lib_fallback"):
                 r = _no_caller_result(t, s)          # 라이브러리 내부 함수: 호출자가 없어도 위치를 남김 (공개 함수가 곧 입력 지점)
+            if r is None:
+                drop = {"reason": "외부 입력이 닿는 경로를 찾지 못함 (상수·내부 값만 도달하거나 호출자 없음)"}
             if r and s.get("require_source") and not r.get("source_confirmed") and \
                     not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER"):
-                r = None     # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지)
+                # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지) — 판정 요약은 보관
+                p0 = (r.get("paths") or [{}])[0]
+                drop = {"reason": "출력류 sink 인데 외부 입력이 확인되지 않음 (외부 입력 확인 시에만 보고)",
+                        "verdict": r.get("verdict"), "confidence": r.get("confidence"), "fn": r.get("fn_label"),
+                        "path": [st.get("label", "")[:80] for st in (p0.get("steps") or [])[:6]]}
+                r = None
             if ck is not None:
-                ck.add(keys[i], r)
+                ck.add(keys[i], r if r is not None else {"_drop": drop})
         if r:
             out.append(r)
+        elif drop is not None:
+            dropped.append(g._drop_rec(s, "trace", drop.pop("reason"), **drop))
         if (i + 1) % 500 == 0:
             print(f"[trace] {i + 1:,}/{len(g.sinks):,}" + (f"  (저장분 재사용 {reused:,} · 이번 실행에서 추적 {i + 1 - reused:,})" if reused else ""))
     if ck is not None:

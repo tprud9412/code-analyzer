@@ -249,6 +249,9 @@ def write_ai_export(g, cands: list[dict], blind: dict, out: Path) -> None:
     with open(ai / "unresolved.jsonl", "w", encoding="utf-8") as fh:
         for u in g.unresolved:
             fh.write(json.dumps(u, ensure_ascii=False, default=str) + "\n")
+    with open(ai / "dropped.jsonl", "w", encoding="utf-8") as fh:      # 후보에서 빠진 항목 (다시 확인용)
+        for d in getattr(g, "dropped", None) or []:
+            fh.write(json.dumps(d, ensure_ascii=False, default=str) + "\n")
     (ai / "blindspots.json").write_text(json.dumps(blind, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     guide = (Path(__file__).resolve().parent.parent / "review" / "AI_GUIDE.md")
     if guide.exists():

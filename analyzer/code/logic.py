@@ -981,6 +981,7 @@ class LogicAnalyzer:
             cands.extend(self._race(fid, p))
         cands.extend(self._state_flows(profiles))
         cands.extend(self._mount_mw_missing(profiles))
+        cands.extend(self._route_acl_gaps(profiles))
         cands = [c for c in cands if c]
         g.entry_profiles = profiles
         if ck is not None:
@@ -2124,6 +2125,73 @@ class LogicAnalyzer:
             return None
         return (f"클라이언트가 보낸 헤더 값({hdr[0]['name']})을 계정/사용자로 사용 — 같은 앱의 다른 진입점 {cnt}곳은 "
                 "인증된 서버 측 신원(request.environ['issuer'], current_user, request.user 등)을 사용함 (신원 위조 가능)")
+
+    _ACL_FAILOPEN = re.compile(r"isset\(\s*\$[\w>-]+\[\s*(?:Route::currentRouteName\(\)|\$request->route\(\)->getName\(\)|"
+                               r"request\(\)->route\(\)->getName\(\))\s*\]\s*\)")
+    _ACL_ROUTE = re.compile(r"""['"]route['"]\s*=>\s*['"]([\w.\-]+)['"]""")
+    _ROUTE_NAME = re.compile(r"""->name\(\s*['"]([\w.\-]+)['"]\s*\)""")
+
+    def _route_acl_gaps(self, profiles) -> list[dict]:
+        """라우트 이름 → 권한 키 ACL 표 + fail-open 권한 미들웨어 (CWE-862): 미들웨어가 '현재 라우트 이름이 ACL 표에 있을 때만'
+        권한을 확인하는데(isset($acl->roles[Route::currentRouteName()])), 상태를 바꾸는 라우트가 표에서 빠져 있음.
+        같은 이름 계열(admin.catalog.products.*)의 다른 라우트는 표에 있어야 함 (Webkul UnoPim/Bagisto/Krayin 계열)."""
+        g = self.g
+        out = []
+        by_repo = defaultdict(list)
+        for fid, p in profiles.items():
+            e = p["entry"]
+            if (e.get("method") or "").upper() in ("POST", "PUT", "PATCH", "DELETE") and str(e.get("file") or "").endswith(".php"):
+                by_repo[g.funcs[fid]["repo"]].append(fid)
+        for repo, fids in by_repo.items():
+            files = {f["file"] for f in g.funcs.values() if f["repo"] == repo and f["file"].endswith(".php")}
+            failopen, acl = None, set()
+            for file in files:
+                ls = self.src.lines(repo, file) or []
+                for i, l in enumerate(ls):
+                    if failopen is None and self._ACL_FAILOPEN.search(l):
+                        failopen = (file, i + 1, l.strip())
+                    if "'route'" in l or '"route"' in l:
+                        acl.update(self._ACL_ROUTE.findall(l))
+            if failopen is None or len(acl) < 5:
+                continue
+            fams = {a.rsplit(".", 1)[0] for a in acl if "." in a}
+            seen = set()
+            for fid in fids:
+                e = profiles[fid]["entry"]
+                ls = self.src.lines(repo, e.get("file") or "") or []
+                ln = int(e.get("line") or 0)
+                txt = " ".join(ls[max(0, ln - 1):ln + 1]) if ls else ""
+                m = self._ROUTE_NAME.search(txt)
+                if not m:
+                    continue
+                name = m.group(1)
+                if name in acl or "." not in name or name.rsplit(".", 1)[0] not in fams or (e.get("file"), ln) in seen:
+                    continue
+                fam, act = name.rsplit(".", 1)
+                # 화면-동작 짝 관례: store ↔ create, update ↔ edit (화면 라우트 권한으로 같이 다루는 경우가 흔함)
+                if {"store": "create", "update": "edit"}.get(act) and f"{fam}.{ {'store': 'create', 'update': 'edit'}[act]}" in acl:
+                    continue
+                seen.add((e.get("file"), ln))
+                p0 = profiles[fid]
+                if p0["role"] or p0["owner_cmp"]:
+                    continue                  # 컨트롤러 안에서 따로 권한을 확인함 (bouncer()->allow(...) 등)
+                peers = sorted(a for a in acl if a.rsplit(".", 1)[0] == name.rsplit(".", 1)[0])[:3]
+                out.append({
+                    "key": _key("AUTHZ", repo, e.get("file"), ln, "acl-gap", name),
+                    "type": "AUTHZ", "cat": "AUTHZ", "priority": "P1", "score": 9,
+                    "title": f"{e.get('method')} {e.get('path')} — 라우트 '{name}' 가 ACL 표에 없어 권한 검사를 건너뜀",
+                    "repo": repo, "file": e.get("file"), "line": ln, "fid": fid, "fn": self.label(fid),
+                    "entry": self._entry_info(fid, p0),
+                    "flags": [f"권한 미들웨어가 현재 라우트 이름이 ACL 표에 있을 때만 검사함 ({failopen[0]}:{failopen[1]}) — "
+                              f"상태를 바꾸는 라우트 '{name}' 는 표에 없어 누구나 통과 (같은 계열 {', '.join(peers)} 는 표에 있음)"],
+                    "evidence": [_ev("acl-failopen", "ACL 표에 있을 때만 권한 확인", repo, failopen[0], failopen[1], failopen[2]),
+                                 _ev("route", f"{e.get('method')} {e.get('path')} ({name})", repo, e.get("file"), ln, txt.strip()[:200])],
+                    "facts": {"baseline": False, "route_name": name, "acl_peers": peers},
+                    "questions": ["권한이 없는 관리자 계정으로 이 라우트를 호출하면 실행되는가?",
+                                  "ACL 표(Config/acl.php 등)에 이 라우트 이름을 추가해야 하는가?"],
+                    "request_template": self._request(fid, p0, mode="plain"),
+                })
+        return out
 
     def _mount_mw_missing(self, profiles) -> list[dict]:
         """서브라우터 단위 일관성 (CWE-862): 같은 부모 라우터에 마운트된 형제 서브라우터 대부분은 라우트마다 권한/인증

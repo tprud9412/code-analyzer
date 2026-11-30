@@ -1125,6 +1125,13 @@ class LogicAnalyzer:
         if mass and not p["role"]:
             score += 4
             flags.append(f"조건 없는 전체 삭제/초기화를 역할(권한) 검사 없이 수행: {(mass.get('code') or '')[:80]}")
+        # 요청 본문의 소유자 필드(id_users_provider / owner_id / tenant_id …)를 그대로 저장 → 다른 사용자 소유로 바꾸기 (CWE-639)
+        if not (admin_like and p["role"]) and (writes or meth_eff in ("POST", "PUT", "PATCH")):
+            of = self._owner_field_from_body(fid)
+            if of:
+                score += 3
+                flags.append(f"요청 본문의 소유자 필드 '{of[0]}' 를 서버 값으로 덮어쓰지 않고 그대로 저장 ({of[1][:70]}) — "
+                             f"다른 사용자 소유로 지정·변경 가능 (허용 필드 목록 {of[2]})")
         shared = [s for s in p.get("siblings", []) if s["kind"] == "shared-callee"]
         same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class"]
         if shared:
@@ -1349,6 +1356,112 @@ class LogicAnalyzer:
         ro = re.search(r"""read_only_fields\s*=\s*[\[(]([^\])]*)[\])]""", txt)
         writable = set(re.findall(r"""['"](\w+)['"]""", fm.group(1))) - set(re.findall(r"""['"](\w+)['"]""", ro.group(1) if ro else ""))
         return not any(SENSITIVE_FIELD_RE.match(f) for f in writable)
+
+    _OWNER_FIELD = re.compile(r"(?i)^(id_users?_\w+|\w*_users?_id|user_?id|owner(_?id)?|\w+_owner(_id)?|owner_\w+_id|author_?id|"
+                              r"created_?by(_id)?|tenant_?id|org(anization)?_?id|account_?id|customer_?id|provider_?id|"
+                              r"member_?id|company_?id|team_?id|seller_?id|merchant_?id|workspace_?id|id_(user|owner|tenant|"
+                              r"account|customer|provider|member|company|organization)s?)$")
+    _BODY_SRC = re.compile(r"(?i)json_decode\(\s*(?:request\(|input\(|\$this->input->(?:post|get|raw_input_stream)|"
+                           r"\$request->(?:input|get|getContent|all)\(|file_get_contents\(\s*['\"]php://input)|"
+                           r"^\s*(?:\$request->(?:all|input|post|json|validated)\(\s*\)|\$_POST|\$_REQUEST|req\.body|"
+                           r"request\.(?:get_json\(\)|json|data|POST)|ctx\.request\.body)\s*;?\s*$")
+    _SAVE_NAMES = re.compile(r"(?i)^(save|update\w*|insert\w*|upsert|create|store|persist|merge|fill|forceFill|"
+                             r"saveOrUpdate|replace|patch|modify|edit|put|set_?attributes)$")
+    _ONLY_CALL = re.compile(r"(?i)^(only|array_fields|array_intersect_key|filter_fields|pick|permit)$")
+
+    def _owner_field_from_body(self, fid):
+        """요청 본문 전체(디코딩한 JSON/폼 배열)를 저장 호출에 넘기는데, 허용 필드 목록에 소유자 필드가 있고
+        저장 전에 그 필드를 서버 값으로 덮어쓰지 않으면 (필드, 저장 코드, 목록 출처). 목록을 읽을 수 없으면 판정하지 않는다"""
+        g, fn = self.g, self.g.funcs[fid]
+        asg = fn.get("assigns") or {}
+        body_vars = {v.lstrip("$") for v, lst in asg.items() for a in lst if self._BODY_SRC.search(a.get("text") or "")}
+        if not body_vars:
+            return None
+        calls = g._calls_by_caller.get(fid, [])
+        saves = [c for c in calls if self._SAVE_NAMES.match(c["name"]) and c["args"] and
+                 (c["args"][0].get("text") or "").strip().lstrip("&$") in body_vars]
+        if not saves:
+            return None
+        fields, src = None, ""
+        for c in calls:
+            if not self._ONLY_CALL.match(c["name"]) or len(c["args"]) < 2:
+                continue
+            if (c["args"][0].get("text") or "").strip().lstrip("&$") not in body_vars:
+                continue
+            lst_txt = (c["args"][1].get("text") or "").strip()
+            lit = re.findall(r"""['"](\w+)['"]""", lst_txt)
+            if lst_txt.startswith("[") and lit:
+                fields, src = lit, "호출 인자"
+            else:
+                pm = re.match(r"^\$?(?:this->|self\.|this\.|self::\$?|static::\$?)?(\w+)$", lst_txt)
+                if pm:
+                    fields, src = self._prop_list(fn, pm.group(1)), f"{pm.group(1)}"
+            if fields:
+                break
+        if not fields:
+            return None
+        # 소유권 필드 = 이 레포가 실제로 로그인 사용자와 비교/조회 조건으로 쓰는 필드 (이름만으로 추측하지 않음:
+        # id_users_customer 처럼 다른 사람을 가리키는 참조 필드는 정상 입력이다)
+        repo_owner = self._repo_owner_fields(fn["repo"])
+        owners = [f for f in fields if f.lower() != "id" and f.lower() in repo_owner]
+        if not owners:
+            return None
+        text = "\n".join(l for _, l in self.src.body(fn))
+        for of in owners:
+            # 저장 전에 그 키를 서버 값으로 덮어쓰면 안전: $x['owner_id'] = ... / x.owner_id = ... / x["owner_id"] = ...
+            if any(re.search(rf"""\$?{re.escape(v)}\s*(\[\s*['"]{re.escape(of)}['"]\s*\]|(->|\.){re.escape(of)}\b)\s*=(?!=)""", text)
+                   for v in body_vars):
+                continue
+            return of, saves[0]["code"], src
+        return None
+
+    _PRINC = (r"(?:\(\s*int\s*\)\s*|int\(\s*|Number\(\s*|String\(\s*)?\$?(?:this->)?(?:user_?id|userId|uid|"
+              r"current_?user(?:_id|\.id|->id|\(\)->id)?|currentUser(?:Id|\.id|\.getId\(\))?|auth\(\)->id\(\)|Auth::id\(\)|"
+              r"auth\(\)->user\(\)->id|Auth::user\(\)->id|session\(\s*['\"]user_id['\"]\s*\)|\$_SESSION\[['\"]\w*user\w*['\"]\]|"
+              r"req\.user\.(?:id|_id|sub)|request\.user(?:\.id|\.pk)?|g\.user\.id|principal\.\w+|me\.id|getUserId\(\)|"
+              r"getCurrentUserId\(\)|getLoginUser\(\)\.getId\(\)|SecurityUtils\.get\w*Id\(\)|StpUtil\.getLoginId\w*\(\))")
+    _OWN_CMP = None
+
+    def _repo_owner_fields(self, repo: str) -> set:
+        """레포 코드에서 로그인 사용자와 비교·조회 조건으로 묶이는 필드 이름 (소유권 필드)"""
+        cache = self.__dict__.setdefault("_own_cache", {})
+        if repo in cache:
+            return cache[repo]
+        if LogicAnalyzer._OWN_CMP is None:
+            P = self._PRINC
+            LogicAnalyzer._OWN_CMP = [
+                re.compile(rf"""['"](\w+)['"]\s*\]?\s*(?:===?|!==?|=>|:|,)\s*{P}"""),                 # $x['f'] !== $user_id / ['f' => $user_id] / where('f', $uid)
+                re.compile(rf"""{P}\s*(?:===?|!==?)\s*(?:\(\s*int\s*\)\s*)?\$?[\w.>$-]*\[\s*['"](\w+)['"]\s*\]"""),
+                re.compile(rf"""[\w$]+(?:->|\.)(\w+)(?:\(\))?\s*(?:===?|!==?|\.equals\(|\s+is\s+)\s*{P}"""),  # obj.owner_id == current_user.id
+                re.compile(rf"""{P}\s*(?:===?|!==?|\.equals\()\s*[\w$]+(?:->|\.)(\w+)\b"""),
+                re.compile(rf"""\b(\w+)\s*=\s*{P}\s*[,)]"""),                                         # filter(owner=request.user) / where(user_id=uid)
+            ]
+        files = {f["file"] for f in self.g.funcs_in_repo(repo)}
+        out = set()
+        for fl in files:
+            txt = "\n".join(self.g._file_lines(repo, fl) or [])
+            if not re.search(r"(?i)user|owner|session|auth|principal|login|me\.id", txt):
+                continue
+            for line in txt.split("\n"):
+                if len(line) > 4000 or not re.search(r"(?i)user|uid|session|auth|principal|login|me\.id", line):
+                    continue
+                for rx in LogicAnalyzer._OWN_CMP:
+                    for m in rx.finditer(line):
+                        f = m.group(1)
+                        if f and f.lower() not in ("id", "user", "auth", "session"):
+                            out.add(f.lower())
+        cache[repo] = out
+        return out
+
+    def _prop_list(self, fn, prop: str):
+        """클래스 속성 배열 리터럴: public array $allowed_fields = ['a', 'b']; / ALLOWED = ['a', 'b'] / fields = ('a', 'b')"""
+        g = self.g
+        lines = g._file_lines(fn["repo"], fn["file"]) or []
+        txt = "\n".join(lines)
+        m = re.search(rf"""(?:\$|\b){re.escape(prop)}\s*=\s*(?:array\s*\(|\[|\()([^\]\);]*)""", txt)
+        if not m:
+            return None
+        return re.findall(r"""['"](\w+)['"]""", m.group(1)) or None
 
     def _nest_whitelist(self, repo):
         """NestJS ValidationPipe 설정: True = whitelist/forbidNonWhitelisted 사용, False = ValidationPipe 는 있으나 없음 / 없음,

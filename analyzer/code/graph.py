@@ -2103,6 +2103,8 @@ class Graph:
         self._config_decl_sinks()
         self._stored_xss_sinks()
         self._const_token_sinks()
+        self._log_secret_sinks(seen_line)
+        self._drop_neutralized_log_sinks()
         before = len(self.sinks)
         self.sinks = [s for s in self.sinks if not self._NONPROD_PATH.search(s.get("file") or "")]
         if before != len(self.sinks):
@@ -2115,6 +2117,55 @@ class Graph:
             byrule = _C(s.get("rule") for s in self.sinks)
             print("[graph]   유형별: " + ", ".join(f"{k} {v:,}" for k, v in bycat.most_common(8)))
             print("[graph]   많은 규칙: " + ", ".join(f"{k} {v:,}" for k, v in byrule.most_common(8)))
+
+    # ---- 로그 위조(CWE-117): 로깅 설정이 메시지의 줄바꿈을 무력화하면 LOG sink 는 주입 경로가 아니다
+    _LOG_CFG_NAME = re.compile(r"(?i)^(?:logback[\w.-]*\.xml|log4j2[\w.-]*\.(?:xml|ya?ml|json|properties)|"
+                               r"application[\w.-]*\.(?:ya?ml|properties))$")
+    _LOG_JSON = re.compile(r"LogstashEncoder|LoggingEventCompositeJsonEncoder|net\.logstash\.logback|"
+                           r"classic\.encoder\.JsonEncoder|JsonTemplateLayout|\bJsonLayout\b|EcsLayout|"
+                           r"co\.elastic\.logging|GelfLayout|logging\.structured\.format|"
+                           r"\bstructured:[ \t]*\r?\n[ \t]+format:")
+    # 메시지(%m/%msg/%message)를 줄바꿈 치환/인코딩으로 감싼 형태 (logback %replace, log4j2 %enc{CRLF}/%replace)
+    # 설정 파일에는 줄바꿈이 '\n' '\r' 같은 글자(역슬래시+문자)로 적힌다
+    _LOG_WRAP = re.compile(r"%replace\(\s*%(?:m|msg|message)\b[^)%]*\)\s*\{(?=[^}%]*?\\[rnR])[^}%]*\}|"
+                           r"%enc(?:ode)?\{\s*%(?:m|msg|message)\b[^}%]*\}\{\s*CRLF\s*\}|"
+                           r"%replace\{\s*%(?:m|msg|message)\b[^}%]*\}\{(?=[^}%]*?\\[rnR])[^}%]*\}")
+    _LOG_RAW = re.compile(r"%(?:m|msg|message)\b")
+
+    def _log_neutralized(self, repo: str):
+        """레포의 운영 로깅 설정이 모두 줄바꿈을 무력화하면 근거 문자열, 아니면 None.
+        평문 패턴에 감싸지 않은 %m 이 하나라도 있으면(콘솔 기본 패턴 등) 무력화 아님. 설정이 없으면(기본값=평문) 아님."""
+        safe, raw = [], False
+        for f in walk_files(self.root / repo):
+            if not self._LOG_CFG_NAME.match(f.name):
+                continue
+            rel = f.relative_to(self.root / repo).as_posix()
+            if self._NONPROD_PATH.search(rel) or re.search(r"(?i)-test\.|/test/", "/" + rel):
+                continue
+            txt = read_text(f) or ""
+            if f.name.lower().startswith("application") and "logging" not in txt:
+                continue
+            j = self._LOG_JSON.search(txt)
+            w = self._LOG_WRAP.search(txt)
+            if self._LOG_RAW.search(self._LOG_WRAP.sub("", txt)):
+                raw = True
+                break
+            if j or w:
+                safe.append(f"{rel}: {(j or w).group(0)[:60]}")
+        return None if raw or not safe else safe[0]
+
+    def _drop_neutralized_log_sinks(self) -> None:
+        repos = sorted({s["repo"] for s in self.sinks if s.get("cat") == "LOG"})
+        self.log_neutralized = {}
+        for r in repos:
+            ev = self._log_neutralized(r)
+            if ev:
+                self.log_neutralized[r] = ev
+        if self.log_neutralized:
+            before = len(self.sinks)
+            self.sinks = [s for s in self.sinks if not (s.get("cat") == "LOG" and s["repo"] in self.log_neutralized)]
+            print(f"[graph] 로그 줄바꿈 무력화 설정이 있는 레포 {len(self.log_neutralized)}개의 로그 위조 sink "
+                  f"{before - len(self.sinks):,}개 제외 (예: {next(iter(self.log_neutralized.values()))})")
 
     _NESTED_Q = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,\d*\})|"
                            r"\((?:[^()]*\|[^()]*)\)[+*]\s*\$?|"
@@ -3207,6 +3258,102 @@ class Graph:
                     self.sinks.append({"fid": fid, "rule": "py-csrf-exempt", "cat": "CONFIG", "sev": "low", "file": fn["file"],
                                        "line": d.get("line", fn["line"]), "code": "@" + d["name"], "repo": fn["repo"], "args": [],
                                        "detail": f"{fn['name']}: CSRF 보호 제외"})
+
+    # ---- 민감정보 로깅(CWE-532): 로거 호출 인자에 비밀번호·토큰·카드번호 등 '값' 자체가 들어감
+    # 메시지 글자("password reset for {}")가 아니라 인자 식(변수·필드·getter·키 접근)의 이름으로 판단한다.
+    _LS_NAMES = {
+        "java": {"trace", "debug", "info", "warn", "warning", "error", "fatal", "severe", "fine", "finer", "finest", "log",
+                 "infof", "debugf", "warnf", "errorf", "tracef"},
+        "python": {"debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log", "print"},
+        "js": {"log", "info", "warn", "error", "debug", "trace", "fatal", "verbose", "silly"},
+        "php": {"error_log", "debug", "info", "notice", "warning", "error", "critical", "alert", "emergency", "log",
+                "syslog"},
+        "go": {"Print", "Printf", "Println", "Fatal", "Fatalf", "Fatalln", "Panicf", "Info", "Infof", "Infow", "Debug",
+               "Debugf", "Debugw", "Warn", "Warnf", "Warnw", "Error", "Errorf", "Errorw", "Trace", "Tracef"},
+        "cs": {"LogTrace", "LogDebug", "LogInformation", "LogWarning", "LogError", "LogCritical", "Log", "Debug",
+               "Info", "Information", "Warn", "Warning", "Error", "Fatal", "Verbose", "Trace", "WriteLine"},
+        "ruby": {"debug", "info", "warn", "error", "fatal", "unknown", "add", "puts"},
+    }
+    _LS_RECV = re.compile(r"(?i)(?:^|[.\->:])(?:_*log(?:ger)?s?\d*|_*logging|console|slog|zap|sugar\w*|klog|glog|"
+                          r"logrus|Log|Logger|syslog|STDERR|\$stderr|Rails\.logger|Console|Debug|Trace|Serilog|"
+                          r"\w*Log(?:ger)?)$")
+    _LS_SENS = re.compile(
+        r"(?i)^(?:(?:raw|plain|new|old|cur|current|user|db|admin|client|app|api|access|refresh|id|auth|bearer|session|"
+        r"master|private|login|confirm|account|root|mail|smtp|ftp|ldap|jdbc|bind|keystore|truststore)_?)?"
+        r"(?:password|passwd|passwort|pwd|passphrase|pass_?word|secret|secret_?key|client_?secret|api_?key|access_?key|"
+        r"private_?key|token|access_?token|refresh_?token|auth_?token|id_?token|bearer_?token|jwt|credentials?|"
+        r"ssn|rrn|jumin(?:_?no)?|resident_?(?:no|number)|card_?(?:no|num|number)|credit_?card(?:_?no|_?number)?|"
+        r"cvv|cvc|pin_?(?:no|code|number)|otp(?:_?code)?)$")
+    _LS_KEY = re.compile(r"""(?i)(?:\[\s*|\b(?:get|getHeader|getParameter|header|headers|param|fetch|getenv|env)\s*\(\s*)"""
+                         r"""['"]((?:x-)?(?:api-?key|auth-?token|authorization|cookie|password|passwd|pwd|secret|"""
+                         r"""client_secret|access_token|refresh_token|token|jwt|card_?(?:no|number)|cvv|ssn|otp))['"]""")
+    # 값을 그대로 남기지 않는 표현 (마스킹·해시·길이·존재 여부)
+    _LS_SAFE = re.compile(r"(?i)mask|redact|hash|digest|sha\d|md5|bcrypt|encrypt|\*{3}|\blen\(|\.length|\.size\(|"
+                          r"isEmpty|isBlank|is_empty|blank\?|empty\?|present\?|nil\?|!=\s*null|==\s*null|\bis\s+(?:not\s+)?None|"
+                          r"!==?\s*(?:undefined|null)|\bnull\s*[!=]=|substring\(\s*0|substr\(\s*0|\[\s*:\s*\d|\.Length|"
+                          r"\.Count\b|\bbool\(|!!|typeof|\bisset\(|\bempty\(|\bstrlen\(|\bcount\(|instanceof|getClass|"
+                          r"\bexists?\b|Valid|Expir|\.class\b")
+    _LS_SKIP_SEG = re.compile(r"(?i)^(?:get|has|is)?(?:\w*(?:encoder|policy|type|length|len|field|label|name|hint|"
+                              r"pattern|regex|format|expir\w*|count|size|valid\w*|reset\w*|changed|required|"
+                              r"strength|hash\w*|encoded|encrypted|digest|masked|service|manager|provider|repository|"
+                              r"util\w*|helper|store|dao|factory|builder|header|prefix|url|uri|path|file|id))$")
+
+    @classmethod
+    def _ls_sensitive(cls, ident: str) -> str | None:
+        seg = re.split(r"[.\->:]+", ident.rstrip("()").rstrip("!?"))[-1].lstrip("$@_")
+        if not seg or cls._LS_SKIP_SEG.match(seg) and not cls._LS_SENS.match(seg):
+            return None
+        if re.match(r"(?i)^get[A-Z_]", seg) and seg[3:]:
+            seg = seg[3:].lstrip("_")
+        return seg if cls._LS_SENS.match(seg) else None
+
+    def _log_secret_sinks(self, seen_line: set) -> None:
+        for fid, fn in self.funcs.items():
+            fam = fn.get("lang")
+            fam = {"kotlin": "java", "scala": "java", "groovy": "java", "ts": "js", "typescript": "js", "tsx": "js",
+                   "javascript": "js", "csharp": "cs"}.get(fam, fam)
+            names = self._LS_NAMES.get(fam)
+            if not names:
+                continue
+            for c in self._calls_by_caller.get(fid, []):
+                nm, recv = c.get("name") or "", c.get("recv") or ""
+                if nm not in names:
+                    continue
+                bare_ok = (fam == "php" and nm in ("error_log", "syslog")) or (fam == "python" and nm == "print") or \
+                          (fam == "ruby" and nm == "puts")
+                if recv:
+                    if not self._LS_RECV.search(recv):
+                        continue
+                elif not bare_ok:
+                    continue
+                if (fid, c["line"], "CONFIG") in seen_line:
+                    continue
+                hit = None
+                for a in c.get("args") or []:
+                    txt = a.get("text") or ""
+                    if self._LS_SAFE.search(txt):
+                        continue
+                    getters = [cc.get("name") or "" for cc in a.get("calls") or []
+                               if (cc.get("name") or "").startswith("get") and not cc.get("args")]
+                    for i in [*(a.get("idents") or []), *getters]:
+                        s = self._ls_sensitive(i)
+                        if s:
+                            hit = (s, txt)
+                            break
+                    if not hit:
+                        m = self._LS_KEY.search(txt)
+                        if m:
+                            hit = (m.group(1), txt)
+                    if hit:
+                        break
+                if not hit:
+                    continue
+                seen_line.add((fid, c["line"], "CONFIG"))
+                self.sinks.append({"fid": fid, "rule": f"{fam}-log-sensitive", "cat": "CONFIG", "sev": "low",
+                                   "file": fn["file"], "line": c["line"], "code": c["code"], "repo": fn["repo"],
+                                   "args": [],
+                                   "detail": f"민감정보 '{hit[0]}' 를 로그에 그대로 기록 ({hit[1][:60]}) — 로그 열람자·"
+                                             f"수집 시스템(ELK 등)에 노출 (CWE-532). 마스킹/제거 필요"})
 
     def _const_token_sinks(self) -> None:
         """서버가 요청 값을 클라이언트에서도 계산 가능한 고정 토큰(md5('x') 등)과 비교 → 브라우저 로직만으로 우회"""

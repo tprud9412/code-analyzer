@@ -39,7 +39,7 @@ def graph_signature(g, keys: list[str]) -> dict:
     for k in keys:
         h.update(k.encode("utf-8", "replace"))
     return {"cache_version": str(CACHE_VERSION), "code": _code_hash(),
-            "graph": f"{len(g.funcs)}|{len(g.calls)}|{len(g.entries)}|{len(keys)}", "sinks": h.hexdigest()}
+            "graph": f"{len(g.funcs)}|{len(g.calls)}|{len(g.entries)}", "sinks": h.hexdigest()}
 
 
 _PART_LABEL = {"cache_version": "캐시 버전", "code": "분석기 코드(git pull 등)", "graph": "그래프 크기(소스·설정 변경)",
@@ -65,11 +65,20 @@ class TraceCheckpoint:
             old = {}
         if not isinstance(old, dict):
             old = {}
+        if isinstance(old.get("graph"), str) and old["graph"].count("|") == 3:
+            old["graph"] = old["graph"].rsplit("|", 1)[0]     # 예전 형식(대상 개수 포함)과 호환
         changed = [k for k in sig if old.get(k) != sig[k]]
         force = os.environ.get("CA_TRACE_RESUME_FORCE") == "1"
-        if changed and force and old and changed == ["code"]:
-            print(f"[{self.what}] 분석기 코드가 바뀌었지만 CA_TRACE_RESUME_FORCE=1 → 저장분 {n_saved:,}개를 그대로 사용 "
+        if changed and force and old and "code" in changed and set(changed) <= {"code", "sinks"}:
+            print(f"[{self.what}] 분석기 코드가 바뀌었지만 CA_TRACE_RESUME_FORCE=1 → 저장분 {n_saved:,}개 중 같은 항목을 그대로 사용 "
                   f"(이전 버전 결과가 섞일 수 있음)")
+            changed = [k for k in changed if k != "code"]
+        if changed == ["sinks"] and old:
+            # 그래프·코드는 같고 대상 목록만 바뀜(규칙 추가/제외 등): 항목별 키가 같은 저장분은 그대로 유효
+            print(f"[{self.what}] 대상 목록이 바뀜 — 저장분 {n_saved:,}개 중 키가 같은 항목만 재사용, 나머지는 새로 계산")
+            self.con.execute("INSERT OR REPLACE INTO meta VALUES ('sig', ?)", (json.dumps(sig),))
+            self.con.execute("DELETE FROM meta WHERE k IN ('complete', 'final')")
+            self.con.commit()
             changed = []
         if changed:
             if n_saved:

@@ -32,6 +32,8 @@ def _injection_candidates(g, findings) -> list[dict]:
         prio = PRIO_BY_VERDICT.get(f["verdict"], "P2")
         if f["verdict"] == "SANITIZED":
             prio = "P3"
+        if s.get("cat") == "LOG":
+            prio = "P3"     # 로그 위조 단독은 영향이 낮음(정보성). Log4Shell 은 JNDI 규칙으로 따로 잡는다
         steps = []
         for st in (f["paths"][0]["steps"] if f.get("paths") else []):
             steps.append({k: st.get(k) for k in ("kind", "label", "repo", "file", "line", "reason", "flow", "confidence", "code")

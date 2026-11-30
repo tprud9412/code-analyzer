@@ -634,6 +634,19 @@ class AuthDetector:
     _BG_DANGER = re.compile(r"\b(exec\w*|spawn\w*|system|popen|shell_exec|passthru|query|execute|eval|getoutput|check_output|"
                             r"Command|Start|run|write|send|fetch|unlink|rm|delete\w*|save|update\w*)\s*[(`]")
 
+    _FO_COND = re.compile(r"(?i)^\s*(if|unless)\b.*(!\s*\$?[\w.>-]*(user|session|login|auth|token|account|member)\w*|"
+                          r"empty\(\s*\$?[\w.>-]*(user|session|login|auth|token)|is_?null\(\s*\$?\w*(user|session)|"
+                          r"\b(user|session|current_?user)\w*\s*(is\s+None|==\s*(nil|null|None)|===\s*(null|undefined)))")
+    _FO_DENY = re.compile(r"(?i)\b(abort|redirect|throw|raise|exit|die|halt|deny|forbid\w*|unauthori[sz]ed|40[13]|login|"
+                          r"show_error|show_404|http_response_code|header\s*\(|res\.status|HttpResponseForbidden)\b")
+
+    def _fail_open(self, seg: str, lines, i: int) -> bool:
+        """'로그인 정보가 없으면 그냥 return' (거부 없이 빠져나감) — 생성자/헬퍼에서는 미로그인 통과를 뜻한다"""
+        if not self._FO_COND.search(seg):
+            return False
+        win = " ".join(x.strip() for x in lines[i:i + 3])
+        return bool(re.search(r"\breturn\b\s*(;|null|None|false|$|\})", win)) and not self._FO_DENY.search(win)
+
     def _body_guard(self, fn, depth=0):
         """본문 앞쪽(최대 13줄)에서 로그인 여부를 확인하고 거부(401/로그인 이동/예외/종료)하는 코드.
         위험 호출보다 먼저 와야 하고, 첫머리에서 부르는 프로젝트 헬퍼(protected! / requireUserId)는 한 단계 따라간다"""
@@ -651,7 +664,15 @@ class AuthDetector:
             seg = re.sub(r"^.*?\{\s*(?=if\b)", "", st) if i == 0 else st     # 한 줄 람다: (req,res) => { if (!req.user) …
             if i > 0 and self._BG_DANGER.search(seg) and not self._BG_CALL.match(seg):
                 return None
+            if depth >= 1 and self._fail_open(seg, lines, i):
+                return None     # 생성자/헬퍼: 로그인 정보가 없으면 그냥 돌아감(통과) — if (!$user_id) return; → 인증 강제가 아님
             if self._BG_CALL.match(seg):
+                # 생성자/헬퍼 문맥에서 이름만 인증 같은 프로젝트 함수(ensure_user_exists)는 본문을 확인한다
+                hn = re.search(r"([\w!?]+)\s*\(", seg)
+                hids = [h for h in self.g.by_name.get((fn["repo"], (hn.group(1) if hn else "").rstrip("!?")), [])[:3]
+                        if h != fn["id"]] if depth >= 1 else []
+                if hids and depth < 3 and not any(self._body_guard(self.g.funcs[h], depth + 1) for h in hids if h in self.g.funcs):
+                    continue
                 return _ev("body-guard", f"본문 인증 호출: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
             hm = re.match(r"^\s*(?:await\s+|\$this->|self\.|this\.)?(\w+[!?]?)\s*(\(|$)", seg) if i > 0 and depth == 0 else None
             if hm and hm.group(1) not in ("if", "return", "unless", "for", "while", "try", "const", "let", "var", "end"):

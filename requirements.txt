@@ -11,3 +11,4 @@ tree-sitter-swift>=0.7
 tree-sitter-go>=0.23
 tree-sitter-c-sharp>=0.23
 tree-sitter-ruby>=0.23
+orjson>=3.9

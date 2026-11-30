@@ -108,7 +108,7 @@ _ERR_HELPER_RE = re.compile(r"(?i)(error|err|fail|failure|exception|problem|faul
 AUTH_FLOW_RE = re.compile(r"(?i)(^|/)(log_?in|log_?out|sign_?in|sign_?up|sign_?out|register|registration|forgot[\w-]*|"
                           r"reset[\w-]*password|password[/_-]?(reset|forgot|recover)\w*|recover\w*|verify[\w-]*email|"
                           r"confirm[\w-]*email|activate|oauth\w*/callback|callback|sso|session/(resume|refresh|new)|"
-                          r"token/refresh|refresh[_-]?token|captcha|health\w*|ping)([_-][\w-]*)?/?$")
+                          r"token/refresh|(?:auth|jwt|session)/refresh|refresh[_-]?token|captcha|health\w*|ping)([_-][\w-]*)?/?$")
 DAO_RECV_RE = re.compile(r"(?i)(repo|repository|dao|mapper|store|model|objects|\bdb\b|database|orm|prisma|knex|"
                          # req.query / request.query / ctx.query 는 요청 객체 (String(req.query.x).replace() 를 DB 쓰기로 보던 오탐)
                          r"(?<!req\.)(?<!request\.)(?<!ctx\.)(?<!params\.)query|\bem\b|entityManager|session|jdbc|template|table|collection|sqlSession|"
@@ -839,6 +839,8 @@ class LogicAnalyzer:
                     pass
         cands = []
         for fid, p in profiles.items():
+            if self._non_http_entry(p["entry"]):
+                continue          # 모바일 진입점(Android INTENT/PROVIDER, iOS DEEPLINK): HTTP 인가·DAST 후보가 아님 (주입 sink 는 그대로)
             cands.append(self._authz_candidate(fid, p))
             cands.extend(self._mass_assign(fid, p))
             cands.extend(self._state(fid, p, profiles))
@@ -1249,6 +1251,8 @@ class LogicAnalyzer:
             score += 1
         prio = "P1" if score >= 10 else "P2" if score >= 7 else "P3"
         baseline = not flags
+        if baseline and public_flow:
+            return None           # 로그인/토큰 갱신/로그아웃/가입 등 공개가 정상인 인증 흐름: 구체적 근거가 없으면 후보로 내지 않음
         if baseline:
             # 구체적인 근거가 없는 진입점: DAST 전수 점검용으로 남기되 최하위 우선순위 (오탐성 상위 노출 방지)
             prio = "P3"
@@ -1903,6 +1907,11 @@ class LogicAnalyzer:
                             r"""\bg\.(?:user|account|identity|current_user)\b|\bcurrent_user\b|\brequest\.user\b|"""
                             r"""session\[\s*['"](?:user|account|uid|user_id)['"]|\brequest\.auth\b|\breq\.user\b|"""
                             r"""SecurityContextHolder|getUserPrincipal\(|Auth::(?:user|id)\(|auth\(\)->(?:user|id)\(""")
+
+    @staticmethod
+    def _non_http_entry(e) -> bool:
+        return (e.get("framework") or "") in ("android", "ios") or (e.get("method") or "") in ("INTENT", "PROVIDER", "DEEPLINK") or \
+            str(e.get("path") or "").startswith(("(android)", "(ios)"))
 
     def _parent_child_mismatch(self, fid, p, ids) -> str | None:
         """권한 검사 대상 ≠ 변경 대상 (CWE-639, 부모-자식 관계 미확인): 경로 식별자 2개 이상(/users/{userId}/tokens/{tokenId}),

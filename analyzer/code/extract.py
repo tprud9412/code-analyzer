@@ -1330,9 +1330,11 @@ class FileExtractor:
                 if self._cls_stack and len(self._fn_stack) == 1 and right is not None:
                     # 클래스 본문 속성 (DRF permission_classes 등)
                     self._cls_stack[-1].setdefault("attrs", {})[lt] = _t(right, self.src)[:200]
-        if ty == "for_statement":
-            self.add_assign(_t(node.child_by_field_name("left"), self.src), node.child_by_field_name("right"),
-                            node.start_point[0] + 1)
+        if ty in ("for_statement", "for_in_clause"):
+            # for_in_clause: 컴프리헨션/생성식의 루프 변수 ([f":id{i}" for i in range(len(xs))] 의 i ← range(len(xs)))
+            if node.child_by_field_name("left") is not None and node.child_by_field_name("right") is not None:
+                self.add_assign(_t(node.child_by_field_name("left"), self.src), node.child_by_field_name("right"),
+                                node.start_point[0] + 1)
         if ty == "as_pattern" and node.parent is not None and node.parent.type == "with_item":
             alias = node.child_by_field_name("alias")
             val = node.named_children[0] if node.named_children else None

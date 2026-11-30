@@ -1036,6 +1036,8 @@ sanitizer("php-html", "php", ["htmlspecialchars", "htmlentities", "strip_tags", 
                               "xss_clean", "html_escape"], {"XSS"})
 sanitizer("php-basename", "php", ["basename"], {"PATH", "LFI"})
 sanitizer("py-num", "python", ["int", "float", "bool", "UUID", "Decimal"], NUMERIC, recv=r"^(|uuid|decimal)$")
+# len(x): 결과는 정수 — 주입 값이 될 수 없고, 요청 크기에 비례할 뿐이라 반복 횟수 증폭(DoS)도 아님
+sanitizer("py-len", "python", ["len"], NUMERIC | {"DOS"}, recv=r"^$")
 sanitizer("py-shell", "python", ["quote"], {"CMDI"}, recv=r"^(shlex|pipes)$")
 sanitizer("py-nosql-str", "python", ["str"], {"NOSQLI"}, recv=r"^$")       # str() 이면 연산자 객체가 될 수 없음
 sanitizer("py-sqla-builder", "python", ["select", "insert", "update", "delete", "where", "filter", "filter_by", "values",
@@ -1346,6 +1348,14 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
             continue
         if any(c["text"] in st and len(c["text"]) < len(st) for st in san_texts):
             continue   # sanitizer 안쪽 호출 (parseInt(req.getParameter("id")) 의 getParameter)
+        ctext = c["text"]
+        inner = [st for st in san_texts if st in ctext]
+        if inner:
+            # 바깥 호출이 sanitizer 를 감쌈: range(len(xs)) → xs 는 len() 안에서만 쓰이므로 다시 살리지 않음
+            for st in inner:
+                ctext = ctext.replace(st, " ")
+            keep.extend(i for i in c["idents"] if re.search(r"(?<![\w$.])" + re.escape(i) + r"(?![\w$])", ctext))
+            continue
         keep.extend(c["idents"])
     keep = [i for i in dict.fromkeys(keep)]
     sources = [s for s in expr.get("sources", []) if s in text] if hit else list(expr.get("sources", []))

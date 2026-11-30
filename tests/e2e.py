@@ -43,6 +43,10 @@ EXPECTED_LINE = {
     ("grp/resolve-lab", "cmd.py", 5): "INTERNAL_ENTRY",                  # from app.services.cmd import
     ("grp/resolve-lab", "Runner.php@A", 5): "INTERNAL_ENTRY",            # use App\A\Runner
     ("grp/resolve-lab", "Runner.php@B", 5): "NO_CALLER",                 # 미끼
+    # --- FastAPI: 화이트리스트 사전(.get / [])·placeholder 목록으로 만든 f-string SQL, 상수 호스트 + 카탈로그 경로
+    ("grp/fastapi-svc", "items.py", 15): "SANITIZED",
+    ("grp/fastapi-svc", "items.py", 20): "SANITIZED",
+    ("grp/fastapi-svc", "pricing.py", 13): "SANITIZED",
 }
 # 경로에 반드시 등장해야 하는 진입점 (파일, 라인) -> {라벨}
 EXPECTED_PATH_ENTRIES = {
@@ -63,6 +67,9 @@ EXPECTED_AUTH = {
     ("grp/billing-service", "BillingListener.java", 7): "REQUIRED",       # 생산자 쪽 진입점 anyRequest().authenticated()
     ("grp/py-api", "items.py", 8): "REQUIRED",                            # Depends(get_current_user)
     ("grp/file-svc", "routes.ts", 10): "REQUIRED",                        # router.get(..., auth, ...)
+    # FastAPI 라우터 단위 의존성: APIRouter(dependencies=[Depends(get_current_user)]) 에 include_router 된 하위 모듈 라우터
+    ("grp/fastapi-svc", "items.py", 24): "REQUIRED",
+    ("grp/fastapi-svc", "pricing.py", 18): "REQUIRED",
 }
 EXPECTED_ENTRY = {("grp/legacy-web", "/download", "servlet(web.xml)")}
 
@@ -182,8 +189,14 @@ def main() -> int:
             "상태: refund 는 선행 확인 없음 / confirm 은 세션 확인이 있어 제외")
         chk(bool(cand("TEMPLATE", file="hello.jsp")) and bool(cand("TEMPLATE", file="MemberEdit.vue")),
             "템플릿: JSP request.getParameter 출력, Vue v-html")
-        chk(all(len(cand(t)) for t in ("AUTHZ",)) and len(cand("AUTHZ")) == len(
-            [r for r in csv.DictReader(open(out / "entries.csv", encoding="utf-8-sig"))]), "인가 검토 패킷이 모든 진입점에 하나씩 생성됨")
+        # 공개가 정상인 인증 흐름(login/refresh/logout …)과 모바일 진입점(INTENT/PROVIDER/DEEPLINK)은 근거가 없으면 제외
+        sys.path.insert(0, str(ROOT))
+        from analyzer.code.logic import AUTH_FLOW_RE
+        ents = [r for r in csv.DictReader(open(out / "entries.csv", encoding="utf-8-sig"))
+                if r["method"] not in ("INTENT", "PROVIDER", "DEEPLINK") and not AUTH_FLOW_RE.search(r["path"] or "")]
+        have = {((c.get("entry") or {}).get("method"), (c.get("entry") or {}).get("path")) for c in cand("AUTHZ")}
+        chk(bool(cand("AUTHZ")) and all((r["method"], r["path"]) in have for r in ents),
+            "인가 검토 패킷이 모든 HTTP 진입점에 하나씩 생성됨 (공개 인증 흐름·모바일 제외)")
         chk((out / "ai" / "candidates.jsonl").exists() and (out / "blindspots.json").exists(), "AI 내보내기 / 사각지대 파일")
         fails += nonlocal_fails[0]
         print("\n통과" if not fails else f"\n실패 {fails}건")

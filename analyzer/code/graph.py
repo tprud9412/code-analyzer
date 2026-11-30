@@ -881,8 +881,15 @@ class Graph:
             return []
         out = []
         try:
-            for r, f in self.resolver.resolve_module(fs, mod):
-                out.append((r, f, name))
+            # from app.api.v1 import users → users.router : 가져온 이름이 하위 모듈이면 그 모듈 파일을 먼저 (패키지 __init__ 이 아니라)
+            if not m and head in imps and rest and imps[head].get("name") not in (None, "*", "default"):
+                sub = mod.rstrip(".") + ("" if mod.endswith(".") else ".") + imps[head]["name"]
+                for r, f in self.resolver.resolve_module(fs, sub):
+                    if not f.endswith("__init__.py") or "/" + imps[head]["name"] + "/" in "/" + f:
+                        out.append((r, f, name))
+            if not out:
+                for r, f in self.resolver.resolve_module(fs, mod):
+                    out.append((r, f, name))
         except Exception:  # noqa: BLE001
             pass
         return out

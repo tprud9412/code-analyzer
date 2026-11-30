@@ -640,6 +640,19 @@ class AuthDetector:
     _FO_DENY = re.compile(r"(?i)\b(abort|redirect|throw|raise|exit|die|halt|deny|forbid\w*|unauthori[sz]ed|40[13]|login|"
                           r"show_error|show_404|http_response_code|header\s*\(|res\.status|HttpResponseForbidden)\b")
 
+    # 인증 호출 결과를 변수에 받음: ok = await self.backend.authenticate(request) / user = verify_token(t)
+    # 왼쪽(변수)과 오른쪽(호출 이름)을 나눠 검사 — 한 정규식으로 묶으면 공백이 긴 줄에서 역추적이 커진다
+    _BG_ASSIGN_LHS = re.compile(r"^\s*(?:const\s+|let\s+|var\s+|final\s+\w+\s+|\$)?(\w+)\s*(?::[^=\n]*)?=(?!=)\s*(?:await\s+)?([\w.$>-]+)\s*\(")
+    _BG_AUTH_FN = re.compile(r"(?i)(?:authenticate\w*|verify_?(?:jwt|token|session|auth)\w*|validate_?(?:token|session)\w*|"
+                             r"check_?auth\w*|get_?current_?user\w*|getAuthenticatedUser\w*|authenticated_?user\w*)")
+
+    @classmethod
+    def _bg_assign(cls, st: str):
+        m = cls._BG_ASSIGN_LHS.match(st)
+        if m and cls._BG_AUTH_FN.fullmatch(re.split(r"[.>$-]", m.group(2))[-1]):
+            return m.group(1)
+        return None
+
     def _fail_open(self, seg: str, lines, i: int) -> bool:
         """'로그인 정보가 없으면 그냥 return' (거부 없이 빠져나감) — 생성자/헬퍼에서는 미로그인 통과를 뜻한다"""
         if not self._FO_COND.search(seg):
@@ -659,8 +672,13 @@ class AuthDetector:
         # 레거시 PHP 파일은 include/변수 준비 뒤에 세션 검사가 오는 경우가 많아 더 길게 본다
         nmax = 40 if fn.get("kind") == "file" else 13
         lines = [ln for ln in src.split("\n") if ln.strip() and not ln.strip().startswith(("//", "#", "*", "/*"))][:nmax]
+        auth_vars = set()
         for i, ln in enumerate(lines):
             st = ln.strip()
+            av = self._bg_assign(st)
+            if av:
+                auth_vars.add(av)
+                continue
             seg = re.sub(r"^.*?\{\s*(?=if\b)", "", st) if i == 0 else st     # 한 줄 람다: (req,res) => { if (!req.user) …
             if i > 0 and self._BG_DANGER.search(seg) and not self._BG_CALL.match(seg):
                 return None
@@ -694,6 +712,9 @@ class AuthDetector:
             if re.search(r"(?i)passw|passwd|\bpwd\b|password_hash|check_password|verify_password|bcrypt|compare\w*\(|credential", seg):
                 continue    # 로그인 처리 자체의 자격 증명 확인 (if user is None or user.password != …) 은 '이미 로그인했는지' 검사가 아님
             win = " ".join(x.strip() for x in lines[i:i + 3])
+            if auth_vars and re.search(r"\b(" + "|".join(map(re.escape, auth_vars)) + r")\b", seg) and \
+                    (self._BG_EXIT_AUTH.search(win) or re.search(r"(?i)\b(raise|throw|abort|redirect\w*)\b", win)):
+                return _ev("body-guard", f"본문 인증 호출 결과 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
             if self._BG_STRONG.search(seg) and self._BG_EXIT_ANY.search(win) and \
                     not re.search(r"(?i)\b(404|not_?found)\b", win[:200]):
                 return _ev("body-guard", f"본문 로그인 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)

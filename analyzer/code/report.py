@@ -242,6 +242,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     from .candidates import blind_spots, build_candidates, write_ai_export
     cands = build_candidates(g, findings, ckpt_dir=out_dir)
     blind = blind_spots(g, findings)
+    g.blind_info = blind
     write_json(out_dir / "candidates.json", cands)
     try:
         from .sarif import write_sarif
@@ -286,6 +287,14 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
         stats["resolve_rate"] = g.coverage["total"]["rate"]
 
     # ---------------- 파일 출력
+    from . import gsnap
+    if getattr(g, "wrappers", None) is None:      # 보통 trace_all 이 이미 계산
+        from .trace import wrapper_candidates
+        try:
+            g.wrappers = wrapper_candidates(g, findings)
+        except Exception:  # noqa: BLE001
+            pass
+    gsnap.save_state(out_dir, g)          # 대시보드 '불러오기' 가 다시 계산하지 않도록
     (out_dir / "summary.json").write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
     write_findings(findings, out_dir)
     write_dropped(g, out_dir)

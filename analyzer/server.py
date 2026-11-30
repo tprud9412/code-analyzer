@@ -194,16 +194,28 @@ class State:
         meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         root = Path(meta["root"])
         print(f"[load] {run_id} 불러오는 중 (원본 폴더 {root})")
-        g, _ = self._build_graph(root, run_dir, meta.get("only"))
+        from .code import gsnap
+        from .code.candidates import blind_spots, build_candidates
+        # 끝난 분석: 그때 저장한 그래프·결과를 그대로 읽는다 (분석기 코드가 바뀌었어도 다시 분석하지 않음)
+        g = gsnap.load(run_dir, None)
+        if g is None:
+            g, _ = self._build_graph(root, run_dir, meta.get("only"))
         fpath = run_dir / "findings.json"
         findings = json.loads(fpath.read_text(encoding="utf-8")) if fpath.exists() else trace_all(g)
-        from .code.candidates import blind_spots, build_candidates
         cpath = run_dir / "candidates.json"
-        # 진입점 프로파일은 AI 도구에서 쓰므로 항상 다시 계산 (빠름). 저장된 후보 key 와 동일하게 나온다.
-        g.candidates = build_candidates(g, findings, ckpt_dir=run_dir)
-        if not cpath.exists():
-            cpath.write_text(json.dumps(g.candidates, ensure_ascii=False, indent=1), encoding="utf-8")
-        g.blind_info = blind_spots(g, findings)
+        st = gsnap.load_state(run_dir)
+        if cpath.exists() and st and st.get("entry_profiles") is not None:
+            g.candidates = json.loads(cpath.read_text(encoding="utf-8"))
+            for k, v in st.items():
+                setattr(g, k, v)
+            print(f"[load] 저장된 결과 사용: 검토 대상 {len(g.candidates):,} · 취약점 {len(findings):,} (다시 계산 안 함)")
+        else:
+            # 예전 분석(상태 저장 전): 진입점 프로파일을 계산 (인가 분석 저장분이 있으면 재사용)
+            g.candidates = build_candidates(g, findings, ckpt_dir=run_dir)
+            if not cpath.exists():
+                cpath.write_text(json.dumps(g.candidates, ensure_ascii=False, indent=1), encoding="utf-8")
+            g.blind_info = blind_spots(g, findings)
+            gsnap.save_state(run_dir, g)
         self.run_dir, self.only = run_dir, meta.get("only")
         from . import db as DBM
         if DBM.get() and not any(r["id"] == run_id for r in DBM.get().runs()):

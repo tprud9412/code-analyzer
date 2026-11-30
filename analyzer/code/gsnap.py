@@ -121,12 +121,16 @@ def signature(root: Path, only, caches: list, inventory: dict, alias_paths: list
     return h.hexdigest()
 
 
-def load(out: Path, sig: str):
-    if not _enabled():
+STATE = "dashboard_state.pkl"     # 분석 끝에 저장: 진입점 프로파일·사각지대·해석률·룰 후보 (불러오기 때 다시 계산하지 않음)
+
+
+def load(out: Path, sig: str | None):
+    """sig=None: 서명 검사 없이 읽음 — 이미 끝난 분석을 '불러오기' 할 때 (결과가 그때 그래프로 만들어졌으므로 그대로 쓴다)"""
+    if not _enabled() and sig is not None:
         return None
     sp, gp = Path(out) / SIG, Path(out) / SNAP
     try:
-        if not gp.exists() or not sp.exists() or sp.read_text(encoding="utf-8").strip() != sig:
+        if not gp.exists() or (sig is not None and (not sp.exists() or sp.read_text(encoding="utf-8").strip() != sig)):
             return None
     except OSError:
         return None
@@ -145,6 +149,34 @@ def load(out: Path, sig: str):
     print(f"[graph] 저장된 그래프 스냅샷을 불러옴 (다시 만들지 않음): 함수 {len(g.funcs):,} / 호출 {len(g.calls):,} / "
           f"진입점 {len(g.entries):,} / sink {len(g.sinks):,}")
     return g
+
+
+def save_state(out: Path, g) -> None:
+    """대시보드용 계산 결과 저장 (불러오기에서 재사용)"""
+    st = {k: getattr(g, k) for k in ("entry_profiles", "blind_info", "coverage", "wrappers") if getattr(g, k, None) is not None}
+    tmp = Path(out) / (STATE + ".tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            pickle.dump(st, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, Path(out) / STATE)
+    except (MemoryError, OSError, pickle.PicklingError, RecursionError) as e:
+        print(f"[graph] 대시보드 상태 저장 건너뜀: {e}")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def load_state(out: Path) -> dict | None:
+    p = Path(out) / STATE
+    if not p.exists():
+        return None
+    try:
+        with open(p, "rb") as fh:
+            return pickle.load(fh)
+    except Exception as e:  # noqa: BLE001
+        print(f"[load] 저장된 대시보드 상태를 읽지 못함 ({e}) — 다시 계산")
+        return None
 
 
 def save(out: Path, sig: str, g) -> None:

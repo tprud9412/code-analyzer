@@ -3526,7 +3526,7 @@ class Graph:
 
     _FO_NAME = re.compile(r"(?i)missing|difference|subtract|minus|except|lacking|not_?in|absent|without")
     _FO_SEC = re.compile(r"(?i)scope|perm|role|auth|grant|privileg|acl|access|entitle|claim|right")
-    _FO_EMPTY = r"(?:Collections\.empty(?:List|Set)\(\)|(?:List|Set)\.of\(\)|new\s+(?:ArrayList|HashSet|LinkedList)\s*<[^>]*>\s*\(\)|" \
+    _FO_EMPTY = r"(?:Collections\.empty(?:List|Set)\(\)|(?:List|Set)\.of\(\)|new\s+(?:ArrayList|HashSet|LinkedList)\s*<[^<>]*>\s*\(\)|" \
                 r"emptyList\(\)|emptySet\(\)|\[\s*\]|set\(\)|frozenset\(\)|array\(\))"
 
     def _fail_open_diff_sinks(self) -> None:

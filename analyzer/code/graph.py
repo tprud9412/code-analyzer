@@ -3050,8 +3050,9 @@ class Graph:
                         not self._HTML_ESC.search(c["code"]):
                     outs.append((c["line"], c["code"]))
             for line, code in outs[:3]:
-                src = [{**w, "cols": sorted(w["cols"]) if w.get("cols") else None} for t in tables for w in written[t]
-                       if w.get("cols")][:3] or [{**w, "cols": None} for t in tables for w in written[t]][:3]
+                # tables 는 set — 순회 순서가 실행마다 달라 저장 위치 목록이 바뀌었다 → 정렬
+                src = [{**w, "cols": sorted(w["cols"]) if w.get("cols") else None} for t in sorted(tables) for w in written[t]
+                       if w.get("cols")][:3] or [{**w, "cols": None} for t in sorted(tables) for w in written[t]][:3]
                 self.sinks.append({"fid": fid, "rule": "stored-xss", "cat": "XSS", "sev": "high", "file": fn["file"], "line": line,
                                    "code": code[:200], "repo": fn["repo"], "args": [],
                                    "stored_from": src, "stored_tables": sorted(tables),

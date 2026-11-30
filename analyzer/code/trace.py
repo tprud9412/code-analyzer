@@ -1215,7 +1215,7 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
         if r:
             out.append(r)
         if (i + 1) % 500 == 0:
-            print(f"[trace] {i + 1}/{len(g.sinks)}" + (f" (저장분 재사용 {reused:,})" if reused else ""))
+            print(f"[trace] {i + 1:,}/{len(g.sinks):,}" + (f"  (저장분 재사용 {reused:,} · 이번 실행에서 추적 {i + 1 - reused:,})" if reused else ""))
     if ck is not None:
         ck.finish()
     _proto_gadgets(g, out)

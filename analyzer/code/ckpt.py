@@ -32,17 +32,22 @@ def _code_hash() -> str:
     return h.hexdigest()
 
 
-def graph_signature(g, keys: list[str]) -> str:
+def graph_signature(g, keys: list[str]) -> dict:
+    """서명 구성 요소 (어느 것이 달라졌는지 알려 주기 위해 나눠 저장)"""
     from .graph import CACHE_VERSION
     h = hashlib.sha1()
-    h.update(f"{CACHE_VERSION}|{_code_hash()}|{len(g.funcs)}|{len(g.calls)}|{len(g.entries)}|{len(keys)}".encode())
     for k in keys:
         h.update(k.encode("utf-8", "replace"))
-    return h.hexdigest()
+    return {"cache_version": str(CACHE_VERSION), "code": _code_hash(),
+            "graph": f"{len(g.funcs)}|{len(g.calls)}|{len(g.entries)}|{len(keys)}", "sinks": h.hexdigest()}
+
+
+_PART_LABEL = {"cache_version": "캐시 버전", "code": "분석기 코드(git pull 등)", "graph": "그래프 크기(소스·설정 변경)",
+               "sinks": "sink 목록(소스·규칙 변경)"}
 
 
 class TraceCheckpoint:
-    def __init__(self, out_dir: Path, sig: str, every: int = 500):
+    def __init__(self, out_dir: Path, sig: dict, every: int = 500):
         self.every = max(1, every)
         self.path = Path(out_dir) / "trace_ckpt.sqlite"
         self.con = sqlite3.connect(str(self.path))
@@ -52,10 +57,29 @@ class TraceCheckpoint:
         self.con.execute("CREATE TABLE IF NOT EXISTS results (k TEXT PRIMARY KEY, r TEXT)")
         meta = dict(self.con.execute("SELECT k, v FROM meta").fetchall())
         self.prev_current = None
-        if meta.get("sig") != sig:
+        n_saved = self.con.execute("SELECT count(*) FROM results").fetchone()[0]
+        try:
+            old = json.loads(meta.get("sig") or "{}")
+        except ValueError:
+            old = {}
+        if not isinstance(old, dict):
+            old = {}
+        changed = [k for k in sig if old.get(k) != sig[k]]
+        force = os.environ.get("CA_TRACE_RESUME_FORCE") == "1"
+        if changed and force and old and changed == ["code"]:
+            print(f"[trace] 분석기 코드가 바뀌었지만 CA_TRACE_RESUME_FORCE=1 → 저장분 {n_saved:,}개를 그대로 사용 "
+                  f"(이전 버전 결과가 섞일 수 있음)")
+            changed = []
+        if changed:
+            if n_saved:
+                print(f"[trace] 중간 저장 {n_saved:,}개를 쓰지 않고 처음부터: 바뀐 것 = "
+                      + ", ".join(_PART_LABEL.get(k, k) for k in changed)
+                      + ("  (분석기 코드만 바뀐 경우 CA_TRACE_RESUME_FORCE=1 로 그대로 쓸 수 있음)" if changed == ["code"] else ""))
+            else:
+                print(f"[trace] 중간 저장 없음 — 처음부터 (이후 {self.every:,}개마다 저장)")
             self.con.execute("DELETE FROM results")
             self.con.execute("DELETE FROM meta")
-            self.con.execute("INSERT OR REPLACE INTO meta VALUES ('sig', ?)", (sig,))
+            self.con.execute("INSERT OR REPLACE INTO meta VALUES ('sig', ?)", (json.dumps(sig),))
             self.con.commit()
             self.done = {}
         else:

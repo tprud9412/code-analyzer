@@ -580,14 +580,15 @@ class Handler(BaseHTTPRequestHandler):
                                for n in ("cytoscape.min.js", "dagre.min.js", "cytoscape-dagre.js"))
             html = html.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script")).replace("__STATIC_DATA__", "")
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
-        m = re.match(r"^/runs/([\w\-]+)/(report\.html|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv|"
+        m = re.match(r"^/runs/([\w\-]+)/(report\.html|report_data/[\w\-]+\.js|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv|"
                      r"candidates\.csv|ai/(?:candidates|entries|functions|edges|unresolved)\.jsonl|ai/blindspots\.json|ai/AI_GUIDE\.md)$", path)
         if m:
             f = st.out / "runs" / m.group(1) / m.group(2)
             if not f.exists():
                 return self._err("파일 없음", 404)
             ctype = {".html": "text/html; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".md": "text/markdown; charset=utf-8",
-                     ".json": "application/json; charset=utf-8", ".jsonl": "application/x-ndjson; charset=utf-8"}[f.suffix]
+                     ".json": "application/json; charset=utf-8", ".jsonl": "application/x-ndjson; charset=utf-8",
+                     ".js": "application/javascript; charset=utf-8"}[f.suffix]
             extra = {"Content-Disposition": f'attachment; filename="{f.name}"'} if f.suffix in (".jsonl", ".json", ".md", ".csv") else None
             return self._send(200, f.read_bytes(), ctype, extra)
         if path == "/api/status":

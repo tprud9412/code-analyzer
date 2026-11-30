@@ -4,8 +4,11 @@ from __future__ import annotations
 import base64
 import csv
 import gzip
+import hashlib
 import json
 import os
+import shutil
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -16,6 +19,31 @@ VIEWER_DIR = Path(__file__).resolve().parent.parent / "viewer"
 CONTEXT = 7
 MAX_FINDINGS_IN_HTML = 3000
 MAX_EXPLORER_NODES = 25000
+PART_DIR = "report_data"            # report.html 옆에 두는 데이터 조각 폴더 (필요할 때만 브라우저가 읽음)
+FIND_CHUNK, CAND_CHUNK = 300, 1000  # 상세(경로·근거) 조각 크기
+F_HEAVY = ("paths", "pruned")                                       # 목록에는 필요 없는 큰 필드 → 상세 조각으로
+C_HEAVY = ("evidence", "facts", "questions", "request_template")
+
+
+def _gzb64(obj) -> bytes:
+    return base64.b64encode(gzip.compress(dumps_bytes(obj), compresslevel=3))
+
+
+def _split_parts(data: dict) -> dict:
+    """보고서 데이터를 조각으로 나눈다: 목록(가벼움) + 상세(N건씩) + 탐색·코드 조각"""
+    parts = {}
+    fl = data["findings"]
+    parts["findings"] = [{**{k: v for k, v in f.items() if k not in F_HEAVY}, "_d": i // FIND_CHUNK} for i, f in enumerate(fl)]
+    for s in range(0, len(fl), FIND_CHUNK):
+        parts[f"fdetail_{s // FIND_CHUNK}"] = {str(i): {k: fl[i].get(k) for k in F_HEAVY if k in fl[i]}
+                                               for i in range(s, min(s + FIND_CHUNK, len(fl)))}
+    cl = data["candidates"]
+    parts["cands"] = [{**{k: v for k, v in c.items() if k not in C_HEAVY}, "_d": i // CAND_CHUNK} for i, c in enumerate(cl)]
+    for s in range(0, len(cl), CAND_CHUNK):
+        parts[f"cdetail_{s // CAND_CHUNK}"] = {c["key"]: {k: c.get(k) for k in C_HEAVY if k in c} for c in cl[s:s + CAND_CHUNK]}
+    for k in ("snippets", "explorer", "entries", "unresolved", "wrappers"):
+        parts[k] = data[k]
+    return parts
 
 
 class SnippetStore:
@@ -299,22 +327,42 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     tpl = (VIEWER_DIR / "dashboard.html").read_text(encoding="utf-8")
     vendor = "\n".join((VIEWER_DIR / "vendor" / n).read_text(encoding="utf-8")
                        for n in ("cytoscape.min.js", "dagre.min.js", "cytoscape-dagre.js"))
-    raw = dumps_bytes(data)
+    # report.html 은 화면 + 요약만, 큰 데이터는 report_data/*.js 조각으로 (브라우저가 필요할 때만 읽음)
+    #   CA_REPORT_SINGLE=1 이면 예전처럼 한 파일에 모두 넣는다 (파일 하나로 전달해야 할 때)
+    parts = _split_parts(data)
+    single = os.environ.get("CA_REPORT_SINGLE", "0") == "1"
+    token = hashlib.sha1(f"{out_dir.resolve()}|{time.time()}".encode()).hexdigest()[:16]
+    core = {k: data[k] for k in ("stats", "services", "coverage", "blind")}
+    core.update({"token": token, "split": not single, "part_dir": PART_DIR + "/"})
+    pd = out_dir / PART_DIR
+    if pd.exists():
+        shutil.rmtree(pd, ignore_errors=True)
+    total = 0
+    if single:
+        core["parts"] = parts
+    else:
+        pd.mkdir(parents=True, exist_ok=True)
+        for name, obj in parts.items():
+            body = b'__CA_PART("' + token.encode() + b'","' + name.encode() + b'","' + _gzb64(obj) + b'");\n'
+            (pd / f"{name}.js").write_bytes(body)
+            total += len(body)
     # 데이터를 먼저 넣으면 vendor 코드 안의 우연한 문자열과 충돌할 수 있으므로 자리표시자를 분리해서 치환
     head, tail = tpl.split("__STATIC_DATA__", 1)
     head = head.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script"))
     if os.environ.get("CA_REPORT_COMPRESS", "1") != "0":
-        # 큰 JSON 을 gzip+base64 로 내장 (보통 1/8~1/10 크기) → 브라우저가 열 때 DecompressionStream 으로 풀어 사용
-        payload = base64.b64encode(gzip.compress(raw, compresslevel=3))
+        # gzip+base64 (보통 1/8~1/10 크기) → 브라우저가 DecompressionStream 으로 풀어 사용
+        payload = _gzb64(core)
         mark = '<script id="static-data" type="application/json">'
         assert head.endswith(mark)
         head = head[:-len(mark)] + '<script id="static-data" type="application/json" data-enc="gzip-b64">'
     else:
-        payload = raw.replace(b"</", b"<\\/")
+        payload = dumps_bytes(core).replace(b"</", b"<\\/")
     out = out_dir / "report.html"
     with open(out, "wb") as fh:
         fh.write(head.encode("utf-8"))
         fh.write(payload)
         fh.write(tail.encode("utf-8"))
-    print(f"[report] {out}  ({out.stat().st_size / 1e6:.1f} MB, 데이터 원본 {len(raw) / 1e6:.1f} MB, 취약점 {len(shown)}건 표시)")
+    print(f"[report] {out}  ({out.stat().st_size / 1e6:.1f} MB" +
+          (f" + {PART_DIR}/ 조각 {len(parts)}개 {total / 1e6:.1f} MB — 화면을 열 때 필요한 조각만 읽음" if not single else ", 한 파일") +
+          f", 취약점 {len(shown)}건 표시)")
     return out

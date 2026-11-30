@@ -519,20 +519,43 @@ const authBadge = a => a ? `<span class="badge a-${a}" title="인증 판정">${A
 
 /* ================================================================ 데이터 소스 */
 let STATIC = null;
+/* 정적 보고서 데이터: report.html 에는 요약(core)만 있고, 큰 데이터는 report_data/*.js 로 나눠 두었다가 필요할 때 읽는다
+   (탭을 열거나 항목을 눌렀을 때). <script src> 로 읽으므로 파일을 더블클릭해 열어도(file://) 동작한다. */
+const decodeGzB64 = async t => {
+  let bytes;
+  try { bytes = await (await fetch("data:application/octet-stream;base64," + t)).blob(); }
+  catch(e) { const b = atob(t), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); bytes = new Blob([u]); }
+  return JSON.parse(await new Response(bytes.stream().pipeThrough(new DecompressionStream("gzip"))).text());
+};
 try {
   const el = document.getElementById("static-data"), t = el.textContent.trim();
-  if (el.dataset.enc === "gzip-b64" && t) {
-    // 보고서 데이터는 gzip+base64 로 압축되어 있음 → 브라우저 내장 DecompressionStream 으로 풂
-    let bytes;
-    try { bytes = await (await fetch("data:application/octet-stream;base64," + t)).blob(); }
-    catch(e) { const b = atob(t), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); bytes = new Blob([u]); }
-    STATIC = JSON.parse(await new Response(bytes.stream().pipeThrough(new DecompressionStream("gzip"))).text());
-  } else if (t && t[0] === "{") STATIC = JSON.parse(t);
+  if (el.dataset.enc === "gzip-b64" && t) STATIC = await decodeGzB64(t);
+  else if (t && t[0] === "{") STATIC = JSON.parse(t);
 } catch(e) {
   console.error(e);
   if (document.getElementById("static-data").dataset.enc) document.body.insertAdjacentHTML("afterbegin",
     '<div style="padding:12px;background:#fee;color:#900">보고서 데이터를 풀지 못했습니다 (최신 Chrome/Edge/Firefox 필요). ' +
     'CA_REPORT_COMPRESS=0 으로 다시 만들면 압축 없이 저장됩니다.</div>');
+}
+const PART_WAIT = {}, PART_CACHE = {};
+window.__CA_PART = (token, name, enc) => {
+  const w = PART_WAIT[name]; if (!w) return; delete PART_WAIT[name];
+  if (STATIC && STATIC.token && token !== STATIC.token) { w.reject(new Error("report.html 과 report_data 폴더가 서로 다른 분석 결과입니다. 같은 분석의 파일끼리 두세요.")); return; }
+  decodeGzB64(enc).then(w.resolve, w.reject);
+};
+function part(name){
+  if (!STATIC) return Promise.resolve(undefined);
+  if (!STATIC.split) return Promise.resolve((STATIC.parts || {})[name]);      // 한 파일 보고서(CA_REPORT_SINGLE=1)
+  if (!PART_CACHE[name]) {
+    PART_CACHE[name] = new Promise((resolve, reject) => {
+      PART_WAIT[name] = {resolve, reject};
+      const s = document.createElement("script");
+      s.src = (STATIC.part_dir || "report_data/") + name + ".js";
+      s.onerror = () => { delete PART_WAIT[name]; reject(new Error(`보고서 데이터 파일을 읽지 못했습니다: ${STATIC.part_dir || "report_data/"}${name}.js — report.html 옆에 report_data 폴더가 함께 있어야 합니다`)); };
+      document.head.appendChild(s);
+    }).catch(e => { delete PART_CACHE[name]; throw e; });
+  }
+  return PART_CACHE[name];
 }
 const LIVE = !STATIC;
 
@@ -552,43 +575,58 @@ async function jpost(path, body){
 }
 /* 정적 리포트용 어댑터: 서버 API 와 같은 모양으로 응답 */
 const S = STATIC && (() => {
-  const D = STATIC; D.findings.forEach((f, i) => f._idx = i);
-  const XN = new Map(D.explorer.nodes.map(n => [n.id, n]));
-  const XF = new Map(), XR = new Map();
-  D.explorer.edges.forEach(e => { (XF.get(e.src) || XF.set(e.src, []).get(e.src)).push(e); (XR.get(e.dst) || XR.set(e.dst, []).get(e.dst)).push(e); });
-  const label = id => { const n = XN.get(id); return n ? (n.cls ? n.cls + "." : "") + n.name : id; };
-  const info = id => { const n = XN.get(id); if (!n) return null; return {...n, label:label(id), callers:(XR.get(id)||[]).length, callees:(XF.get(id)||[]).length, sinks:n.sinks || []}; };
+  const D = STATIC;
+  let X = null;                                   // 탐색 그래프 색인 (탐색 탭/함수 정보를 처음 열 때 만든다)
+  const exp = async () => {
+    if (X) return X;
+    const E = (await part("explorer")) || {nodes:[], edges:[]};
+    const XN = new Map(E.nodes.map(n => [n.id, n])), XF = new Map(), XR = new Map();
+    E.edges.forEach(e => { (XF.get(e.src) || XF.set(e.src, []).get(e.src)).push(e); (XR.get(e.dst) || XR.set(e.dst, []).get(e.dst)).push(e); });
+    return (X = {E, XN, XF, XR});
+  };
+  const label = id => { const n = X && X.XN.get(id); return n ? (n.cls ? n.cls + "." : "") + n.name : id; };
+  const info = id => { const n = X && X.XN.get(id); if (!n) return null; return {...n, label:label(id), callers:(X.XR.get(id)||[]).length, callees:(X.XF.get(id)||[]).length, sinks:n.sinks || []}; };
+  const findings = async () => { const fl = (await part("findings")) || []; if (!fl._i) { fl.forEach((f, i) => f._idx = i); fl._i = 1; } return fl; };
+  const snippets = async () => (await part("snippets")) || {};
   return {
     status: async () => ({run_id:"static", stats:D.stats}),
-    findings: async p => filterFindings(D.findings, p),
-    finding: async i => ({...D.findings[i], snippets:D.snippets}),
+    findings: async p => filterFindings(await findings(), p),
+    finding: async i => { const f = (await findings())[i]; if (!f) throw new Error("없음");
+      const det = f._d != null ? ((await part("fdetail_" + f._d)) || {})[i] || {} : {};
+      return {...f, ...det, snippets:await snippets()}; },
     search: async (q, type) => {
       q = q.toLowerCase(); const out = {functions:[], routes:[], files:[], code:[]};
-      if (type === "all" || type === "function") out.functions = D.explorer.nodes.filter(n => n.kind !== "file" && ((n.cls ? n.cls + "." : "") + n.name + " " + n.file).toLowerCase().includes(q)).slice(0, 60).map(n => info(n.id));
-      if (type === "all" || type === "route") out.routes = D.entries.filter(e => (e.method + " " + e.path).toLowerCase().includes(q)).slice(0, 60).map(e => ({...e, label:label(e.fid)}));
-      if (type === "all" || type === "file") out.files = Object.keys(D.snippets).filter(k => k.toLowerCase().includes(q)).slice(0, 60).map(k => { const i = k.indexOf("/", k.indexOf("/") + 1); return {repo:k.slice(0, i), file:k.slice(i + 1)}; });
-      if (type === "all" || type === "code") for (const [k, rows] of Object.entries(D.snippets)) { for (const [n, t] of rows) if (t.toLowerCase().includes(q)) { const i = k.indexOf("/", k.indexOf("/") + 1); out.code.push({repo:k.slice(0, i), file:k.slice(i + 1), line:n, code:t.trim()}); } if (out.code.length > 60) break; }
+      if (type === "all" || type === "function" || type === "route") await exp();
+      if (type === "all" || type === "function") out.functions = X.E.nodes.filter(n => n.kind !== "file" && ((n.cls ? n.cls + "." : "") + n.name + " " + n.file).toLowerCase().includes(q)).slice(0, 60).map(n => info(n.id));
+      if (type === "all" || type === "route") out.routes = ((await part("entries")) || []).filter(e => (e.method + " " + e.path).toLowerCase().includes(q)).slice(0, 60).map(e => ({...e, label:label(e.fid)}));
+      const SN = (type === "all" || type === "file" || type === "code") ? await snippets() : {};
+      if (type === "all" || type === "file") out.files = Object.keys(SN).filter(k => k.toLowerCase().includes(q)).slice(0, 60).map(k => { const i = k.indexOf("/", k.indexOf("/") + 1); return {repo:k.slice(0, i), file:k.slice(i + 1)}; });
+      if (type === "all" || type === "code") for (const [k, rows] of Object.entries(SN)) { for (const [n, t] of rows) if (t.toLowerCase().includes(q)) { const i = k.indexOf("/", k.indexOf("/") + 1); out.code.push({repo:k.slice(0, i), file:k.slice(i + 1), line:n, code:t.trim()}); } if (out.code.length > 60) break; }
       return out;
     },
-    node: async id => { const n = info(id); if (!n) throw new Error("정적 리포트에 없는 함수"); return {...n, callers_list:(XR.get(id)||[]).map(e => ({...e, label:label(e.src)})), callees_list:(XF.get(id)||[]).map(e => ({...e, label:label(e.dst)}))}; },
+    node: async id => { await exp(); const n = info(id); if (!n) throw new Error("정적 리포트에 없는 함수"); return {...n, callers_list:(X.XR.get(id)||[]).map(e => ({...e, label:label(e.src)})), callees_list:(X.XF.get(id)||[]).map(e => ({...e, label:label(e.dst)}))}; },
     neighborhood: async (id, up, down, limit) => {
+      await exp();
       const nodes = new Set([id]), edges = new Map();
       for (const [dir, depth] of [["up", up], ["down", down]]) { let fr = [[id, 0]]; while (fr.length && nodes.size < limit) { const [cur, d] = fr.shift(); if (d >= depth) continue;
-        for (const e of (dir === "up" ? XR.get(cur) : XF.get(cur)) || []) { const nx = dir === "up" ? e.src : e.dst; edges.set(e.src + ">" + e.dst, e); if (!nodes.has(nx)) { nodes.add(nx); fr.push([nx, d + 1]); } } } }
+        for (const e of (dir === "up" ? X.XR.get(cur) : X.XF.get(cur)) || []) { const nx = dir === "up" ? e.src : e.dst; edges.set(e.src + ">" + e.dst, e); if (!nodes.has(nx)) { nodes.add(nx); fr.push([nx, d + 1]); } } } }
       return {nodes:[...nodes].map(info).filter(Boolean), edges:[...edges.values()].filter(e => nodes.has(e.src) && nodes.has(e.dst))};
     },
     source: async (repo, file, line) => {
-      const rows = D.snippets[repo + "/" + file]; if (!rows) throw new Error("정적 리포트에는 이 파일의 코드가 없습니다");
-      return {repo, file, start:rows[0][0], total:rows[rows.length - 1][0], rows, focus:line, functions:D.explorer.nodes.filter(n => n.repo === repo && n.file === file).map(n => ({id:n.id, label:label(n.id), line:n.line, entry:!!n.entry})), links:{}, sinks:{}};
+      const rows = (await snippets())[repo + "/" + file]; if (!rows) throw new Error("정적 리포트에는 이 파일의 코드가 없습니다");
+      await exp();
+      return {repo, file, start:rows[0][0], total:rows[rows.length - 1][0], rows, focus:line, functions:X.E.nodes.filter(n => n.repo === repo && n.file === file).map(n => ({id:n.id, label:label(n.id), line:n.line, entry:!!n.entry})), links:{}, sinks:{}};
     },
     services: async () => D.services,
-    entries: async p => { let r = D.entries.filter(e => (!p.exposure || e.exposure === p.exposure) && (!p.auth || e.auth === p.auth) && (!p.q || (e.repo + e.path + e.file).toLowerCase().includes(p.q.toLowerCase()))); return {total:r.length, items:r.slice(0, 3000), facets:[...new Set(D.entries.map(e => e.exposure))]}; },
-    unresolved: async () => D.unresolved,
-    wrappers: async () => D.wrappers || [],
+    entries: async p => { const EN = (await part("entries")) || []; let r = EN.filter(e => (!p.exposure || e.exposure === p.exposure) && (!p.auth || e.auth === p.auth) && (!p.q || (e.repo + e.path + e.file).toLowerCase().includes(p.q.toLowerCase()))); return {total:r.length, items:r.slice(0, 3000), facets:[...new Set(EN.map(e => e.exposure))]}; },
+    unresolved: async () => (await part("unresolved")) || [],
+    wrappers: async () => (await part("wrappers")) || [],
     coverage: async () => D.coverage || {},
     trace: async () => { throw new Error("정적 리포트에서는 즉석 추적을 할 수 없습니다. 'python cli.py serve' 대시보드에서 사용하세요."); },
-    candidates: async p => filterCands(D.candidates || [], p),
-    candidate: async k => { const c = (D.candidates || []).find(x => x.key === k); if (!c) throw new Error("없음"); return {...c, snippets:[], history:[], corrections:[]}; },
+    candidates: async p => filterCands((await part("cands")) || [], p),
+    candidate: async k => { const c = ((await part("cands")) || []).find(x => x.key === k); if (!c) throw new Error("없음");
+      const det = c._d != null ? ((await part("cdetail_" + c._d)) || {})[k] || {} : {};
+      return {...c, ...det, snippets:[], history:[], corrections:[]}; },
     blind: async () => D.blind || {},
   };
 })();

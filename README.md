@@ -97,7 +97,7 @@ sh run.sh ~/work/repos        # 시작하면서 바로 분석
 ### 2) 명령행
 
 ```bash
-.venv/bin/python cli.py analyze ~/work/repos            # → output/report.html (오프라인 단일 파일, 대시보드와 같은 화면)
+.venv/bin/python cli.py analyze ~/work/repos            # → output/report.html + output/report_data/ (오프라인, 대시보드와 같은 화면)
 .venv/bin/python cli.py analyze ~/work/repos --only "order|user"
 .venv/bin/python cli.py trace --root ~/work/repos grp/order/src/main/java/x/OrderDao.java:42
 .venv/bin/python cli.py fetch --gitlab https://gitlab.example.com --group my-group   # GITLAB_TOKEN 환경변수 필요
@@ -453,7 +453,8 @@ tree-sitter 로 구문 트리를 만들고, 그 위의 해석은 직접 구현�
 - **문자열 공유**: 수백만 번 반복되는 함수 ID·파일·레포 이름을 하나의 객체로 공유한다.
 - **orjson**: `vendor/wheels` 에 포함 — 설치되어 있으면 자동으로 쓴다.
 - **압축/번들 JS 제외**: 5KB 이상이면서 줄이 매우 긴 JS 는 분석하지 않는다 (사각지대 탭에 사유와 함께 표시).
-- **이어서 하기**: 같은 `--out` 으로 다시 실행하면 레포 캐시·그래프 스냅샷(`graph.snapshot.pkl`)·역추적 저장분(`trace_ckpt.sqlite`, sink 500개 단위)을 재사용해 멈춘 곳부터 이어서 한다. 대시보드는 "이어서 분석" 버튼 / 미완료 분석의 "이어서" 버튼. 분석기 코드·소스·설정·승인된 보정이 바뀌면 자동으로 새로 만든다 (`CA_GRAPH_SNAPSHOT=0`, `CA_TRACE_CKPT=0` 으로 끔).
+- **이어서 하기**: 같은 `--out` 으로 다시 실행하면 레포 캐시·그래프 스냅샷(`graph.snapshot.pkl`)·역추적 저장분(`trace_ckpt.sqlite`, sink 500개 단위)을 재사용해 멈춘 곳부터 이어서 한다. 대시보드는 "이어서 분석" 버튼 / 미완료 분석의 "이어서" 버튼. 소스·설정·승인된 보정, 또는 그래프를 만드는 분석기 코드가 바뀌면 자동으로 새로 만든다. 보고서·인가 분석·DAST·대시보드 코드만 바뀐 업데이트는 그래프를 다시 만들지 않는다 (`CA_GRAPH_SNAPSHOT=0`, `CA_TRACE_CKPT=0` 으로 끔).
+- **보고서 파일**: `report.html` 은 화면과 요약만 담고, 큰 데이터(취약점 경로·후보 근거·탐색 그래프·코드 조각)는 옆의 `report_data/` 폴더에 gzip 조각으로 나눠 둔다. 브라우저는 해당 화면을 열 때만 그 조각을 읽는다(파일을 더블클릭해 열어도 동작). 전달할 때는 두 개를 함께 보낸다. 한 파일이 꼭 필요하면 `CA_REPORT_SINGLE=1`. 최신 Chrome/Edge/Firefox 필요(DecompressionStream).
 - **멈춤 진단**: 분석이 오래 걸리면 10분마다 그 순간의 실행 위치를 `out/hang_trace.txt` 에 기록한다 (`CA_WATCHDOG_SEC=초`, `0` 이면 끔).
 
 ## 알려진 한계
@@ -468,7 +469,7 @@ tree-sitter 로 구문 트리를 만들고, 그 위의 해석은 직접 구현�
 
 ## 주의
 
-- `repos/`, `output/`은 커밋 금지 (`.gitignore`). report.html 과 대시보드에는 분석 대상 코드가 들어 있다.
+- `repos/`, `output/`은 커밋 금지 (`.gitignore`). report.html·report_data/ 와 대시보드에는 분석 대상 코드가 들어 있다.
 - 문제 보고 시에는 에러 메시지와 마스킹한 일부만 공유한다.
 - AI 검증을 켜면 후보의 근거와 관련 코드가 **설정한 LLM 서버로 전송**된다. 사내 승인된 LiteLLM 주소만 넣는다.
   `ai/` 내보내기 데이터도 소스 코드를 포함하므로 외부 서비스에 올리지 않는다.

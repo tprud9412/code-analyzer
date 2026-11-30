@@ -427,8 +427,8 @@ def link_events(g) -> None:
             continue
         topics = js_consumer_vars.get((fn["repo"], fn["file"], c["recv"]))
         if topics:
-            hs = [f["id"] for f in g.funcs.values() if f["file"] == fn["file"] and f["repo"] == fn["repo"]
-                  and f["kind"] == "anon" and c["line"] <= f["line"] <= c["line"] + 4]
+            hs = [f["id"] for f in g.funcs_in_file(fn["repo"], fn["file"])
+                  if f["kind"] == "anon" and c["line"] <= f["line"] <= c["line"] + 4]
             for t in topics:
                 for h in hs:
                     consumers[f"topic:{t}"].append((h, fn["file"], c["line"], c["code"]))

@@ -550,6 +550,30 @@ class Graph:
         if n_env or n_alias:
             print(f"[graph] 배포 설정 반영: 환경변수 {n_env}개, 서비스 별칭 {n_alias}개")
 
+    def _func_index(self, kind: str) -> dict:
+        """(레포, 파일) / 파일 경로 / 레포 → 함수 목록 색인 (self.funcs 순서 유지). 함수가 추가되면 다시 만든다.
+        파일·대상마다 self.funcs 전체를 훑던 O(파일 수 × 함수 수) 루프를 대신한다"""
+        key = "_fidx_" + kind
+        cur = self.__dict__.get(key)
+        if cur is not None and cur[0] == len(self.funcs):
+            return cur[1]
+        idx = defaultdict(list)
+        for f in self.funcs.values():
+            k = (f["repo"], f["file"]) if kind == "rf" else (f["file"] if kind == "file" else f["repo"])
+            idx[k].append(f)
+        self.__dict__[key] = (len(self.funcs), idx)
+        return idx
+
+    def funcs_in_file(self, repo: str, file: str) -> list:
+        return self._func_index("rf").get((repo, file), [])
+
+    def funcs_by_path(self, file: str) -> list:
+        """파일 경로가 같은 함수 (레포 무관)"""
+        return self._func_index("file").get(file, [])
+
+    def funcs_in_repo(self, repo: str) -> list:
+        return self._func_index("repo").get(repo, [])
+
     def role(self, repo: str) -> str:
         return self.inventory.get(repo, {}).get("role", "")
 
@@ -733,7 +757,7 @@ class Graph:
         if not fn:
             return None
         rets = (fn.get("assigns") or {}).get("<return>", [])
-        inner = [f for f in self.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f["id"] != fid
+        inner = [f for f in self.funcs_in_file(fn["repo"], fn["file"]) if f["id"] != fid
                  and fn["line"] <= f["line"] <= fn.get("end_line", fn["line"]) and f["kind"] != "file"]
         for a in rets:
             t = a.get("text", "").strip()
@@ -2089,8 +2113,8 @@ class Graph:
             return hit[-1] if hit else None
         if fn.get("cls"):                                       # 클래스 필드
             ws = []
-            for f in self.funcs.values():
-                if f["file"] == fn["file"] and f.get("cls") == fn["cls"]:
+            for f in self.funcs_by_path(fn["file"]):
+                if f.get("cls") == fn["cls"]:
                     for k in (e, "this." + e):
                         ws += [(f, (x.get("text") or "").strip(), x.get("line", 0)) for x in (f.get("assigns") or {}).get(k, [])]
             ws = [w for w in ws if w[1] and not re.match(r'^(""|null)$', w[1])]
@@ -2184,11 +2208,15 @@ class Graph:
             self._assigned_before(body, re.compile(r"\b(?:castPath|toPath|stringToPath|getPathSegments|splitPath|parsePath|split\w*)\(")) | \
             set(re.findall(r"\b(\w+)\s*=\s*(?:Object\.keys|Object\.getOwnPropertyNames|Reflect\.ownKeys|Object\.entries)\(", body)) | \
             {p for p in (fn.get("params") or []) if re.search(r"(?i)path|keys|parts|segments", p)}
-        for a in arrs:
-            kv |= set(re.findall(rf"\b(\w+)\s*=\s*[^;\n]{{0,300}}?\b{re.escape(a)}\s*\[", body))
-            kv |= set(re.findall(rf"for\s*\(\s*(?:const|let|var)\s+(\w+)\s+of\s+{re.escape(a)}\b", body))
-            kv |= set(re.findall(rf"\b{re.escape(a)}\s*\.\s*(?:forEach|map|reduce)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\w+\s*,\s*)?(\w+)", body))
-            kv |= set(re.findall(rf"\b(\w+)\s*=\s*{re.escape(a)}\s*\.\s*(?:shift|pop)\(", body))
+        # 배열 변수마다 정규식 4개로 본문을 훑으면 (변수 수 × 본문) + 정규식 캐시(512개) 초과로 매번 재컴파일 →
+        # 변수 이름을 한 정규식의 대안으로 묶어 본문을 4번만 훑는다 (같은 결과)
+        names = sorted(a for a in arrs if a)
+        for i in range(0, len(names), 200):
+            alt = "|".join(re.escape(a) for a in names[i:i + 200])
+            kv |= set(re.findall(rf"\b(\w+)\s*=\s*[^;\n]{{0,300}}?\b(?:{alt})\s*\[", body))
+            kv |= set(re.findall(rf"for\s*\(\s*(?:const|let|var)\s+(\w+)\s+of\s+(?:{alt})\b", body))
+            kv |= set(re.findall(rf"\b(?:{alt})\s*\.\s*(?:forEach|map|reduce)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\w+\s*,\s*)?(\w+)", body))
+            kv |= set(re.findall(rf"\b(\w+)\s*=\s*(?:{alt})\s*\.\s*(?:shift|pop)\(", body))
         kv |= set(re.findall(r"\b(\w+)\s*=\s*(?:toKey|String|toString|\w+\.trim)\(", body))
         return kv, enum_src
 
@@ -2200,8 +2228,8 @@ class Graph:
             G.add(m.group(1) or m.group(2))
         for m in re.finditer(r"\[\s*((?:['\"`]\w+['\"`]\s*,?\s*)+)\]\s*\.\s*(?:includes|indexOf)\(", text):
             G |= set(re.findall(r"__proto__|constructor|prototype", m.group(1)))
-        for m in re.finditer(r"\b(\w+)\s*\.\s*(?:includes|indexOf|has)\(", text):        # BL.includes(k) — BL 정의를 파일에서
-            d = re.search(rf"\b{re.escape(m.group(1))}\s*=\s*(?:new\s+Set\(\s*)?\[([^\]]*)\]", file_text)
+        for nm_ in sorted({m.group(1) for m in re.finditer(r"\b(\w+)\s*\.\s*(?:includes|indexOf|has)\(", text)})[:200]:   # BL.includes(k) — BL 정의를 파일에서
+            d = re.search(rf"\b{re.escape(nm_)}\s*=\s*(?:new\s+Set\(\s*)?\[([^\]]*)\]", file_text)
             if d:
                 G |= set(re.findall(r"__proto__|constructor|prototype", d.group(1)))
         for m in re.finditer(r"\b(is\w*Key\w*|isSafe\w*|isUnsafe\w*|isValid\w*|isPrototypePolluted|isPolluting\w*|safe\w*|isProto\w*|"
@@ -2264,7 +2292,7 @@ class Graph:
                 if ofid in origin_cache:
                     return origin_cache[ofid]
                 of = self.funcs[ofid]
-                body = self._fn_src(of)
+                body = self._fn_src(of)[:200_000]      # 휴리스틱 입력 상한 (거대한 생성/번들 함수)
                 kv, enum_src = self._pp_keyvars(of, body)
                 res = None
                 if re.search(r"\b(\w+)\s*=\s*\1\s*\[\s*(\w+)\s*\]", body) and \
@@ -2276,13 +2304,23 @@ class Graph:
                                if m.group(2) in kv and m.group(1) not in enum_src and m.group(1).split(".")[-1] not in ("arguments",)]
                     lk = {f"{m.group(1)}[{m.group(2)}]" for m in lookups}
                     if lk:
+                        # 대입문은 한 번만 모으고 우변 토큰을 미리 쪼갠다 — 예전에는 3회 × 대입문 × rv 변수마다 정규식을 새로 컴파일해
+                        # 대형 함수(압축 JS)에서 re._compile 에 멈췄다. \b변수\b 검사 = 토큰 집합 포함 검사 (같은 결과)
+                        lk_ns = [x.replace(" ", "") for x in lk]
+                        asg = []
+                        for m in re.finditer(r"\b(\w+)\s*=\s*([^;\n]+)", body):
+                            rhs = re.sub(r"\s+", "", m.group(2))
+                            if re.match(r"^(safeGet|getOwn|Object\.getOwnPropertyDescriptor)", rhs):
+                                continue
+                            asg.append((m.group(1), any(x in rhs for x in lk_ns), set(re.findall(r"\w+", rhs))))
                         for _ in range(3):
-                            for m in re.finditer(r"\b(\w+)\s*=\s*([^;\n]+)", body):
-                                rhs = re.sub(r"\s+", "", m.group(2))
-                                if any(x.replace(" ", "") in rhs for x in lk) or any(re.search(rf"\b{re.escape(v)}\b", rhs) for v in rv):
-                                    if not re.match(r"^(safeGet|getOwn|Object\.getOwnPropertyDescriptor)", rhs):
-                                        rv.add(m.group(1))
-                        for m in re.finditer(r"\b([\w$]+)\s*\(([^;{]*)\)", body):
+                            before = len(rv)
+                            for lhs, hit_lk, toks in asg:
+                                if lhs not in rv and (hit_lk or (rv and not rv.isdisjoint(toks))):
+                                    rv.add(lhs)
+                            if len(rv) == before:
+                                break
+                        for m in re.finditer(r"\b([\w$]+)\s*\(([^;{]{0,2000})\)", body):
                             nm = m.group(1)
                             if nm not in names_here and not self._MERGE_NAME.search(nm):
                                 continue
@@ -2409,8 +2447,8 @@ class Graph:
                 continue
             fs = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), fn)
             lines = self._file_lines(fn["repo"], fn["file"])
-            spans = sorted(((f["line"], f.get("end_line") or f["line"], f) for f in self.funcs.values()
-                            if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("kind") != "file"), key=lambda x: x[1] - x[0])
+            spans = sorted(((f["line"], f.get("end_line") or f["line"], f) for f in self.funcs_in_file(fn["repo"], fn["file"])
+                            if f.get("kind") != "file"), key=lambda x: x[1] - x[0])
             found = []
             for i, ln in enumerate(lines, 1):
                 if len(ln) > 3000:

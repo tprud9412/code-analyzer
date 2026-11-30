@@ -1084,8 +1084,8 @@ class Tracer:
 
     def trace_location(self, repo: str, file: str, line: int) -> dict | None:
         """사용자가 지정한 위치(repo/file:line)를 sink로 보고 추적."""
-        cands = [f for f in self.g.funcs.values() if f["repo"] == repo and f["file"] == file
-                 and f["line"] <= line <= f["end_line"]]
+        cands = [f for f in self.g.funcs_in_file(repo, file)
+                 if f["line"] <= line <= f["end_line"]]
         if not cands:
             return None
         fn = min(cands, key=lambda f: f["end_line"] - f["line"])

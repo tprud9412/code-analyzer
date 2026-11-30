@@ -1355,7 +1355,7 @@ class LogicAnalyzer:
         cache = self.__dict__.setdefault("_nest_wl", {})
         if repo in cache:
             return cache[repo]
-        files = {f["file"] for f in self.g.funcs.values() if f["repo"] == repo and f["lang"] in ("typescript", "tsx")}
+        files = {f["file"] for f in self.g.funcs_in_repo(repo) if f["lang"] in ("typescript", "tsx")}
         nest, pipes = False, []
         for fl in sorted(files):
             txt = "\n".join(self.g._file_lines(repo, fl))

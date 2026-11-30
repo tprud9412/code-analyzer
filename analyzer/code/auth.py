@@ -348,7 +348,7 @@ class AuthDetector:
             return cache[k]
         rx = re.compile(rf"\b{re.escape(name)}\s*(?::\s*[\w<>\[\]]+\s*)?=\s*(?:new\s+String\s*\[\s*\]\s*)?"
                         r"(\"[^\"]*\"|\{[^}]*\}|(?:List|Set|Arrays|Lists|ImmutableList|Sets)\.\w+\([^)]*\)|(?:listOf|arrayOf|setOf)\([^)]*\))")
-        files = [file] + sorted({f["file"] for f in self.g.funcs.values() if f["repo"] == repo and f["file"].endswith((".java", ".kt"))
+        files = [file] + sorted({f["file"] for f in self.g.funcs_in_repo(repo) if f["file"].endswith((".java", ".kt"))
                                  and f["kind"] == "file" and f["file"] != file})
         out = []
         for fl in files:
@@ -587,7 +587,7 @@ class AuthDetector:
                 if call["kind"] == "include":
                     # include 대상 파일이 실제로 세션 확인 후 종료(exit/die)하면 확정
                     bm = re.search(r"([\w.-]+\.php)", " ".join(a["text"] for a in call["args"]))
-                    for f2 in ({f["file"] for f in g.funcs.values() if f["repo"] == repo and f["kind"] == "file" and
+                    for f2 in ({f["file"] for f in g.funcs_in_repo(repo) if f["kind"] == "file" and
                                 bm and f["file"].split("/")[-1] == bm.group(1)} if bm else set()):
                         t2 = "\n".join(g._file_lines(repo, f2) or [])
                         if re.search(r"(?is)if\s*\(\s*(!|empty\(|!isset\().{0,80}(\$_SESSION|is_?log|auth|user).{0,200}?\b(exit|die)\b", t2):
@@ -689,7 +689,7 @@ class AuthDetector:
         cache = self.__dict__.setdefault("_mvc_cache", {})
         if repo not in cache:
             fws = set((self.g.inventory.get(repo) or {}).get("frameworks") or [])
-            files = {f["file"] for f in self.g.funcs.values() if f["repo"] == repo and f["kind"] == "file" and f["lang"] == "php"}
+            files = {f["file"] for f in self.g.funcs_in_repo(repo) if f["kind"] == "file" and f["lang"] == "php"}
             cache[repo] = bool(fws & {"laravel", "symfony", "codeigniter", "yii", "slim", "cakephp"} or
                                any(re.search(r"(?i)(^|/)(system/core/CodeIgniter\.php|application/config/routes\.php|artisan|"
                                              r"app/Config/Routes\.php|config/bundles\.php|yii)$", x) for x in files) or

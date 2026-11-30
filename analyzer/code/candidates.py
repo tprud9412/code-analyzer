@@ -72,7 +72,7 @@ def _template_candidates(g) -> list[dict]:
         if t["cat"] in ("MASS_ASSIGN", "AUTHZ") and prio != "P3":
             # 역할(관리자) 검사가 있는 진입점 안의 권한 필드 지정은 의도된 관리 기능 (POST /admin/users/:id/role + requireAdmin)
             la = getattr(g, "_logic", None)
-            enc = [f for f in g.funcs.values() if f["repo"] == t["repo"] and f["file"] == t["file"] and f.get("kind") != "file"
+            enc = [f for f in g.funcs_in_file(t["repo"], t["file"]) if f.get("kind") != "file"
                    and f["line"] <= t["line"] <= (f.get("end_line") or f["line"])]
             enc.sort(key=lambda f: (f.get("end_line") or f["line"]) - f["line"])
             prof = (getattr(la, "_profiles", {}) or {}).get(enc[0]["id"]) if (la and enc) else None

@@ -608,7 +608,7 @@ class LogicAnalyzer:
                     f"{pn}: {ptype or '?'}", typ=ptype, whole=bool(ptype) and ptype not in SIMPLE_TYPES)
             elif pn in pvars:
                 add(pn, "path", f"경로 변수 {pn}", typ=ptype)
-        for v in pvars:
+        for v in sorted(pvars, key=lambda x: ((e.get('path') or '').find(x), x)):     # 경로에 나온 순서 (set 순서는 실행마다 다름)
             add(v, "path", f"경로 변수 {{{v}}} ({e.get('path', '')})")
         if e.get("framework") == "graphql" and fn["lang"] not in ("java", "kotlin", "csharp"):
             # GraphQL resolver 인자: (parent, { id, input }, ctx, info) / def resolve_x(root, info, id) / def ping(self, host)
@@ -918,7 +918,7 @@ class LogicAnalyzer:
                                           "other_route": f"{op['entry']['method']} {op['entry']['path']}",
                                           "evidence": ev, "detail": f"같은 클래스의 {self.label(o)} 에는 검사가 있음"})
             for rf in p["reached"][1:]:
-                others = [o for o in by_target.get(rf, ()) if o != fid and guard_of[o]]
+                others = sorted(o for o in by_target.get(rf, ()) if o != fid and guard_of[o])     # set 순서는 실행마다 달라 정렬
                 rfn = g.funcs[rf]
                 # 로그인 사용자 조회 도우미(CurrentUser.id, get_current_user, 로거 등)는 모든 진입점이 공유하는 공통 함수: 비교 근거가 아님
                 if re.search(r"(?i)current_?user|principal|whoami|get_?user\b|auth_?user|session_?user|logger|^log$|debug|"

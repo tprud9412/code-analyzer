@@ -189,7 +189,9 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     cache = Path(cache_dir) / (rel.replace("/", "__") + ".json")
     if cache.exists() and commit:
         try:
-            meta = json.loads(cache.read_text(encoding="utf-8"))["meta"]
+            mf = cache.with_suffix(".meta")
+            meta = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() and mf.stat().st_mtime >= cache.stat().st_mtime - 5 \
+                else _read_json(cache)["meta"]
             if meta.get("commit") == commit and meta.get("v") == CACHE_VERSION:
                 return str(cache)
         except (ValueError, KeyError):
@@ -231,6 +233,8 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     facts["deploy_env"] = scan_deploy_env(repo_dir_p)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(facts, ensure_ascii=False), encoding="utf-8")
+    # 캐시 유효성 확인용 메타만 따로 (수백 MB 캐시 전체를 읽지 않고 판단)
+    cache.with_suffix(".meta").write_text(json.dumps(facts.get("meta") or {}, ensure_ascii=False), encoding="utf-8")
     return str(cache)
 
 
@@ -285,6 +289,62 @@ def join_path(*parts: str) -> str:
     return "/" + "/".join(segs)
 
 
+try:                                   # 있으면 3~5배 빠른 파서 (vendor/wheels 에 넣으면 오프라인 설치)
+    import orjson as _orjson
+except Exception:  # noqa: BLE001
+    _orjson = None
+
+
+def _read_json(path: Path):
+    if _orjson is not None:
+        return _orjson.loads(path.read_bytes())
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+_EMPTY_LIST: list = []      # 읽기 전용 공유 빈 리스트 (인자 정보의 빈 sources/calls/free/idents 는 수정되지 않는다)
+_SLIM_KEYS = ("sources", "calls", "free", "idents")
+
+
+def _slim_args(args, intern=sys.intern) -> None:
+    for a in args or ():
+        if not isinstance(a, dict):
+            continue
+        for k in _SLIM_KEYS:
+            v = a.get(k)
+            if v is not None and not v:
+                a[k] = _EMPTY_LIST
+            elif k in ("idents", "free") and v:
+                a[k] = [intern(x) if isinstance(x, str) else x for x in v]
+
+
+def _slim_facts(facts: dict, intern=sys.intern) -> None:
+    """같은 값이 수백만 번 반복되는 문자열을 intern 하고 빈 리스트를 공유 객체로 — 그래프 메모리 20~40% 절감"""
+    for fn in facts.get("functions") or ():
+        for k in ("id", "file", "repo", "lang", "kind", "cls", "name"):
+            v = fn.get(k)
+            if isinstance(v, str):
+                fn[k] = intern(v)
+        for lst in (fn.get("assigns") or {}).values():
+            for a in lst:
+                for k in _SLIM_KEYS:
+                    v = a.get(k)
+                    if v is not None and not v:
+                        a[k] = _EMPTY_LIST
+                    elif k in ("idents", "free") and v:
+                        a[k] = [intern(x) if isinstance(x, str) else x for x in v]
+    for c in facts.get("calls") or ():
+        for k in ("caller", "name", "recv", "kind", "target"):
+            v = c.get(k)
+            if isinstance(v, str):
+                c[k] = intern(v)
+        _slim_args(c.get("args"))
+    for c in facts.get("classes") or ():
+        for k in ("name", "repo", "file"):
+            v = c.get(k)
+            if isinstance(v, str):
+                c[k] = intern(v)
+
+
 class Graph:
     def __init__(self, root: Path, inventory: dict[str, dict] | None = None, alias_files: list[Path] | None = None):
         self.root = root
@@ -330,8 +390,24 @@ class Graph:
 
     # ------------------------------------------------------------- load
     def load(self, cache_files: list[Path]) -> None:
+        """레포별 캐시를 모두 읽어 하나의 그래프로 (레포 간 연결 분석을 위해 나눠 읽지 않는다).
+        수천만 개 객체가 생기므로: 읽는 동안 GC 중지 → 끝나면 gc.freeze() 로 순환 참조 검사 대상에서 제외,
+        반복되는 문자열(함수 ID·파일·레포·호출 이름)은 intern, 빈 리스트는 공유 객체로 바꿔 메모리를 줄인다"""
+        import gc
+        gc_on = gc.isenabled()
+        gc.disable()
+        try:
+            self._load(cache_files)
+        finally:
+            gc.freeze()                    # 지금까지 만든 객체는 영구 세대로 → 이후 GC 가 다시 훑지 않음
+            if gc_on:
+                gc.enable()
+                gc.set_threshold(100_000, 50, 50)
+
+    def _load(self, cache_files: list[Path]) -> None:
         for cf in cache_files:
-            facts = json.loads(cf.read_text(encoding="utf-8"))
+            facts = _read_json(cf)
+            _slim_facts(facts)
             repo = facts["meta"]["repo"]
             for fn in facts["functions"]:
                 self.funcs[fn["id"]] = fn

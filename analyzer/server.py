@@ -135,12 +135,43 @@ class State:
         g.build()
         return g, inventory
 
-    def analyze(self, root: Path, name: str, only: str | None):
-        run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + ("-" + re.sub(r"[^\w\-]", "_", name)[:40] if name else "")
-        run_dir = self.out / "runs" / run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "run.json").write_text(json.dumps({"root": str(root), "only": only, "name": name,
-                                                      "created": time.time()}, ensure_ascii=False), encoding="utf-8")
+    def unfinished_run(self, root: Path, only: str | None, run_id: str | None = None):
+        """이어서 할 수 있는 미완료 분석 폴더: 지정한 run_id, 또는 같은 폴더·같은 필터로 시작했는데 결과(findings.json)가 없는 최근 분석"""
+        rd = self.out / "runs"
+        cands = [rd / run_id] if run_id else (sorted(rd.iterdir(), reverse=True) if rd.exists() else [])
+        for d in cands:
+            if not (d / "run.json").exists() or (d / "findings.json").exists():
+                continue
+            try:
+                meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            if run_id or (Path(meta.get("root", "")).resolve() == Path(root).resolve() and (meta.get("only") or None) == (only or None)):
+                return d, meta
+        return None, None
+
+    def analyze(self, root: Path, name: str, only: str | None, resume: bool = False, resume_id: str | None = None):
+        run_dir, meta = self.unfinished_run(root, only, resume_id) if (resume or resume_id) else (None, None)
+        if run_dir is not None:
+            run_id = run_dir.name
+            root, only = Path(meta["root"]), meta.get("only") or None
+            done = 0
+            ck = run_dir / "trace_ckpt.sqlite"
+            if ck.exists():
+                try:
+                    import sqlite3
+                    done = sqlite3.connect(str(ck)).execute("SELECT count(*) FROM results").fetchone()[0]
+                except Exception:  # noqa: BLE001
+                    pass
+            print(f"[resume] 미완료 분석 '{run_id}' 을(를) 이어서 진행 (레포 캐시 재사용, 역추적 저장분 {done:,}개)")
+        else:
+            if resume or resume_id:
+                print("[resume] 이어서 할 미완료 분석이 없어 새로 시작합니다")
+            run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + ("-" + re.sub(r"[^\w\-]", "_", name)[:40] if name else "")
+            run_dir = self.out / "runs" / run_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "run.json").write_text(json.dumps({"root": str(root), "only": only, "name": name,
+                                                          "created": time.time()}, ensure_ascii=False), encoding="utf-8")
         g, inventory = self._build_graph(root, run_dir, only)
         findings = trace_all(g, ckpt_dir=run_dir)
         print("[report] 정적 리포트(report.html) 생성 중...")
@@ -610,7 +641,8 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
                     summ = json.loads((d / "summary.json").read_text(encoding="utf-8")) if (d / "summary.json").exists() else None
-                    runs.append({"id": d.name, **meta, "summary": summ, "has_report": (d / "report.html").exists()})
+                    runs.append({"id": d.name, **meta, "summary": summ, "has_report": (d / "report.html").exists(),
+                                 "resumable": not (d / "findings.json").exists()})
             return self._json(runs)
         if st.g is None:
             return self._err("로드된 분석이 없습니다. 먼저 분석을 실행하거나 불러오세요.", 409)
@@ -733,7 +765,11 @@ class Handler(BaseHTTPRequestHandler):
                 root = Path(b.get("root", "")).expanduser()
                 if not root.is_dir():
                     return self._err(f"폴더가 없습니다: {root}")
-                st.start_job("analyze", st.analyze, root.resolve(), b.get("name", ""), b.get("only") or None)
+                rid = b.get("resume_id") or None
+                if rid and (not re.match(r"^[\w\-]+$", rid) or not (st.out / "runs" / rid / "run.json").exists()):
+                    return self._err("이어서 할 분석이 없습니다", 404)
+                st.start_job("analyze", st.analyze, root.resolve(), b.get("name", ""), b.get("only") or None,
+                             bool(b.get("resume")), rid)
                 return self._json({"ok": True})
             if u.path == "/api/load":
                 rid = b.get("id", "")

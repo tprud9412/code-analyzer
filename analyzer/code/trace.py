@@ -607,7 +607,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                 for cf in cands:
                     srcs, has = _return_sources(cf, cat, _depth)
                     if srcs:
-                        res["sources"].update(f"{name}() 반환값 ← {x}" for x in list(srcs)[:2])
+                        res["sources"].update(f"{name}() 반환값 ← {x}" for x in sorted(srcs)[:2])   # set 순서 고정
                     elif has:
                         res["unknown"].add(f"{name}() 반환값")
             continue
@@ -661,7 +661,7 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                         if callee:
                             rs, _h = _return_sources(callee, cat, _depth)
                             if rs:
-                                srcs = list(srcs) + [f"{c['name']}() 반환값 ← {x}" for x in list(rs)[:2]]
+                                srcs = list(srcs) + [f"{c['name']}() 반환값 ← {x}" for x in sorted(rs)[:2]]
                 if san:
                     res["sanitized"].append({"var": v, "line": a["line"], "text": a["text"],
                                              "names": [s["name"] for s in san]})

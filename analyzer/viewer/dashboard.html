@@ -278,7 +278,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
       <div id="ascanres"></div>
       <div class="row"><label>이름</label><input class="f" id="aname" placeholder="(선택) 예: 1차" style="flex:1"></div>
       <div class="row"><label>레포 필터</label><input class="f" id="aonly" placeholder="(선택) 정규식, 예: order|user" style="flex:1"></div>
-      <div class="row"><button class="btn primary" id="astart">분석 시작</button><span class="small" id="astatus"></span></div>
+      <div class="row"><button class="btn primary" id="astart">분석 시작</button> <button class="btn" id="aresume" title="같은 폴더·필터로 하다가 멈춘 분석을 이어서 (레포 캐시와 역추적 저장분 재사용)">이어서 분석</button><span class="small" id="astatus"></span></div>
     </div>
     <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
       <div class="card"><h3>작업 로그 <span class="small" id="jobstate"></span></h3><pre class="log" id="joblog">(작업 없음)</pre></div>
@@ -1678,6 +1678,11 @@ function initAnalyze(){
   if (analyzeInit) return; analyzeInit = true;
   $("#abrowse").onclick = () => browse($("#aroot").value);
   $("#ascan").onclick = scanPreview;
+  $("#aresume").onclick = async () => {
+    const root = $("#aroot").value.trim(); if (!root) { toast("폴더를 입력하세요"); return; }
+    try { await jpost("/api/analyze", {root, name:$("#aname").value, only:$("#aonly").value, resume:true}); logOffset = 0; $("#joblog").textContent = ""; poll(); toast("멈춘 분석을 이어서 진행합니다 (없으면 새로 시작)"); }
+    catch(e) { toast(e.message, 4000); }
+  };
   $("#astart").onclick = async () => {
     const root = $("#aroot").value.trim(); if (!root) { toast("폴더를 입력하세요"); return; }
     try { await jpost("/api/analyze", {root, name:$("#aname").value, only:$("#aonly").value}); logOffset = 0; $("#joblog").textContent = ""; poll(); toast("분석을 시작했습니다"); }
@@ -1724,8 +1729,11 @@ async function loadRuns(){
   let r; try { r = await jget("/api/runs"); } catch(e) { return; }
   $("#runs").innerHTML = r.length ? `<table><tr><th>분석</th><th>폴더</th><th>결과</th><th></th></tr>` + r.map(x => `<tr><td class="mono small">${esc(x.id)}${x.id === lastRun ? ' <span class="badge b-high">로드됨</span>' : ""}</td><td class="mono small" style="word-break:break-all">${esc(x.root)}${x.only ? "<br>필터 " + esc(x.only) : ""}</td>
     <td class="small">${x.summary ? `검토 대상 ${x.summary.candidates ?? "-"} · 취약점 ${x.summary.findings} · 진입점 ${x.summary.entries} · 레포 ${x.summary.repos}` : "(미완료)"}</td>
-    <td style="white-space:nowrap"><button class="btn" data-load="${esc(x.id)}">불러오기</button> ${x.has_report ? `<a class="lnk" href="/runs/${encodeURIComponent(x.id)}/report.html" target="_blank">report</a> <a class="lnk" href="/runs/${encodeURIComponent(x.id)}/findings.csv">csv</a>` : ""}</td></tr>`).join("") + `</table>` : `<div class="small">아직 없음</div>`;
-  $("#runs").onclick = async e => { const b = e.target.closest("[data-load]"); if (!b) return; try { await jpost("/api/load", {id:b.dataset.load}); logOffset = 0; $("#joblog").textContent = ""; poll(); } catch(err) { toast(err.message, 4000); } };
+    <td style="white-space:nowrap">${x.resumable ? `<button class="btn primary" data-resume="${esc(x.id)}" data-root="${esc(x.root)}" title="멈춘 지점부터 이어서 분석">이어서</button> ` : ""}<button class="btn" data-load="${esc(x.id)}">불러오기</button> ${x.has_report ? `<a class="lnk" href="/runs/${encodeURIComponent(x.id)}/report.html" target="_blank">report</a> <a class="lnk" href="/runs/${encodeURIComponent(x.id)}/findings.csv">csv</a>` : ""}</td></tr>`).join("") + `</table>` : `<div class="small">아직 없음</div>`;
+  $("#runs").onclick = async e => {
+    const rb = e.target.closest("[data-resume]");
+    if (rb) { try { await jpost("/api/analyze", {root: rb.dataset.root, resume_id: rb.dataset.resume}); logOffset = 0; $("#joblog").textContent = ""; poll(); toast("이어서 분석을 시작했습니다"); } catch(err) { toast(err.message, 4000); } return; }
+    const b = e.target.closest("[data-load]"); if (!b) return; try { await jpost("/api/load", {id:b.dataset.load}); logOffset = 0; $("#joblog").textContent = ""; poll(); } catch(err) { toast(err.message, 4000); } };
 }
 
 /* ================================================================ 시작 */

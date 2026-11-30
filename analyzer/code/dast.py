@@ -219,8 +219,7 @@ class _Builder:
                 if st.get("fid") in self.g.entries:
                     return st["fid"]
                 lab = st.get("label")
-                hit = next((f for f, e in self.g.entries.items() if f"{e['method']} {e['path']}" == lab and
-                            e["file"] == st.get("file")), None)
+                hit = next((f for f in self.g.entries_by_label(lab or "") if self.g.entries[f]["file"] == st.get("file")), None)
                 if hit:
                     return hit
         # 템플릿 후보: 그 줄을 감싸는 함수가 진입점이면

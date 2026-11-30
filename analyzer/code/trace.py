@@ -285,6 +285,7 @@ def _const_return(repo: str, name: str, cat: str) -> bool:
 
 
 _RET_FLOW: dict = {}
+_CALLEE_IDX: dict = {}      # fid -> {line: [(dst, call)]} (_callee_of 색인)
 
 
 def _ret_flow(fid: str, cat: str):
@@ -314,14 +315,19 @@ def _callee_of(fn: dict, line: int, name: str):
     """이 줄의 name 호출이 정적으로 연결된 대상 함수(1개일 때만)와 호출 기록"""
     if _G is None:
         return None, None
-    hits = []
-    for e in _G.fwd.get(fn["id"], []):
-        if e.get("type") != "call" or e.get("line") != line:
-            continue
-        ci = e.get("call_idx")
-        c = _G.calls[ci] if isinstance(ci, int) and 0 <= ci < len(_G.calls) else None
-        if c is not None and c.get("name") == name:
-            hits.append((e["dst"], c))
+    # 함수별 (줄 → [(대상, 호출)]) 색인을 처음 조회할 때 한 번만 만든다 — 허브 함수(엣지 수천 개)를 조회마다 전부 훑지 않도록
+    idx = _CALLEE_IDX.get(fn["id"])
+    if idx is None:
+        idx = {}
+        for e in _G.fwd.get(fn["id"], []):
+            if e.get("type") != "call":
+                continue
+            ci = e.get("call_idx")
+            c = _G.calls[ci] if isinstance(ci, int) and 0 <= ci < len(_G.calls) else None
+            if c is not None:
+                idx.setdefault(e.get("line"), []).append((e["dst"], c))
+        _CALLEE_IDX[fn["id"]] = idx
+    hits = [h for h in idx.get(line, ()) if h[1].get("name") == name]
     dsts = {h[0] for h in hits}
     if len(dsts) == 1:
         return hits[0]
@@ -748,6 +754,7 @@ class Tracer:
         global _G
         _CONST_RET.clear()
         _RET_FLOW.clear()
+        _CALLEE_IDX.clear()
         _PKG_CACHE.clear()
         self.g = g
         _G = g
@@ -1089,7 +1096,7 @@ class Tracer:
         if not cands:
             return None
         fn = min(cands, key=lambda f: f["end_line"] - f["line"])
-        call = next((c for c in self.g.calls if c["caller"] == fn["id"] and c["line"] == line), None)
+        call = next((c for c in self.g._calls_by_caller.get(fn["id"], []) if c["line"] == line), None)
         code = call["code"] if call else ""
         sink = {"fid": fn["id"], "rule": "manual", "cat": "CUSTOM", "sev": "high", "file": file, "line": line,
                 "code": code, "repo": repo, "args": [a for a in (call["args"] if call else []) if not a["literal"]],

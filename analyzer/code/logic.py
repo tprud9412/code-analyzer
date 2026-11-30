@@ -478,7 +478,7 @@ class LogicAnalyzer:
         for c in g._calls_by_caller.get(fid, []):
             nm = c["name"].split(".")[-1]
             idx = self.call_idx.get(id(c))
-            tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["dst"] in g.funcs}
+            tgt_kinds = {g.funcs[e["dst"]]["kind"] for e in g.fwd_by_call(fid).get(idx, ()) if e["dst"] in g.funcs}
             dao = bool(DAO_RECV_RE.search(c["recv"] or "")) or "mybatis" in tgt_kinds or "procedure" in tgt_kinds or \
                 bool(re.match(r"^[A-Z]\w*$", c["recv"] or "") and g.funcs[fid]["lang"] == "php" and
                      self._is_model_class(g.funcs[fid]["repo"], c["recv"])) or \
@@ -683,7 +683,7 @@ class LogicAnalyzer:
                 continue
             nm = c["name"].split(".")[-1]
             step = _ev("flow", f"{self.label(fid)}: {c['recv'] + '.' if c['recv'] else ''}{nm}(...)", fn["repo"], fn["file"], c["line"], c["code"])
-            internal = [e for e in g.fwd.get(fid, []) if e.get("call_idx") == idx and e["type"] == "call"
+            internal = [e for e in g.fwd_by_call(fid).get(idx, ()) if e["type"] == "call"
                         and g.funcs.get(e["dst"], {}).get("has_body", True) and g.funcs.get(e["dst"], {}).get("kind") != "mybatis"]
             if internal:
                 for e in internal:
@@ -699,8 +699,8 @@ class LogicAnalyzer:
                     (DATA_WRITE_RE.match(nm) and DAO_RECV_RE.search(c["recv"] or "")):
                 out.append({"steps": [step], "sink": f"{c['recv'] + '.' if c['recv'] else ''}{nm}"})
                 continue
-            for e in g.fwd.get(fid, []):
-                if e.get("call_idx") != idx or e["type"] != "call":
+            for e in g.fwd_by_call(fid).get(idx, ()):
+                if e["type"] != "call":
                     continue
                 tf = g.funcs.get(e["dst"])
                 if not tf:

@@ -106,7 +106,7 @@ def _attach_requests(g, cands):
         ent = next((st for st in (c["facts"].get("path") or []) if st.get("kind") == "entry"), None)
         efid = next((st.get("fid") for st in (c["facts"].get("path") or []) if st.get("kind") in ("entry",) and st.get("fid")), None)
         if efid is None and ent is not None:
-            efid = next((f for f, e in g.entries.items() if f"{e['method']} {e['path']}" == ent.get("label")), None)
+            efid = next(iter(g.entries_by_label(ent.get("label") or "")), None)
         p = profiles.get(efid)
         if not p:
             continue

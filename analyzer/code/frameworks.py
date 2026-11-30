@@ -238,7 +238,7 @@ class _Fw:
 
     def _js_ordered_mw(self, repo, file, fns, calls, ls):
         g = self.g
-        ents = [e for e in g.entries.values() if e["repo"] == repo and e["file"] == file]
+        ents = g.entries_in_file(repo, file)
         # (1) Koa/Express: app.use(jwt(...).unless({ path: [/^\/api\/status/] })) 뒤에 마운트된 라우터의 라우트
         for c in calls:
             if c["name"] != "use" or len(c["args"]) != 1 or c["args"][0]["literal"]:
@@ -310,7 +310,7 @@ class _Fw:
                         if h:
                             self.add(h["id"], "WS", f"{nsmap.get(c['recv'], '/')}#{_q(c2['args'][0]['text'])}", "socketio",
                                      file, c2["line"], c2["code"])
-            ents = [e for e in g.entries.values() if e["repo"] == repo and e["file"] == file]
+            ents = g.entries_in_file(repo, file)
         for nv, nsp in re.findall(r"(?:const|let|var)\s+(\w+)\s*=\s*\w+\.of\(\s*['\"`]([^'\"`]+)", text):
             mw = [c for c in calls if c["name"] == "use" and c["recv"] == nv and c["args"] and
                   self._AUTH_TXT.search(c["args"][0]["text"]) and re.search(r"(?i)next\(\s*new\s+Error|unauthori|reject|disconnect", c["args"][0]["text"])]
@@ -611,7 +611,7 @@ class _Fw:
                                      _q(gc["args"][0]["text"]).rstrip("/") + "/" + _q(c["args"][0]["text"]).lstrip("/"),
                                      "slim", file, c["line"], c["code"])
             # Slim: $app->post('/x', fn)->add($authMiddleware) / $app->group('/x', fn)->add(new HttpBasicAuthentication(...))
-            fents = [e for e in g.entries.values() if e["repo"] == repo and e["file"] == file]
+            fents = g.entries_in_file(repo, file)
             for c in calls:
                 if c["name"] == "add" and re.match(r"^\$\w+->(get|post|put|delete|patch|any|map|group)\(", c["recv"] or "", re.S) and c["args"]:
                     h = c["args"][0]["text"]
@@ -799,7 +799,7 @@ class _Fw:
             if not file.endswith(".rb"):
                 continue
             ls = self.lines(repo, file)
-            ents = [e for e in g.entries.values() if e["repo"] == repo and e["file"] == file]
+            ents = g.entries_in_file(repo, file)
             if not ents:
                 continue
             # Sinatra: before "/admin/*" do protected! end

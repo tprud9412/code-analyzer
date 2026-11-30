@@ -746,9 +746,17 @@ class AuthDetector:
                     return ("PUBLIC" if c["name"] == "withoutMiddleware" else "REQUIRED",
                             _ev("laravel", f"라우트 ->{c['name']}(...)", file, c["line"], repo, c["code"]))
         # 그룹: Route::middleware('auth')->group(function(){...})  /  Route::group(['middleware'=>'auth'], fn)
-        for f in g.funcs.values():
-            if f["repo"] == repo and f["file"] == file and f["kind"] == "anon" and f["line"] <= e["line"] <= f["end_line"]:
-                for c in g._calls_by_caller.get(next((x["caller"] for x in g.calls if x.get("target") == f["id"]), ""), []):
+        # 라우트마다 전체 함수 + 전체 호출을 훑던 것을 색인으로: 같은 파일 함수 / 익명 함수를 넘긴 첫 호출의 호출자
+        tgt_caller = self.__dict__.get("_tgt_caller")
+        if tgt_caller is None:
+            tgt_caller = self._tgt_caller = {}
+            for x in g.calls:
+                t = x.get("target")
+                if t and t not in tgt_caller:
+                    tgt_caller[t] = x["caller"]
+        for f in g.funcs_in_file(repo, file):
+            if f["kind"] == "anon" and f["line"] <= e["line"] <= f["end_line"]:
+                for c in g._calls_by_caller.get(tgt_caller.get(f["id"], ""), []):
                     if c["name"] == "group" and f["line"] in (c["line"], c["line"] - (c.get("recv") or "").count("\n")) and (
                             S.auth_like(c["recv"]) or _mw_auth_recv(c["recv"]) or any("middleware" in a["text"] and (S.auth_like(a["text"]) or _mw_auth(a["text"])) for a in c["args"])):
                         return "REQUIRED", _ev("laravel", "auth 미들웨어 그룹 안의 라우트", file, c["line"], repo, c["code"])

@@ -564,6 +564,38 @@ class Graph:
         self.__dict__[key] = (len(self.funcs), idx)
         return idx
 
+    def _entry_index(self):
+        ver = self.__dict__.get("_entries_ver", 0)
+        cur = self.__dict__.get("_eidx")
+        if cur is None or cur[0] != ver:
+            by_file, by_label = defaultdict(list), defaultdict(list)
+            for f, e in self.entries.items():
+                by_file[(e["repo"], e["file"])].append(e)
+                by_label[f"{e['method']} {e['path']}"].append(f)
+            cur = self._eidx = (ver, by_file, by_label)
+        return cur
+
+    def entries_in_file(self, repo: str, file: str) -> list:
+        """같은 (레포, 파일)의 진입점 (entries 순서). 파일마다 전체 진입점을 훑던 것을 대신한다"""
+        return list(self._entry_index()[1].get((repo, file), []))
+
+    def entries_by_label(self, label: str) -> list:
+        """'METHOD /path' 가 같은 진입점 fid 들 (entries 순서)"""
+        return self._entry_index()[2].get(label, [])
+
+    def fwd_by_call(self, fid: str) -> dict:
+        """함수 fid 의 forward 엣지를 호출 번호(call_idx)별로 (원래 순서 유지). 호출마다 엣지 전체를 거르던 것을 대신한다"""
+        cache = self.__dict__.setdefault("_fbc", {})
+        lst = self.fwd.get(fid, [])
+        hit = cache.get(fid)
+        if hit is not None and hit[0] == len(lst):
+            return hit[1]
+        idx = defaultdict(list)
+        for e in lst:
+            idx[e.get("call_idx")].append(e)
+        cache[fid] = (len(lst), idx)
+        return idx
+
     def funcs_in_file(self, repo: str, file: str) -> list:
         return self._func_index("rf").get((repo, file), [])
 
@@ -778,6 +810,7 @@ class Graph:
             if (method, path) != (cur["method"], cur["path"]) and (method, path) not in cur.setdefault("alt_paths", []):
                 cur["alt_paths"].append((method, path))
             return
+        self._entries_ver = self.__dict__.get("_entries_ver", 0) + 1      # 진입점 색인 무효화
         self.entries[fid] = {"fid": fid, "repo": fn["repo"], "method": method, "path": path,
                              "framework": framework, "file": file, "line": line, "code": code,
                              "confidence": confidence, "note": note}
@@ -1907,6 +1940,11 @@ class Graph:
                 k = c["args"][0].get("text", "").strip("'\" ")
                 _defs_file[(df.get("repo"), df.get("file"))][k] = c["args"][1].get("text", "")
                 _defs_vals[(df.get("repo"), k)].add(c["args"][1].get("text", ""))
+        # (fid, line, cat) → sink 목록 위치 (같은 키의 마지막) — 교체할 때 목록 전체를 뒤에서부터 훑지 않도록.
+        # 교체되는 항목은 바로 지우지 않고 None 으로 표시했다가 루프 뒤에 걸러낸다 (남는 순서는 del 과 같음)
+        _sink_pos = defaultdict(list)
+        for i, s in enumerate(self.sinks):
+            _sink_pos[(s["fid"], s["line"], s["cat"])].append(i)
         for call in self.calls:
             fn = self.funcs.get(call["caller"])
             if fn is None:
@@ -1993,11 +2031,12 @@ class Graph:
                     # 같은 줄을 가져온 규칙(cq-/sg-)이 먼저 차지했으면 내장 규칙으로 교체 (내장 규칙이 문맥 판정이 더 정확)
                     if r["id"].startswith(S.IMPORTED_PREFIXES):
                         break
-                    j = next((j for j in range(len(self.sinks) - 1, -1, -1) if self.sinks[j]["fid"] == fn["id"] and
-                              self.sinks[j]["line"] == call["line"] and self.sinks[j]["cat"] == cat2), None)
+                    pos = _sink_pos.get(k) or []
+                    j = pos[-1] if pos else None
                     if j is None or not self.sinks[j]["rule"].startswith(S.IMPORTED_PREFIXES):
                         break
-                    del self.sinks[j]
+                    self.sinks[j] = None
+                    pos.pop()
                 seen_line.add(k)
                 sline, scode = call["line"], call["code"]
                 if cat2 == "CONFIG" and r.get("ctx") and r.get("always"):
@@ -2011,12 +2050,14 @@ class Graph:
                         if S._rx(r["ctx"]).search(flines[ln - 1]):
                             sline, scode = ln, flines[ln - 1].strip()[:200]
                             break
+                _sink_pos[(fn["id"], sline, cat2)].append(len(self.sinks))
                 self.sinks.append({"fid": fn["id"], "rule": r["id"], "cat": cat2, "sev": sev,
                                    "file": fn["file"], "line": sline, "code": scode,
                                    "repo": fn["repo"], "args": args, "require_source": bool(r.get("require_source")),
                                    "detail": detail, "ctl": call.get("ctl"),
                                    **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})
                 # 같은 호출이 다른 유형에도 해당하면 계속 (예: move_uploaded_file → PATH + UPLOAD)
+        self.sinks = [s for s in self.sinks if s is not None]
         for _f in self.funcs.values():
             _f.pop("_ctxidx", None)
         self._return_sinks(seen_line)

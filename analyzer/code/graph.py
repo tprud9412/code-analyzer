@@ -2110,6 +2110,8 @@ class Graph:
         self._config_decl_sinks()
         self._stored_xss_sinks()
         self._const_token_sinks()
+        self._proto_key_auth_sinks()
+        self._fail_open_diff_sinks()
         self._log_secret_sinks(seen_line)
         self._log_view_xss_sinks(seen_line)
         self._drop_neutralized_log_sinks()
@@ -3476,6 +3478,107 @@ class Graph:
                                    "args": [],
                                    "detail": f"민감정보 '{hit[0]}' 를 로그에 그대로 기록 ({hit[1][:60]}) — 로그 열람자·"
                                              f"수집 시스템(ELK 등)에 노출 (CWE-532). 마스킹/제거 필요"})
+
+    _PK_FN = re.compile(r"(?i)token|api_?key|apikey|auth|verify|credential|secret|session|bearer|passport|login")
+    _PK_SAFE = re.compile(r"Object\.create\(\s*null\s*\)|new\s+Map\b|hasOwnProperty|Object\.hasOwn\b|__proto__|Object\.prototype")
+
+    def _proto_key_auth_sinks(self) -> None:
+        """자격 증명 조회를 일반 객체 맵으로 함 (JS): tokens = list.reduce((m, c) => { m[c.token] = c.uid }, {}); uid = tokens[token]
+        → 'constructor'/'__proto__'/'toString' 같은 키는 프로토타입에서 값이 나와 '있는 토큰'으로 통과 (CWE-1321 계열 인증 우회).
+        Map / Object.create(null) / hasOwnProperty 로 조회하면 안전."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if S.family(fn.get("lang") or "") != "js":
+                continue
+            params = [x for x in (fn.get("params") or []) if re.fullmatch(r"[A-Za-z_$][\w$]*", x or "")]
+            if not params or not self._PK_FN.search(fn.get("name") or ""):
+                continue
+            asg = fn.get("assigns") or {}
+            maps = set()
+            for v, lst in asg.items():
+                for a in lst:
+                    tx = a.get("text", "")
+                    if re.search(r"=\s*\{\s*\}\s*;?\s*$", tx) or re.search(r"\.reduce\(", tx) and re.search(r",\s*\{\s*\}\s*\)", tx):
+                        maps.add(v.split(".")[-1])
+            if not maps:
+                continue
+            ls = self._file_lines(fn["repo"], fn["file"]) or []
+            body = ls[max(0, fn["line"] - 1):(fn.get("end_line") or fn["line"])]
+            text = "\n".join(body)
+            if self._PK_SAFE.search(text):
+                continue
+            for i, line in enumerate(body):
+                m = re.search(r"\b(" + "|".join(map(re.escape, sorted(maps))) + r")\s*\[\s*(" +
+                              "|".join(map(re.escape, params)) + r")\s*\]", line)
+                if not m or re.search(r"\[\s*" + re.escape(m.group(2)) + r"\s*\]\s*=(?!=)", line):
+                    continue                     # 대입(m[k] = v)은 조회가 아님
+                ln = fn["line"] + i
+                self.sinks.append({"fid": fid, "rule": "js-proto-key-credential-lookup", "cat": "AUTH", "sev": "high",
+                                   "file": fn["file"], "line": ln, "code": line.strip()[:200], "repo": fn["repo"], "args": [],
+                                   "lib_fallback": True,
+                                   "detail": f"자격 증명({m.group(2)})을 일반 객체 맵 {m.group(1)}[...] 로 조회 — 'constructor'·"
+                                             "'__proto__' 같은 키는 프로토타입에서 값이 나와 유효한 토큰처럼 통과 (인증 우회). "
+                                             "Map·Object.create(null)·hasOwnProperty 로 조회해야 함"})
+                n += 1
+                break
+        if n:
+            print(f"[graph] 객체 맵 자격 증명 조회(프로토타입 키 우회) 후보 {n}개")
+
+    _FO_NAME = re.compile(r"(?i)missing|difference|subtract|minus|except|lacking|not_?in|absent|without")
+    _FO_SEC = re.compile(r"(?i)scope|perm|role|auth|grant|privileg|acl|access|entitle|claim|right")
+    _FO_EMPTY = r"(?:Collections\.empty(?:List|Set)\(\)|(?:List|Set)\.of\(\)|new\s+(?:ArrayList|HashSet|LinkedList)\s*<[^>]*>\s*\(\)|" \
+                r"emptyList\(\)|emptySet\(\)|\[\s*\]|set\(\)|frozenset\(\)|array\(\))"
+
+    def _fail_open_diff_sinks(self) -> None:
+        """권한 차집합의 fail-open (CWE-636): missing = 필요 목록 - 보유 목록 계산 함수가 '보유 목록이 비면' 빈 결과를
+        돌려줌 → 권한(스코프)이 하나도 없는 주체가 '부족한 것 없음'으로 통과. 보유 목록이 비면 필요 목록을 그대로 돌려줘야 함."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            params = [x for x in (fn.get("params") or []) if re.fullmatch(r"[A-Za-z_$][\w$]*", x or "")]
+            if len(params) < 2 or not self._FO_NAME.search(fn.get("name") or ""):
+                continue
+            ls = self._file_lines(fn["repo"], fn["file"]) or []
+            body = ls[max(0, fn["line"] - 1):(fn.get("end_line") or fn["line"])]
+            text = "\n".join(body)
+            # 빼는 쪽(보유 목록) = 원소 포함 검사를 당하는 파라미터: !held.contains(e) / not in held / held.includes(e)
+            subs = [x for x in params if re.search(rf"\b{re.escape(x)}\s*\.\s*(?:contains|includes|has|indexOf)\s*\(|"
+                                                   rf"\bnot\s+in\s+{re.escape(x)}\b", text)]
+            if not subs:
+                continue
+            hit = None
+            for i, line in enumerate(body):
+                for s in subs:
+                    cond = re.search(rf"\bif\b[^\n]*\b{re.escape(s)}\b\s*(?:==\s*null|is\s+None|\.\s*isEmpty\s*\(\s*\)|\.\s*length\s*===?\s*0|"
+                                     rf"\.\s*size\s*\(\s*\)\s*==\s*0)|\bif\b[^\n]*\bnot\s+{re.escape(s)}\b|\bif\b[^\n]*!\s*{re.escape(s)}\b", line)
+                    if not cond:
+                        continue
+                    nxt = "\n".join(body[i:i + 3])
+                    if re.search(r"\breturn\s+" + self._FO_EMPTY, nxt):
+                        hit = (i, s)
+                        break
+                if hit:
+                    break
+            if not hit:
+                continue
+            # 보안 맥락: 이 함수나 호출자(2단계까지) 이름/클래스에 스코프·권한·역할 등
+            ctx = {fid}
+            frontier = [fid]
+            for _ in range(2):
+                frontier = [e["src"] for f in frontier for e in self.rev.get(f, [])[:30]]
+                ctx |= set(frontier)
+            if not any(self._FO_SEC.search((self.funcs[f].get("name") or "") + " " + (self.funcs[f].get("cls") or "") + " " +
+                                           (self.funcs[f].get("file") or "")) for f in ctx if f in self.funcs):
+                continue
+            i, s = hit
+            self.sinks.append({"fid": fid, "rule": "fail-open-set-difference", "cat": "AUTH", "sev": "high",
+                               "file": fn["file"], "line": fn["line"] + i, "code": body[i].strip()[:200], "repo": fn["repo"],
+                               "args": [], "lib_fallback": True,
+                               "detail": f"부족한 권한(스코프) 계산 {fn['name']}() 이 보유 목록({s})이 비면 빈 결과를 돌려줌 — "
+                                         "권한이 하나도 없는 주체가 '부족한 권한 없음'으로 검사를 통과 (fail-open, CWE-636). "
+                                         "보유 목록이 비면 필요 목록 전체를 부족분으로 돌려줘야 함"})
+            n += 1
+        if n:
+            print(f"[graph] 권한 차집합 fail-open 후보 {n}개")
 
     def _const_token_sinks(self) -> None:
         """서버가 요청 값을 클라이언트에서도 계산 가능한 고정 토큰(md5('x') 등)과 비교 → 브라우저 로직만으로 우회"""

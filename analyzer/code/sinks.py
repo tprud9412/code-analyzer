@@ -1135,6 +1135,25 @@ def family(lang: str) -> str:
 IMPORTED_PREFIXES = ("cq-", "sg-")
 
 
+_IDX: dict = {"n": -1}
+
+
+def _rule_index() -> dict:
+    """규칙 색인: 언어 계열 → (호출 이름 → 규칙 번호들, 이름 정규식 규칙 번호들) + 규칙 순서.
+    규칙은 append 로만 늘어나므로(사용자 규칙 포함) 개수가 바뀌면 다시 만든다. 결과 순서는 _R 순서 그대로."""
+    if _IDX["n"] != len(_R):
+        by: dict = {}
+        for i, r in enumerate(_R):
+            names, rx = by.setdefault(r["fam"], ({}, []))
+            if r.get("name_re"):
+                rx.append(i)
+            else:
+                for nm in r["names"]:
+                    names.setdefault(nm, []).append(i)
+        _IDX.update(n=len(_R), by=by, order={r["id"]: i for i, r in enumerate(_R)})
+    return _IDX
+
+
 def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> list[dict]:
     """recv_alts: 수신자의 다른 이름들 (변수 타입, import 된 모듈, FQN 축약). 하나라도 맞으면 매칭."""
     if recv_alts:
@@ -1147,11 +1166,15 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
                 if r["id"] not in seen:
                     seen.add(r["id"])
                     out.append(r)
-        order = {r["id"]: i for i, r in enumerate(_R)}
+        order = _rule_index()["order"]
         return sorted(out, key=lambda r: order.get(r["id"], 0))
     fam = family(lang)
     out = []
-    for r in _R:
+    names, rx = _rule_index()["by"].get(fam, ({}, []))
+    cand = names.get(call["name"])
+    idxs = sorted(cand + rx) if cand else rx          # 이름이 맞는 규칙 + 이름 정규식 규칙만 (전체 규칙을 훑지 않음)
+    for i in idxs:
+        r = _R[i]
         if r["fam"] != fam or (r["kind"] is not None and call["kind"] != r["kind"]):
             continue
         if r.get("name_re"):

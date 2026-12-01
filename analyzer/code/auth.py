@@ -193,10 +193,17 @@ class AuthDetector:
             # Express/Koa router.use(auth)
             if c["name"] == "use" and fn["lang"] in ("javascript", "typescript", "tsx"):
                 mws = [a["text"] for a in c["args"] if not a["literal"]]
-                if any(S.auth_like(m.split("(")[0]) for m in mws):
+                inline = any(self._inline_auth_mw(self._inline_full(repo, fn["file"], c["line"], m)) for m in mws)
+                if inline or any(S.auth_like(m.split("(")[0]) for m in mws):
                     ev = _ev("middleware", f"{recv}.use({', '.join(m[:40] for m in mws)})", fn["file"], c["line"],
                              repo, c["code"])
-                    path_lit = _strip(c["args"][0]["text"]) if c["args"][0]["literal"] else ""
+                    a0 = c["args"][0]["text"].strip() if c["args"] else ""
+                    path_lit = _strip(a0) if c["args"] and c["args"][0]["literal"] else ""
+                    if not path_lit and a0[:1] == "`":
+                        path_lit = self._js_tpl_path(repo, fn["file"], a0)
+                        if path_lit is None:
+                            continue      # 경로 범위를 못 풀면 전역 인증으로 넓히지 않음
+                    path_lit = path_lit.rstrip("*") if path_lit else path_lit
                     self.router_mw[(repo, fn["file"], recv)].append((c["line"], ev, path_lit))
                     if recv in ("app", "server") and not path_lit:
                         self.app_mw[repo].append(ev)
@@ -325,6 +332,64 @@ class AuthDetector:
                     self.inter_rules[repo].append((it["include"], it["exclude"], _ev(
                         "interceptor-xml", f"<mvc:interceptor> {it['cls']} 포함 {it['include']} 제외 {it['exclude']}",
                         it["file"], it["line"], repo)))
+
+    @staticmethod
+    def _inline_auth_mw(text: str) -> bool:
+        """인라인 미들웨어 함수 본문이 자격 증명(토큰·Authorization·세션)을 확인하고 401/403 으로 거부함"""
+        s = (text or "").lstrip()
+        is_fn = s.startswith(("(", "async", "function")) or s.split("=>", 1)[0].strip().isidentifier()
+        if not is_fn or ("=>" not in s and not s.startswith(("function", "async function"))):
+            return False
+        # 문자열 리터럴 안의 단어(CORS 'Access-Control-Allow-Headers: Authorization' 등)는 근거에서 제외
+        code = re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", "''", s)
+        return bool(re.search(r"\b40[13]\b|[Uu]nauthori[sz]ed|[Ff]orbidden", code)) and \
+            bool(re.search(r"(?i)authori[sz]ation|bearer|token|jwt|api_?key|session|credential", code))
+
+    def _inline_full(self, repo: str, file: str, line: int, text: str) -> str:
+        """호출 인자 텍스트는 잘려 있으므로 인라인 함수는 소스에서 함수 범위 전체를 읽음"""
+        s = (text or "").lstrip()
+        if not s.startswith(("(", "async", "function")) and "=>" not in s[:60]:
+            return text
+        g = self.g
+        for f in g.funcs_in_file(repo, file):
+            if f.get("kind") == "anon" and line <= f["line"] <= line + 3:
+                ls = g._file_lines(repo, file) or []
+                full = "\n".join(ls[f["line"] - 1:(f.get("end_line") or f["line"])])
+                i = full.find(s[:12])
+                return full[i:] if i >= 0 else text
+        return text
+
+    def _js_tpl_path(self, repo: str, file: str, tpl: str):
+        """`${adminApiPrefix}*` → 같은 파일 const 문자열로 풀이. 못 풀면 None"""
+        val = tpl.strip().strip("`")
+        lines = self.g._file_lines(repo, file) or []
+        for _ in range(4):
+            j = val.find("${")
+            if j < 0:
+                return val
+            k = val.find("}", j)
+            if k < 0:
+                return None
+            name = val[j + 2:k].strip()
+            rep_v = None
+            for l in lines:
+                s = l.strip()
+                for kw in ("const ", "let ", "var ", "export const "):
+                    if s.startswith(kw + name):
+                        rest = s[len(kw) + len(name):].lstrip()
+                        if rest.startswith("=") and not rest.startswith("=="):
+                            rest = rest[1:].strip()
+                            if rest[:1] in ("'", '"', "`"):
+                                e = rest.find(rest[0], 1)
+                                if e > 0:
+                                    rep_v = rest[1:e]
+                        break
+                if rep_v is not None:
+                    break
+            if rep_v is None:
+                return None
+            val = val[:j] + rep_v + val[k + 1:]
+        return None if "${" in val else val
 
     def _pattern_args(self, repo: str, file: str, texts) -> list:
         """경로 패턴 인자들: "/api/**" 리터럴 / 상수 이름(LOGIN_PATH, Const.WHITE_LIST) / 배열·목록 식 안의 리터럴"""

@@ -1769,6 +1769,65 @@ class FileExtractor:
     _HTTP_VERBS = {"get", "post", "put", "delete", "patch", "all", "options", "head", "use"}
     _ROUTER_RECV = re.compile(r"^(app|router|api|server|route|routes|r|\w*[Rr]outer|\w*[Aa]pp|fastify|koa\w*)$")
 
+    _JS_CONST_DECL = re.compile(r"^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*")
+
+    def _js_consts(self) -> dict:
+        """같은 파일의 단순 문자열 상수 (const adminApiPrefix = '/mockoon-admin') — 라우트 경로 템플릿 풀이용"""
+        cache = getattr(self, "_js_const_cache", None)
+        if cache is not None and cache[0] == self.rel:
+            return cache[1]
+        src = self.src.decode("utf-8", "replace") if isinstance(self.src, (bytes, bytearray)) else str(self.src)
+        out = {}
+        for line in src.splitlines():
+            s = line.strip()
+            m = self._JS_CONST_DECL.match(s)
+            if not m:
+                continue
+            rest = s[m.end():]
+            if not rest or rest[0] not in "'\"`":
+                continue
+            q = rest[0]
+            e = rest.find(q, 1)
+            if e > 0 and rest[e + 1:].strip().rstrip(";").strip() == "":
+                out.setdefault(m.group(1), rest[1:e])
+        self._js_const_cache = (self.rel, out)
+        return out
+
+    def _js_path_text(self, node) -> str | None:
+        """라우트 경로 인자 → 문자열 (문자열/템플릿 문자열/같은 파일 상수 식별자, ${상수} 치환). 못 풀면 None"""
+        if node is None:
+            return None
+        consts = None
+        if node.type == "identifier":
+            consts = self._js_consts()
+            val = consts.get(_t(node, self.src))
+            if val is None:
+                return None
+        elif node.type in ("string", "template_string"):
+            val = _strip_quotes(_t(node, self.src))
+        else:
+            return None
+        for _ in range(4):
+            if "${" not in val:
+                break
+            consts = consts if consts is not None else self._js_consts()
+            out, i = [], 0
+            while True:
+                j = val.find("${", i)
+                if j < 0:
+                    out.append(val[i:])
+                    break
+                k = val.find("}", j)
+                if k < 0:
+                    out.append(val[i:])
+                    break
+                name = val[j + 2:k].strip()
+                out.append(val[i:j])
+                out.append(consts.get(name, val[j:k + 1]))
+                i = k + 1
+            val = "".join(out)
+        return val
+
     def _js_route_call(self, call: dict | None, arg_nodes: list[Node], anon_ids: list[str]):
         if call is None:
             return
@@ -1804,9 +1863,11 @@ class FileExtractor:
                 els = arg_nodes[0].named_children
                 if not els or any(e.type not in ("string", "template_string") for e in els):
                     return
-                path = [_strip_quotes(_t(e, self.src)) for e in els]
-            elif arg_nodes[0].type in ("string", "template_string"):
-                path = _strip_quotes(_t(arg_nodes[0], self.src))
+                path = [self._js_path_text(e) or "" for e in els]
+            elif arg_nodes[0].type in ("string", "template_string", "identifier"):
+                path = self._js_path_text(arg_nodes[0])
+                if path is None:
+                    return
             else:
                 return
         paths = [x for x in (path if isinstance(path, list) else [path]) if x.startswith("/") or x == "*"]

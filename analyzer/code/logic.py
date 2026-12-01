@@ -751,6 +751,38 @@ class LogicAnalyzer:
                     f"검사 없이 L{use[0]} '{use[1][:60]}' 에 도달")
         return None
 
+    _TPL_FN = ("render_template", "render", "TemplateResponse", "render_to_response", "render_to_string", "get_template",
+               "ExecuteTemplate", "renderFile", "template")
+    _AUTH_INLINE = re.compile(r"(?i)is_authenticated|login_required|require_?login|current_user|isAuthenticated|"
+                              r"ensureLoggedIn|session\[|\.user\b|check_?auth|authenticate")
+
+    def _dynamic_template(self, fid, p) -> str | None:
+        """요청 경로 값으로 고른 템플릿을 인증 없이 렌더 (CWE-306): /web/<path:filename> → render_template(filename)
+        은 로그인 뒤에서만 보여야 할 화면 템플릿까지 아무나 렌더하게 함 (pyLoad). 렌더 전에 인증을 확인하면 제외."""
+        fn = self.g.funcs[fid]
+        path = str(p["entry"].get("path") or "")
+        params = [x for x in (fn.get("params") or []) if x and x in path]
+        if not params:
+            return None
+        body = self.src.body(fn)
+        for k, (no, l) in enumerate(body[1:], 1):
+            for m in self._CALL_NAME.finditer(l):
+                nm = m.group(1)
+                if nm not in self._TPL_FN:
+                    continue
+                rest = l[m.end():].lstrip()[1:].lstrip()
+                j = 0
+                while j < len(rest) and (rest[j].isalnum() or rest[j] == "_"):
+                    j += 1
+                arg = rest[:j]
+                if arg not in params or rest[j:].lstrip()[:1] not in (")", ","):
+                    continue
+                if any(self._AUTH_INLINE.search(x) for _n, x in body[1:k]):
+                    return None
+                return (f"요청 경로 값 {arg} 로 고른 템플릿을 인증 없이 렌더 (L{no} {nm}({arg})) — 로그인 뒤에서만 보여야 할 "
+                        "화면 템플릿까지 누구나 열람 가능")
+        return None
+
     _QUERY_PREFIX = ("filter", "where", "find", "get", "query", "select", "fetch", "load", "lookup", "exists", "first", "owned",
                      "for_user", "for_owner", "equals")
 
@@ -1211,9 +1243,14 @@ class LogicAnalyzer:
                 others = sorted(o for o in by_target.get(rf, ()) if o != fid and guard_of[o])     # set 순서는 실행마다 달라 정렬
                 rfn = g.funcs[rf]
                 # 로그인 사용자 조회 도우미(CurrentUser.id, get_current_user, 로거 등)는 모든 진입점이 공유하는 공통 함수: 비교 근거가 아님
-                if re.search(r"(?i)current_?user|principal|whoami|get_?user\b|auth_?user|session_?user|logger|^log$|debug|"
+                if re.search(r"(?i)current_?user|principal|whoami|get_?user\b|auth_?user|session_?user|is_?authenticated|"
+                             r"is_?logged_?in|check_?auth|require_?login|login_required|logger|^log$|debug|"
                              r"is_debug|render|template|jsonify|response", rfn.get("cls", "") + "." + rfn["name"]):
                     continue
+                callers = by_target.get(rf, ())
+                n_un = sum(1 for o in callers if not guard_of[o])
+                if others and len(callers) > 4 and n_un * 4 > len(callers):
+                    continue      # 여러 진입점이 검사 유무와 상관없이 함께 쓰는 공용 함수(앱 인스턴스·입력·설정 조회): 일탈 근거 아님
                 if others and (rfn.get("kind") != "file"):
                     o = others[0]
                     op = profiles[o]
@@ -1448,6 +1485,10 @@ class LogicAnalyzer:
         if sw:
             score += 5
             flags.append(sw)
+        dt = self._dynamic_template(fid, p) if auth in ("PUBLIC", "UNKNOWN") else None
+        if dt:
+            score += 5
+            flags.append(dt)
         cc = self._conditional_check(fid) if not public_flow else None
         if cc:
             score += 5
@@ -2148,6 +2189,10 @@ class LogicAnalyzer:
 
     @staticmethod
     def _non_http_entry(e) -> bool:
+        if (e.get("method") or "") == "EVENT" and str(e.get("path") or "").startswith("emit:"):
+            recv = str(e.get("code") or "").split(".on", 1)[0].strip().lower()
+            if not re.search(r"socket|\bio$|\bws$|websocket|client|conn|peer|channel", recv):
+                return True
         return (e.get("framework") or "") in ("android", "ios") or (e.get("method") or "") in ("INTENT", "PROVIDER", "DEEPLINK") or \
             str(e.get("path") or "").startswith(("(android)", "(ios)"))
 

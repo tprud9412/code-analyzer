@@ -193,10 +193,14 @@ class AuthDetector:
             # Express/Koa router.use(auth)
             if c["name"] == "use" and fn["lang"] in ("javascript", "typescript", "tsx"):
                 mws = [a["text"] for a in c["args"] if not a["literal"]]
-                inline = any(self._inline_auth_mw(self._inline_full(repo, fn["file"], c["line"], m)) for m in mws)
+                fulls = [self._inline_full(repo, fn["file"], c["line"], m) for m in mws]
+                inl = [x for x in fulls if self._inline_auth_mw(x)]
+                inline = bool(inl)
                 if inline or any(S.auth_like(m.split("(")[0]) for m in mws):
                     ev = _ev("middleware", f"{recv}.use({', '.join(m[:40] for m in mws)})", fn["file"], c["line"],
                              repo, c["code"])
+                    if any(re.search(r"(?i)admin\w{0,20}(?:token|key|secret|password|credential)", x) for x in inl):
+                        ev["detail"] += " [관리자 자격 증명]"
                     a0 = c["args"][0]["text"].strip() if c["args"] else ""
                     path_lit = _strip(a0) if c["args"] and c["args"][0]["literal"] else ""
                     if not path_lit and a0[:1] == "`":

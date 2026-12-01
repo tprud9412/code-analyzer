@@ -1109,6 +1109,7 @@ class LogicAnalyzer:
         cands.extend(self._route_acl_gaps(profiles))
         cands.extend(self._owner_list_gaps())
         cands.extend(self._pair_check_gaps())
+        cands.extend(self._secret_echo_gaps())
         cands = [c for c in cands if c]
         g.entry_profiles = profiles
         if ck is not None:
@@ -1384,6 +1385,10 @@ class LogicAnalyzer:
             admin_like = True       # @PreAuthorize("hasRole('ADMIN')") 가 붙은 기능 = 관리자 기능
         # 로그인/가입/비밀번호 찾기/토큰 재개 같은 인증 흐름은 원래 비로그인 공개: '인증 없음'·'미들웨어 누락'·토큰 IDOR 근거를 쓰지 않는다
         public_flow = bool(AUTH_FLOW_RE.search(e.get("path", "") or "")) and not admin_like
+        # CORS 사전 요청(OPTIONS)·HEAD 처리기는 인가 판단 대상이 아님 (본 요청 핸들러에서 판단)
+        public_flow = public_flow or meth_eff in ("OPTIONS", "HEAD")
+        # 관리자 전용 자격 증명(관리자 API 토큰)으로만 통과하는 경로: 인증 자체가 관리자 권한 → 역할 검사로 본다
+        admin_gate = auth == "REQUIRED" and "관리자 자격 증명" in ((p["auth"].get("decisive") or {}).get("detail") or "")
         if public_flow:
             ids = []
         if auth in ("PUBLIC", "UNKNOWN") and (writes or reads) and not public_flow:
@@ -1413,7 +1418,7 @@ class LogicAnalyzer:
                      e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN"):
             score += 3
             flags.append("디버그/내부용으로 보이는 진입점이 인증 없이 노출")
-        if admin_like and not p["role"]:
+        if admin_like and not p["role"] and not admin_gate:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
             # 같은 파일/클래스의 다른 관리 기능에는 역할 검사가 있음 (읽기 전용 GET 도 — 관리 데이터 조회/내보내기)
@@ -1460,7 +1465,7 @@ class LogicAnalyzer:
                              f"다른 사용자 소유로 지정·변경 가능 (허용 필드 목록 {of[2]})")
         shared = [s for s in p.get("siblings", []) if s["kind"] == "shared-callee"]
         same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class"]
-        if shared:
+        if shared and not public_flow and not admin_gate:
             score += 3
             flags.append("같은 내부 함수(" + ", ".join(sorted({s['shared'] for s in shared})[:3]) +
                          ")를 부르는 다른 진입점에는 권한 검사가 있는데 여기에는 없음")
@@ -2512,6 +2517,100 @@ class LogicAnalyzer:
                     "request_template": "",
                 })
                 break
+        return out
+
+    _SECRET_FIELD = re.compile(r"(?i)(?:temp|reset|verif\w*|confirm\w*|activation|invite|magic|login|otp|one_?time)_?(?:token|code|key|link)|"
+                               r"^(?:otp|totp_?code|verification_?code|reset_?code|pin_?code)$")
+    @staticmethod
+    def _oob_send(name: str) -> bool:
+        """메일/SMS 등 다른 채널로 보내는 호출 이름 (sendPasswordResetEmail, send_mail, sms_send, notifyUser …)"""
+        n = name.lower()
+        if n.startswith("send"):
+            return any(k in n for k in ("mail", "sms", "text", "message", "otp", "code", "link", "invite", "verification"))
+        return n.startswith(("mail", "sms", "notify", "deliver"))
+
+    @staticmethod
+    def _clears_field(lines, field: str) -> bool:
+        """반환 전에 비밀값 필드를 지우거나 비움 (delete data.user.tempToken / x.tempToken = '' / None)"""
+        for l in lines:
+            s = l.strip()
+            if field not in s:
+                continue
+            if s.startswith(("delete ", "del ", "unset(")):
+                return True
+            if "=" in s:
+                lhs, rhs = s.split("=", 1)
+                if lhs.strip().endswith(field) and rhs.strip().rstrip(";").strip() in ("''", '""', "null", "None", "undefined", "nil"):
+                    return True
+        return False
+
+    def _secret_echo_gaps(self) -> list[dict]:
+        """비밀값 응답 노출 (CWE-200/640): 함수가 일회용 비밀값(재설정 토큰·인증 코드)을 만들어 객체 필드에 넣고
+        메일/SMS 로 따로 보내면서, 같은 객체를 걸러내지 않고 그대로 반환 → 요청한 사람이 응답에서 토큰을 바로 받음
+        (Flowise forgotPassword: data.user.tempToken 생성·메일 발송 후 return data)."""
+        g = self.g
+        out = []
+        for fid, fn in g.funcs.items():
+            if fn.get("kind") == "file":
+                continue
+            body = self.src.body(fn)
+            if len(body) < 4:
+                continue
+            secret = None
+            sent = None
+            for no, l in body[1:]:
+                s = l.strip()
+                if secret is None and "=" in s and "==" not in s.split("=", 1)[0] + "=":
+                    lhs, rhs = s.split("=", 1)
+                    lhs = lhs.strip().rstrip(":+-*/").strip()
+                    parts = lhs.split(".")
+                    rhs = rhs.strip()
+                    if len(parts) >= 2 and all(x.isidentifier() for x in parts) and parts[0] not in ("this", "self") and \
+                            self._SECRET_FIELD.search(parts[-1]) and "(" in rhs and not rhs.startswith(("null", "None", "undefined", "''", '""')):
+                        secret = (no, parts, s)
+                        continue
+                if secret is not None and sent is None:
+                    for m in self._CALL_NAME.finditer(s):
+                        if self._oob_send(m.group(1)):
+                            sent = (no, m.group(1))
+                            break
+            if not secret or not sent:
+                continue
+            base = secret[1][0]
+            ret = None
+            for no, l in body[1:]:
+                s = l.strip().rstrip(";").strip()
+                if no <= sent[0] or not s.startswith("return "):
+                    continue
+                expr = s[len("return "):].strip()
+                ps = expr.split(".")
+                if ps and ps[0] == base and all(x.isidentifier() for x in ps) and len(ps) < len(secret[1]):
+                    ret = (no, s)
+                    break
+            if not ret:
+                continue
+            leaf = secret[1][-1]
+            if self._clears_field([l for no, l in body[1:] if sent[0] < no < ret[0]], leaf):
+                continue          # 반환 전에 비밀값을 지움
+            callers = [e["src"] for e in g.rev.get(fid, []) if e["src"] in g.funcs]
+            if callers and all(self._clears_field([l for _n, l in self.src.body(g.funcs[c])], leaf) for c in callers[:8]):
+                continue          # 부르는 쪽이 모두 응답 전에 비밀값을 지움 (내부 도우미)
+            fld = ".".join(secret[1])
+            out.append({
+                "key": _key("AUTHZ", fn["repo"], fn["file"], fn["line"], "secret-echo", fld),
+                "type": "AUTHZ", "cat": "AUTHZ", "priority": "P1", "score": 9,
+                "title": f"{self.label(fid)} — 메일로 보낼 비밀값 {fld} 를 담은 객체를 그대로 반환",
+                "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
+                "entry": {"method": None, "path": None, "framework": "", "file": fn["file"], "line": fn["line"],
+                          "exposure": "", "auth": "", "auth_detail": "", "external_paths": []},
+                "flags": [f"일회용 비밀값 {fld}(L{secret[0]})를 만들어 {sent[1]}()(L{sent[0]})로 따로 보내는데, 그 값을 담은 "
+                          f"객체를 걸러내지 않고 반환(L{ret[0]} '{ret[1][:50]}') — 요청자가 응답에서 토큰을 바로 받아 계정 탈취 가능"],
+                "evidence": [_ev("secret", f"비밀값 생성 {fld}", fn["repo"], fn["file"], secret[0], secret[2][:200]),
+                             _ev("return", "그대로 반환", fn["repo"], fn["file"], ret[0], ret[1][:200])],
+                "facts": {"baseline": False, "secret_field": fld},
+                "questions": ["이 함수 결과가 HTTP 응답으로 나가는가? 응답에 토큰/코드가 들어 있는가?"],
+                "request_template": "",
+            })
         return out
 
     def _route_acl_gaps(self, profiles) -> list[dict]:

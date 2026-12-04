@@ -417,7 +417,7 @@ class LogicAnalyzer:
                 r["role"].append(_ev("learned", f"프로젝트 권한 검사 함수 {nm}() ({self.learned[nm][3]}에서 학습)",
                                      fn["repo"], fn["file"], no, st))
             elif DENY_RE.search(st) and not re.search(r"(?i)40[1]|Unauthori|login|authenticat", st) and \
-                    not _ERR_HELPER_RE.search(fn["name"]):
+                    not _ERR_HELPER_RE.search(fn["name"]) and not self._config_deny(fn, no):
                 # sendHttpError / handleError / errorResponse 같은 공통 오류 응답 함수의 403 은 권한 검사가 아님 (uptime-kuma)
                 r["role"].append(_ev("deny", "권한 거부(403/권한 예외) 분기", fn["repo"], fn["file"], no, st))
             if PRINCIPAL_RE.search(st):
@@ -782,6 +782,32 @@ class LogicAnalyzer:
                 return (f"요청 경로 값 {arg} 로 고른 템플릿을 인증 없이 렌더 (L{no} {nm}({arg})) — 로그인 뒤에서만 보여야 할 "
                         "화면 템플릿까지 누구나 열람 가능")
         return None
+
+    _AUTHZ_WORD = re.compile(r"(?i)req|request|user|session|principal|ctx|role|perm|auth|token|owner|admin|access|"
+                             r"allow|grant|member|account|param|body|query|claim|scope|tenant|can|policy|acl")
+
+    def _config_deny(self, fn, no) -> bool:
+        """403 거부를 지배하는 조건이 요청·사용자·권한과 무관한 설정값만 봄 (if (!envVarsPrefix) → 403): 기능 비활성화이지 권한 검사가 아님.
+        조건 변수가 함수 안에서 계산되면(ok = checkPermission(...)) 권한 검사일 수 있어 그대로 둔다."""
+        ls = self.src.lines(fn["repo"], fn["file"]) or []
+        cond = None
+        for j in range(no - 2, max(fn["line"] - 1, no - 5), -1):
+            s = ls[j].strip() if 0 <= j < len(ls) else ""
+            if s.startswith(("if ", "if(", "elif ", "} else if", "else if", "unless ")):
+                cond = s
+                break
+            if s and not s.endswith(("{", "(", ",", ":")) and j < no - 2:
+                break
+        if cond is None:
+            return False
+        if self._AUTHZ_WORD.search(cond):
+            return False
+        names = set(re.findall(r"[A-Za-z_$][\w$]*", cond)) - {"if", "elif", "else", "unless", "not", "and", "or", "null", "None",
+                                                                 "undefined", "true", "false", "True", "False", "process", "env"}
+        if not names:
+            return False
+        asg = set((fn.get("assigns") or {}).keys())
+        return not (names & asg) and not (names & set(fn.get("params") or []))
 
     _QUERY_PREFIX = ("filter", "where", "find", "get", "query", "select", "fetch", "load", "lookup", "exists", "first", "owned",
                      "for_user", "for_owner", "equals")
@@ -1418,7 +1444,10 @@ class LogicAnalyzer:
                      e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN"):
             score += 3
             flags.append("디버그/내부용으로 보이는 진입점이 인증 없이 노출")
-        if admin_like and not p["role"] and not admin_gate:
+        # 경로 전체에 거는 통과형 미들웨어(CORS·헤더 설정 후 next()): 관리 기능을 스스로 수행하지 않음 — 보호는 뒤 핸들러 몫
+        pass_mw = (e.get("method") or "").upper() == "USE" and not writes and not reads and not p["state_actions"] and \
+            any(re.search(r"\bnext\s*\(", l) for _n, l in self.src.body(fn))
+        if admin_like and not p["role"] and not admin_gate and not pass_mw:
             score += 3
             flags.append("관리 기능으로 보이는 경로/클래스인데 역할(권한) 검사가 보이지 않음")
             # 같은 파일/클래스의 다른 관리 기능에는 역할 검사가 있음 (읽기 전용 GET 도 — 관리 데이터 조회/내보내기)

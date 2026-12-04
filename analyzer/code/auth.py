@@ -194,7 +194,8 @@ class AuthDetector:
             if c["name"] == "use" and fn["lang"] in ("javascript", "typescript", "tsx"):
                 mws = [a["text"] for a in c["args"] if not a["literal"]]
                 fulls = [self._inline_full(repo, fn["file"], c["line"], m) for m in mws]
-                inl = [x for x in fulls if self._inline_auth_mw(x)]
+                dh = self._deny_helpers(repo, fn["file"]) if fulls else set()
+                inl = [x for x in fulls if self._inline_auth_mw(x, dh)]
                 inline = bool(inl)
                 if inline or any(S.auth_like(m.split("(")[0]) for m in mws):
                     ev = _ev("middleware", f"{recv}.use({', '.join(m[:40] for m in mws)})", fn["file"], c["line"],
@@ -338,16 +339,32 @@ class AuthDetector:
                         it["file"], it["line"], repo)))
 
     @staticmethod
-    def _inline_auth_mw(text: str) -> bool:
-        """인라인 미들웨어 함수 본문이 자격 증명(토큰·Authorization·세션)을 확인하고 401/403 으로 거부함"""
+    def _inline_auth_mw(text: str, deny_helpers=()) -> bool:
+        """인라인 미들웨어 함수 본문이 자격 증명(토큰·Authorization·세션)을 확인하고 401/403 으로 거부함.
+        거부 응답을 같은 파일의 도우미(adminApiUnauthorized(res) → res.status(401))에 맡기는 경우도 거부로 본다"""
         s = (text or "").lstrip()
         is_fn = s.startswith(("(", "async", "function")) or s.split("=>", 1)[0].strip().isidentifier()
         if not is_fn or ("=>" not in s and not s.startswith(("function", "async function"))):
             return False
         # 문자열 리터럴 안의 단어(CORS 'Access-Control-Allow-Headers: Authorization' 등)는 근거에서 제외
         code = re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", "''", s)
-        return bool(re.search(r"\b40[13]\b|[Uu]nauthori[sz]ed|[Ff]orbidden", code)) and \
-            bool(re.search(r"(?i)authori[sz]ation|bearer|token|jwt|api_?key|session|credential", code))
+        deny = bool(re.search(r"\b40[13]\b|[Uu]nauthori[sz]ed|[Ff]orbidden", code)) or \
+            any(re.search(r"(?<![\w$.])" + re.escape(h) + r"\s*\(", code) for h in deny_helpers)
+        return deny and bool(re.search(r"(?i)authori[sz]ation|bearer|token|jwt|api_?key|session|credential", code))
+
+    def _deny_helpers(self, repo: str, file: str) -> set:
+        """같은 파일에서 401/403 응답만 보내는 거부 도우미 함수 이름 (next() 로 통과시키지 않음)"""
+        out = set()
+        g = self.g
+        ls = g._file_lines(repo, file) or []
+        for f in g.funcs_in_file(repo, file):
+            if f.get("kind") in ("file", "anon") or not f.get("name"):
+                continue
+            body = "\n".join(ls[f["line"] - 1:(f.get("end_line") or f["line"])])
+            code = re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", "''", body)
+            if re.search(r"\b40[13]\b", code) and not re.search(r"\bnext\s*\(", code):
+                out.add(f["name"])
+        return out
 
     def _inline_full(self, repo: str, file: str, line: int, text: str) -> str:
         """호출 인자 텍스트는 잘려 있으므로 인라인 함수는 소스에서 함수 범위 전체를 읽음"""
@@ -620,6 +637,9 @@ class AuthDetector:
         for line, ev, pfx in self.router_mw.get((repo, e["file"], recv.group(1) if recv else ""), []):
             if line < e["line"] and (not pfx or path.startswith(pfx)):
                 return result("REQUIRED", ev, evid)
+            if line == e["line"] and self._cur_method == "USE":
+                # 이 진입점이 곧 인증 미들웨어 (app.use(prefix, (req,res,next) => { 토큰 확인 … 401 })): 검사 자체
+                return result("REQUIRED", {**ev, "detail": "이 미들웨어 자체가 인증 검사: " + ev["detail"]}, evid)
         if self.app_mw.get(repo):
             evid.append({**self.app_mw[repo][0], "detail": "앱 전역 미들웨어 (적용 순서 확인 필요): " + self.app_mw[repo][0]["detail"]})
         # 7. 게이트웨이 인증

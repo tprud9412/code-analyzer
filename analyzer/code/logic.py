@@ -1239,6 +1239,28 @@ class LogicAnalyzer:
         return gname if self._FAILOPEN_RE.search(gtxt) else ""
 
     # ------------------------------------------------------------ 같은 기능, 다른 보호
+    _AUTH_HELPER_NAME = re.compile(r"(?i)current_?user|is_?authenticated|is_?logged_?in|check_?auth|require_?login|"
+                                   r"login_required|authenticate|verify_?token|check_?login")
+
+    def _reach_skip_auth(self, fid: str) -> set:
+        """진입점에서 호출 엣지로 도달하되 로그인 확인 도우미 안으로는 들어가지 않는 함수 집합 (reach 와 같은 필터)"""
+        g = self.g
+        seen = {fid}
+        dq = deque([(fid, 0)])
+        while dq and len(seen) < 400:
+            cur, d = dq.popleft()
+            if d >= MAX_REACH:
+                continue
+            for e in g.fwd.get(cur, []):
+                if e["type"] != "call" or e["dst"] in seen or e.get("confidence") == "low":
+                    continue
+                seen.add(e["dst"])
+                dfn = g.funcs.get(e["dst"]) or {}
+                if self._AUTH_HELPER_NAME.search(dfn.get("name") or ""):
+                    continue      # 도우미 자체는 포함하되 그 안쪽은 펼치지 않음
+                dq.append((e["dst"], d + 1))
+        return seen
+
     def _siblings(self, profiles):
         g = self.g
         by_cls = defaultdict(list)
@@ -1266,7 +1288,10 @@ class LogicAnalyzer:
                     p["siblings"].append({"kind": "same-class", "other": o, "other_label": self.label(o),
                                           "other_route": f"{op['entry']['method']} {op['entry']['path']}",
                                           "evidence": ev, "detail": f"같은 클래스의 {self.label(o)} 에는 검사가 있음"})
+            direct = self._reach_skip_auth(fid)
             for rf in p["reached"][1:]:
+                if rf not in direct:
+                    continue      # 로그인 확인 도우미(is_authenticated → user_exists) 안에서만 닿는 함수: 검사 자체의 일부
                 others = sorted(o for o in by_target.get(rf, ()) if o != fid and guard_of[o])     # set 순서는 실행마다 달라 정렬
                 rfn = g.funcs[rf]
                 # 로그인 사용자 조회 도우미(CurrentUser.id, get_current_user, 로거 등)는 모든 진입점이 공유하는 공통 함수: 비교 근거가 아님

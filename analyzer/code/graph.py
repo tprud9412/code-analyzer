@@ -2118,6 +2118,9 @@ class Graph:
         self._stored_xss_sinks()
         self._const_token_sinks()
         self._proto_key_auth_sinks()
+        self._stapler_perm_sinks()
+        self._unawaited_auth_sinks()
+        self._proto_gadget_sinks()
         self._fail_open_diff_sinks()
         self._unjoined_filter_sinks()
         self._payload_override_sinks()
@@ -2375,6 +2378,7 @@ class Graph:
             kv |= set(re.findall(rf"for\s*\(\s*(?:const|let|var)\s+(\w+)\s+of\s+(?:{alt})\b", body))
             kv |= set(re.findall(rf"\b(?:{alt})\s*\.\s*(?:forEach|map|reduce)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\w+\s*,\s*)?(\w+)", body))
             kv |= set(re.findall(rf"\b(\w+)\s*=\s*(?:{alt})\s*\.\s*(?:shift|pop)\(", body))
+            kv |= self._assigned_before(body, re.compile(rf"\b(?:{alt})\s*\.\s*(?:shift|pop)\("))
         kv |= set(re.findall(r"\b(\w+)\s*=\s*(?:toKey|String|toString|\w+\.trim)\(", body))
         return kv, enum_src
 
@@ -2550,6 +2554,184 @@ class Graph:
                         continue
                     seen_line.add(sk)
                     self.sinks.append(new)
+
+    _LT_FOROF = re.compile(r"for\s*\(\s*(?:const|let|var)\s+([\w$]+)\s+of\s+([\w$.]+)")
+    _LT_IDENT = re.compile(r"[\w$]+")
+    _LT_DOTTED = re.compile(r"[\w$.]+")
+
+    @classmethod
+    def _lt_decl(cls, ln: str):
+        """'const x = …' / 'x = …' 이면 (x, 우변) — 정규식 대신 문자열로 (선형)"""
+        s = ln.lstrip()
+        for kw in ("const ", "let ", "var "):
+            if s.startswith(kw):
+                s = s[len(kw):].lstrip()
+                break
+        m = cls._LT_IDENT.match(s)
+        if not m:
+            return None
+        rest = s[m.end():].lstrip()
+        if not rest.startswith("=") or rest.startswith("==") or rest.startswith("=>"):
+            return None
+        return m.group(0), rest[1:]
+
+    @classmethod
+    def _lt_lookup(cls, s: str):
+        """'X[k]' (X 점 이름, k 식별자) 이면 (X, k)"""
+        s = s.strip().rstrip(";").strip()
+        i = s.find("[")
+        if i <= 0 or not s.endswith("]"):
+            return None
+        x, k = s[:i].strip(), s[i + 1:-1].strip()
+        if cls._LT_DOTTED.fullmatch(x) and cls._LT_IDENT.fullmatch(k):
+            return x, k
+        return None
+    _LT_SAFE_OBJ = re.compile(r"Object\.create\(\s*null\s*\)|new\s+Map\b")
+
+    @staticmethod
+    def _call_args(text: str, start: int) -> list | None:
+        """text[start] == '(' 인 호출의 최상위 인자 목록 (괄호 짝 맞춰 선형 스캔, 문자열 안 괄호는 무시)"""
+        depth, q, cur, out = 0, "", [], []
+        for ch in text[start:]:
+            if q:
+                cur.append(ch)
+                if ch == q:
+                    q = ""
+                continue
+            if ch in "'\"`":
+                q = ch
+                cur.append(ch)
+            elif ch in "([{":
+                depth += 1
+                if depth > 1:
+                    cur.append(ch)
+            elif ch in ")]}":
+                depth -= 1
+                if depth == 0:
+                    out.append("".join(cur).strip())
+                    return [a for a in out if a]
+                cur.append(ch)
+            elif ch == "," and depth == 1:
+                out.append("".join(cur).strip())
+                cur = []
+            else:
+                cur.append(ch)
+        return None
+
+    def _proto_lookup_target_sinks(self, seen_line: set) -> None:
+        """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
+        C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
+        같은 파일 함수 F 의 i 번째 인자로 넘기고, F 가 그 i 번째 파라미터에 속성을 쓴다 → k='__proto__' 면 X[k] 는 Object.prototype,
+        F 의 쓰기가 전역 프로토타입을 오염. X 가 Object.create(null)/Map 이거나 __proto__ 차단이 있으면 제외."""
+        by_file = defaultdict(list)
+        for fid, fn in self.funcs.items():
+            if fn["lang"] in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
+                by_file[(fn["repo"], fn["file"])].append(fid)
+        for (repo, file), fids in by_file.items():
+            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file):
+                continue
+            # F 이름 → 속성을 쓰는 파라미터 위치 (같은 파일에 이름이 하나뿐인 함수만)
+            names = defaultdict(list)
+            for fid in fids:
+                names[self.funcs[fid]["name"]].append(fid)
+            writers = {}
+            for nm, lst in names.items():
+                if len(lst) != 1 or not nm or not re.match(r"^[\w$]+$", nm):
+                    continue
+                fn = self.funcs[lst[0]]
+                ps = list(fn.get("params") or [])
+                keys = [re.sub(r"\s+", "", k) for k in (fn.get("assigns") or {})]
+                pos = {i for i, pn in enumerate(ps) if pn and any(k.startswith(pn + "[") or k.startswith(pn + ".") for k in keys)}
+                if pos:
+                    writers[nm] = (lst[0], pos)
+            if not writers:
+                continue
+            ftext = None
+            for fid in fids:
+                fn = self.funcs[fid]
+                body = self._fn_src(fn)
+                if not any(nm in body for nm in writers):
+                    continue
+                lines = body.split("\n")
+                tainted = set(fn.get("params") or [])
+                safe_obj, lk_var = set(), {}
+                decls = []
+                for ln in lines:
+                    d = self._lt_decl(ln)
+                    if d:
+                        lhs0, rhs = d
+                        decls.append((lhs0, rhs, set(self._LT_IDENT.findall(rhs))))
+                        if self._LT_SAFE_OBJ.search(rhs):
+                            safe_obj.add(lhs0)
+                    for f in self._LT_FOROF.finditer(ln):
+                        decls.append((f.group(1), f.group(2), {f.group(2).split(".")[0]}))
+                if not tainted:
+                    continue
+                for _ in range(4):
+                    before = len(tainted)
+                    for lhs, _rhs, toks in decls:
+                        if lhs not in tainted and not tainted.isdisjoint(toks):
+                            tainted.add(lhs)
+                    if len(tainted) == before:
+                        break
+                for lhs, rhs, _toks in decls:
+                    lm = self._lt_lookup(rhs)
+                    if lm and lm[1] in tainted and lm[0] != "arguments":
+                        lk_var[lhs] = lm
+                hit = None
+                for li, ln in enumerate(lines):
+                    for nm, (wfid, pos) in writers.items():
+                        if wfid == fid and li == 0:
+                            continue                       # 선언 줄 (function f(...)) 은 호출이 아님
+                        k = ln.find(nm)
+                        while k >= 0 and not hit:
+                            pre_ok = k == 0 or not (ln[k - 1].isalnum() or ln[k - 1] in "_$")
+                            j = k + len(nm)
+                            while j < len(ln) and ln[j] == " ":
+                                j += 1
+                            if pre_ok and j < len(ln) and ln[j] == "(":
+                                args = self._call_args(ln, j) or []
+                                for i, a in enumerate(args):
+                                    if i not in pos:
+                                        continue
+                                    lm = self._lt_lookup(a)
+                                    src = lm if lm and lm[1] in tainted else lk_var.get(a)
+                                    if src and src[0] != "arguments" and src[0].split(".")[-1] not in safe_obj and src[0] not in safe_obj:
+                                        hit = (li, nm, wfid, i, src)
+                                        break
+                            k = ln.find(nm, k + 1)
+                    if hit:
+                        break
+                if not hit:
+                    continue
+                li, nm, wfid, i, (xobj, kvar) = hit
+                if ftext is None:
+                    ftext = "\n".join(self._file_lines(repo, file))
+                G = self._pp_guards(body, ftext, repo) | self._pp_guards(self._fn_src(self.funcs[wfid]), ftext, repo)
+                if "__proto__" in G or re.search(r"hasOwnProperty|Object\.hasOwn\b", body):
+                    continue
+                # 같은 파일 도우미 함수로 감싼 차단 (assertSafeKey(k), hasOwn(obj, k)) — 도우미 본문의 차단을 호출한 쪽 것으로 본다
+                helper_guard = False
+                for hn, hl in names.items():
+                    if len(hl) != 1 or hn == fn["name"] or hn not in body or not re.search(r"(?<![\w$.])" + re.escape(hn) + r"\s*\(", body):
+                        continue
+                    hsrc = self._fn_src(self.funcs[hl[0]])
+                    if "__proto__" in self._pp_guards(hsrc, ftext, repo) or re.search(r"hasOwnProperty|Object\.hasOwn\b", hsrc):
+                        helper_guard = True
+                        break
+                if helper_guard:
+                    continue
+                line = (fn.get("line") or fn.get("start") or 1) + li
+                if (fid, line, "PROTO") in seen_line:
+                    continue
+                seen_line.add((fid, line, "PROTO"))
+                self.sinks.append({"fid": fid, "rule": "js-proto-lookup-target", "cat": "PROTO", "sev": "high", "file": fn["file"],
+                                   "line": line, "code": lines[li].strip()[:200], "repo": repo,
+                                   "args": [{"text": kvar, "idents": [kvar], "literal": False, "sources": [], "calls": [], "free": [kvar]}],
+                                   "require_source": False, "lib_fallback": True,
+                                   "detail": f"{fn['name']}() 가 입력에서 나온 키 {kvar} 로 {xobj}[{kvar}] 를 조회해 {nm}() 의 {i + 1}번째 인자로 넘김 · "
+                                             f"{nm}() 는 그 인자에 속성을 씀 · {kvar}='__proto__' 이면 {xobj}[{kvar}] = Object.prototype → 프로토타입 오염 "
+                                             f"(조회 대상을 Object.create(null)/Map 으로 하거나 hasOwnProperty·__proto__ 차단 필요)"})
 
     _RX_LIT = re.compile(r"""(?:^|[=(,:!&|?;{}\[]|return|\btest\b|\bmatch\b)\s*/((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+)/[dgimsuy]*""")
     _RX_STR = re.compile(r"""(?:new\s+RegExp|re\.(?:compile|match|search|fullmatch|findall|sub|split))\(\s*[rbu]*(['"])((?:\\.|(?!\1).)+)\1""")
@@ -2763,6 +2945,7 @@ class Graph:
         self._android_res_url_sinks(seen_line)
         self._hardcoded_cred_args(seen_line)
         self._proto_assign_sinks(seen_line)
+        self._proto_lookup_target_sinks(seen_line)
         self._regex_literal_sinks(seen_line)
         self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)
@@ -3091,8 +3274,9 @@ class Graph:
     @staticmethod
     def _sql_norm(t: str, cls: str) -> str:
         """\"INSERT INTO \".self::TABLE_NAME.\"(...)\" → INSERT INTO Cls_TABLE_NAME (...) (클래스별로 구분)"""
-        return re.sub(r"""["']\s*\.\s*(?:self|static|[A-Z]\w*)::([A-Z_][A-Z0-9_]*)\s*(?:\.\s*["'])?""",
-                      lambda m: f" {cls or 'X'}_{m.group(1)} ", t)
+        t = re.sub(r"""["']\s*\.\s*(?:self|static|[A-Z]\w*)::([A-Z_][A-Z0-9_]*)\s*(?:\.\s*["'])?""",
+                   lambda m: f" {cls or 'X'}_{m.group(1)} ", t)
+        return re.sub(r"""["']\s*\.\s*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*\.\s*["']""", lambda m: m.group(1), t)
 
     # ---- 로그 파일 뷰어 2차 XSS: 외부 값을 로그에 남기는 앱이, 로그 파일을 읽어 이스케이프 없이 HTML 로 보여 줌
     _LV_READ = re.compile(r"(?i)\b(?:readFileSync|readFile|readAllLines|readAllBytes|readString|readLines|readlines|"
@@ -3241,6 +3425,7 @@ class Graph:
                                                         "cols": cols})
         if not written:
             return
+        self._stored_injection_sinks(written)
         n = 0
         for fid, fn in self.funcs.items():
             asg = fn.get("assigns") or {}
@@ -3334,6 +3519,125 @@ class Graph:
                     out.add(k.strip(" `\"[]").split(".")[-1].lower())
             return out or None
         return None
+
+    # ---- 2차(저장형) 인젝션 (Dahse & Holz, "Static Detection of Second-Order Vulnerabilities in Web Applications", USENIX Sec 2014)
+    # 외부 값이 저장된 테이블/컬럼(written)을 다시 읽은 값이, 정수 변환·이스케이프 없이 SQL 문자열 조립이나 명령 실행에 들어감
+    _SQL_KW = re.compile(r"(?i)\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE)\b")
+    _SQL_CLAUSE = re.compile(r"(?i)\b(?:WHERE|FROM|INTO|SET|VALUES|ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT)\b|\bIN\s*\(")
+    _SQL_ESC2 = re.compile(r"(?i)\bintval\b|\(int\)|\bfloatval\b|escape|\bquote|addslashes|parseInt\s*\(|Number\s*\(|\bint\s*\(|"
+                           r"sanitiz|is_numeric|ctype_digit|\bprepare\s*\(")
+    _CMD_CALLS = {"exec", "system", "shell_exec", "passthru", "popen", "proc_open", "execSync", "spawnSync", "execFile",
+                  "execFileSync", "Popen", "call", "check_output", "check_call", "run", "getoutput", "getstatusoutput"}
+    _CMD_RECV = re.compile(r"(?i)^(?:os|subprocess|child_process|cp|shell|commands|Runtime\.getRuntime\(\))$")
+    _GET_COL = re.compile(r"""\(\s*['"](\w+)['"]\s*\)""")
+    _REC_WORD = re.compile(r"(?i)user|account|row|record|entity|admin|customer|member|item|model")
+
+    def _rec_gets(self, text: str) -> list:
+        """저장 레코드 접근자 호출 [(메서드, 컬럼)]: $this->getUserDetail('ip') / user.get('ip') / $row->get('x').
+        수신자가 this/self 또는 레코드처럼 보이는 이름일 때만 (request.get('x') 같은 요청 값 제외)"""
+        out = []
+        for m in self._GET_COL.finditer(text):
+            i = m.start()
+            k = i
+            while k > 0 and (text[k - 1].isalnum() or text[k - 1] == "_"):
+                k -= 1
+            meth = text[k:i]
+            if not meth.lower().startswith("get"):
+                continue
+            i = k
+            if text[max(0, i - 2):i] == "->":
+                i -= 2
+            elif text[i - 1:i] == ".":
+                i -= 1
+            else:
+                continue
+            j = i
+            while j > 0 and (text[j - 1].isalnum() or text[j - 1] in "_$"):
+                j -= 1
+            recv = text[j:i].lstrip("$")
+            if recv in ("this", "self") or (self._REC_WORD.search(recv) and not re.search(r"(?i)req|param|query|form|body|arg", recv)):
+                out.append((meth, m.group(1)))
+        return out
+
+    def _stored_injection_sinks(self, written: dict) -> None:
+        wcols_all = {c for lst in written.values() for w in lst for c in (w.get("cols") or [])}
+        n = 0
+        for fid, fn in self.funcs.items():
+            asg = fn.get("assigns") or {}
+            if not asg and not self._calls_by_caller.get(fid):
+                continue
+            rvars, tables = set(), set()
+            for v, lst in asg.items():
+                for a in lst:
+                    rtext = self._sql_norm(a.get("text", ""), fn.get("cls", ""))
+                    m = self._SQL_READ.search(rtext)
+                    if m and m.group(1).lower() in written:
+                        rc = self._read_cols(rtext)
+                        if any((w["cols"] is None and rc is None) or (w["cols"] and (rc is None or w["cols"] & rc))
+                               for w in written[m.group(1).lower()]):
+                            rvars.add(v)
+                            tables.add(m.group(1).lower())
+                            continue
+                    # 저장 레코드 접근자: $this->getUserDetail('ip') / user.get('ip') — 외부 값이 저장된 컬럼 이름일 때만
+                    for _gn, col in self._rec_gets(a.get("text", "")):
+                        if col.lower() in wcols_all and not self._SQL_ESC2.search(a.get("text", "")):
+                            rvars.add(v)
+                            tables.add("col:" + col.lower())
+            derived, changed = set(rvars), True
+            while changed:
+                changed = False
+                for v, lst in asg.items():
+                    if v in derived:
+                        continue
+                    for a in lst:
+                        if set(a.get("idents") or []) & derived and not self._SQL_ESC2.search(a.get("text", "")):
+                            derived.add(v)
+                            changed = True
+                            break
+            hits = []
+            texts = [(a.get("line", 0), v, a.get("text", ""), set(a.get("idents") or [])) for v, lst in asg.items() for a in lst]
+            for line, v, tx, ids in texts:
+                inline = [col.lower() for _gn, col in self._rec_gets(tx) if col.lower() in wcols_all]
+                if v in rvars and not inline:
+                    continue                        # 조회문 자체
+                if not (ids & derived or inline):
+                    continue
+                if self._SQL_KW.search(tx) or self._SQL_CLAUSE.search(tx):
+                    if ("." in tx or "+" in tx or "${" in tx or "{$" in tx or "%" in tx or "f\"" in tx or "format" in tx) and \
+                            not self._SQL_ESC2.search(tx):
+                        if inline:
+                            tables.add("col:" + inline[0])
+                        hits.append(("SQLI", line, tx))
+            for c in self._calls_by_caller.get(fid, []):
+                if c["name"] not in self._CMD_CALLS:
+                    continue
+                if c["name"] in ("call", "run") and not self._CMD_RECV.match(c.get("recv") or ""):
+                    continue
+                ids = {i for x in c["args"][:2] for i in (x.get("idents") or [])}
+                inline = [col for x in c["args"][:2] for _gn, col in self._rec_gets(x.get("text", "")) if col.lower() in wcols_all]
+                if (ids & derived or inline) and not self._SQL_ESC2.search(c["code"]) and \
+                        not re.search(r"(?i)escapeshellarg|shlex\.quote|quote\(", c["code"]):
+                    hits.append(("CMDI", c["line"], c["code"]))
+            if not hits:
+                continue
+            src = [{**w, "cols": sorted(w["cols"]) if w.get("cols") else None}
+                   for t in sorted(tables) for w in (written.get(t) or
+                                                     [x for lst in written.values() for x in lst
+                                                      if t.startswith("col:") and t[4:] in (x.get("cols") or ())])][:3]
+            seen = set()
+            for cat, line, code in hits[:3]:
+                if (cat, line) in seen:
+                    continue
+                seen.add((cat, line))
+                self.sinks.append({"fid": fid, "rule": "stored-sqli" if cat == "SQLI" else "stored-cmdi", "cat": cat, "sev": "high",
+                                   "file": fn["file"], "line": line, "code": code[:200], "repo": fn["repo"], "args": [],
+                                   "stored_from": src, "stored_tables": sorted(tables),
+                                   "detail": f"2차 {'SQL' if cat == 'SQLI' else '명령'} 인젝션: 외부 값이 저장된 "
+                                             f"{', '.join(sorted(tables))} 를 다시 읽어 그대로 {'SQL 문에 이어 붙임' if cat == 'SQLI' else '명령에 넣음'}"
+                                             f" (저장 위치: {', '.join(w['file'] + ':' + str(w['line']) for w in src) or '?'})"})
+                n += 1
+        if n:
+            print(f"[graph] 2차(저장형) 인젝션 후보 {n}개")
 
     @staticmethod
     def _read_cols(t: str):
@@ -3490,6 +3794,175 @@ class Graph:
 
     _PK_FN = re.compile(r"(?i)token|api_?key|apikey|auth|verify|credential|secret|session|bearer|passport|login")
     _PK_SAFE = re.compile(r"Object\.create\(\s*null\s*\)|new\s+Map\b|hasOwnProperty|Object\.hasOwn\b|__proto__|Object\.prototype")
+
+    # ---- 프로토타입 오염 가젯 (Shcherbakov et al., "Silent Spring: Prototype Pollution Leads to Remote Code Execution
+    # in Node.js", USENIX Sec 2023): 일반 객체 리터럴/Object.assign({}) 로 합친 옵션 객체에서 실행 관련 키(env, execArgv,
+    # shell …)를 읽어 프로세스/워커 생성에 명시적으로 넘김 → Object.prototype 이 오염되면 상속된 값이 실행 옵션이 된다.
+    _PPG_KEYS = ("execArgv", "env", "shell", "execPath", "argv0", "NODE_OPTIONS")
+    _PPG_THIS = re.compile(r"\bthis\.(\w+)\s*=\s*(?:\{\s*\.\.\.|Object\.assign\(\s*\{\s*\}\s*,)")
+    _PPG_LOCAL = re.compile(r"\b(?:const|let|var)\s+(\w+)\s*=\s*(?:\{\s*\.\.\.|Object\.assign\(\s*\{\s*\}\s*,)")
+
+    def _proto_gadget_sinks(self) -> None:
+        files = defaultdict(list)
+        for fn in self.funcs.values():
+            if fn.get("lang") in ("javascript", "typescript", "tsx") and not self._NONPROD_PATH.search(fn["file"]):
+                files[(fn["repo"], fn["file"])].append(fn)
+        n = 0
+        for (repo, file), fns in files.items():
+            lines = self._file_lines(repo, file) or []
+            text = "\n".join(lines)
+            if not any(k in text for k in self._PPG_KEYS) or "..." not in text and "Object.assign" not in text:
+                continue
+            objs = []                                  # (이름, this 여부, 줄)
+            for i, l in enumerate(lines, 1):
+                for m in self._PPG_THIS.finditer(l):
+                    objs.append((m.group(1), True, i))
+                for m in self._PPG_LOCAL.finditer(l):
+                    objs.append((m.group(1), False, i))
+            if not objs:
+                continue
+            for name, is_this, dline in objs:
+                # 속성 조회를 막는 처리: Object.create(null) 로 다시 만들거나 hasOwn 으로 확인
+                if re.search(r"Object\.create\(\s*null\s*\)", text) and name in text.split("Object.create(", 1)[-1][:400]:
+                    continue
+                pref = ("this." if is_this else "") + name + "."
+                dfn = min((f for f in fns if f["line"] <= dline <= (f.get("end_line") or f["line"])),
+                          key=lambda f: (f.get("end_line") or f["line"]) - f["line"], default=None)
+                for i, l in enumerate(lines, 1):
+                    if i == dline:
+                        continue
+                    hit = [k for k in self._PPG_KEYS if (pref + k) in l and not re.search(r"\b(?:hasOwn|hasOwnProperty)\b", l)]
+                    if not hit:
+                        continue
+                    if not is_this and dfn and not (dfn["line"] <= i <= (dfn.get("end_line") or dfn["line"])):
+                        continue                       # 지역 변수는 같은 함수 안에서만
+                    after = l.split(pref + hit[0], 1)[1]
+                    if l.strip().startswith(pref + hit[0]) and after.lstrip().startswith("=") and not after.lstrip().startswith("=="):
+                        continue                       # 대입 (this.options.env = ...)
+                    ufn = min((f for f in fns if f["line"] <= i <= (f.get("end_line") or f["line"])),
+                              key=lambda f: (f.get("end_line") or f["line"]) - f["line"], default=None)
+                    if not ufn:
+                        continue
+                    self.sinks.append({"fid": ufn["id"], "rule": "proto-gadget", "cat": "PROTO", "sev": "high", "file": file,
+                                       "line": i, "code": l.strip()[:200], "repo": repo, "args": [],
+                                       "detail": f"프로토타입 오염 가젯: {file}:{dline} 에서 일반 객체로 합친 옵션 {name} 의 "
+                                                 f"{hit[0]} 를 읽어 그대로 넘김 — Object.prototype.{hit[0]} 이 오염되면 상속된 값이 "
+                                                 f"프로세스/워커 실행 옵션이 됨 (Object.create(null) 또는 hasOwn 확인 필요)"})
+                    n += 1
+                    break                              # 객체당 첫 사용만
+        if n:
+            print(f"[graph] 프로토타입 오염 가젯 후보 {n}개")
+
+    # Jenkins/Stapler 웹 메서드 (public doXxx → URL .../xxx 로 노출). Jenkins 보안 지침 (jenkins.io/doc/developer/security/
+    # form-validation, /security/permissions): 검증·목록 메서드가 자격 증명 조회·외부 연결·SCM/파일 접근을 하면 권한 검사 필수
+    _ST_FILE = re.compile(r"\bimport\s+(?:org\.kohsuke\.stapler|hudson\.|jenkins\.)")
+    _ST_NAME = re.compile(r"do[A-Z]\w*")
+    _ST_SENS = ("CredentialsProvider.", "lookupCredentials", "CredentialsMatchers", "includeMatchingAs", "includeAs(",
+                "StandardListBoxModel", "new URL(", "openConnection(", "HttpClient", ".connect(", "getClient(", "testConnection",
+                "new Socket(", "listRemote", "lsRemote", "getHeads(", "getTags(", "getRemoteReferences", "GitClient",
+                "new FilePath(", "new File(", "getAllItems(", ".getItems(", "ProcessBuilder", "Runtime.getRuntime")
+    _ST_GUARD = re.compile(r"\b(?:checkPermission|hasPermission|checkAnyPermission|hasAnyPermission|checkAdmin|isAdmin)\s*\(")
+
+    def _stapler_perm_sinks(self) -> None:
+        """Jenkins 플러그인의 Stapler 웹 메서드(public doFill*/doCheck*/doTest* …)가 자격 증명 목록·외부 연결·SCM/파일 접근을 하면서
+        checkPermission/hasPermission 이 (메서드와 같은 클래스 도우미 어디에도) 없으면 → 권한 없는 사용자가 호출 가능 (CWE-862)"""
+        n = 0
+        file_ok: dict = {}
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "java" or not fn.get("cls") or not self._ST_NAME.fullmatch(fn.get("name") or ""):
+                continue
+            key = (fn["repo"], fn["file"])
+            if key not in file_ok:
+                file_ok[key] = not self._NONPROD_PATH.search(fn["file"]) and \
+                    bool(self._ST_FILE.search("\n".join((self._file_lines(*key) or [])[:200])))
+            if not file_ok[key]:
+                continue
+            body = self._fn_src(fn)
+            head = body.split("{", 1)[0]
+            if "public" not in head or "static" in head.split("(")[0] or "abstract" in head:
+                continue
+            texts = [body]
+            same = {self.funcs[m]["name"]: m for m in self.methods_by_cls.get((fn["repo"], fn["cls"]), []) if m != fid}
+            for nm, mid in same.items():
+                if nm and nm in body and re.search(r"(?<![\w$])" + re.escape(nm) + r"\s*\(", body):
+                    texts.append(self._fn_src(self.funcs[mid]))
+            alltext = "\n".join(texts)
+            sens = next((w for w in self._ST_SENS if w in alltext), None)
+            if not sens or self._ST_GUARD.search(alltext):
+                continue
+            lines = body.split("\n")
+            li = next((i for i, l in enumerate(lines) if sens in l), 0)
+            url = fn["name"][2].lower() + fn["name"][3:]
+            self.sinks.append({"fid": fid, "rule": "jenkins-stapler-missing-permission", "cat": "AUTH", "sev": "high",
+                               "file": fn["file"], "line": fn["line"] + li, "code": (lines[li] if li < len(lines) else "").strip()[:200],
+                               "repo": fn["repo"], "args": [], "lib_fallback": True,
+                               "detail": f"Stapler 웹 메서드 {fn['cls']}.{fn['name']}() (URL …/{url}) 가 {sens} 를 하지만 "
+                                         "checkPermission/hasPermission 권한 검사가 없음 → 읽기 권한만 있는(또는 익명) 사용자가 호출해 "
+                                         "자격 증명 ID 목록·외부 연결(SSRF/자격 증명 탈취)·SCM 정보에 접근 가능 (Jenkins 보안 지침: 권한 검사 + @POST)"})
+            n += 1
+        if n:
+            print(f"[graph] Jenkins Stapler 웹 메서드 권한 검사 누락 후보 {n}개")
+
+    # 비동기 권한 검사 결과를 await 없이 조건으로 씀 → 코루틴/Promise 객체는 항상 참 (typescript-eslint no-misused-promises,
+    # Pyright reportUnusedCoroutine / CPython "coroutine was never awaited" 와 같은 버그 종류) → 검사가 언제나 통과 (인증 우회)
+    _AW_AUTH = re.compile(r"(?i)perm|auth|allow|access|grant|^can_?[A-Za-z]|^is_?(?:admin|staff|owner|member|allowed|authori)|"
+                          r"^(?:check|verify|validate)")
+    _AW_COND = ("if ", "if(", "elif ", "while ", "while(", "assert ", "return not ", "not ")
+    _AW_SAFE = ("isawaitable(", "iscoroutine(","asyncio.run", "run_until_complete", "async_to_sync", ".then(", "await ")
+
+    def _unawaited_auth_sinks(self) -> None:
+        """권한/인증 이름의 함수가 async 이거나 반환형이 Awaitable/Coroutine/Promise 인데, 호출 결과를 await 없이
+        if/elif/while/assert/not 조건에 바로 씀 → 객체 자체가 참이라 거부 분기가 실행되지 않음 (CWE-287/863)"""
+        asyncish: dict = defaultdict(set)    # repo → 이름
+        syncplain: dict = defaultdict(set)
+        for fid, fn in self.funcs.items():
+            nm = fn.get("name") or ""
+            fam = S.family(fn.get("lang") or "")
+            if fam not in ("python", "js") or not nm or not self._AW_AUTH.search(nm) or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            src = self._fn_src(fn)
+            head = src.split(":\n", 1)[0] if fam == "python" else src.split("{", 1)[0]
+            first = head.lstrip()
+            if first.startswith("async ") or "async def " + nm in head or "async function" in head or \
+                    re.search(r"\b" + re.escape(nm) + r"\s*=\s*async\b", head) or \
+                    any(w in head for w in ("Awaitable", "Coroutine", "Promise<")):
+                asyncish[fn["repo"]].add(nm)
+            else:
+                syncplain[fn["repo"]].add(nm)
+        if not asyncish:
+            return
+        n = 0
+        for fid, fn in self.funcs.items():
+            names = asyncish.get(fn["repo"])
+            if not names or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            if S.family(fn.get("lang") or "") not in ("python", "js"):
+                continue
+            body = self._fn_src(fn)
+            if not any(nm + "(" in body for nm in names) or any(w in body for w in self._AW_SAFE[:5]):
+                continue
+            lines = body.split("\n")
+            for i, ln in enumerate(lines[1:], 1):
+                s = ln.strip()
+                if not s.startswith(self._AW_COND) and " && " not in s and " and " not in s:
+                    continue
+                for nm in names:
+                    if nm in syncplain[fn["repo"]] or nm == fn.get("name"):
+                        continue                      # 같은 이름의 동기 정의가 있으면 어느 쪽인지 모름 → 제외
+                    k = s.find(nm + "(")
+                    if k < 0 or (k > 0 and (s[k - 1].isalnum() or s[k - 1] in "_$")):
+                        continue
+                    if "await" in s[:k] or "yield" in s[:k]:
+                        continue
+                    self.sinks.append({"fid": fid, "rule": "unawaited-async-auth-check", "cat": "AUTH", "sev": "high",
+                                       "file": fn["file"], "line": fn["line"] + i, "code": s[:200], "repo": fn["repo"], "args": [],
+                                       "lib_fallback": True,
+                                       "detail": f"{nm}() 는 비동기(코루틴/Promise 반환)인데 await 없이 조건에 씀 — 반환 객체는 항상 참이라 "
+                                                 "권한 거부 분기가 실행되지 않음 (인증/인가 우회). await 하거나 isawaitable 이면 거부해야 함"})
+                    n += 1
+                    break
+        if n:
+            print(f"[graph] await 없이 조건에 쓴 비동기 권한 검사 후보 {n}개")
 
     def _proto_key_auth_sinks(self) -> None:
         """자격 증명 조회를 일반 객체 맵으로 함 (JS): tokens = list.reduce((m, c) => { m[c.token] = c.uid }, {}); uid = tokens[token]

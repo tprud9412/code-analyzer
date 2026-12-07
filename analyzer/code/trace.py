@@ -984,11 +984,13 @@ class Tracer:
 
     def trace_sink(self, sink: dict) -> dict | None:
         fn = self.g.funcs[sink["fid"]]
-        if sink.get("rule") in ("stored-xss", "log-view-xss"):
+        if sink.get("rule") in ("stored-xss", "log-view-xss", "stored-sqli", "stored-cmdi"):
             lv = sink["rule"] == "log-view-xss"
+            kind = {"stored-sqli": "2차 SQL 인젝션", "stored-cmdi": "2차 명령 인젝션"}.get(sink["rule"])
             steps = [{"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
                       "code": sink["code"], "confidence": "medium",
-                      "label": f"[XSS {'로그 뷰어' if lv else '저장형'}] {self._fn_label(sink['fid'])}",
+                      "label": f"[{kind}] {self._fn_label(sink['fid'])}" if kind else
+                      f"[XSS {'로그 뷰어' if lv else '저장형'}] {self._fn_label(sink['fid'])}",
                       "detail": sink["detail"]}]
             for w in sink.get("stored_from") or []:
                 steps.append({"kind": "store", "fid": w.get("fid"), "repo": w["repo"], "file": w["file"], "line": w["line"],
@@ -1000,13 +1002,13 @@ class Tracer:
             if ent:
                 steps += ent[1]
             return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:{sink['rule']}", "sink": sink,
-                    "category": "로그 뷰어 2차 XSS" if lv else "저장형 XSS",
+                    "category": kind or ("로그 뷰어 2차 XSS" if lv else "저장형 XSS"),
                     "score": round(S.SEV_WEIGHT[sink.get("sev") or "high"] * VERDICT_WEIGHT.get(verdict, 2.0), 2), "verdict": verdict,
                     "verdict_label": VERDICT_LABEL.get(verdict, verdict), "confidence": "medium", "source_confirmed": bool(ent),
                     "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
                     "paths": [{"verdict": verdict, "confidence": "medium", "source": bool(ent), "steps": steps}], "path_count": 1,
                     "pruned": [], "pruned_count": 0, "states": 0, "fn_label": self._fn_label(sink["fid"]), "lang": fn["lang"]}
-        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" and not sink.get("require_source") or sink.get("rule") == "client-token-check" or sink.get("rule") in ("redos-pattern", "java-jackson-typeinfo", "java-yaml-new", "java-ois-external",
+        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" and not sink.get("require_source") or sink.get("rule") == "client-token-check" or sink.get("rule") in ("redos-pattern", "proto-gadget", "java-jackson-typeinfo", "java-yaml-new", "java-ois-external",
                                                                         "java-rmi-invoker", "java-jackson-typing")) and \
                 S.CATEGORIES.get(sink["cat"]):
             step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],

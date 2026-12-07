@@ -2207,6 +2207,7 @@ class Graph:
                                r"(^|/)(test|tests|benchmark|bench|perf|example)\.(js|ts|mjs|cjs)$|"
                                r"\.(test|spec|e2e|cy|bench)\.(js|ts|mjs|cjs|jsx|tsx)$|(^|/)test_\w+\.py$|_tests?\.py$|(^|/)conftest\.py$|"
                                r"\.min\.js$|[.-]bundle\.js$)")
+    _NONPROD_DIR2 = re.compile(r"(?i)(?:^|/)(?:tests?|e2e)[-_][\w.-]*/|[-_](?:tests?|e2e)/")   # test-e2e/, e2e_tests/, integration-tests/
 
     def _file_lines(self, repo: str, file: str) -> list:
         cache = getattr(self, "_src_cache", None)
@@ -2349,6 +2350,8 @@ class Graph:
                     break
         return out
 
+    _PP_TOKENIZE = re.compile(r"\btokenize\(")       # tokens = tokenize(path) — 경로 분할
+
     def _pp_keyvars(self, fn: dict, body: str) -> tuple[set, set]:
         """키 변수 (파라미터 / 객체 키 순회 변수 / 경로 분할 원소 / toKey 결과) 와 열거되는 소스 객체 이름"""
         kv = set(fn.get("params") or [])
@@ -2367,6 +2370,7 @@ class Graph:
         # → split 호출 위치에서 뒤로 300자(문장 경계 ; 까지)만 보고 대입 변수를 찾는다 (선형)
         arrs = self._assigned_before(body, re.compile(r"\.split\("), allow_eq=True) | \
             self._assigned_before(body, re.compile(r"\b(?:castPath|toPath|stringToPath|getPathSegments|splitPath|parsePath|split\w*)\(")) | \
+            self._assigned_before(body, self._PP_TOKENIZE) | \
             set(re.findall(r"\b(\w+)\s*=\s*(?:Object\.keys|Object\.getOwnPropertyNames|Reflect\.ownKeys|Object\.entries)\(", body)) | \
             {p for p in (fn.get("params") or []) if re.search(r"(?i)path|keys|parts|segments", p)}
         # 배열 변수마다 정규식 4개로 본문을 훑으면 (변수 수 × 본문) + 정규식 캐시(512개) 초과로 매번 재컴파일 →
@@ -2394,6 +2398,16 @@ class Graph:
             d = re.search(rf"\b{re.escape(nm_)}\s*=\s*(?:new\s+Set\(\s*)?\[([^\]]*)\]", file_text)
             if d:
                 G |= set(re.findall(r"__proto__|constructor|prototype", d.group(1)))
+            elif "Set<" in file_text:                  # TS: const BL = new Set<string>([...]) — 문자열로 (선형)
+                p = file_text.find(nm_)
+                while p >= 0:
+                    rest = file_text[p + len(nm_):p + len(nm_) + 400].lstrip()
+                    if (p == 0 or not (file_text[p - 1].isalnum() or file_text[p - 1] in "_$")) and rest.startswith("=") \
+                            and rest[1:].lstrip().startswith("new Set<"):
+                        lst = rest[rest.find("(") + 1:].split("]", 1)[0]
+                        G |= set(re.findall(r"__proto__|constructor|prototype", lst))
+                        break
+                    p = file_text.find(nm_, p + 1)
         for m in re.finditer(r"\b(is\w*Key\w*|isSafe\w*|isUnsafe\w*|isValid\w*|isPrototypePolluted|isPolluting\w*|safe\w*|isProto\w*|"
                              r"validKey\w*|\w*[dD]isallow\w*|\w*[bB]lack[lL]ist\w*|\w*[dD]eny\w*)\s*\(", text):
             body = self._pp_fn_text(repo, m.group(1), file_text)
@@ -2432,13 +2446,17 @@ class Graph:
             if fn["lang"] in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
                 by_file[(fn["repo"], fn["file"])].append(fid)
         for (repo, file), fids in by_file.items():
-            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file):
+            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
                 continue
             cand = []
             for fid in fids:
                 fn = self.funcs[fid]
-                keyed = [(re.sub(r"\s+", "", k), a) for k, lst in (fn.get("assigns") or {}).items() for a in lst
-                         if re.match(r"^[\w$.]+\[(?!['\"\d])([\w$.]+)\]$", re.sub(r"\s+", "", k))]
+                keyed = [(re.sub(r"\s+", "", self._ts_uncast(k)), a) for k, lst in (fn.get("assigns") or {}).items() for a in lst
+                         if re.match(r"^[\w$.]+\[(?!['\"\d])([\w$.]+)\]$", re.sub(r"\s+", "", self._ts_uncast(k)))
+                         or re.match(r"^[\w$.]+\[[\w$]+\[[\w$]+\]\]$", re.sub(r"\s+", "", k))]   # node[tokens[i]] = v (경로 원소 직접 키)
+                src = self._fn_src(fn)
+                if "Object.assign(" in src:
+                    keyed += self._assign_spread_writes(src, fn.get("line") or 1)
                 if keyed:
                     cand.append((fid, keyed))
             if not cand:
@@ -2454,7 +2472,7 @@ class Graph:
                 if ofid in origin_cache:
                     return origin_cache[ofid]
                 of = self.funcs[ofid]
-                body = self._fn_src(of)
+                body = self._ts_uncast(self._fn_src(of))
                 kv, enum_src = self._pp_keyvars(of, body)
                 res = None
                 if re.search(r"\b(\w+)\s*=\s*\1\s*\[\s*(\w+)\s*\]", body) and \
@@ -2499,7 +2517,7 @@ class Graph:
 
             for fid, keyed in cand:
                 fn = self.funcs[fid]
-                body = self._fn_src(fn)
+                body = self._ts_uncast(self._fn_src(fn))
                 kv, _enum = self._pp_keyvars(fn, body)
                 orgs = []
                 seen_f, frontier = {fid}, [fid]
@@ -2520,6 +2538,11 @@ class Graph:
                 if not orgs:
                     continue
                 G_fn = self._pp_guards(body, ftext, repo)
+                if "__proto__" not in G_fn:     # 같은 파일 도우미(경로 분할 tokenize 등)가 위험 키를 차단하면 그 결과 키도 안전
+                    for f2 in fids:
+                        nm2 = self.funcs[f2]["name"]
+                        if f2 != fid and nm2 and nm2.isidentifier() and re.search(rf"(?<![\w$.]){re.escape(nm2)}\s*\(", body):
+                            G_fn |= self._pp_guards(self._fn_src(self.funcs[f2]), ftext, repo)
                 hits = []
                 for ofid, (kind, obody) in orgs:
                     G = G_fn | self._pp_guards(obody, ftext, repo)
@@ -2529,9 +2552,16 @@ class Graph:
                     continue
                 ofid, kind, G = hits[0]
                 for k, a in keyed:
-                    kvar = re.match(r"^[\w$.]+\[([\w$.]+)\]$", k).group(1)
-                    if kvar not in kv:
-                        continue
+                    km = re.match(r"^[\w$.]+\[([\w$.]+)\]$", k)
+                    if km:
+                        kvar = km.group(1)
+                        if kvar not in kv:
+                            continue
+                    else:                                          # X[A[i]] — A 가 경로 배열 (다른 곳에서 v = A[..] 가 키 변수)
+                        kvar = k[k.find("[") + 1:-1]
+                        arr = kvar.split("[", 1)[0]
+                        if not any(m.group(1) in kv for m in re.finditer(rf"\b(\w+)\s*=\s*{re.escape(arr)}\s*\[", body)):
+                            continue
                     rhs = (a.get("text") or "").strip()
                     if re.match(r"^(\{\s*\}|\[\s*\]|['\"`\d]|true|false|null|undefined)", rhs):
                         continue                                   # 빈 객체/리터럴 초기화는 오염 값이 아님
@@ -2558,6 +2588,57 @@ class Graph:
     _LT_FOROF = re.compile(r"for\s*\(\s*(?:const|let|var)\s+([\w$]+)\s+of\s+([\w$.]+)")
     _LT_IDENT = re.compile(r"[\w$]+")
     _LT_DOTTED = re.compile(r"[\w$.]+")
+
+    @classmethod
+    def _ts_uncast(cls, s: str) -> str:
+        """TS 형 단언 괄호 제거: '(target as any)[key]' → 'target[key]' (괄호 안에 괄호가 없는 구간만, 한 번 훑기 = 선형)"""
+        if " as " not in s:
+            return s
+        out, last, opn = [], 0, -1
+        for i, ch in enumerate(s):
+            if ch == "(":
+                opn = i
+            elif ch == ")":
+                if opn >= 0:
+                    inner = s[opn + 1:i]
+                    if " as " in inner:
+                        head = inner.split(" as ", 1)[0].strip()
+                        if head and cls._LT_DOTTED.fullmatch(head):
+                            p = opn - 1
+                            while p >= 0 and s[p] in " \t":
+                                p -= 1
+                            call = p >= 0 and (s[p].isalnum() or s[p] in "_$)]?.")
+                            out.append(s[last:opn + 1] if call else s[last:opn])   # f(x as T) → f(x) / (x as T) → x
+                            out.append(head + (")" if call else ""))
+                            last = i + 1
+                opn = -1
+        out.append(s[last:])
+        return "".join(out)
+
+    @classmethod
+    def _assign_spread_writes(cls, body: str, base_line: int) -> list:
+        """Object.assign(X, { [k]: v }) = X[k] = v (계산 키 객체 리터럴 병합) → [(X[k], {text: v, line})]"""
+        res = []
+        for li, ln in enumerate(body.split("\n")):
+            p = ln.find("Object.assign(")
+            if p < 0:
+                continue
+            args = cls._call_args(ln, p + len("Object.assign")) or []
+            if len(args) < 2 or not cls._LT_DOTTED.fullmatch(args[0]):
+                continue
+            for a in args[1:]:
+                a = a.strip()
+                if not (a.startswith("{") and a.endswith("}")):
+                    continue
+                inner = a[1:-1].strip()
+                if not inner.startswith("["):
+                    continue
+                e = inner.find("]")
+                k = inner[1:e].strip() if e > 0 else ""
+                rest = inner[e + 1:].lstrip() if e > 0 else ""
+                if cls._LT_DOTTED.fullmatch(k) and rest.startswith(":") and "," not in rest:
+                    res.append((f"{args[0]}[{k}]", {"text": rest[1:].strip(), "line": base_line + li}))
+        return res
 
     @classmethod
     def _lt_decl(cls, ln: str):
@@ -2618,6 +2699,82 @@ class Graph:
                 cur.append(ch)
         return None
 
+    def _proto_nested_assign_sinks(self, seen_line: set) -> None:
+        """프로토타입 오염 — 2단 계산 키 쓰기 A[k1][k2] = v (CodeQL js/prototype-polluting-assignment 의 기본 모델):
+        k1, k2 가 모두 함수 입력(파라미터·그 속성·입력 키 순회 변수)에서 오면 k1='__proto__' 일 때 A[k1] = Object.prototype,
+        k2 쓰기가 전역 프로토타입을 오염. 'k in A' 는 상속 속성도 참이라 차단이 아님 → hasOwnProperty/Object.hasOwn,
+        __proto__ 차단, Object.create(null)/Map 대상이 있으면 제외."""
+        ftexts: dict = {}
+        for fid, fn in self.funcs.items():
+            if fn["lang"] not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
+                continue
+            file = fn["file"]
+            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+                continue
+            hits = []
+            for k, lst in (fn.get("assigns") or {}).items():
+                kk = re.sub(r"\s+", "", self._ts_uncast(k))
+                if kk.count("[") != 2 or not kk.endswith("]"):
+                    continue
+                i1 = kk.find("[")
+                j1 = kk.find("]", i1)
+                base, k1 = kk[:i1], kk[i1 + 1:j1]
+                rest = kk[j1 + 1:]
+                if not (rest.startswith("[") and base and self._LT_DOTTED.fullmatch(base)):
+                    continue
+                k2 = rest[1:-1]
+                if not (self._LT_DOTTED.fullmatch(k1) and self._LT_DOTTED.fullmatch(k2)) or k1 == k2 or \
+                        k1[0].isdigit() or k2[0].isdigit():
+                    continue
+                for a in lst:
+                    rhs = (a.get("text") or "").strip()
+                    if rhs and not re.match(r"^(\{\s*\}|\[\s*\]|['\"`\d]|true|false|null|undefined)", rhs):
+                        hits.append((kk, base, k1, k2, a))
+                        break
+            if not hits:
+                continue
+            body = self._ts_uncast(self._fn_src(fn))
+            kv, _enum = self._pp_keyvars(fn, body)
+            params = set(fn.get("params") or [])
+
+            def from_input(k):
+                return k in kv or k.split(".")[0] in params
+
+            hits = [h for h in hits if from_input(h[2]) and from_input(h[3])]
+            if not hits:
+                continue
+            if "hasOwnProperty" in body or "Object.hasOwn" in body or "hasOwn(" in body:
+                continue
+            key = (fn["repo"], file)
+            if key not in ftexts:
+                ftexts[key] = "\n".join(self._file_lines(*key))
+            ftext = ftexts[key]
+            if "__proto__" in self._pp_guards(body, ftext, fn["repo"]):
+                continue
+            for kk, base, k1, k2, a in hits:
+                leaf = base.split(".")[-1]
+                if re.search(rf"\b{re.escape(leaf)}\s*=\s*(?:Object\.create\(\s*null\s*\)|new\s+Map\b)", ftext):
+                    continue
+                line = a.get("line") or fn.get("line") or 1
+                old = None
+                if (fid, line, "PROTO") in seen_line:          # 같은 줄의 일반 js-proto-assign(소스 필요) 은 이 규칙으로 교체
+                    old = next((i for i, s in enumerate(self.sinks) if s.get("fid") == fid and s.get("line") == line
+                                and s.get("cat") == "PROTO"), None)
+                    if old is None or self.sinks[old].get("rule") != "js-proto-assign":
+                        continue
+                seen_line.add((fid, line, "PROTO"))
+                if old is not None:
+                    self.sinks.pop(old)
+                self.sinks.append({"fid": fid, "rule": "js-proto-nested-assign", "cat": "PROTO", "sev": "high", "file": file,
+                                   "line": line, "code": f"{kk} = {(a.get('text') or '')[:120]}", "repo": fn["repo"],
+                                   "args": [{"text": k1, "idents": [k1.split('.')[0]], "literal": False, "sources": [], "calls": [],
+                                             "free": [k1.split('.')[0]]}],
+                                   "require_source": False, "lib_fallback": True,
+                                   "detail": f"{fn['name']}() 가 입력에서 나온 두 키로 {base}[{k1}][{k2}] 에 씀 · {k1}='__proto__' 이면 "
+                                             f"{base}[{k1}] = Object.prototype → {k2} 쓰기가 전역 프로토타입 오염 "
+                                             "('in' 검사는 상속 속성도 참이라 차단 아님 · hasOwnProperty/__proto__ 차단 또는 Object.create(null)/Map 필요)"})
+                break
+
     def _proto_lookup_target_sinks(self, seen_line: set) -> None:
         """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
         C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
@@ -2628,7 +2785,7 @@ class Graph:
             if fn["lang"] in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
                 by_file[(fn["repo"], fn["file"])].append(fid)
         for (repo, file), fids in by_file.items():
-            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file):
+            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
                 continue
             # F 이름 → 속성을 쓰는 파라미터 위치 (같은 파일에 이름이 하나뿐인 함수만)
             names = defaultdict(list)
@@ -2946,6 +3103,7 @@ class Graph:
         self._hardcoded_cred_args(seen_line)
         self._proto_assign_sinks(seen_line)
         self._proto_lookup_target_sinks(seen_line)
+        self._proto_nested_assign_sinks(seen_line)
         self._regex_literal_sinks(seen_line)
         self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)

@@ -83,6 +83,30 @@ class State:
         self.only: str | None = None
         self.review = None       # AI 검증 작업 (분석 작업과 별도로 동시에 돌 수 있음)
         self.review_stop = False
+        self._delta_cache: dict = {}   # (기준 회차, 현재 회차) → 비교 결과
+
+    def delta(self, base_id: str) -> dict | None:
+        """이전 회차(base_id)와 지금 불러온 회차를 취약점 지문으로 비교 (analyzer/delta.py)"""
+        from . import delta as DL
+        ck = (base_id, self.run_id, len(self.candidates))
+        if ck in self._delta_cache:
+            return self._delta_cache[ck]
+        base = None
+        bp = self.out / "runs" / base_id / "candidates.json"
+        if bp.exists():
+            base = json.loads(bp.read_text(encoding="utf-8"))
+        else:
+            from . import db as DBM
+            d = DBM.get()
+            if d is not None:
+                with d.lock:
+                    rows = d.con.execute("SELECT data FROM candidates WHERE run_id=?", (base_id,)).fetchall()
+                base = [json.loads(r[0]) for r in rows] if rows else None
+        if base is None:
+            return None
+        res = DL.compare(base, self.candidates)
+        self._delta_cache = {ck: res}
+        return res
 
     # ------------------------------------------------------------------ jobs
     def start_job(self, kind: str, fn, *args) -> dict:
@@ -920,6 +944,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             cs = self._candidates({**(b.get("filter") or {}), "limit": "1000000"}, raw=True)
         vds = RV.verdicts()
+        flt = b.get("filter") or {}
+        dres = st.delta(flt["base"]) if flt.get("base") and flt.get("base") != st.run_id else None
         rows = []
         for c in cs:
             cur = (vds.get(c["key"]) or {}).get("current") or {}
@@ -927,6 +953,7 @@ class Handler(BaseHTTPRequestHandler):
             facts = c.get("facts") or {}
             inputs = facts.get("inputs") or []
             rows.append({
+                "delta": (dres["status"].get(c["key"], "new") if dres else ""),
                 "key": c["key"], "type": c["type"], "category": c["cat"], "origin": c.get("origin", "code"),
                 "title": c["title"], "repo": c["repo"], "file": c["file"], "line": c["line"], "function": c.get("fn", ""),
                 "method": en.get("method", ""), "path": en.get("path", ""), "external_paths": en.get("external_paths", []),
@@ -959,7 +986,7 @@ class Handler(BaseHTTPRequestHandler):
                               {"Content-Disposition": f'attachment; filename="results-{stamp}.sarif"'})
         if b.get("format") == "csv":
             buf = io.StringIO()
-            cols = ["key", "type", "category", "origin", "title", "repo", "file", "line", "function", "method", "path",
+            cols = (["delta"] if dres else []) + ["key", "type", "category", "origin", "title", "repo", "file", "line", "function", "method", "path",
                     "external_paths", "exposure", "auth", "inputs", "extra_fields", "sensitive_fields", "flags",
                     "request_template", "payload_class", "oracle", "sink_code", "path_text",
                     "review_verdict", "review_confidence", "review_reason", "review_test_request"]
@@ -976,7 +1003,9 @@ class Handler(BaseHTTPRequestHandler):
             data = ("\ufeff" + buf.getvalue()).encode("utf-8")
             return self._send(200, data, "text/csv; charset=utf-8",
                               {"Content-Disposition": f'attachment; filename="candidates-{stamp}.csv"'})
-        data = json.dumps({"exported_at": stamp, "run_id": st.run_id, "count": len(rows), "candidates": rows},
+        data = json.dumps({"exported_at": stamp, "run_id": st.run_id, "count": len(rows),
+                           **({"baseline_run": flt.get("base"), "delta_mode": flt.get("delta", "new"), "delta_stats": dres["stats"]}
+                              if dres else {}), "candidates": rows},
                           ensure_ascii=False, indent=1).encode("utf-8")
         return self._send(200, data, "application/json; charset=utf-8",
                           {"Content-Disposition": f'attachment; filename="candidates-{stamp}.json"'})
@@ -987,7 +1016,13 @@ class Handler(BaseHTTPRequestHandler):
         ty, pr, repo, qq, rv, cat = (q.get(k, "") for k in ("type", "prio", "repo", "q", "review", "cat"))
         res = []
         org = q.get("origin", "")
+        from . import delta as DL
+        dres = st.delta(q["base"]) if q.get("base") and q.get("base") != st.run_id else None
+        dstat = dres["status"] if dres else None
+        dmode = q.get("delta", "new")
         for c in st.candidates:
+            if dstat is not None and not DL.wanted(dstat.get(c["key"], "new"), dmode):
+                continue
             cur = (vds.get(c["key"]) or {}).get("current")
             eff = (cur or {}).get("priority") or c["priority"]
             if ty and c["type"] != ty or pr and eff != pr or repo and c["repo"] != repo or cat and c["cat"] != cat:
@@ -1009,10 +1044,11 @@ class Handler(BaseHTTPRequestHandler):
         for c in st.candidates:
             cur = (vds.get(c["key"]) or {}).get("current")
             rstat[cur["verdict"] if cur else "미검증"] = rstat.get(cur["verdict"] if cur else "미검증", 0) + 1
-        return {"total": len(res), "counts": counts, "review_stats": rstat,
+        return {"total": len(res), "counts": counts, "review_stats": rstat, "delta_stats": dres["stats"] if dres else None,
                 "facets": {"type": sorted({c["type"] for c in st.candidates}), "repo": sorted({c["repo"] for c in st.candidates}),
                            "cat": sorted({c["cat"] for c in st.candidates})},
-                "items": [{"key": c["key"], "type": c["type"], "cat": c["cat"], "priority": (cur or {}).get("priority") or c["priority"],
+                "items": [{"key": c["key"], "delta": dstat.get(c["key"]) if dstat is not None else None,
+                           "type": c["type"], "cat": c["cat"], "priority": (cur or {}).get("priority") or c["priority"],
                            "code_priority": c["priority"], "origin": c.get("origin", "code"), "duplicate_of": (cur or {}).get("duplicate_of"),
                            "score": c["score"],
                            "title": c["title"], "repo": c["repo"], "file": c["file"], "line": c["line"], "fn": c["fn"],

@@ -294,6 +294,8 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
         <select class="f" id="rtype"><option value="">종류 전체</option></select>
         <select class="f" id="rrev"><option value="">검증 상태 전체</option><option value="none">미검증</option><option value="any">검증됨</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">오탐</option><option value="UNSURE">판단 보류</option></select>
         <select class="f full" id="rrepo"><option value="">레포 전체</option></select>
+        <select class="f" id="rbase" title="이전 회차와 취약점 지문(종류·위치 이름·코드)으로 비교 — 줄 번호가 밀려도 같은 취약점은 빠짐"><option value="">비교 안 함 (전체)</option></select>
+        <select class="f" id="rdelta" title="비교 기준 회차가 있을 때 보여 줄 것"><option value="new">신규 + 코드 변경</option><option value="new_only">완전 신규만</option><option value="changed">코드 변경만</option><option value="same">이전과 동일</option><option value="all">전체 (상태 표시)</option></select>
       </div>
       <div class="small" style="padding:6px 12px;border-bottom:1px solid var(--line)" id="rcount"></div>
       <div class="selbar"><label title="지금 목록 전체 선택/취소"><input type="checkbox" id="rall"> 전체</label><span id="rsel" class="small">선택 0건</span>
@@ -1352,18 +1354,23 @@ function updateSel(){
 }
 async function initReview(){
   if (reviewInit) return; reviewInit = true;
-  ["#rq", "#rtype", "#rrev", "#rrepo"].forEach(s => $(s).addEventListener("input", debounce(() => loadCands(false), 200)));
+  ["#rq", "#rtype", "#rrev", "#rrepo", "#rbase", "#rdelta"].forEach(s => $(s).addEventListener("input", debounce(() => loadCands(false), 200)));
+  try { const runs = await jget("/api/runs"); const keep = $("#rbase").value;
+    $("#rbase").innerHTML = `<option value="">비교 안 함 (전체)</option>` + runs.filter(x => x.id !== lastRun && x.summary).map(x => `<option value="${esc(x.id)}">이전 회차: ${esc(x.id)} (${x.summary.candidates ?? "-"}건)</option>`).join("");
+    $("#rbase").value = keep; } catch(e) {}
   await loadCands(true);
 }
-function candFilter(){ const t = $("#rtype").value; return {q:$("#rq").value, type:t === "__ai" ? "" : t, origin:t === "__ai" ? "ai" : "", review:$("#rrev").value, repo:$("#rrepo").value}; }
+function candFilter(){ const t = $("#rtype").value; return {q:$("#rq").value, type:t === "__ai" ? "" : t, origin:t === "__ai" ? "ai" : "", review:$("#rrev").value, repo:$("#rrepo").value, base:$("#rbase").value, delta:$("#rdelta").value}; }
+const DLL = {new:"신규", changed:"코드 변경", same:"이전과 동일"};
 async function loadCands(first){
   let r; try { r = await API.candidates({...candFilter(), limit:3000}); } catch(e) { $("#rlist").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (first) { const t = $("#rtype").value, rp = $("#rrepo").value; fillSel($("#rtype"), [...r.facets.type, "__ai"], x => x === "__ai" ? "AI 가 추가로 찾은 후보" : (TL[x] || x)); fillSel($("#rrepo"), r.facets.repo); $("#rtype").value = t; $("#rrepo").value = rp; }
   $("#rcount").innerHTML = `${r.total.toLocaleString()}건 · ` + Object.entries(r.counts).map(([k, v]) => `${TL[k] || k} ${v}`).join(" · ")
-    + `<br>검증: ` + Object.entries(r.review_stats || {}).map(([k, v]) => `${RVL[k] || k} ${v}`).join(" · ");
+    + `<br>검증: ` + Object.entries(r.review_stats || {}).map(([k, v]) => `${RVL[k] || k} ${v}`).join(" · ")
+    + (r.delta_stats ? `<br>이전 회차 대비: <b>신규 ${r.delta_stats.new.toLocaleString()}</b> · 코드 변경 ${r.delta_stats.changed.toLocaleString()} · 동일 ${r.delta_stats.same.toLocaleString()} · 해소 ${r.delta_stats.gone.toLocaleString()} (내보내기는 지금 보이는 목록만)` : "");
   rItems = r.items;
   $("#rlist").innerHTML = r.items.map(c => `<div class="item${curC && curC.key === c.key ? " on" : ""}" data-key="${c.key}">
-    <div class="t"><input type="checkbox" class="rck" data-key="${c.key}" data-type="${c.type}" data-repo="${esc(c.repo)}" title="검증 대상으로 선택"><span class="badge p-${c.priority}" title="${c.code_priority && c.code_priority !== c.priority ? "코드 " + c.code_priority + " → AI 조정 " + c.priority : ""}">${c.priority}${c.code_priority && c.code_priority !== c.priority ? "*" : ""}</span>${c.origin === "ai" ? '<span class="badge b-INTERNAL">AI 발견</span>' : ""}${c.duplicate_of ? '<span class="badge b-cat" title="' + esc(c.duplicate_of) + '">중복</span>' : ""}<span class="badge b-cat">${esc(TL[c.type] || c.type)}</span>${c.type === "INJECTION" || c.type === "TEMPLATE" ? `<span class="badge b-cat">${esc(c.cat)}</span>` : ""}
+    <div class="t"><input type="checkbox" class="rck" data-key="${c.key}" data-type="${c.type}" data-repo="${esc(c.repo)}" title="검증 대상으로 선택">${c.delta && c.delta !== "same" ? `<span class="badge ${c.delta === "new" ? "b-high" : "b-cat"}">${DLL[c.delta]}</span>` : ""}<span class="badge p-${c.priority}" title="${c.code_priority && c.code_priority !== c.priority ? "코드 " + c.code_priority + " → AI 조정 " + c.priority : ""}">${c.priority}${c.code_priority && c.code_priority !== c.priority ? "*" : ""}</span>${c.origin === "ai" ? '<span class="badge b-INTERNAL">AI 발견</span>' : ""}${c.duplicate_of ? '<span class="badge b-cat" title="' + esc(c.duplicate_of) + '">중복</span>' : ""}<span class="badge b-cat">${esc(TL[c.type] || c.type)}</span>${c.type === "INJECTION" || c.type === "TEMPLATE" ? `<span class="badge b-cat">${esc(c.cat)}</span>` : ""}
       ${c.exposure ? `<span class="badge b-${c.exposure}">${VL[c.exposure] || c.exposure}</span>` : ""}${authBadge(c.auth)}${revBadge(c.review)}<span class="score">${c.score}</span></div>
     <div class="fn">${esc(c.title)}</div><div class="loc">${esc(c.repo)} · ${esc(short(c.file))}:${c.line}</div>
     ${(c.flags || []).slice(0, 2).map(f => `<div class="flagline">${esc(f)}</div>`).join("")}</div>`).join("") || `<div class="empty">조건에 맞는 후보 없음</div>`;

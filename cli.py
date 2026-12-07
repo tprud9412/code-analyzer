@@ -6,6 +6,8 @@
   python cli.py analyze   --root ./repos --out ./output          # 콜그래프 + sink 역추적 + report.html
   python cli.py trace     --root ./repos group/repo/src/A.java:120 # 특정 위치를 sink로 보고 역추적
   python cli.py all       --gitlab ... --group ... --dest ./repos --out ./output
+  python cli.py analyze   ./repos --out ./output2 --baseline ./output   # 분석 후 이전 회차와 비교 → output2/delta/ 에 신규만
+  python cli.py diff      ./output ./output2 --out ./delta              # 이미 있는 두 결과 비교 → 신규 취약점만 내보내기
 """
 from __future__ import annotations
 
@@ -49,6 +51,13 @@ def main() -> None:
     add_scan(p)
     p.add_argument("folder", nargs="?", type=Path, help="레포들이 들어 있는 폴더 (--root 대신)")
     p.add_argument("--only", help="레포 경로 정규식 (일부만 분석)")
+    p.add_argument("--baseline", type=Path, help="이전 회차 분석 결과 폴더: 끝나면 비교해 신규 취약점만 <out>/delta/ 에 따로 저장")
+    p = sub.add_parser("diff", help="이전/현재 분석 결과를 취약점 지문으로 비교해 신규만 추출 (줄 번호·코드 diff 아님)")
+    p.add_argument("base", type=Path, help="이전 회차 결과 폴더 (candidates.json 이 있는 곳)")
+    p.add_argument("current", type=Path, help="현재 회차 결과 폴더")
+    p.add_argument("--out", type=Path, default=Path("./delta"), help="내보낼 폴더 (new_candidates.json, new.csv, new.sarif, delta.json)")
+    p.add_argument("--mode", default="new", choices=["new", "new_only", "changed", "all"],
+                   help="new=신규+코드가 바뀐 것(기본), new_only=완전 신규만, changed=코드가 바뀐 것만, all=전체에 상태 표시")
     p = sub.add_parser("serve", help="로컬 웹 대시보드 (127.0.0.1 전용)")
     p.add_argument("folder", nargs="?", type=Path, help="시작하면서 바로 분석할 폴더 (선택)")
     p.add_argument("--out", default="./output", type=Path)
@@ -74,6 +83,12 @@ def main() -> None:
         if not args.gitlab or not args.group:
             ap.error("--gitlab 과 --group (또는 GITLAB_URL/GITLAB_GROUP) 이 필요합니다")
         fetch.fetch_all(args.gitlab, args.group, args.dest, 8 if args.cmd == "all" else args.workers)
+    if args.cmd == "diff":
+        from analyzer.delta import write_delta
+        s = write_delta(args.base, args.current, args.out, args.mode)
+        print(f"[diff] 이전 {s['base_total']:,} → 현재 {s['total']:,} : 신규 {s['new']:,} · 코드 변경 {s['changed']:,} · "
+              f"동일 {s['same']:,} · 해소 {s['gone']:,}  → {args.out} 에 {s['exported']:,}건 내보냄")
+        return
     if args.cmd == "serve":
         from analyzer.server import serve
         serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load)
@@ -86,6 +101,11 @@ def main() -> None:
     if args.cmd in ("analyze", "all"):
         from analyzer.code.run import analyze
         analyze(root, args.out, args.workers, getattr(args, "only", None))
+        if getattr(args, "baseline", None):
+            from analyzer.delta import write_delta
+            s = write_delta(args.baseline, args.out, args.out / "delta")
+            print(f"[delta] 이전 회차 대비 신규 {s['new']:,} · 코드 변경 {s['changed']:,} · 동일 {s['same']:,} · 해소 {s['gone']:,}"
+                  f" → {args.out / 'delta'}")
     if args.cmd == "trace":
         from analyzer.code.run import trace
         trace(root, args.out, args.locations, args.workers)

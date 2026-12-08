@@ -239,3 +239,68 @@ d34(22/61)보다 +3 이므로 **통과**다. 1장의 미결 과제는 이것으�
 - `bench/az_merge.py`, `bench/mk_fetch_plan.py` — 6장 참고.
 - 개발 사본에 `.venv` 가 없으면 저장소 venv 를 쓰도록 모든 벤치 스크립트에 폴백 추가
   (`CA=<ca_devNN>` 로 돌릴 때 전부 FAIL 나던 문제).
+
+---
+
+## 8. 규칙 고도화 2차 (2026-12-08, d41) — 31/61 → 38/61
+
+`reg_guard.py c2_d37.json c2_d41.json --allow-still CVE-2026-48713` → **놓침 0건**.
+
+| 지표 | d37 | d41 |
+|---|---|---|
+| strict | 31/61 (51%) | **38/61 (62%)** |
+| loose | 33/61 | 40/61 (66%) |
+| java | 8/15 | 13/15 (87%) |
+| js | 12/23 | 17/23 (74%) |
+| python | 6/19 | 7/19 (37%) |
+| 정답 파일 적중(후보) | 5.3% | 5.7% |
+| 정답 파일 밖 후보 | 4848 | 4880 (+32) |
+
+### 8.1 새로 잡은 7건
+
+| CVE | 패키지 | 규칙 | 근거 |
+|---|---|---|---|
+| 111764 | a2a-java | `optional-authz-provider` | CWE-636 fail-open |
+| 85058 | moquette | `helper-sibling-missing-authz` | CWE-862 · 일탈 동작 |
+| 59954 / 59955 | apollo | `auth-path-parsed-identity` | CWE-289 |
+| 56091 | shiro-guice | `resolver-normalization-mismatch` | CWE-41 경로 동등성 |
+| 71553 | apostrophe | `js-proto-inherited-walk` | CWE-1321 |
+| 48714 | i18next-http-middleware | 같은 규칙 (`js-proto-inherited-walk`) | 추가 작업 없이 커버 |
+
+- **`optional-authz-provider`** — `if (P != null && !P.check(...)) 거부` 형태. 공급자가 주입되지 않으면 거부
+  분기가 실행되지 않아 무검사 통과. 기존 `optional-signature-check` 는 python/js 의 요청 서명만 다뤘다.
+  a2a-java 에서 5곳 탐지, 정답 파일 외 1건(`SimpleRequestContextBuilder`)도 같은 결함의 실제 사례였다.
+- **`helper-sibling-missing-authz`** — 같은 클래스에서 같은 내부 헬퍼를 부르는 메서드 3개 이상 중 60% 이상·2개
+  이상이 권한 필드로 검사하는데 한쪽만 안 함. 기존 `sibling-missing-authz` 는 '같은 시그니처 공개 API 5개 이상'
+  을 요구해 이 형태를 놓쳤다.
+- **`auth-path-parsed-identity`** — 인증 필터가 `getServletPath()` 를 `substringBetween` 으로 잘라 주체 식별자를
+  만들고 같은 클래스가 그 식별자로 비밀키를 찾는 경우. 핸들러가 해석한 값과 달라질 수 있다.
+  파싱 결과를 형식 검증(`validate*`/`isValid*`)에 통과시키면 제외 — apollo 수정이 그 형태라 post 가 깨끗해진다.
+- **`resolver-normalization-mismatch`** — 같은 인터페이스를 구현하는 경로 매칭기 중 일부만 정규화
+  (끝 슬래시 제거·소문자화·디코딩). 정규화하지 않는 구현에서 `/admin/` 같은 변형이 체인에 안 걸려 필터를 건너뛴다.
+- **`js-proto-inherited-walk`** — 분할한 경로 세그먼트로 `o = o[p]` 를 걸어 내려가면서 own 속성 확인이 없는 함수.
+  **차단 목록이 있는 함수만** 대상으로 한다 = 작성자가 경로를 신뢰하지 않는데도 상속 속성을 탄 경우
+  (차단 목록이 아예 없는 경로 걷기는 기존 `js-proto-key-assign` 이 담당). 같은 파일의 own 확인 도우미
+  (`ownProperty(o, p)` 류)를 부르면 제외 — 이게 없을 때 apostrophe post 가 남았다.
+  7장의 `js-proto-inherited-descend`(for-in + `k in target`) 와 같은 원인의 다른 형태다.
+
+### 8.2 CVE-2026-48713 이 post 에도 남는 이유 (의도된 동작)
+i18next-fs-backend 의 수정은 `UNSAFE_KEYS.indexOf(key) > -1` **차단 목록만** 추가했고 own 속성 확인은 없다.
+`getLastOfPath` 는 여전히 `object = object[key]` 로 상속 속성을 타므로, `toString` 같은 세그먼트로
+`Object.prototype.toString`(프로세스 공유 함수 객체)에 도달해 `obj[k] = newValue` 로 그 속성을 덮어쓸 수 있다.
+apostrophe 가 `ownProperty` 로 고친 것과 같은 약점이 남아 있다 → **불완전한 수정을 올바르게 지적한 것**이라
+`--allow-still CVE-2026-48713` 로 예외 처리했다. (오탐으로 처리해 규칙을 약화시키면 안 된다.)
+
+### 8.3 다음 단계 (우선순위 순)
+
+1. **같은 저장소의 DB/명령 래퍼를 sink 로 자동 승격** — 실제 코드베이스 재현율의 가장 큰 공백.
+   지금은 `wrapper_candidates.csv` 로 수동 규칙 YAML 만 제안한다. 예: yeswiki CVE-2026-52763 은
+   `$this->dbService->loadAll('... $minDate ...')` 가 sink 로 인식되지 않아 미탐 (froxlor 54348 도 같은 계열).
+   정밀도 위험이 가장 크므로 전체 실행 + `reg_guard` 로 노이즈 증가를 반드시 측정한다.
+2. **`reduce` 경로 걷기를 기원으로 인정** — jsondiffpatch CVE-2026-8657 은 쓰기가
+   `(parent as Record<string, unknown>)[last] = clone(value)` 인데 컨테이너를 만드는 `get()` 이
+   `parts.reduce((acc, key) => acc[key])` 형태라 기존 '경로 걷기 기원'(`cur = cur[k]` 루프) 판정에 안 걸린다.
+3. **django admin 객체 수준 인가** — djangocms-moderation CVE-2026-69139 는 이미 loose 로 탐지된다.
+   후보를 admin 메서드(`changelist_view` 등)에 귀속시키면 STRICT 가 될 가능성이 있다.
+4. 남은 PROTO: 104849(파라미터 구조분해 가젯 — `withNullPrototype(options)` 수정),
+   45302(키가 `pathPart.path` 점 표기라 키 변수 판정에서 빠짐), 54639(후보가 400·412줄, 정답은 435~590).

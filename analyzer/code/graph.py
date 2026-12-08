@@ -2121,7 +2121,11 @@ class Graph:
         self._stapler_perm_sinks()
         self._unawaited_auth_sinks()
         self._optional_sig_sinks()
+        self._optional_authz_sinks()
         self._deviant_guard_sinks()
+        self._helper_authz_sinks()
+        self._path_parsed_identity_sinks()
+        self._norm_mismatch_sinks()
         self._dup_route_authz_sinks()
         self._empty_set_authz_sinks()
         self._proto_gadget_sinks()
@@ -2969,6 +2973,77 @@ class Graph:
             self.sinks[:] = keep
             print(f"[graph] 빌드 산출물에 중복된 프로토타입 오염 후보 {dropped}개 제외 (원본 src/lib 쪽만 보고)")
 
+    _PIW_OWNFN = re.compile(r"(?i)ownprop|hasown|isown|ownkey")   # own 속성 확인 도우미 이름
+
+    def _proto_inherited_walk_sinks(self, seen_line: set) -> None:
+        """분할한 경로 세그먼트로 o = o[p] 를 걸어 내려가는데 own 속성 확인이 없는 함수.
+        차단 목록(__proto__ 등)은 상속 속성 통로를 막지 못한다 (CWE-1321)."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
+                continue
+            if self._NONPROD_PATH.search(fn["file"]) or self._NONPROD_DIR2.search(fn["file"]):
+                continue
+            body = self._ts_uncast(self._fn_src(fn) or "")
+            if ".split(" not in body or "[" not in body:
+                continue
+            if self._PID_OWN.search(body):
+                continue                                   # own 속성 확인이 이미 있다
+            # 같은 파일 도우미가 own 속성을 확인하고 그 도우미를 부르면 안전 (apostrophe ownProperty(o, p))
+            calls = self._calls_by_caller.get(fid, [])
+            if any(self._PIW_OWNFN.search(c.get("name") or "") for c in calls):
+                continue
+            helpers = {self.funcs[f]["name"]: f for f in self.funcs
+                       if self.funcs[f].get("file") == fn["file"] and self.funcs[f].get("repo") == fn["repo"]}
+            if any(self._PID_OWN.search(self._fn_src(self.funcs[helpers[c["name"]]]) or "")
+                   for c in calls if c.get("name") in helpers):
+                continue
+            # 외부에서 받은 경로 문자열을 분할한 변수 (파라미터에서 온 것만)
+            params = set(fn.get("params") or [])
+            if not params:
+                continue
+            segs = {v for v in self._assigned_before(body, re.compile(r"\.split\("), allow_eq=True) if v}
+            if not segs:
+                continue
+            # 위험 이름 차단 목록이 있는 함수만 본다 = 작성자가 경로를 신뢰하지 않는데도 상속 속성을 탄 경우.
+            # 차단 목록이 아예 없는 경로 걷기는 기존 js-proto-key-assign(경로 걷기 기원)이 담당한다.
+            ftext = "\n".join(self._file_lines(fn["repo"], fn["file"]) or [])
+            if "__proto__" not in self._pp_guards(body, ftext, fn["repo"]):
+                continue
+            kv, _enum = self._pp_keyvars(fn, body)
+            assigns = fn.get("assigns") or {}
+            for v, lst in assigns.items():
+                vv = re.sub(r"\s+", "", self._ts_uncast(v))
+                if not re.match(r"^[\w$.]+$", vv):
+                    continue
+                for a in lst:
+                    rhs = re.sub(r"\s+", "", self._ts_uncast(a.get("text") or ""))
+                    if not rhs.startswith(vv + "["):        # o = o[p] 형태의 하향 이동
+                        continue
+                    key = rhs[len(vv) + 1:].rsplit("]", 1)[0]
+                    if key not in kv and key.split("[")[0] not in segs:
+                        continue
+                    line = a.get("line") or fn["line"]
+                    if (fid, line, "PROTO") in seen_line:
+                        continue
+                    seen_line.add((fid, line, "PROTO"))
+                    lines = self._file_lines(fn["repo"], fn["file"]) or []
+                    self.sinks.append({"fid": fid, "rule": "js-proto-inherited-walk", "cat": "PROTO", "sev": "high",
+                                       "file": fn["file"], "line": line, "repo": fn["repo"],
+                                       "args": [{"text": key, "idents": [key], "literal": False,
+                                                 "sources": [], "calls": [], "free": [key]}],
+                                       "require_source": False, "lib_fallback": True,
+                                       "code": (lines[line - 1].strip()[:200] if 0 < line <= len(lines) else f"{vv} = {rhs}"),
+                                       "detail": f"{fn['name']}() 가 분할한 경로 세그먼트 {key} 로 {vv} = {vv}[{key}] 를 걸어 "
+                                                 f"내려가는데 own 속성 확인이 없다 — 위험 이름을 차단 목록으로 막아도 "
+                                                 f"'toString.call' 처럼 상속 속성을 타면 프로세스가 공유하는 내장 객체"
+                                                 f"(Object.prototype 등)에 도달해 덮어쓸 수 있다 "
+                                                 f"(Object.hasOwn({vv}, {key}) 확인 필요 · CWE-1321)"})
+                    n += 1
+                    break
+        if n:
+            print(f"[graph] 상속 속성까지 걸어 내려가는 경로 탐색 {n}개")
+
     def _proto_lookup_target_sinks(self, seen_line: set) -> None:
         """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
         C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
@@ -3299,6 +3374,7 @@ class Graph:
         self._proto_lookup_target_sinks(seen_line)
         self._proto_nested_assign_sinks(seen_line)
         self._proto_inherited_descend_sinks(seen_line)
+        self._proto_inherited_walk_sinks(seen_line)
         self._proto_state_key_sinks(seen_line)
         self._drop_bundled_dupe_sinks()
         self._regex_literal_sinks(seen_line)
@@ -4546,6 +4622,252 @@ class Graph:
                 n += 1
         if n:
             print(f"[graph] 같은 경로 다른 핸들러의 인가 누락 후보 {n}개")
+
+    # fail-open 권한 공급자 (CWE-636): 공급자가 null 이면 거부 분기가 실행되지 않아 무검사 통과
+    _OAZ_NULLNE = re.compile(r"!= *null")
+    _OAZ_PROVIDER = re.compile(r"(?i)author|permission|access|policy|guard|security|entitle|acl")
+    _OAZ_CHECK = re.compile(r"(?i)check|authoriz|permit|allow|verify|ensure|^is|^has|^can")
+    _OAZ_DENY = re.compile(r"(?i)throw|forbidden|unauthori|\b403\b|\b401\b|denied|deny\b|AccessDenied|sendError")
+
+    @staticmethod
+    def _oaz_ident_before(s: str, end: int) -> str:
+        """s[:end] 끝에 붙어 있는 식별자(점 포함)를 역방향으로 뽑는다."""
+        while end > 0 and s[end - 1] in " 	":
+            end -= 1                                   # '!= null' 앞의 공백 건너뛰기
+        j = end
+        while j > 0 and (s[j - 1].isalnum() or s[j - 1] in "_$."):
+            j -= 1
+        return s[j:end].strip(".")
+
+    def _optional_authz_sinks(self) -> None:
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "java" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn) or ""
+            if "null" not in body or "if" not in body:
+                continue
+            lines = body.split("\n")
+            for i, ln in enumerate(lines):
+                if "if" not in ln or "null" not in ln and not (i + 1 < len(lines) and "null" in lines[i + 1]):
+                    continue
+                cond = " ".join(lines[i:i + 4])                # 여러 줄 조건
+                for m in self._OAZ_NULLNE.finditer(cond):
+                    v = self._oaz_ident_before(cond, m.start())
+                    if not v or not self._OAZ_PROVIDER.search(v):
+                        continue
+                    # 같은 조건에서 그 공급자의 검사 결과를 부정해 거부하는가: !v.check(...)
+                    neg = cond.find("!" + v + ".")
+                    if neg < 0:
+                        neg = cond.find("! " + v + ".")
+                    if neg < 0:
+                        continue
+                    mname = cond[neg:].split(".", 1)[1].split("(", 1)[0].strip()
+                    if not mname or not self._OAZ_CHECK.search(mname):
+                        continue
+                    if not self._OAZ_DENY.search(" ".join(lines[i:i + 6])):
+                        continue                               # 거부하는 블록이 아니면 해당 없음
+                    # 공급자가 없을 때 거부하는 분기가 따로 있으면 fail-closed
+                    if re.search(re.escape(v) + r"\s*== *null", body) and \
+                            self._OAZ_DENY.search(body[max(0, body.find(v + " == null")):][:240]):
+                        continue
+                    line = (fn.get("line") or 1) + i
+                    if any(s.get("rule") == "optional-authz-provider" and s.get("fid") == fid for s in self.sinks):
+                        continue
+                    self.sinks.append({"fid": fid, "rule": "optional-authz-provider", "cat": "AUTH", "sev": "high",
+                                       "file": fn["file"], "line": line, "repo": fn["repo"], "args": [],
+                                       "lib_fallback": True, "code": ln.strip()[:200],
+                                       "detail": f"{fn['name']}() 는 {v} 가 있을 때만 {mname}() 로 권한을 확인한다 — "
+                                                 f"{v} 가 주입되지 않으면(null) 거부 분기가 아예 실행되지 않아 요청이 "
+                                                 f"무검사로 통과한다 (fail-open · CWE-636). 공급자가 없을 때 거부하거나 "
+                                                 f"'권한 검사 필요' 설정을 기본값으로 둬야 한다"})
+                    n += 1
+        if n:
+            print(f"[graph] 공급자가 없으면 통과하는 권한 검사(fail-open) 후보 {n}개")
+
+    # 같은 내부 헬퍼를 부르는 형제 메서드 중 권한 검사 누락 (Engler et al. SOSP'01 일탈 동작, CWE-862)
+    _HAZ_FIELD = re.compile(r"(?i)author|permission|acl|entitle|access|policy|security")
+    _HAZ_SKIPTYPE = re.compile(r"(?i)^(?:String|int|long|boolean|double|float|char|byte|short|Logger|"
+                               r"List|Set|Map|Collection|Optional|Object)$")
+
+    def _helper_authz_sinks(self) -> None:
+        n = 0
+        for (repo, cname), clist in list(self.classes.items()):
+            for cc in clist:
+                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                    continue
+                fields = cc.get("fields") or {}
+                afields = [f for f, ty in fields.items()
+                           if (self._HAZ_FIELD.search(f) or self._HAZ_FIELD.search(str(ty)))
+                           and not self._HAZ_SKIPTYPE.match(str(ty))]
+                if not afields:
+                    continue
+                mids = [m for m in (cc.get("methods") or []) if m in self.funcs]
+                if len(mids) < 4:
+                    continue
+                own = {self.funcs[m]["name"] for m in mids}
+                checks, calls_of = {}, {}
+                for m in mids:
+                    cl = self._calls_by_caller.get(m, [])
+                    calls_of[m] = cl
+                    checks[m] = any((c.get("recv") or "") in afields or
+                                    any(f + "." + (c.get("name") or "") in (c.get("code") or "") for f in afields)
+                                    for c in cl)
+                # 내부 헬퍼별로 호출자를 모은다
+                by_helper = defaultdict(list)
+                for m in mids:
+                    for c in calls_of[m]:
+                        if (c.get("name") or "") in own and c["name"] != self.funcs[m]["name"]:
+                            by_helper[c["name"]].append((m, c))
+                for helper, lst in by_helper.items():
+                    callers = {m for m, _c in lst}
+                    if len(callers) < 3:
+                        continue
+                    guarded = {m for m in callers if checks[m]}
+                    if len(guarded) < 2 or len(guarded) < 0.6 * len(callers):
+                        continue
+                    for m, c in lst:
+                        if m in guarded:
+                            continue
+                        nm = self.funcs[m]["name"] or ""
+                        if self._DV_OPEN.search(nm):
+                            continue
+                        if any(s.get("rule") == "helper-sibling-missing-authz" and s.get("fid") == m for s in self.sinks):
+                            continue
+                        self.sinks.append({"fid": m, "rule": "helper-sibling-missing-authz", "cat": "AUTH",
+                                           "sev": "high", "file": self.funcs[m]["file"], "line": c["line"],
+                                           "repo": repo, "args": [], "lib_fallback": True,
+                                           "code": (c.get("code") or "")[:200],
+                                           "detail": f"{cname} 에서 {helper}() 를 호출하는 메서드 {len(callers)}개 중 "
+                                                     f"{len(guarded)}개는 {afields[0]} 로 권한을 확인하는데 {nm}() 에는 "
+                                                     f"확인이 없음 — 같은 동작 경로를 권한 검사 없이 타므로 권한 검사 누락 의심 "
+                                                     f"(형제 메서드와 다른 일탈 동작, CWE-862)"})
+                        n += 1
+        if n:
+            print(f"[graph] 같은 헬퍼를 부르는 형제 대비 권한 검사 누락 후보 {n}개")
+
+    # 인증용 식별자를 원시 경로에서 직접 파싱 (CWE-289 Authentication Bypass by Alternate Name)
+    _PPI_RAWPATH = re.compile(r"getServletPath\(\)|getRequestURI\(\)|getPathInfo\(\)|getRequestURL\(\)")
+    _PPI_CUT = re.compile(r"substringBetween|substringAfter|substringBefore|\.substring\(|\.split\(|indexOf\(|"
+                          r"lastIndexOf\(|StringUtils\.|Pattern\.|\.matcher\(")
+    _PPI_IDNAME = re.compile(r"(?i)appid|app_id|clientid|client_id|tenant|account|namespace|owner|subject|"
+                             r"principal|user(?:name|id)?$|key$|id$")
+    # 파싱한 식별자를 형식 검증에 통과시키면(통과 못하면 null/거부) 핸들러와의 불일치가 막힌다
+    _PPI_VALIDATE = re.compile(r"(?i)^(?:validate|isvalid|sanitiz|canonicaliz|normaliz|assertvalid|checkvalid)")
+    _PPI_SECRET = re.compile(r"(?i)secret|accesskey|access_key|credential|apikey|api_key|signkey|sign_key|token|password")
+
+    def _path_parsed_identity_sinks(self) -> None:
+        n = 0
+        for (repo, cname), clist in list(self.classes.items()):
+            for cc in clist:
+                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                    continue
+                mids = [m for m in (cc.get("methods") or []) if m in self.funcs]
+                if not mids or self.funcs[mids[0]].get("lang") != "java":
+                    continue
+                # 비밀키·자격증명 조회가 이 클래스 안에 있는가 (메서드 이름 또는 호출 이름)
+                secret_use = False
+                for m in mids:
+                    if self._PPI_SECRET.search(self.funcs[m].get("name") or ""):
+                        secret_use = True
+                        break
+                    for c in self._calls_by_caller.get(m, []):
+                        if self._PPI_SECRET.search(c.get("name") or ""):
+                            secret_use = True
+                            break
+                    if secret_use:
+                        break
+                if not secret_use:
+                    continue
+                for m in mids:
+                    fn = self.funcs[m]
+                    body = self._fn_src(fn) or ""
+                    if not self._PPI_RAWPATH.search(body) or not self._PPI_CUT.search(body):
+                        continue
+                    # 잘라낸 값을 담는 변수 이름이 식별자처럼 보여야 한다
+                    idv = [v for v, lst in (fn.get("assigns") or {}).items()
+                           if self._PPI_IDNAME.search(v) and any(self._PPI_CUT.search(a.get("text") or "")
+                                                                 for a in lst)]
+                    if not idv:
+                        continue
+                    if any(self._PPI_VALIDATE.search(c.get("name") or "")
+                           and any(v in (c.get("code") or "") for v in idv)
+                           for c in self._calls_by_caller.get(m, [])):
+                        continue                       # 식별자를 형식 검증에 통과시킨다 (검증 실패 시 null/거부)
+                    line = next((a.get("line") for v in idv for a in (fn.get("assigns") or {}).get(v, [])
+                                 if self._PPI_CUT.search(a.get("text") or "") and a.get("line")), fn["line"])
+                    if any(s.get("rule") == "auth-path-parsed-identity" and s.get("fid") == m for s in self.sinks):
+                        continue
+                    lines = self._file_lines(repo, fn["file"]) or []
+                    self.sinks.append({"fid": m, "rule": "auth-path-parsed-identity", "cat": "AUTH", "sev": "high",
+                                       "file": fn["file"], "line": line, "repo": repo, "args": [],
+                                       "lib_fallback": True,
+                                       "code": (lines[line - 1].strip()[:200] if 0 < line <= len(lines) else ""),
+                                       "detail": f"{cname}.{fn['name']}() 가 원시 요청 경로(getServletPath 등)를 직접 잘라 "
+                                                 f"식별자 {idv[0]} 를 만들고, 같은 클래스가 그 식별자로 비밀키·자격증명을 찾는다 — "
+                                                 f"프레임워크가 해석한 경로 변수와 값이 달라질 수 있어(인코딩·중복 슬래시·"
+                                                 f"세그먼트 누락) 다른 주체의 키로 검증되거나 식별자가 null 이 되어 검증이 "
+                                                 f"생략될 수 있다 (CWE-289). 핸들러와 같은 방식으로 해석한 값을 쓰거나 "
+                                                 f"식별자를 못 구하면 거부해야 한다"})
+                    n += 1
+        if n:
+            print(f"[graph] 인증용 식별자를 원시 경로에서 파싱하는 후보 {n}개")
+
+    # 같은 인터페이스 구현 사이의 경로 정규화 불일치 (CWE-41 Path Equivalence · 일탈 동작)
+    _NMM_REQPATH = re.compile(r"getPathWithinApplication|getServletPath\(\)|getRequestURI\(\)|getPathInfo\(\)|"
+                              r"getRequestURL\(\)|RequestURI\b")
+    _NMM_MATCH = re.compile(r"(?i)match|\.equals\(|\.startswith\(")   # pathMatches( 처럼 점 없는 호출도 포함
+    _NMM_NORM = re.compile(r"(?i)normaliz|canonical|removetrailing|striptrailing|trimtrailing|cleanpath|"
+                           r"tolowercase\(\)|urldecode|decodeuri|removedotsegments|\.strip\(")
+    _NMM_SECIFACE = re.compile(r"(?i)filter|chain|resolver|matcher|interceptor|guard|auth|security|access")
+
+    def _norm_mismatch_sinks(self) -> None:
+        n = 0
+        groups = defaultdict(list)                 # (repo, 인터페이스, 메서드이름) -> [(클래스, 메서드)]
+        for base, clist in list(self.implementers.items()):
+            if not self._NMM_SECIFACE.search(base or ""):
+                continue
+            for cc in clist:
+                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                    continue
+                for mid in (cc.get("methods") or []):
+                    m = self.funcs.get(mid)
+                    if not m or m.get("lang") != "java":
+                        continue
+                    body = self._fn_src(m) or ""
+                    if not self._NMM_REQPATH.search(body) or not self._NMM_MATCH.search(body):
+                        continue
+                    groups[(m["repo"], base, m["name"])].append((cc, mid, body))
+        for (repo, base, mname), lst in groups.items():
+            if len({id(cc) for cc, _m, _b in lst}) < 2:
+                continue
+            def normalizes(cc, mid, body):
+                if self._NMM_NORM.search(body):
+                    return True
+                # 같은 클래스의 도우미가 정규화하고 그 도우미를 부르면 정규화한 것으로 본다
+                for c in self._calls_by_caller.get(mid, []):
+                    if self._NMM_NORM.search(c.get("name") or ""):
+                        return True
+                return False
+            marks = [(cc, mid, normalizes(cc, mid, b)) for cc, mid, b in lst]
+            ok = [cc["name"] for cc, _m, v in marks if v]
+            bad = [(cc, mid) for cc, mid, v in marks if not v]
+            if not ok or not bad:
+                continue
+            for cc, mid in bad:
+                if any(s.get("rule") == "resolver-normalization-mismatch" and s.get("fid") == mid for s in self.sinks):
+                    continue
+                m = self.funcs[mid]
+                self.sinks.append({"fid": mid, "rule": "resolver-normalization-mismatch", "cat": "AUTH", "sev": "high",
+                                   "file": m["file"], "line": m["line"], "repo": repo, "args": [],
+                                   "lib_fallback": True, "code": (self._fn_src(m) or "").split("\n")[0].strip()[:200],
+                                   "detail": f"{base} 를 구현하는 {cc['name']}.{mname}() 는 요청 경로를 정규화하지 않고 매칭한다 — "
+                                             f"같은 인터페이스의 {', '.join(ok[:2])} 는 정규화한다. 끝 슬래시·대소문자·"
+                                             f"인코딩이 다른 변형 경로(/admin/ 등)가 설정된 체인에 매칭되지 않아 "
+                                             f"필터·권한 검사를 건너뛸 수 있다 (CWE-41 경로 동등성)"})
+                n += 1
+        if n:
+            print(f"[graph] 같은 인터페이스 구현 간 경로 정규화 불일치 후보 {n}개")
 
     def _deviant_guard_sinks(self) -> None:
         n = 0

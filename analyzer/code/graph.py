@@ -4022,6 +4022,8 @@ class Graph:
                 "StandardListBoxModel", "new URL(", "openConnection(", "HttpClient", ".connect(", "getClient(", "testConnection",
                 "new Socket(", "listRemote", "lsRemote", "getHeads(", "getTags(", "getRemoteReferences", "GitClient",
                 "new FilePath(", "new File(", "getAllItems(", ".getItems(", "ProcessBuilder", "Runtime.getRuntime")
+    # 전역 설정에 저장된 객체(서버 프로필·엔드포인트 등) 조회 — Jenkins 권고 '설정된 X 목록 열거' 유형
+    _ST_CFG = ("GlobalConfiguration", "Configuration.get()", "getDescriptorByType(", "ExtensionList.lookup", "Descriptor().get")
     _ST_GUARD = re.compile(r"\b(?:checkPermission|hasPermission|checkAnyPermission|hasAnyPermission|checkAdmin|isAdmin)\s*\(")
 
     def _stapler_perm_sinks(self) -> None:
@@ -4047,8 +4049,24 @@ class Graph:
             for nm, mid in same.items():
                 if nm and nm in body and re.search(r"(?<![\w$])" + re.escape(nm) + r"\s*\(", body):
                     texts.append(self._fn_src(self.funcs[mid]))
+            # 다른 클래스 도우미까지 2단계 (저장소에서 이름이 하나뿐인 Java 메서드만): Helper.getProfileNames() / paramDef.generateContents()
+            seen_h, frontier = {fid} | set(same.values()), [body]
+            for _depth in range(2):
+                nxt = []
+                for tx in frontier:
+                    for cn, _p in self._call_names(tx):
+                        if len(cn) < 4 or cn in ("this", "super"):
+                            continue
+                        cands = [c for c in self.by_name.get((fn["repo"], cn), []) if self.funcs[c].get("lang") == "java"]
+                        if len(cands) == 1 and cands[0] not in seen_h and len(texts) < 30:
+                            seen_h.add(cands[0])
+                            src = self._fn_src(self.funcs[cands[0]])
+                            texts.append(src)
+                            nxt.append(src)
+                frontier = nxt
             alltext = "\n".join(texts)
-            sens = next((w for w in self._ST_SENS if w in alltext), None)
+            sens = next((w for w in self._ST_SENS if w in alltext), None) or \
+                next((w for w in self._ST_CFG if w in alltext), None)
             if not sens or self._ST_GUARD.search(alltext):
                 continue
             lines = body.split("\n")

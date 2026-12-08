@@ -175,7 +175,7 @@ def enclosing_py(lines, ln):
     return (f"{cls}.{fn[0]}" if cls else fn[0]), fn[1], end
 
 
-IGN = re.compile(r"^\s*($|importb|from\s+[\w.]+\s+importb|use\s+[\w\\]|package\s|namespace\s|#(?!\[)|//|/\*|\*|"
+IGN = re.compile(r"^\s*($|import\b|from\s+[\w.]+\s+import\b|use\s+[\w\\]|package\s|namespace\s|#(?!\[)|//|/\*|\*|"
                  r"(const|let|var)\s+[\w{}\s,]+=\s*require\()")
 
 

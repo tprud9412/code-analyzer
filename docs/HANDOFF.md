@@ -122,3 +122,54 @@ sh install.sh            # Windows: install.ps1
 **기타 회귀 벤치에 남은 MISS** (base 도 동일, 오래된 것):
 - real7: PHP fail-open 인증 (password 파라미터 누락 시 통과) — 형태가 달라 optional-signature 규칙과 별도 필요
 - real8: implode IN 절 SQLi, 업로드 확장자 검증 우회
+
+---
+
+## 6. 새 작업 PC 세팅 기록 (2026-12-08)
+
+작업 PC 이전 완료. 아래는 이 PC 의 실제 상태.
+
+| 항목 | 값 |
+|---|---|
+| 저장소 | `H:\업무자료\code-analyzer` (main, `98ad91f`) |
+| venv | `.venv` (Python 3.12, `install.ps1` 오프라인 설치) |
+| 기본 인터프리터(PYBASE) | `C:\Users\성세경\AppData\Local\Programs\Python\Python312\python.exe` |
+| 벤치 작업 폴더 | `H:\ca-bench` (H: 여유 400GB) |
+| 검증 | `tests/e2e.py` 통과, delta/redos/review/rules 테스트 전부 통과, 대시보드 기동 확인 |
+| gh CLI | 2.96.0, `tprud9412` 로그인됨 |
+| AI 키 | 미설정 (`~/.code-analyzer/settings.env` 없음 — 필요할 때 직접 입력) |
+
+### 6.1 벤치 스크립트 경로 처리 변경
+전 PC 경로(`C:/Users/B-USER/...`)가 하드코딩돼 있던 것을 환경변수 + 스크립트 위치 기준으로 바꿨다
+(`run_cve2.sh`, `t1.sh`, `score_cmp2.sh`).
+
+- `BENCH` = 저장소 `bench/` (스크립트 위치에서 자동 계산) — 채점기·도우미 `.py` 는 여기서 쓴다
+- `S` = `${CA_BENCH:-H:/ca-bench}` — 벤치 데이터·결과
+- `CA` = `${CA:-<저장소 루트>}` — 분석을 돌릴 분석기 사본 (`ca_devNN` 지정 시 그대로 동작)
+- `V` = `$CA/.venv/Scripts/python.exe`, `SITE` = `$CA/.venv/Lib/site-packages` (ca-bench 에 별도 venv 를 두지 않는다)
+- `PYBASE` 는 기본값이 이 PC 경로. 다른 PC 에서는 `PYBASE=... sh run_cve2.sh` 로 넘긴다.
+
+### 6.2 복구한 것 / 새로 넣은 것
+- `bench/az_merge.py` — 저장소에 없어서 재작성 (part 별 `candidates.json`/`findings.json` 을 이어 붙이는 것뿐.
+  `eval_cve2.py` 가 읽는 두 파일만 다룬다). **run_cve2.sh 가 이게 없으면 채점 단계에서 멈춘다.**
+- `bench/mk_fetch_plan.py` — `cve2/truth.json` 의 `repo_url`/`pre_sha`/`post_sha` 로 `fetch_plan.json` 재생성
+  (61/61 복구, gh API 호출 없음). 전 PC 의 `cve2/fetch_plan.json` 이 저장소에 없어서 추가.
+- `bench/cve2_fetch.py` — 받는 위치를 `CVE2_DIR` 또는 `CA_BENCH` 로 지정 가능하게 수정.
+  (전에는 스크립트 옆 `cve2/` 에 받아서, 저장소 `bench/` 안으로 CVE 소스가 들어가게 돼 있었다 — `.gitignore` 에도 안 걸린다.)
+
+### 6.3 cve2 벤치 재구성 절차 (이 PC)
+```sh
+cd /h/업무자료/code-analyzer/bench
+CA_BENCH=H:/ca-bench python mk_fetch_plan.py     # fetch_plan.json 생성
+CA_BENCH=H:/ca-bench python cve2_fetch.py        # pre/post 61건씩 얕게 체크아웃
+sh run_cve2.sh d35                               # 전체 분석 + 채점 → H:/ca-bench/c2_d35.txt
+RULES=stapler sh t1.sh CVE-2026-57299            # 규칙 단위 빠른 확인
+```
+
+### 6.4 아직 없는 것 (전 PC 에서 복사 필요)
+- **회귀 12종 중 8종 불가**: `real`, `real2`~`real8` 벤치 소스와 채점기 `eval_real.py`, `eval_r2.py`~`eval_r8.py`
+  (내부 코드라 git 에 없음). 없으면 `score_cmp2.sh` 는 `r10`, `vnseed`, `owjava`, `owpy` 4종만 돌 수 있다.
+- **공개 벤치 데이터 미다운로드**: `r10`(Juliet), `vnseed`(vulnerable-node seeds), `owasp/java`, `owasp/py`, `ext/BenchmarkJava`, `ext/BenchmarkPython`.
+- `ca_push` (회귀 기준본 분석기 사본) — 없으면 `NOBASE=1` 로 dev 쪽만 돌리고 전 PC 결과표와 비교해야 한다.
+
+→ 이 네 가지가 없으면 **dev35 의 회귀 검증(= 지금 1순위 작업)을 전 PC 와 동일한 기준으로는 끝낼 수 없다.**

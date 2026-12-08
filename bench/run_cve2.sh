@@ -1,13 +1,16 @@
 #!/bin/sh
 # 신규 CVE 61건(cve2): 저장소 하나씩 별도 프로세스로 분석 (메모리 절약, 저장소당 15분 제한) → 결과 병합 → 채점
 # usage: [CA=<분석기 폴더>] sh run_cve2.sh <tag>   (결과: bench_out/c2_<tag>_{pre,post}, c2_<tag>.txt)
-S="C:/Users/B-USER/ca-bench"
-V="$S/venv/Scripts/python.exe"
 # venv 런처(python.exe)는 실제 인터프리터를 자식으로 띄우므로 timeout 이 런처만 죽인다 → 기본 인터프리터를 직접 실행
-PYBASE="C:/Users/B-USER/.pyenv/pyenv-win/versions/3.12.10/python.exe"
-SITE="$S/venv/Lib/site-packages"
+# 경로 설정: 환경변수로 덮어쓸 수 있다 (CA_BENCH=벤치 작업폴더, CA=분석기 사본, PYBASE=기본 인터프리터)
+BENCH=$(cd "$(dirname "$0")" && pwd)            # 저장소의 bench/ (채점기·도우미 스크립트)
+S="${CA_BENCH:-H:/ca-bench}"                    # 벤치 데이터·결과 폴더 (저장소 밖)
+CA="${CA:-$(cd "$BENCH/.." && pwd)}"            # 분석을 돌릴 분석기 폴더 (기본: 이 저장소)
+V="${V:-$CA/.venv/Scripts/python.exe}"
+PYBASE="${PYBASE:-C:/Users/성세경/AppData/Local/Programs/Python/Python312/python.exe}"
+SITE="${SITE:-$CA/.venv/Lib/site-packages}"
 T=${1:-r0}
-cd "${CA:-C:/Users/B-USER/tprud9412/code-analyzer}"
+cd "$CA"
 for side in pre post; do
   mkdir -p "$S/bench_out/c2_parts/$T/$side"
   for d in "$S/cve2/$side/grp"/*/; do
@@ -21,8 +24,8 @@ for side in pre post; do
     rm -rf "$o/graph.snapshot.pkl" "$o/graph.snapshot.sig" "$o/cache" "$o/ai" "$o/report_data" "$o/report.html" "$o/trace_ckpt.sqlite" "$o/logic_ckpt.sqlite" "$o/analyzer.db" "$o/analyzer.db-wal" "$o/analyzer.db-shm" "$o/results.sarif" "$o/dast_targets_all.json" "$o/dashboard_state.pkl"
     echo "done $side $c"
   done
-  "$V" "$S/az_merge.py" "$S/bench_out/c2_parts/$T/$side" "$S/bench_out/c2_${T}_$side"
+  "$V" "$BENCH/az_merge.py" "$S/bench_out/c2_parts/$T/$side" "$S/bench_out/c2_${T}_$side"
 done
-"$V" -I "$S/eval_cve2.py" --truth "$S/cve2/truth.json" --pre "$S/bench_out/c2_${T}_pre" --post "$S/bench_out/c2_${T}_post" \
+"$V" -I "$BENCH/eval_cve2.py" --truth "$BENCH/cve2/truth.json" --pre "$S/bench_out/c2_${T}_pre" --post "$S/bench_out/c2_${T}_post" \
   --json "$S/c2_$T.json" > "$S/c2_$T.txt" 2>&1
 echo "=== cve2 $T 끝"

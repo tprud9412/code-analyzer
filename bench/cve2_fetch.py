@@ -1,10 +1,11 @@
 """cve2 수정 커밋(post)과 부모(pre)를 얕게 받는다. 프로젝트 코드는 실행하지 않음 (hooks 비활성)."""
-import json, subprocess
+import json, os, subprocess
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 S = Path(__file__).resolve().parent
-D = S / "cve2"
+# CVE 소스는 저장소 밖(벤치 작업 폴더)에 받는다. CVE2_DIR 또는 CA_BENCH 로 지정.
+D = Path(os.environ.get("CVE2_DIR") or (Path(os.environ["CA_BENCH"]) / "cve2" if os.environ.get("CA_BENCH") else S / "cve2"))
 picks = json.load(open(D / "fetch_plan.json"))
 
 

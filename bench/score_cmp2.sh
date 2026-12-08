@@ -1,6 +1,12 @@
 #!/bin/sh
 # 점수 회귀: 기준(ca_push) vs 개발본($DEV) — 정답표 기반 점수 비교
-S="C:/Users/B-USER/ca-bench"; V="$S/venv/Scripts/python.exe"
+# 경로 설정: 환경변수로 덮어쓸 수 있다 (CA_BENCH=벤치 작업폴더, CA=분석기 사본, PYBASE=기본 인터프리터)
+BENCH=$(cd "$(dirname "$0")" && pwd)            # 저장소의 bench/ (채점기·도우미 스크립트)
+S="${CA_BENCH:-H:/ca-bench}"                    # 벤치 데이터·결과 폴더 (저장소 밖)
+CA="${CA:-$(cd "$BENCH/.." && pwd)}"            # 분석을 돌릴 분석기 폴더 (기본: 이 저장소)
+V="${V:-$CA/.venv/Scripts/python.exe}"
+PYBASE="${PYBASE:-C:/Users/성세경/AppData/Local/Programs/Python/Python312/python.exe}"
+SITE="${SITE:-$CA/.venv/Lib/site-packages}"
 export PYTHONIOENCODING=utf-8
 DEV=${DEV:-ca_dev18}
 run() { # side bench src
@@ -15,10 +21,10 @@ score() { # side bench
     real) "$V" "$S/eval_real.py" "$o" 2>&1 | grep -E "MISS|FP|전체|총" | tail -3 ;;
     real2|real3) n=${2#real}; "$V" "$S/eval_r$n.py" "$o" 2>&1 | grep -E "전체|MISS" | tail -3 ;;
     real4|real5|real6|real7|real8) n=${2#real}; "$V" "$S/eval_r$n.py" "$o" 2>&1 | grep -E "전체|점수|MISS|FP" | tail -3 ;;
-    r10) "$V" "$S/eval_strict.py" juliet "$o" "$S/r10" 2>&1 | tail -3 ;;
-    vnseed) "$V" "$S/eval_strict.py" seeds "$o" "$S/vnseed/grp/vulnerable-node/sast/seeds" 2>&1 | tail -3 ;;
-    owjava) "$V" "$S/owasp_score.py" "$S/ext/BenchmarkJava/expectedresults-1.2.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
-    owpy) "$V" "$S/owasp_score.py" "$S/ext/BenchmarkPython/expectedresults-0.1.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
+    r10) "$V" "$BENCH/eval_strict.py" juliet "$o" "$S/r10" 2>&1 | tail -3 ;;
+    vnseed) "$V" "$BENCH/eval_strict.py" seeds "$o" "$S/vnseed/grp/vulnerable-node/sast/seeds" 2>&1 | tail -3 ;;
+    owjava) "$V" "$BENCH/owasp_score.py" "$S/ext/BenchmarkJava/expectedresults-1.2.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
+    owpy) "$V" "$BENCH/owasp_score.py" "$S/ext/BenchmarkPython/expectedresults-0.1.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
   esac
 }
 for b in ${BENCHES:-real real2 real3 real4 real5 real6 real7 real8 r10 vnseed owjava owpy}; do

@@ -304,3 +304,34 @@ apostrophe 가 `ownProperty` 로 고친 것과 같은 약점이 남아 있다 �
    후보를 admin 메서드(`changelist_view` 등)에 귀속시키면 STRICT 가 될 가능성이 있다.
 4. 남은 PROTO: 104849(파라미터 구조분해 가젯 — `withNullPrototype(options)` 수정),
    45302(키가 `pathPart.path` 점 표기라 키 변수 판정에서 빠짐), 54639(후보가 400·412줄, 정답은 435~590).
+
+---
+
+## 9. 규칙 고도화 3차 (2026-12-09, d42) — 38/61 → 40/61
+
+`reg_guard.py c2_d41.json c2_d42.json` → **놓침 0건, 노이즈 증가 0건**.
+
+| CVE | 패키지 | 규칙 | 근거 |
+|---|---|---|---|
+| 116677 | openwisp-controller | `view-queryset-bypass` | CWE-639 |
+| 40995 | spring-ws | `auth-provider-no-account-check` | CWE-287 |
+
+- **`view-queryset-bypass`** — Django/DRF 클래스 기반 뷰의 핸들러가 `self.get_object()` 대신 모델 매니저로
+  직접 조회(`get_object_or_404(Ca, pk=kwargs["pk"])`) 하면 클래스에 걸린 조직·소유자 범위 필터
+  (`get_queryset`/믹스인)가 적용되지 않는다. 같은 파일이 `get_object`/`get_queryset` 를 쓰는 경우에만 본다
+  = 프레임워크 범위 필터를 쓰는 코드베이스에서 혼자 벗어난 경우. openwisp 에서 후보 1건만 생성.
+- **`auth-provider-no-account-check`** — `AuthenticationProvider` 구현이 `UserDetails` 로 인증 토큰을 만들면서
+  계정 상태(비활성·잠김·만료)를 확인하지 않음. Spring Security 의 pre/postAuthenticationChecks
+  (`UserDetailsChecker`) 계약을 어긴 것으로, 정지된 계정이 인증을 통과한다.
+
+### 9.1 점수 추이 정리
+
+| 태그 | strict | loose | java | js | python | 비고 |
+|---|---|---|---|---|---|---|
+| d34 | 22/61 | - | - | - | - | 문서 1장 기준 |
+| d35 | 25/61 (41%) | 27/61 | 8/15 | 10/23 | 6/19 | 기준선 (dev35 검증 통과) |
+| d37 | 31/61 (51%) | 33/61 | 8/15 | 12/23 | 6/19 | 커밋 `7b6e76d` |
+| d41 | 38/61 (62%) | 40/61 | 13/15 | 17/23 | 7/19 | 커밋 `85bba7d` |
+| d42 | **40/61 (66%)** | 42/61 | 14/15 | 17/23 | 8/19 | 이 커밋 |
+
+남은 미탐 21건 중 **구조적으로 채점 불가 4건**(54737·77243·77244·55548)을 빼면 실질 17건이다.

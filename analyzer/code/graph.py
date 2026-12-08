@@ -2126,6 +2126,8 @@ class Graph:
         self._helper_authz_sinks()
         self._path_parsed_identity_sinks()
         self._norm_mismatch_sinks()
+        self._queryset_bypass_sinks()
+        self._auth_provider_check_sinks()
         self._dup_route_authz_sinks()
         self._empty_set_authz_sinks()
         self._proto_gadget_sinks()
@@ -4868,6 +4870,105 @@ class Graph:
                 n += 1
         if n:
             print(f"[graph] 같은 인터페이스 구현 간 경로 정규화 불일치 후보 {n}개")
+
+    # 클래스 기반 뷰에서 self.get_object() 를 우회한 직접 조회 (CWE-639 / queryset 범위 필터 무력화)
+    _QSB_VIEWBASE = re.compile(r"(?i)apiview|viewset|generic|listcreate|retrieve|update|destroy|detailview|"
+                               r"listview|modelview|admin$|modeladmin")
+    _QSB_HANDLER = re.compile(r"^(?:get|post|put|patch|delete|head|retrieve|list|create|update|"
+                              r"partial_update|destroy)$")
+    _QSB_REQKEY = re.compile(r"kwargs\[|self\.kwargs|request\.(?:GET|POST|data|query_params)|"
+                             r"\bpk\b|\bobject_id\b|\bid\b")
+    _QSB_DIRECT = re.compile(r"get_object_or_404|\.objects\.")
+
+    def _queryset_bypass_sinks(self) -> None:
+        n = 0
+        for (repo, cname), clist in list(self.classes.items()):
+            for cc in clist:
+                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                    continue
+                mids = [m for m in (cc.get("methods") or []) if m in self.funcs]
+                if not mids or self.funcs[mids[0]].get("lang") != "python":
+                    continue
+                if not any(self._QSB_VIEWBASE.search(b or "") for b in (cc.get("bases") or [])):
+                    continue
+                ftext = "\n".join(self._file_lines(repo, cc.get("file") or "") or [])
+                if "get_object" not in ftext and "get_queryset" not in ftext:
+                    continue       # 이 파일이 프레임워크 조회를 쓰지 않으면 비교 대상이 없다
+                for m in mids:
+                    fn = self.funcs[m]
+                    if not self._QSB_HANDLER.match(fn.get("name") or ""):
+                        continue
+                    body = self._fn_src(fn) or ""
+                    if "self.get_object(" in body or "self.get_queryset(" in body:
+                        continue                               # 프레임워크 조회를 쓰고 있다
+                    lines = body.split("\n")
+                    for i, ln in enumerate(lines):
+                        if not self._QSB_DIRECT.search(ln) or not self._QSB_REQKEY.search(ln):
+                            continue
+                        if ".objects." in ln and not re.search(r"\.objects\.(?:get|filter|first|last)\b", ln):
+                            continue
+                        line = (fn.get("line") or 1) + i
+                        if any(s.get("rule") == "view-queryset-bypass" and s.get("fid") == m for s in self.sinks):
+                            break
+                        self.sinks.append({"fid": m, "rule": "view-queryset-bypass", "cat": "AUTH", "sev": "high",
+                                           "file": fn["file"], "line": line, "repo": repo, "args": [],
+                                           "lib_fallback": True, "code": ln.strip()[:200],
+                                           "detail": f"{cname}.{fn['name']}() 가 self.get_object() 대신 모델을 직접 조회한다 — "
+                                                     f"클래스에 걸린 조직·소유자 범위 필터(get_queryset/믹스인)가 적용되지 않아 "
+                                                     f"요청자가 접근할 수 없는 객체도 식별자만 알면 읽거나 바꿀 수 있다 "
+                                                     f"(CWE-639). self.get_object() 또는 범위가 걸린 queryset 으로 조회해야 함"})
+                        n += 1
+                        break
+        if n:
+            print(f"[graph] 뷰의 범위 필터 우회 직접 조회 후보 {n}개")
+
+    # AuthenticationProvider 가 계정 상태 검사 없이 토큰 발급 (Spring Security UserDetailsChecker 계약, CWE-287)
+    _APC_TOKEN = re.compile(r"new\s+\w+Token\s*\(")   # new XxxAuthenticationToken( — redos SAFE
+    _APC_CHECK = re.compile(r"UserDetailsChecker|AccountStatus|preAuthenticationChecks|postAuthenticationChecks|"
+                            r"isEnabled\(\)|isAccountNonLocked\(\)|isAccountNonExpired\(\)|"
+                            r"isCredentialsNonExpired\(\)|DisabledException|LockedException|AccountExpiredException|"
+                            r"CredentialsExpiredException|\.check\(")
+
+    def _auth_provider_check_sinks(self) -> None:
+        n = 0
+        for (repo, cname), clist in list(self.classes.items()):
+            for cc in clist:
+                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                    continue
+                bases = cc.get("bases") or []
+                if not any("AuthenticationProvider" in (b or "") for b in bases):
+                    continue
+                ftext = "\n".join(self._file_lines(repo, cc.get("file") or "") or [])
+                if self._APC_CHECK.search(ftext):
+                    continue                               # 이 파일에서 이미 계정 상태를 확인한다
+                for mid in (cc.get("methods") or []):
+                    fn = self.funcs.get(mid)
+                    if not fn or fn.get("lang") != "java" or (fn.get("name") or "") != "authenticate":
+                        continue
+                    body = self._fn_src(fn) or ""
+                    if "UserDetails" not in body or not self._APC_TOKEN.search(body):
+                        continue                           # UserDetails 로 토큰을 만드는 형태만
+                    # 같은 클래스 도우미가 확인하면 제외
+                    if any(self._APC_CHECK.search(self._fn_src(self.funcs[m2]) or "")
+                           for m2 in (cc.get("methods") or []) if m2 in self.funcs and m2 != mid):
+                        continue
+                    lines = body.split("\n")
+                    off = next((i for i, l in enumerate(lines) if self._APC_TOKEN.search(l)), 0)
+                    line = (fn.get("line") or 1) + off
+                    if any(s.get("rule") == "auth-provider-no-account-check" and s.get("fid") == mid
+                           for s in self.sinks):
+                        continue
+                    self.sinks.append({"fid": mid, "rule": "auth-provider-no-account-check", "cat": "AUTH",
+                                       "sev": "high", "file": fn["file"], "line": line, "repo": repo, "args": [],
+                                       "lib_fallback": True, "code": lines[off].strip()[:200] if lines else "",
+                                       "detail": f"{cname}.authenticate() 가 UserDetails 로 인증 토큰을 만들면서 계정 상태를 "
+                                                 f"확인하지 않는다 — AuthenticationProvider 는 UserDetailsChecker 로 "
+                                                 f"비활성·잠김·만료 계정을 거부해야 한다 (Spring Security 의 "
+                                                 f"pre/postAuthenticationChecks 계약). 정지된 계정이 인증을 통과할 수 있다 "
+                                                 f"(CWE-287)"})
+                    n += 1
+        if n:
+            print(f"[graph] 계정 상태 검사 없는 AuthenticationProvider {n}개")
 
     def _deviant_guard_sinks(self) -> None:
         n = 0

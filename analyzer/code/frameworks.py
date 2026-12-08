@@ -73,6 +73,11 @@ class _Fw:
             for c in lst:
                 yield c
 
+    # Tornado 라우트 표 파싱용 (전부 redos.analyze() 가 SAFE 인 패턴만)
+    _TOR_QSTR = re.compile(r"""'([^']*)'|"([^"]*)\"""")
+    _TOR_IDENT = re.compile(r"^\s*([A-Za-z_]\w*)\s*$")
+    _TOR_FMT = re.compile(r"%\(\w+\)s|%[sdr]")
+
     def methods_of(self, c):
         return [self.g.funcs[m] for m in c.get("methods", []) if m in self.g.funcs]
 
@@ -403,6 +408,66 @@ class _Fw:
                                     self.add(m["id"], m["name"].upper() if m["name"] not in ("open", "on_message") else "WS",
                                              re.sub(r"\(\?P<(\w+)>[^)]*\)|\([^)]*\)", lambda mm: "{" + (mm.group(1) or "p") + "}", pat).rstrip("$").lstrip("^"),
                                              "tornado", file, c["line"], c["code"])
+            # Tornado/Jupyter 관례: 모듈 수준 라우트 표 (default_handlers = [(r"/x", XHandler), …]) 와
+            # url()/URLSpec()/Rule(PathMatches("/x"), Handler) 등록. 앱이 표를 모아 넘기므로 호출 인자에는 안 보인다.
+            def _tor_path(pat):
+                """정규식 경로 → {이름} 자리표시자. (여는 괄호 스캔 = POLY 정규식 회피)"""
+                out, i = [], 0
+                while i < len(pat):
+                    ch = pat[i]
+                    if ch == "(":
+                        j = pat.find(")", i)
+                        if j < 0:
+                            break
+                        inner = pat[i + 1:j]
+                        nm = inner[3:inner.find(">")] if inner.startswith("?P<") and ">" in inner else "p"
+                        out.append("{" + (nm or "p") + "}")
+                        i = j + 1
+                    else:
+                        out.append(ch)
+                        i += 1
+                return (self._TOR_FMT.sub("{p}", "".join(out)).rstrip("$").lstrip("^")) or "/"
+
+            def _tor_cls(line):
+                """튜플 한 줄에서 핸들러 클래스 이름만 꺼낸다 (마지막 쉼표 뒤의 식별자)."""
+                s = line.strip().rstrip(",").rstrip(")")
+                if "," not in s:
+                    return None
+                m2 = self._TOR_IDENT.match(s.rsplit(",", 1)[1])
+                return m2.group(1) if m2 else None
+
+            def _tor_add(cls, pat, line, code):
+                if not cls or not (cls.endswith("Handler") or "tornado" in text):
+                    return
+                for cc in (g.classes.get((repo, cls), []) or g.classes_by_name.get(cls, [])[:1]):
+                    for m in self.methods_of(cc):
+                        if m["name"] in ("get", "post", "put", "delete", "patch", "head", "options", "open", "on_message"):
+                            self.add(m["id"], m["name"].upper() if m["name"] not in ("open", "on_message") else "WS",
+                                     _tor_path(pat), "tornado", file, line, code)
+
+            if "RequestHandler" in text or "tornado" in text or "default_handlers" in text:
+                for i0, ln0 in enumerate(ls):
+                    s0 = ln0.strip()
+                    if not s0.endswith("[") or "=" not in s0:
+                        continue
+                    nm0 = s0.split("=", 1)[0].split(":", 1)[0].strip()
+                    if not any(k in nm0 for k in ("handlers", "url_patterns", "urls", "routes")):
+                        continue
+                    depth = 1
+                    for j0 in range(i0 + 1, min(i0 + 300, len(ls))):
+                        lj = ls[j0]
+                        depth += lj.count("[") - lj.count("]")
+                        if depth <= 0:
+                            break
+                        qm = self._TOR_QSTR.search(lj)
+                        if qm:
+                            _tor_add(_tor_cls(lj), qm.group(1) or qm.group(2) or "", j0 + 1, lj.strip()[:160])
+                for c in calls:
+                    if c["name"] in ("url", "URLSpec", "Rule") and len(c["args"]) >= 2:
+                        qm = self._TOR_QSTR.search(c["args"][0]["text"] or "")
+                        cm2 = self._TOR_IDENT.match((c["args"][1]["text"] or "").strip())
+                        if qm and cm2:
+                            _tor_add(cm2.group(1), qm.group(1) or qm.group(2) or "", c["line"], c["code"])
             # Falcon: app.add_route("/x", Res()) → on_get/on_post/…  (+ falcon.App(middleware=[AuthMiddleware()]) 전역 인증,
             #   리소스 클래스 속성 auth_exempt/auth_disabled = True 면 제외 — falcon-auth 관례)
             gmw = []

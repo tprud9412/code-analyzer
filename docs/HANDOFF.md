@@ -173,3 +173,69 @@ RULES=stapler sh t1.sh CVE-2026-57299            # 규칙 단위 빠른 확인
 - `ca_push` (회귀 기준본 분석기 사본) — 없으면 `NOBASE=1` 로 dev 쪽만 돌리고 전 PC 결과표와 비교해야 한다.
 
 → 이 네 가지가 없으면 **dev35 의 회귀 검증(= 지금 1순위 작업)을 전 PC 와 동일한 기준으로는 끝낼 수 없다.**
+
+---
+
+## 7. 규칙 고도화 1차 (2026-12-08, d37)
+
+### 7.1 기준선 확정 — dev35 검증 완료
+`c2_d35` 전체 실행 결과 **25/61 (41%)**. 문서 1장의 "검증 중이던 버전(dev35, Stapler 규칙 확장)" 은
+d34(22/61)보다 +3 이므로 **통과**다. 1장의 미결 과제는 이것으로 해소.
+
+| 지표 | d35 (기준선) | d37 (이 커밋) |
+|---|---|---|
+| strict | 25/61 (41%) | **31/61 (51%)** |
+| loose | 27/61 (44%) | 33/61 |
+| 수정 후에도 남음 | 11 | 12 (114135 만 추가 — 근거는 아래) |
+| 정답 파일 적중(후보 기준) | 248/5012 (4.9%) | 269/5117 (5.3%) |
+
+`reg_guard.py c2_d35.json c2_d37.json --allow-still CVE-2026-114135` → **놓침 0건**.
+
+### 7.2 새로 잡은 6건과 규칙
+
+| CVE | 패키지 | 원인 | 변경 |
+|---|---|---|---|
+| 104848 | tinypool | 가젯을 **읽는 줄**에 보고 (고칠 곳은 합치는 줄) | proto-gadget 보고 위치를 `this.options = {...}` 줄로, 읽는 위치는 evidence |
+| 102992 | piscina | 동일 | 동일 |
+| 63402 | i18next | `prop in target` 은 상속 속성도 참 → 공유 내장 객체 오염. 기존 merge 규칙은 `__proto__` 차단을 보고 제외 | `js-proto-inherited-descend` |
+| 104183 | stream-json | 파서 상태 필드 `this.current[this.key]` — 기존 규칙은 재귀 병합/경로 걷기 기원을 요구 | `js-proto-field-state-key` |
+| 116674 | systeminformation | 모듈 전역 `const _network = {}` 를 인터페이스 이름 키로 씀 | `js-proto-global-state-key` (보고 위치 = 선언 줄) |
+| 114135 | jupyter-server | **Tornado 미지원** → 진입점 0개 → 인가 후보 0개 | Tornado 라우트 표 지원 + `dup-route-missing-authz` |
+
+- **Tornado 라우트 표**: `default_handlers = [(r"/x", XHandler), …]` 형태(Jupyter 생태계 표준)를 못 읽어서
+  해당 저장소는 진입점이 전부 미식별이었다. jupyter-server 진입점 0 → 46개, 인가 후보 0 → 45개.
+  `url()/URLSpec()/Rule(PathMatches())` 등록도 함께 인식. `@tornado.web.authenticated` 는 auth.py 에 이미 있었다.
+- **`dup-route-missing-authz`**: 같은 (메서드, 경로) 를 구현하는 핸들러 클래스가 둘 이상이고 일부만 인가 검사 →
+  인증만 있는 쪽은 "로그인했으면 통과" 가 되어 다른 구현의 권한 검사가 우회된다. 보고 위치는 누락된 쪽 **클래스 선언 줄**.
+- **번들 중복 억제**: `src/` 원본에도 같은 규칙·같은 함수 이름으로 있는 PROTO sink 는 빌드 산출물
+  (루트 `*.js`, `dist/` 등) 쪽을 버린다. i18next 에서 중복 후보 39개 제거. 원본에 없는 발견은 남기므로 탐지 손실 없음.
+- `js-proto-inherited-descend` 는 라이브러리 자체 결함이라 trace 의 '외부 입력 없이도 보고' 목록에 넣었다
+  (redos-pattern·proto-gadget 과 같은 취급).
+
+### 7.3 114135 가 post 에도 남는 이유 (의도된 동작)
+상류 수정이 gateway 핸들러에 인가를 추가한 게 아니라 **모듈을 deprecated 처리**했다
+(`warnings.warn(... will not be supported in Jupyter Server 3.0)`). 결함은 post 에도 그대로 있으므로
+계속 지적되는 것이 맞다. `reg_guard --allow-still CVE-2026-114135` 로 예외 처리.
+
+### 7.4 채점 지표 해석 주의 — `bench/post_still_why.py`
+"수정 후에도 남음" 은 오탐 지표로 쓰기 전에 분류해야 한다. eval_cve2 의 hit() 은 변경 hunk ±10 줄만
+걸려도 적중으로 세기 때문에, 상류가 릴리스 규모 diff 를 올린 저장소는 정답 post 범위가 파일 대부분을
+덮어 무관한 줄까지 "남음" 으로 집계된다 (axios CVE-2026-67316 / 101909 이 그 경우).
+`post_still_why.py --post <폴더> [--cve ...]` 가 function / name / hunk 로 분류해 준다.
+
+### 7.5 작업 원칙 (회귀 금지를 지키는 방법)
+- **새 탐지 규칙은 가산적** — 후보를 추가만 하므로 기존 정탐을 잃을 수 없다. 여기까지 변경은 전부 이쪽.
+- **가드 인식 개선은 감산적** — 후보를 지우므로 정탐을 잃을 수 있다. 반드시 전체 실행 + `reg_guard` 로 확인.
+
+보류한 감산적 개선 2건 (손실 0 확인 전에는 넣지 않는다):
+- toml 114142: pre 에도 `createTable()` 이 `Object.create(null)` 을 반환한다. 널 프로토타입 팩토리를
+  인식하면 정밀도는 오르지만 **기존 정탐이 미탐이 된다.**
+- praisonai 61442/61440: 수정이 추가한 `validate_issue_refs_in_workspace(workspace_id, …)` 를 범위 검증으로
+  인식하면 post 잔존 2건이 사라지지만, 다른 CVE 의 pre 에 유사 호출이 있으면 정탐을 잃는다.
+
+### 7.6 벤치 도구 추가
+- `bench/run_subset.sh` — CVE 일부만 분석·채점 (`CAT=PROTO_POLLUTION` 로 묶음 지정 가능). 전체 실행이 2~3시간이라 필수.
+- `bench/reg_guard.py` — 두 채점 결과를 비교해 놓친 CVE·새로 생긴 post 잔존·정밀도 변화를 보고, 회귀면 exit 1.
+- `bench/az_merge.py`, `bench/mk_fetch_plan.py` — 6장 참고.
+- 개발 사본에 `.venv` 가 없으면 저장소 venv 를 쓰도록 모든 벤치 스크립트에 폴백 추가
+  (`CA=<ca_devNN>` 로 돌릴 때 전부 FAIL 나던 문제).

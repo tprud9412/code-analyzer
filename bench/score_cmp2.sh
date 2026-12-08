@@ -5,8 +5,10 @@ BENCH=$(cd "$(dirname "$0")" && pwd)            # 저장소의 bench/ (채점기
 S="${CA_BENCH:-H:/ca-bench}"                    # 벤치 데이터·결과 폴더 (저장소 밖)
 CA="${CA:-$(cd "$BENCH/.." && pwd)}"            # 분석을 돌릴 분석기 폴더 (기본: 이 저장소)
 V="${V:-$CA/.venv/Scripts/python.exe}"
+[ -x "$V" ] || V="$BENCH/../.venv/Scripts/python.exe"          # 개발 사본에 venv 가 없으면 저장소 venv 를 쓴다
 PYBASE="${PYBASE:-C:/Users/성세경/AppData/Local/Programs/Python/Python312/python.exe}"
 SITE="${SITE:-$CA/.venv/Lib/site-packages}"
+[ -d "$SITE" ] || SITE="$BENCH/../.venv/Lib/site-packages"
 export PYTHONIOENCODING=utf-8
 DEV=${DEV:-ca_dev18}
 run() { # side bench src

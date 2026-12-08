@@ -2122,6 +2122,7 @@ class Graph:
         self._unawaited_auth_sinks()
         self._optional_sig_sinks()
         self._deviant_guard_sinks()
+        self._dup_route_authz_sinks()
         self._empty_set_authz_sinks()
         self._proto_gadget_sinks()
         self._fail_open_diff_sinks()
@@ -2778,6 +2779,196 @@ class Graph:
                                              "('in' 검사는 상속 속성도 참이라 차단 아님 · hasOwnProperty/__proto__ 차단 또는 Object.create(null)/Map 필요)"})
                 break
 
+    # 'k in target' 은 프로토타입 체인까지 참이므로 존재 검사로 쓰면 상속 속성으로 내려간다
+    # (CodeQL js/prototype-pollution 의 포함 검사 취급). __proto__/constructor 를 거부해도
+    # toString 같은 상속된 내장 속성을 타고 들어가면 공유 내장 객체가 오염된다 → hasOwnProperty 필요.
+    _PID_FORIN = re.compile(r"for\s*\(\s*(?:(?:const|let|var)\s+)?(\w+)\s+in\s+([\w$.]+)")
+    _PID_OWN = re.compile(r"hasOwnProperty|Object\.hasOwn\b|Object\.keys\b|Object\.entries\b|"
+                          r"Object\.getOwnPropertyNames\b|Object\.create\(\s*null\s*\)|propertyIsEnumerable")
+    _PID_NAME = re.compile(r"(?i)merge|extend|assign|deep|copy|apply|populate|mixin|defaults?$")
+
+    def _proto_inherited_descend_sinks(self, seen_line: set) -> None:
+        """for-in 으로 돌면서 'k in target' 으로 존재를 확인하고 target[k] 로 내려가는 병합 함수.
+        own 속성 확인(hasOwnProperty/Object.keys/Object.hasOwn)이 없으면 상속 속성까지 재귀한다."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
+                continue
+            if self._NONPROD_PATH.search(fn["file"]):
+                continue
+            src = self._fn_src(fn) or ""
+            m = self._PID_FORIN.search(src)
+            if not m or self._PID_OWN.search(src):
+                continue
+            kvar = m.group(1)
+            mi = re.search(r"\b" + re.escape(kvar) + r"\s+in\s+([\w$.]+)", src[m.end():])
+            if not mi or mi.group(1) == m.group(2):          # 존재 검사가 source 자신이면 병합 대상이 아니다
+                continue
+            tgt = mi.group(1)
+            deep = re.escape(tgt) + r"\s*\[\s*" + re.escape(kvar) + r"\s*\]"
+            calls = self._calls_by_caller.get(fid, [])
+            recursive = any(c["name"] == fn["name"] for c in calls)
+            descends = any(c["name"] == fn["name"] and re.search(deep, c.get("code") or "") for c in calls)
+            if not (descends or re.search(deep + r"\s*=(?!=)", src)):
+                continue                                      # target[k] 로 내려가거나 쓰지 않으면 해당 없음
+            if not (recursive or self._PID_NAME.search(fn["name"] or "")):
+                continue                                      # 병합/확장 성격이 아닌 for-in 은 제외
+            line = fn["line"] + src[:mi.end() + m.end()].count("\n")
+            if (fid, line, "PROTO") in seen_line:
+                continue
+            seen_line.add((fid, line, "PROTO"))
+            lines = self._file_lines(fn["repo"], fn["file"]) or []
+            self.sinks.append({"fid": fid, "rule": "js-proto-inherited-descend", "cat": "PROTO", "sev": "high",
+                               "file": fn["file"], "line": line, "repo": fn["repo"], "args": [],
+                               "code": (lines[line - 1].strip()[:200] if 0 < line <= len(lines) else ""),
+                               "detail": f"{fn['name']}() 가 '{kvar} in {tgt}' 로 존재를 확인하고 {tgt}[{kvar}] 로 내려감 — "
+                                         f"'in' 은 프로토타입 체인까지 참이라 상속된 내장 속성(toString 등)으로 재귀해 "
+                                         f"공유 내장 객체를 오염시킨다 (__proto__/constructor 거부만으로는 막히지 않음 · "
+                                         f"Object.prototype.hasOwnProperty.call({tgt}, {kvar}) 확인 필요)"})
+            n += 1
+        if n:
+            print(f"[graph] 상속 속성으로 내려가는 병합 함수 {n}개")
+
+    # 동적 키로 쓰는 상태 컨테이너 (CodeQL js/prototype-polluting-assignment — 키 출처만으로 보고)
+    _PSK_WRITE = re.compile(r"^([\w$.]+)\[([\w$.]+)\]$")
+    _PSK_PLAIN = re.compile(r"^\{\s*\}$|^new\s+[\w$.]+\s*\(")   # 객체를 담는 초기화 (배열·Map 은 _PSK_UNSAFE_OUT 에서 제외)
+    _PSK_UNSAFE_OUT = re.compile(r"^\[\s*\]$|^new\s+(?:Array|Map|WeakMap|Set|WeakSet)\b|Object\.create\(\s*null\s*\)")
+    _PSK_EMPTYRHS = re.compile(r"^(?:\[\s*\]|['\"`\d]|true|false|null|undefined)")
+
+    def _psk_container_guarded(self, name: str, text: str) -> bool:
+        """그 컨테이너에 걸린 own 속성 확인/널 프로토타입 생성이 있는가 (파일 전체 가드가 아니라 대상별)."""
+        esc = re.escape(name)
+        return bool(re.search(r"(?:hasOwnProperty\.call|Object\.hasOwn|propertyIsEnumerable\.call)\(\s*" + esc + r"\b", text)
+                    or re.search(esc + r"\s*=\s*Object\.create\(\s*null\s*\)", text)
+                    or re.search(r"Object\.defineProperty\(\s*" + esc + r"\b", text))
+
+    def _proto_state_key_sinks(self, seen_line: set) -> None:
+        n = 0
+        # 같은 줄에 이미 있는 PROTO sink 색인 — 규칙표 sink 가 seen_line 만 올려 두고 사라진 자리도 보고한다
+        pidx = {(s["fid"], s["line"]): i for i, s in enumerate(self.sinks) if s.get("cat") == "PROTO"}
+
+        def _put(sink):
+            key = (sink["fid"], sink["line"])
+            i = pidx.get(key)
+            if i is not None:
+                if self.sinks[i].get("rule") not in ("js-proto-assign",):
+                    return False                      # 이미 더 구체적인 PROTO sink 가 있다
+                self.sinks[i] = sink
+            else:
+                pidx[key] = len(self.sinks)
+                self.sinks.append(sink)
+            seen_line.add((sink["fid"], sink["line"], "PROTO"))
+            return True
+        by_file = defaultdict(list)
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") in ("javascript", "typescript", "tsx"):
+                by_file[(fn["repo"], fn["file"])].append(fid)
+        for (repo, file), fids in by_file.items():
+            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+                continue
+            text = "\n".join(self._file_lines(repo, file) or [])
+            if not text or "[" not in text:
+                continue
+            # 파일 안의 모든 대입을 모은다 (클래스 필드·모듈 전역 초기화가 다른 함수에 있으므로)
+            amap = defaultdict(list)
+            for fid in fids:
+                for k, lst in (self.funcs[fid].get("assigns") or {}).items():
+                    kk = re.sub(r"\s+", "", self._ts_uncast(k))
+                    for a in lst:
+                        amap[kk].append((fid, (a.get("text") or "").strip(), a.get("line") or 0))
+            fscope = self.file_scope.get((repo, file), "")
+            for fid in fids:
+                fn = self.funcs[fid]
+                if fn.get("kind") == "file":
+                    continue                                   # 모듈 초기화 코드의 정적 표 만들기는 제외
+                body = self._ts_uncast(self._fn_src(fn) or "")
+                kv, _enum = self._pp_keyvars(fn, body)
+                if "__proto__" in self._pp_guards(body, text, repo):
+                    continue
+                for k, lst in (fn.get("assigns") or {}).items():
+                    m = self._PSK_WRITE.match(re.sub(r"\s+", "", self._ts_uncast(k)))
+                    if not m:
+                        continue
+                    cont, key = m.group(1), m.group(2)
+                    if key.isdigit() or self._psk_container_guarded(cont, text):
+                        continue
+                    inits = [x for _f, x, _l in amap.get(cont, [])]
+                    if any(self._PSK_UNSAFE_OUT.search(x) for x in inits):
+                        continue                               # 배열·Map·널 프로토타입 컨테이너
+                    # 키 출처: 파라미터·순회·분할 토큰이거나, 리터럴이 아닌 값이 담기는 필드
+                    key_ext = key in kv or any(
+                        not self._PSK_EMPTYRHS.match(x) and not self._PSK_PLAIN.match(x)
+                        for _f, x, _l in amap.get(key, []))
+                    if not key_ext:
+                        continue
+                    for wf, rhs, line in [(f, x, l) for f, x, l in amap.get(k.strip(), []) if f == fid] or \
+                            [(fid, "", fn["line"])]:
+                        if cont.startswith("this."):
+                            if not any(self._PSK_PLAIN.match(x) for x in inits):
+                                continue                       # 객체를 담는 필드라는 근거가 없음
+                            if self._PSK_EMPTYRHS.match(rhs) or self._PSK_PLAIN.match(rhs):
+                                continue                       # 빈 객체/리터럴 초기화는 오염 값이 아님
+                            if not _put({"fid": fid, "rule": "js-proto-field-state-key", "cat": "PROTO",
+                                               "sev": "high", "file": file, "line": line, "repo": repo,
+                                               "args": [{"text": key, "idents": [key], "literal": False,
+                                                         "sources": [], "calls": [], "free": [key]}],
+                                               "require_source": False, "lib_fallback": True,
+                                               "code": f"{cont}[{key}] = {rhs[:110]}",
+                                               "detail": f"{fn['name']}() 가 상태 필드 {cont} 에 키 {key} 로 씀 — {key} 가 "
+                                                         f"'__proto__' 이면 {cont} 의 프로토타입이 입력값으로 바뀐다 "
+                                                         f"(JSON.parse 처럼 Object.defineProperty 로 자기 속성으로 쓰거나 "
+                                                         f"{key} 를 차단해야 함 · CWE-1321)"}):
+                                continue
+                            n += 1
+                        elif cont in amap and any(f == fscope for f, _x, _l in amap[cont]) and \
+                                any(self._PSK_PLAIN.match(x) for f, x, _l in amap[cont] if f == fscope):
+                            # 모듈 전역 평범 객체를 함수 안에서 동적 키로 씀 → 고칠 곳은 선언
+                            dline = next((l for f, x, l in amap[cont] if f == fscope and self._PSK_PLAIN.match(x)), 0)
+                            if not dline:
+                                continue
+                            lines = self._file_lines(repo, file) or []
+                            if not _put({"fid": fscope or fid, "rule": "js-proto-global-state-key", "cat": "PROTO",
+                                               "sev": "high", "file": file, "line": dline, "repo": repo,
+                                               "args": [{"text": key, "idents": [key], "literal": False,
+                                                         "sources": [], "calls": [], "free": [key]}],
+                                               "require_source": False, "lib_fallback": True,
+                                               "code": (lines[dline - 1].strip()[:200] if 0 < dline <= len(lines) else cont),
+                                               "detail": f"모듈 전역 {cont} 가 평범한 객체인데 {fn['name']}() 가 {file}:{line} 에서 "
+                                                         f"키 {key} 로 항목을 만든다 — {key} 가 '__proto__' 면 {cont} 의 "
+                                                         f"프로토타입이 바뀌어 이후 모든 조회가 오염된 값을 상속한다 "
+                                                         f"(선언을 Object.create(null) 로 바꾸거나 키를 차단해야 함 · CWE-1321)"}):
+                                continue
+                            n += 1
+        if n:
+            print(f"[graph] 동적 키로 쓰는 상태 컨테이너 {n}개")
+
+    # 빌드 산출물 경로 (압축본은 _NONPROD_PATH 가 이미 제외 — 여기는 압축하지 않은 UMD/CJS 빌드)
+    _BUNDLE_PATH = re.compile(r"(?i)^(?:dist|build|out|umd|esm|cjs|lib/dist)/|^[\w.-]+\.js$")
+    _SRC_PATH = re.compile(r"(?i)^(?:src|lib|packages/[^/]+/(?:src|lib))/")
+
+    def _drop_bundled_dupe_sinks(self) -> None:
+        """원본(src/lib)에도 같은 규칙·같은 함수 이름으로 있는 PROTO sink 는 빌드 산출물 쪽을 버린다."""
+        src_keys = set()
+        for s in self.sinks:
+            if s.get("cat") != "PROTO":
+                continue
+            if self._SRC_PATH.match(s.get("file") or ""):
+                fn = self.funcs.get(s.get("fid")) or {}
+                src_keys.add((s["repo"], s.get("rule"), fn.get("name") or ""))
+        if not src_keys:
+            return
+        keep, dropped = [], 0
+        for s in self.sinks:
+            if s.get("cat") == "PROTO" and self._BUNDLE_PATH.match(s.get("file") or ""):
+                fn = self.funcs.get(s.get("fid")) or {}
+                if (s["repo"], s.get("rule"), fn.get("name") or "") in src_keys:
+                    dropped += 1
+                    continue
+            keep.append(s)
+        if dropped:
+            self.sinks[:] = keep
+            print(f"[graph] 빌드 산출물에 중복된 프로토타입 오염 후보 {dropped}개 제외 (원본 src/lib 쪽만 보고)")
+
     def _proto_lookup_target_sinks(self, seen_line: set) -> None:
         """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
         C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
@@ -3107,6 +3298,9 @@ class Graph:
         self._proto_assign_sinks(seen_line)
         self._proto_lookup_target_sinks(seen_line)
         self._proto_nested_assign_sinks(seen_line)
+        self._proto_inherited_descend_sinks(seen_line)
+        self._proto_state_key_sinks(seen_line)
+        self._drop_bundled_dupe_sinks()
         self._regex_literal_sinks(seen_line)
         self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)
@@ -3989,6 +4183,7 @@ class Graph:
                 pref = ("this." if is_this else "") + name + "."
                 dfn = min((f for f in fns if f["line"] <= dline <= (f.get("end_line") or f["line"])),
                           key=lambda f: (f.get("end_line") or f["line"]) - f["line"], default=None)
+                reads = []                             # (읽은 줄, 키, 줄 텍스트)
                 for i, l in enumerate(lines, 1):
                     if i == dline:
                         continue
@@ -4000,17 +4195,27 @@ class Graph:
                     after = l.split(pref + hit[0], 1)[1]
                     if l.strip().startswith(pref + hit[0]) and after.lstrip().startswith("=") and not after.lstrip().startswith("=="):
                         continue                       # 대입 (this.options.env = ...)
-                    ufn = min((f for f in fns if f["line"] <= i <= (f.get("end_line") or f["line"])),
-                              key=lambda f: (f.get("end_line") or f["line"]) - f["line"], default=None)
-                    if not ufn:
-                        continue
-                    self.sinks.append({"fid": ufn["id"], "rule": "proto-gadget", "cat": "PROTO", "sev": "high", "file": file,
-                                       "line": i, "code": l.strip()[:200], "repo": repo, "args": [],
-                                       "detail": f"프로토타입 오염 가젯: {file}:{dline} 에서 일반 객체로 합친 옵션 {name} 의 "
-                                                 f"{hit[0]} 를 읽어 그대로 넘김 — Object.prototype.{hit[0]} 이 오염되면 상속된 값이 "
-                                                 f"프로세스/워커 실행 옵션이 됨 (Object.create(null) 또는 hasOwn 확인 필요)"})
-                    n += 1
-                    break                              # 객체당 첫 사용만
+                    if not any(f["line"] <= i <= (f.get("end_line") or f["line"]) for f in fns):
+                        continue                       # 함수 밖(타입 선언 등)
+                    reads.append((i, hit[0], l.strip()[:120]))
+                if not reads:
+                    continue
+                # 보고 위치는 '합치는 줄'(dline) — 고쳐야 하는 곳이 여기다. 읽는 곳은 여러 군데라 근거로 묶는다.
+                keys = sorted({k for _, k, _ in reads})
+                owner = dfn or min((f for f in fns if f["line"] <= reads[0][0] <= (f.get("end_line") or f["line"])),
+                                   key=lambda f: (f.get("end_line") or f["line"]) - f["line"], default=None)
+                if not owner:
+                    continue
+                self.sinks.append({"fid": owner["id"], "rule": "proto-gadget", "cat": "PROTO", "sev": "high", "file": file,
+                                   "line": dline, "code": lines[dline - 1].strip()[:200] if dline <= len(lines) else "",
+                                   "repo": repo, "args": [],
+                                   "evidence": [{"file": file, "line": i, "code": c,
+                                                 "why": f"합친 옵션의 {k} 를 읽어 그대로 넘김"} for i, k, c in reads[:6]],
+                                   "detail": f"프로토타입 오염 가젯: 일반 객체로 옵션 {name} 을 합침 — 실행 관련 키 "
+                                             f"{', '.join(keys)} 를 {', '.join(f'{file}:{i}' for i, _, _ in reads[:4])} 에서 "
+                                             f"읽어 프로세스/워커 실행 옵션으로 넘김. Object.prototype 이 오염되면 상속된 값이 "
+                                             f"그대로 쓰인다 (이 줄을 Object.create(null) 기반으로 합치거나 읽을 때 hasOwn 확인 필요)"})
+                n += 1
         if n:
             print(f"[graph] 프로토타입 오염 가젯 후보 {n}개")
 
@@ -4273,6 +4478,74 @@ class Graph:
                     return True
         return "weak" if weak else False
     _DV_OPEN = re.compile(r"(?i)own|self|current|public|anonymous|login|logout|health|ping|version|serverinfo|whoami|^me$|^getMe|status$")
+
+    # 같은 경로를 구현하는 핸들러가 둘 이상인데 일부만 인가 검사 → 인가 누락 (Engler et al. SOSP'01 일탈 동작, CWE-863)
+    _DRA_AUTHZ = re.compile(r"(?i)is_authorized|authorizer|has_perm|check_permission|require_permission|"
+                            r"permission_required|has_permission|ensure_authorized|can_access|requires_permission|"
+                            r"check_access|@authorized|user_passes_test")
+
+    def _dra_class_authz(self, repo: str, cls: str, file: str, depth: int = 0) -> bool:
+        """클래스(와 상위 클래스)의 메서드·데코레이터에 인가 검사 흔적이 있는가."""
+        if depth > 1 or not cls:
+            return False
+        for cc in self.classes.get((repo, cls), []):
+            if depth == 0 and file and cc.get("file") != file:
+                continue
+            if self._DRA_AUTHZ.search(" ".join(a["name"] for a in (cc.get("annotations") or []))):
+                return True
+            for mid in cc.get("methods", []):
+                m = self.funcs.get(mid)
+                if not m:
+                    continue
+                if self._DRA_AUTHZ.search(" ".join(a["name"] for a in (m.get("annotations") or []))):
+                    return True
+                if self._DRA_AUTHZ.search(self._fn_src(m) or ""):
+                    return True
+            for b in cc.get("bases") or []:
+                if self._dra_class_authz(repo, b, "", depth + 1):
+                    return True
+        return False
+
+    def _dup_route_authz_sinks(self) -> None:
+        groups = defaultdict(list)
+        for fid, e in self.entries.items():
+            fn = self.funcs.get(fid)
+            if not fn or not fn.get("cls") or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            path = e.get("path") or ""
+            if len(path) < 2 or path.startswith("("):
+                continue
+            groups[(e["repo"], e["method"], path)].append((fid, fn))
+        n = 0
+        for (repo, meth, path), lst in groups.items():
+            byc = {}
+            for fid, fn in lst:
+                byc.setdefault((fn["cls"], fn["file"]), []).append((fid, fn))
+            if len(byc) < 2:
+                continue                                   # 같은 경로를 구현하는 핸들러 클래스가 하나뿐
+            authz = {k: self._dra_class_authz(repo, k[0], k[1]) for k in byc}
+            ok = [k for k, v in authz.items() if v]
+            bad = [k for k, v in authz.items() if not v]
+            if not ok or not bad:
+                continue                                   # 전부 검사하거나 전부 안 하면 일탈이 아니다
+            for k in bad:
+                cls, file = k
+                cline = next((cc["line"] for cc in self.classes.get((repo, cls), []) if cc.get("file") == file),
+                             byc[k][0][1]["line"])
+                fid = byc[k][0][0]
+                if any(s.get("rule") == "dup-route-missing-authz" and s.get("fid") == fid for s in self.sinks):
+                    continue
+                lines = self._file_lines(repo, file) or []
+                self.sinks.append({"fid": fid, "rule": "dup-route-missing-authz", "cat": "AUTH", "sev": "high",
+                                   "file": file, "line": cline, "repo": repo, "args": [], "lib_fallback": True,
+                                   "code": (lines[cline - 1].strip()[:200] if 0 < cline <= len(lines) else cls),
+                                   "detail": f"{meth} {path} 를 구현하는 핸들러가 {len(byc)}개인데 "
+                                             f"{', '.join(c for c, _ in ok)} 는 인가(권한) 검사를 하고 {cls} 는 하지 않음 — "
+                                             f"인증(로그인 확인)만 있으면 로그인한 누구나 이 구현을 통해 같은 자원에 접근할 수 있어 "
+                                             f"다른 구현의 권한 검사가 우회된다 (형제 구현과 다른 일탈 동작, CWE-863)"})
+                n += 1
+        if n:
+            print(f"[graph] 같은 경로 다른 핸들러의 인가 누락 후보 {n}개")
 
     def _deviant_guard_sinks(self) -> None:
         n = 0

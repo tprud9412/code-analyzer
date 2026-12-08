@@ -2122,6 +2122,7 @@ class Graph:
         self._unawaited_auth_sinks()
         self._optional_sig_sinks()
         self._deviant_guard_sinks()
+        self._empty_set_authz_sinks()
         self._proto_gadget_sinks()
         self._fail_open_diff_sinks()
         self._unjoined_filter_sinks()
@@ -4210,8 +4211,15 @@ class Graph:
         if (!…has…Privilege/Permission/Role/Authority()) 또는 보안 애너테이션 — 호출 이름을 '(' 기준으로 선형 추출"""
         if any(a in body for a in cls._DV_ANN):
             return True
+        head = body.split("{", 1)[0]
+        plist = head.split("(", 1)[1] if "(" in head else ""
+        first = [w for w in plist.split(",", 1)[0].replace(")", " ").split() if not w.startswith("@")]
+        actx = first[-1] if len(first) >= 2 and first[-1].isidentifier() else ""
+        weak = False
         pieces = body.split("(")
+        off = -1
         for k, pc in enumerate(pieces[:-1]):
+            off += len(pc) + 1                             # body[off] == '(' (이 호출의 여는 괄호)
             t = pc.rstrip()
             j = len(t)
             while j > 0 and (t[j - 1].isalnum() or t[j - 1] == "_"):
@@ -4220,15 +4228,32 @@ class Graph:
             nm = raw.lower()
             if (raw.startswith("may") and raw[3:4].isupper()) or (raw.startswith("can") and raw[3:4].isupper()):
                 return True                                # 권한 판정 술어 mayReadBucket(b, user) / canEdit(user)
+            if actx and nm.startswith(("verify", "check", "require", "ensure", "authoriz")):
+                nxt = pieces[k + 1].lstrip()
+                if nxt.startswith(actx) and nxt[len(actx):].lstrip()[:1] in (",", ")"):
+                    # 인증 문맥을 검증 도우미에 넘김 verifyStream(ctx, …) — 메서드 최상위 문장일 때만 (모든 경로를 지배)
+                    ln = body[body.rfind("\n", 0, off) + 1:off]
+                    ind = len(ln) - len(ln.lstrip())
+                    inner = body.split("{", 1)[1] if "{" in body else ""
+                    top = next((len(x) - len(x.lstrip()) for x in inner.split("\n") if x.strip()), ind)
+                    if ind <= top:
+                        return True
+                    weak = True
             if not nm or not any(w in nm for w in cls._DV_WORDS):
                 continue
             if nm.startswith(("check", "require", "ensure", "assert", "verify")):
                 return True
             if nm.startswith("has") and "access" not in nm and "admin" not in nm:
                 line = t[:j][t[:j].rfind("\n") + 1:]
-                if "!" in line and ("if" in line or "return" in line):
+                prev = pieces[k - 1].rstrip() if k else ""
+                in_if = prev.endswith("if") and not (prev[-3:-2].isalnum() or prev[-3:-2] == "_") and "\n" not in t[:j]
+                if "!" in line and (in_if or "if" in line or "return" in line):
                     return True
-        return False
+                # 항목별 권한 필터 if (user.hasObjectPrivilege(T, name)) { 응답에 넣음 } — 권한 있는 항목만 내보내는 검사
+                # 술어 람다 p -> { return user.hasPrivilege(..) || … } 로 stream().filter(…) — 같은 항목별 필터
+                if ("privilege" in nm or "permission" in nm or "authori" in nm) and (in_if or "return" in line):
+                    return True
+        return "weak" if weak else False
     _DV_OPEN = re.compile(r"(?i)own|self|current|public|anonymous|login|logout|health|ping|version|serverinfo|whoami|^me$|^getMe|status$")
 
     def _deviant_guard_sinks(self) -> None:
@@ -4251,13 +4276,15 @@ class Graph:
         for (repo, cls, _t), lst in groups.items():
             if len(lst) < 5:
                 continue
-            guarded = {fid for fid, fn, body, head in lst if self._dv_guarded(body)}
+            status = {fid: self._dv_guarded(body) for fid, fn, body, head in lst}
+            guarded = {fid for fid, s in status.items() if s}
             if len(guarded) < 4 or len(guarded) < 0.7 * len(lst):
                 continue
-            gnames = {self.funcs[g]["name"] for g in guarded}
+            gnames = {self.funcs[g]["name"] for g in guarded if status[g] is True}
             for fid, fn, body, head in lst:
                 nm = fn.get("name") or ""
-                if fid in guarded or self._DV_OPEN.search(nm) or body.count("\n") < 2:
+                # 'weak' = 검사 도우미가 한 분기 안에만 있음 → 다른 분기는 검사 없이 진행 (검사가 실행 경로를 지배하지 않음)
+                if status[fid] is True or self._DV_OPEN.search(nm) or body.count("\n") < 2:
                     continue
                 inner = body.split("{", 1)[1] if "{" in body else ""
                 if any(re.search(rf"(?<![\w$.]){re.escape(g)}\s*\(", inner) for g in gnames):
@@ -4266,10 +4293,106 @@ class Graph:
                                    "file": fn["file"], "line": fn["line"], "code": head.strip()[:200], "repo": repo, "args": [],
                                    "lib_fallback": True,
                                    "detail": f"{cls} 의 같은 모양 API 메서드 {len(lst)}개 중 {len(guarded)}개는 권한 검사를 하는데 "
-                                             f"{nm}() 에는 없음 → 권한 검사 누락 의심 (형제 메서드와 다른 일탈 동작, CWE-862)"})
+                                             f"{nm}() 에는 {'일부 분기에만 있음' if status[fid] else '없음'} → 권한 검사 누락 의심 (형제 메서드와 다른 일탈 동작, CWE-862)"})
                 n += 1
         if n:
             print(f"[graph] 형제 메서드 대비 권한 검사 누락 후보 {n}개")
+
+    @staticmethod
+    def _call_names(body: str):
+        """'(' 앞 식별자를 선형 추출 → (이름, '(' 위치)"""
+        pos = 0
+        for pc in body.split("(")[:-1]:
+            pos += len(pc)
+            t = pc.rstrip()
+            j = len(t)
+            while j > 0 and (t[j - 1].isalnum() or t[j - 1] == "_"):
+                j -= 1
+            yield t[j:], pos
+            pos += 1
+
+    def _empty_set_authz_sinks(self) -> None:
+        """빈 목록의 공허한 권한 통과 (CWE-863): checkXxxPrivileges(T, names) 는 names 의 각 항목만 검사하므로 빈 목록이면
+        아무것도 검사하지 않고 통과. 그런데 조회 조건은 if (getNameCount() > 0 / !names.isEmpty()) 일 때만 걸려 빈 목록 = 전체 조회
+        → 권한 없는 사용자가 이름을 비워 보내 모든 항목을 받음. 빈 목록 거부나 항목별 has…Privilege 필터가 있으면 제외."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") not in ("java", "kotlin") or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn)
+            if "rivilege" not in body and "ermission" not in body:
+                continue
+            calls = list(self._call_names(body))
+            if any(nm.startswith("has") and ("rivilege" in nm or "ermission" in nm) for nm, _p in calls):
+                continue                                       # 항목별 필터 있음
+            for nm, p in calls:
+                low = nm.lower()
+                if not (low.startswith(("check", "verify", "require", "ensure", "assert"))
+                        and (low.endswith("privileges") or low.endswith("permissions"))):
+                    continue
+                args = self._call_args(body, p) or []
+                if len(args) < 2:
+                    continue
+                a = args[-1].strip()
+                expr, names = a, {a}
+                if a.isidentifier():
+                    for ln in body.split("\n"):
+                        s = ln.strip()
+                        k = s.find(a + " =")
+                        if k >= 0 and (k == 0 or s[k - 1] == " "):
+                            expr = s[k + len(a) + 2:]
+                            break
+                bases = set()
+                for part in expr.split(".get")[1:]:
+                    w = part.split("(", 1)[0]
+                    if w.endswith("List") and len(w) > 4 and w[:-4].isidentifier():
+                        bases.add(w[:-4])
+                if not bases and expr == a:
+                    continue
+                gates = [f"{v}.isEmpty()" for v in names if v.isidentifier()]
+                for b in bases:
+                    gates += [f"get{b}Count() > 0", f"get{b}Count() != 0", f"get{b}Count() >= 1", f"get{b}List().isEmpty()"]
+                lines = body.split("\n")
+                gate_li = rej = None
+                for i, ln in enumerate(lines):
+                    s = ln.replace(" ", "")
+                    for g in gates:
+                        gs = g.replace(" ", "")
+                        if gs not in s or "if(" not in s:
+                            continue
+                        neg = ("!" + gs.split(".isEmpty")[0]) in s if gs.endswith("isEmpty()") else True
+                        if neg:
+                            gate_li = i if gate_li is None else gate_li
+                        nxt = s + (lines[i + 1].replace(" ", "") if i + 1 < len(lines) else "")
+                        if not neg and "throw" in nxt:
+                            rej = i
+                    for b in bases:
+                        if f"get{b}Count()==0" in s and "throw" in s + (lines[i + 1] if i + 1 < len(lines) else ""):
+                            rej = i
+                if gate_li is None or rej is not None:
+                    continue
+                pre = body[:p].rstrip()[:-len(nm)].rstrip()
+                recv = ""
+                if pre.endswith("."):
+                    r = pre[:-1].rstrip()
+                    j = len(r)
+                    while j > 0 and (r[j - 1].isalnum() or r[j - 1] == "_"):
+                        j -= 1
+                    recv = r[j:]
+                if recv and any(q != p and any(x == recv or x.startswith(recv + ".") for x in (self._call_args(body, q) or []))
+                                for _n2, q in calls):
+                    continue                                   # 권한 문맥(ctx/user)을 넘겨 다른 곳에서 항목별 필터
+                ci = body[:p].count("\n")
+                self.sinks.append({"fid": fid, "rule": "empty-list-authz-bypass", "cat": "AUTH", "sev": "high",
+                                   "file": fn["file"], "line": fn["line"] + ci, "code": lines[ci].strip()[:200],
+                                   "repo": fn["repo"], "args": [], "lib_fallback": True,
+                                   "detail": f"{fn.get('name')}() 가 {nm}(…, {a}) 로 목록의 각 항목 권한만 검사 — 목록이 비면 검사 없이 통과하는데 "
+                                             f"조회 조건은 '{lines[gate_li].strip()[:80]}' 일 때만 걸려 빈 목록 = 전체 조회 → "
+                                             "권한 없는 사용자가 모든 항목을 받음 (CWE-863, 빈 목록 거부 또는 항목별 권한 필터 필요)"})
+                n += 1
+                break
+        if n:
+            print(f"[graph] 빈 목록 권한 검사 우회 후보 {n}개")
 
     def _proto_key_auth_sinks(self) -> None:
         """자격 증명 조회를 일반 객체 맵으로 함 (JS): tokens = list.reduce((m, c) => { m[c.token] = c.uid }, {}); uid = tokens[token]

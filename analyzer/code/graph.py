@@ -2120,6 +2120,8 @@ class Graph:
         self._proto_key_auth_sinks()
         self._stapler_perm_sinks()
         self._unawaited_auth_sinks()
+        self._optional_sig_sinks()
+        self._deviant_guard_sinks()
         self._proto_gadget_sinks()
         self._fail_open_diff_sinks()
         self._unjoined_filter_sinks()
@@ -4121,6 +4123,153 @@ class Graph:
                     break
         if n:
             print(f"[graph] await 없이 조건에 쓴 비동기 권한 검사 후보 {n}개")
+
+    # 서명/MAC 검증을 '값이 있을 때만' 수행 (fail-open, CWE-347 Improper Verification of Cryptographic Signature /
+    # OWASP "Fail securely"): sig = req.get('sig'); if sig: if calc != sig: raise — 서명을 빼고 보내면 검증 없이 통과
+    _OS_KEY = re.compile(r"""['"]([\w-]{1,60})['"]""")
+    _OS_NAME = re.compile(r"(?i)(?:^|[_-])(?:sig|signature|hmac|digest|mac|auth_?key|authkey)(?:$|[_-])")
+    _OS_SRC = ("request", "req.", "self.data", "self.request", "data", "params", "args", "headers", "form", "query",
+               "GET", "POST", "META", "kwargs", "payload", "body", "event")
+    _OS_REJECT = ("raise ", "raise(", "throw ", "return ", "abort(", "res.status(", "reply.code(")
+
+    def _optional_sig_sinks(self) -> None:
+        """요청에서 꺼낸 서명/MAC 값 V 에 대해 'if V:' 블록 안에서만 비교·거부하고, V 가 없을 때 거부하는 분기
+        (if not V / V is None / else) 가 없으면 → 서명 없는 요청이 검증 없이 통과 (선택적 서명 검증 = 인증 우회)"""
+        n = 0
+        for fid, fn in self.funcs.items():
+            fam = S.family(fn.get("lang") or "")
+            if fam not in ("python", "js") or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]) or \
+                    self._NONPROD_DIR2.search(fn["file"]):
+                continue
+            body = self._fn_src(fn)
+            if "if" not in body:
+                continue
+            lines = body.split("\n")
+            svars = {}
+            for ln in lines:
+                d = self._lt_decl(ln)
+                if not d:
+                    continue
+                v, rhs = d[0], d[1].strip()
+                if not any(w in rhs for w in self._OS_SRC):
+                    continue
+                keys = self._OS_KEY.findall(rhs) or [rhs.rstrip(";").split(".")[-1].strip()]
+                if any(self._OS_NAME.search(k) for k in keys[:2]):
+                    svars[v] = keys[0]
+            if not svars:
+                continue
+            for v, key in svars.items():
+                if f"not {v}" in body or f"!{v}" in body or f"{v} is None" in body or f"{v} == null" in body or \
+                        f"{v} === undefined" in body or f"{v} == None" in body or f"{v} === null" in body:
+                    continue
+                for i, ln in enumerate(lines):
+                    s = ln.strip()
+                    pos = s in (f"if {v}:", f"if {v} is not None:", f"if ({v}) {{", f"if ({v}){{") or \
+                        s.startswith((f"if {v} and ", f"if ({v} && "))
+                    if not pos:
+                        continue
+                    ind = len(ln) - len(ln.lstrip())
+                    blk, j = [], i + 1
+                    if fam == "python":
+                        while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > ind):
+                            blk.append(lines[j])
+                            j += 1
+                        nxt = lines[j].strip() if j < len(lines) else ""
+                        has_else = nxt.startswith(("else:", "elif "))
+                    else:
+                        depth = s.count("{") - s.count("}")
+                        while j < len(lines) and depth > 0:
+                            depth += lines[j].count("{") - lines[j].count("}")
+                            blk.append(lines[j])
+                            j += 1
+                        tail = (blk[-1] if blk else "") + (lines[j] if j < len(lines) else "")
+                        has_else = "else" in tail
+                    btxt = "\n".join(blk)
+                    cmp_ = (f"!= {v}" in btxt or f"{v} !=" in btxt or f"!== {v}" in btxt or f"{v} !==" in btxt or
+                            "compare_digest(" in btxt or "timingSafeEqual(" in btxt)
+                    if has_else or not cmp_ or not any(r in btxt for r in self._OS_REJECT):
+                        continue
+                    self.sinks.append({"fid": fid, "rule": "optional-signature-check", "cat": "AUTH", "sev": "high",
+                                       "file": fn["file"], "line": fn["line"] + i, "code": s[:200], "repo": fn["repo"], "args": [],
+                                       "lib_fallback": True,
+                                       "detail": f"요청 값 '{key}' (변수 {v}) 가 있을 때만 서명/MAC 을 비교하고, 없을 때 거부하는 분기가 없음 — "
+                                                 "서명을 빼고 보내면 검증 없이 통과 (fail-open, CWE-347). 값이 없으면 먼저 거부해야 함"})
+                    n += 1
+                    break
+        if n:
+            print(f"[graph] 서명이 있을 때만 검증하는 (fail-open) 후보 {n}개")
+
+    # 형제 메서드 권한 검사 일탈 (Engler et al. SOSP'01 "Bugs as Deviant Behavior" / 접근통제 일관성 검사 RoleCast·MACE 계열):
+    # 같은 클래스·같은 시그니처 모양(첫 파라미터 형)의 공개 API 메서드 대부분이 권한 검사를 하는데 일부만 빠짐 → 누락 의심
+    _DV_ANN = ("@PreAuthorize", "@Secured", "@RolesAllowed", "@RequiresPermissions", "@RequiresRoles", "@PermitAll")
+    _DV_WORDS = ("privilege", "permission", "access", "role", "admin", "authori")
+
+    @classmethod
+    def _dv_guarded(cls, body: str) -> bool:
+        """권한 검사 호출 (check/require/ensure/assert/verify…Privilege/Permission/Access/Role/Admin/Authoriz…(),
+        if (!…has…Privilege/Permission/Role/Authority()) 또는 보안 애너테이션 — 호출 이름을 '(' 기준으로 선형 추출"""
+        if any(a in body for a in cls._DV_ANN):
+            return True
+        pieces = body.split("(")
+        for k, pc in enumerate(pieces[:-1]):
+            t = pc.rstrip()
+            j = len(t)
+            while j > 0 and (t[j - 1].isalnum() or t[j - 1] == "_"):
+                j -= 1
+            raw = t[j:]
+            nm = raw.lower()
+            if (raw.startswith("may") and raw[3:4].isupper()) or (raw.startswith("can") and raw[3:4].isupper()):
+                return True                                # 권한 판정 술어 mayReadBucket(b, user) / canEdit(user)
+            if not nm or not any(w in nm for w in cls._DV_WORDS):
+                continue
+            if nm.startswith(("check", "require", "ensure", "assert", "verify")):
+                return True
+            if nm.startswith("has") and "access" not in nm and "admin" not in nm:
+                line = t[:j][t[:j].rfind("\n") + 1:]
+                if "!" in line and ("if" in line or "return" in line):
+                    return True
+        return False
+    _DV_OPEN = re.compile(r"(?i)own|self|current|public|anonymous|login|logout|health|ping|version|serverinfo|whoami|^me$|^getMe|status$")
+
+    def _deviant_guard_sinks(self) -> None:
+        n = 0
+        groups: dict = defaultdict(list)
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "java" or not fn.get("cls") or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn)
+            head = body.split("{", 1)[0]
+            if "public" not in head or " static " in head or "abstract" in head or "(" not in head:
+                continue
+            plist = head.split("(", 1)[1].rsplit(")", 1)[0]
+            if plist.count(",") < 1:
+                continue
+            first = [w for w in plist.split(",", 1)[0].split() if not w.startswith("@")]
+            if len(first) < 2:
+                continue
+            groups[(fn["repo"], fn["cls"], first[-2])].append((fid, fn, body, head))
+        for (repo, cls, _t), lst in groups.items():
+            if len(lst) < 5:
+                continue
+            guarded = {fid for fid, fn, body, head in lst if self._dv_guarded(body)}
+            if len(guarded) < 4 or len(guarded) < 0.7 * len(lst):
+                continue
+            gnames = {self.funcs[g]["name"] for g in guarded}
+            for fid, fn, body, head in lst:
+                nm = fn.get("name") or ""
+                if fid in guarded or self._DV_OPEN.search(nm) or body.count("\n") < 2:
+                    continue
+                inner = body.split("{", 1)[1] if "{" in body else ""
+                if any(re.search(rf"(?<![\w$.]){re.escape(g)}\s*\(", inner) for g in gnames):
+                    continue                                   # 권한 검사하는 형제 메서드에 위임
+                self.sinks.append({"fid": fid, "rule": "sibling-missing-authz", "cat": "AUTH", "sev": "high",
+                                   "file": fn["file"], "line": fn["line"], "code": head.strip()[:200], "repo": repo, "args": [],
+                                   "lib_fallback": True,
+                                   "detail": f"{cls} 의 같은 모양 API 메서드 {len(lst)}개 중 {len(guarded)}개는 권한 검사를 하는데 "
+                                             f"{nm}() 에는 없음 → 권한 검사 누락 의심 (형제 메서드와 다른 일탈 동작, CWE-862)"})
+                n += 1
+        if n:
+            print(f"[graph] 형제 메서드 대비 권한 검사 누락 후보 {n}개")
 
     def _proto_key_auth_sinks(self) -> None:
         """자격 증명 조회를 일반 객체 맵으로 함 (JS): tokens = list.reduce((m, c) => { m[c.token] = c.uid }, {}); uid = tokens[token]

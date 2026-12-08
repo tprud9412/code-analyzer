@@ -1,6 +1,6 @@
 #!/bin/sh
 # 점수 회귀: 기준(ca_push) vs 개발본($DEV) — 정답표 기반 점수 비교
-S="C:/Users/B-USER/ca-bench"; V="$S/venv/Scripts/python.exe"
+S="${CA_BENCH:-C:/Users/B-USER/ca-bench}"; V="$S/venv/Scripts/python.exe"
 export PYTHONIOENCODING=utf-8
 DEV=${DEV:-ca_dev18}
 run() { # side bench src

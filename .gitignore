@@ -25,3 +25,14 @@ settings.env
 *.db
 *.db-wal
 *.db-shm
+
+# 벤치 실행 산출물 (CA_BENCH=bench 로 돌릴 때) — 결과·사본·CVE 소스는 커밋하지 않는다
+/bench/bench_out/
+/bench/ca_*/
+/bench/tmp_t1/
+/bench/cve2/pre/
+/bench/cve2/post/
+/bench/*.log
+/bench/c2_*.txt
+/bench/c2_*.json
+/bench/reg*.txt

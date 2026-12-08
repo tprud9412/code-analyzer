@@ -1,0 +1,429 @@
+[
+ {
+  "cve": "CVE-2026-55548",
+  "repo": "yamcs/yamcs",
+  "post": "b566beceba98cc35514b0e1519be126b8c5a0438",
+  "pre": "b65a3d78178ba99a58b753feda6ecc3b5a694f13",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-55547",
+  "repo": "yamcs/yamcs",
+  "post": "c2aec1c242e656e48b52c7f87deea88183bb592d",
+  "pre": "640e1598b7097b521692e89dd47a39b6cb1fc663",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-55545",
+  "repo": "yamcs/yamcs",
+  "post": "0691731846c5a0aca81b88fabbd2cd51d56fe076",
+  "pre": "b566beceba98cc35514b0e1519be126b8c5a0438",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-59955",
+  "repo": "apolloconfig/apollo",
+  "post": "310809d557e01c6803051736cd525e333ffe00ec",
+  "pre": "17879a9dc9fa6546db6ae725341908a377e601cb",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-59954",
+  "repo": "apolloconfig/apollo",
+  "post": "310809d557e01c6803051736cd525e333ffe00ec",
+  "pre": "17879a9dc9fa6546db6ae725341908a377e601cb",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57300",
+  "repo": "jenkinsci/mcp-server-plugin",
+  "post": "ffe5ae770f3bd7e88c99aea3018263af0b2f9cc4",
+  "pre": "629fdb2557fe7c88b0eac3259d0ff27ec653f390",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57299",
+  "repo": "jenkinsci/contrast-continuous-application-security-plugin",
+  "post": "d7776646af26d928cb0d50922d61dadc2c6aa11c",
+  "pre": "9805eeb64dc3f511134ed7dad1a599a77c8b7c08",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57294",
+  "repo": "jenkinsci/ec2-fleet-plugin",
+  "post": "a6eedb7bc112de92bbba179c03840d845b845c82",
+  "pre": "8fedff2a81c3f91c14e7a1f5ea5191063f3d43b3",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57291",
+  "repo": "jenkinsci/gitee-plugin",
+  "post": "2559f2f3f2c02659d9abe5ab3d66c13cef9278dc",
+  "pre": "4dccbca1d628df7f133d8a5bbbade34d31c6754e",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57286",
+  "repo": "jenkinsci/git-parameter-plugin",
+  "post": "496a59f698e5ada712dea1ebf980709f0040e394",
+  "pre": "dcf3df2ed2cae73acf8e5a8afad1359666dd1d65",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57285",
+  "repo": "jenkinsci/github-branch-source-plugin",
+  "post": "d869797365462234fe061c74fe6bf0bcae8777ea",
+  "pre": "205fd594c821faaff1a66fedfa7e10973291d70c",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-56091",
+  "repo": "apache/shiro",
+  "post": "42aa34467ad30f085fc8e003042db0c397fe8d57",
+  "pre": "88568741eaed457e2b07f0908fd71e30f117ebc3",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-111764",
+  "repo": "a2aproject/a2a-java",
+  "post": "efb4e985e99390c4fc1f78c0a187a4254c0a2553",
+  "pre": "88827105fee0daaac0d883a4a68eb644571d7230",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-85058",
+  "repo": "moquette-io/moquette",
+  "post": "e23df019f6a11e22c7d2047d4f86d07095466c97",
+  "pre": "3f2e023913f0febc72181ffd39aa46fbaa15d47b",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-40995",
+  "repo": "spring-projects/spring-ws",
+  "post": "e5dc311359e14f5b25bcb33f20d43cc3513e9d10",
+  "pre": "9f1cea1d6fa14f082e0e7da195f76ccccf87682e",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-77318",
+  "repo": "datalayer/jupyter-mcp-server",
+  "post": "c2e98fca2df1bbd608451ec416aaa38a4d246fc5",
+  "pre": "27b91e551d8bbca2da32c334f9f13267290ff815",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-69139",
+  "repo": "django-cms/djangocms-moderation",
+  "post": "a044d9c98c127454b73e8a8ada6e59aaa0a8f621",
+  "pre": "eae60da9df75bacebff13be378ac3341c2c7b798",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-69138",
+  "repo": "django-cms/djangocms-versioning",
+  "post": "d8c570daa5f7805e8be51f15545fe77b24c44daf",
+  "pre": "986e9f30c46d55ff784ab7c5d175e24e23e510bb",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-116677",
+  "repo": "openwisp/openwisp-controller",
+  "post": "90ded783267aa11b89768b0ec9ae69895cc3730c",
+  "pre": "71ea75d0830520d3209d7bb58b86f578d1da173e",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-123816",
+  "repo": "pyload/pyload",
+  "post": "00d1372510f915f843b1574a3f1b28fbb724a42e",
+  "pre": "be407abd1994502f0be3c51c965d9094f79bdc71",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-107728",
+  "repo": "strawberry-graphql/strawberry",
+  "post": "2ebb79796c0e5ebb43cae1abd2b5a21363b1c00e",
+  "pre": "4e975a25d55b54cc129eba6cacbc75c047374037",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-61442",
+  "repo": "MervinPraison/PraisonAI",
+  "post": "846568c7a5d8ce9e71e56e4c213f027c04909753",
+  "pre": "2c2678d192a46309a635e011115400d3c3417728",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-61440",
+  "repo": "MervinPraison/PraisonAI",
+  "post": "846568c7a5d8ce9e71e56e4c213f027c04909753",
+  "pre": "2c2678d192a46309a635e011115400d3c3417728",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-61435",
+  "repo": "MervinPraison/PraisonAI",
+  "post": "2a855c470077c7d2e2479a575f7ef7f548d51c33",
+  "pre": "d51073710a65c39a17e0cf85eb33d116599b9ef3",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-43976",
+  "repo": "wger-project/wger",
+  "post": "e1d329ff4ef6213b0a1adc5daf115e6d8981190c",
+  "pre": "0091ab43d8e29f13581e4419747cfe40fc58c01c",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-77244",
+  "repo": "sooperset/mcp-atlassian",
+  "post": "b041733473f95119dd539542a43c280737a8e460",
+  "pre": "4067d1db4097755cc6add87f95fe3f0746c98c0b",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-77243",
+  "repo": "sooperset/mcp-atlassian",
+  "post": "b041733473f95119dd539542a43c280737a8e460",
+  "pre": "4067d1db4097755cc6add87f95fe3f0746c98c0b",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-55485",
+  "repo": "piccolo-orm/piccolo_api",
+  "post": "520ec2567ae1d2cc417c8c0d1ad0ddc05549a8a4",
+  "pre": "f2db7d9bfabe4baacd1e338cc973f63477d4eb23",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-114135",
+  "repo": "jupyter-server/jupyter_server",
+  "post": "35ffe5d435682128da16dc144a8e9e9f8fa85dd8",
+  "pre": "54d72923949a506375c522193b41b3cff3aaa79f",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-111058",
+  "repo": "mljar/mercury",
+  "post": "73a40ceb0becf057f495a5738ad7f5a5222a53e1",
+  "pre": "bcd66536574dde943da9172dd123ed009f49a018",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-107841",
+  "repo": "john-broadway/pacioli",
+  "post": "f3c7219f5dde6050bd7921e0ac55afd02771250c",
+  "pre": "3262d87a88df3a463501b1ca767472c7f42337da",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-116684",
+  "repo": "modelcontextprotocol/python-sdk",
+  "post": "0c9136841ff092987a20700ff9c2c9789bda2f40",
+  "pre": "9771e6b59c775ecb2584849d389ce9efba23a541",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57176",
+  "repo": "python-social-auth/social-core",
+  "post": "dee7ad1785877afd355dd6860598823d2631b76e",
+  "pre": "5c72f71125bc60e4411f09e2a9f998de5da7fcb6",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-57178",
+  "repo": "python-social-auth/social-core",
+  "post": "1bfacdd0379e5eb46e169a99ab648b835e9bb6a2",
+  "pre": "c0d07898675a895a5888feb3c57222b22c932201",
+  "cat": "A"
+ },
+ {
+  "cve": "CVE-2026-104848",
+  "repo": "tinylibs/tinypool",
+  "post": "24df4e730e7d0857a6d226c9b58f8924227404fd",
+  "pre": "abc247f85cba0309e3f1e5655db1837a2a1c2483",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-104849",
+  "repo": "tinylibs/tinypool",
+  "post": "f41411a3e23324c674f35a19a3240f7a7c40ffbf",
+  "pre": "4b5229a1cf6512989738676a6bcb247879be3298",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-102992",
+  "repo": "piscinajs/piscina",
+  "post": "2f69f67159a0e48b38fd61fa4a91c2fdc19fff72",
+  "pre": "6a23286fb7e3d28aa1745add5014f7187bc0389a",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-53609",
+  "repo": "apostrophecms/apostrophe",
+  "post": "5a88e9630cbbdde33154ef8abe7557ddf7be418b",
+  "pre": "b57cbda5dd5987289c8bd6068bea3b759c88859e",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-71553",
+  "repo": "apostrophecms/apostrophe",
+  "post": "5a3746aaed49761e171c2cbfe793267c959829fd",
+  "pre": "1135516a1a4a8f9638641c460488a43d8af20081",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-54335",
+  "repo": "feathersjs/feathers",
+  "post": "28b3c03c63bdbff53115fdaa46c56980e7942acc",
+  "pre": "3c3da6d688e62a1f832f549d3271c80ce3a47b01",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-49252",
+  "repo": "deepstreamIO/deepstream.io",
+  "post": "54b8e2958a98df444b5b5d9a66e22872afd84e44",
+  "pre": "0126cda988b6cd7621c37047ee254eea7968a771",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-48713",
+  "repo": "i18next/i18next-fs-backend",
+  "post": "3ab0448087da6935a40117f904b7457281f963f4",
+  "pre": "321916bb9afc0413277304cf209ae4fae111e5e3",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-48714",
+  "repo": "i18next/i18next-http-middleware",
+  "post": "7c6d26f137d3e940b8d229ca148bca38845faf49",
+  "pre": "72f03fa3c5354d343583f22f296919c14cff8274",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-45302",
+  "repo": "milamer/parse-nested-form-data",
+  "post": "527ad58eb486e32438f7198fb88315c20449d792",
+  "pre": "40bff16432c156bce28c0949b825ce4c93397975",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-46510",
+  "repo": "kaspernj/form-data-objectizer",
+  "post": "7c54b99408e6e9cd6533b7245bf197dadc2a2dbc",
+  "pre": "0ad21e4dea73f5f59e00a4ed4d7db8037e99920d",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-55091",
+  "repo": "joaonuno/flat-to-nested-js",
+  "post": "680a5ebe1194edda16fa93baaa56ff14fe0e3d7f",
+  "pre": "89dbd30acf85168dca7ea2ec4d1a7ae5c71ce939",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-54737",
+  "repo": "phun-ky/defaults-deep",
+  "post": "807dba930f8718f9126cad59d949b8fd3539b059",
+  "pre": "1141f9aedab989fa1470883b929104f99f80a840",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-114142",
+  "repo": "BinaryMuse/toml-node",
+  "post": "609c873fffea0a27ebe5b4dd098eed2b3daf3606",
+  "pre": "df2bd01946f67e96a7a2c4743e98dd48971fa5e1",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-104183",
+  "repo": "uhop/stream-json",
+  "post": "2f2d35bbb547306991ded6487a279154d865a358",
+  "pre": "1a66390d6570de4daa3ec756e815a652e2f7a4e8",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-48170",
+  "repo": "thomaspoignant/scim-patch",
+  "post": "260f9cd2ac5ceac3976978850bb47dcb391720f6",
+  "pre": "871b1e202b0f6fb393409e8962cfdc958fb0f1c1",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-8657",
+  "repo": "benjamine/jsondiffpatch",
+  "post": "381c0125efab49f6f0dbc08317d01d55717672af",
+  "pre": "36c2a2ba16928ff498daa0ce3e9ebb0292469705",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-67316",
+  "repo": "axios/axios",
+  "post": "32fc489632377d214db55bfa4e2c48486a7d7ce2",
+  "pre": "b40ce498abfa10d90b873b4fd08f520afa5d2545",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-101909",
+  "repo": "axios/axios",
+  "post": "d19040bda7a8be2f82c3c6e1a5bc03917daee39a",
+  "pre": "e0a02dd16671deabe2b809334d4c2ebede29a233",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-118777",
+  "repo": "digitalbazaar/forge",
+  "post": "797c3f816a22748a96fceebb34eb3a6716853991",
+  "pre": "81774ff99e2da64aec9a43591df45a360040c136",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-116674",
+  "repo": "sebhildebrandt/systeminformation",
+  "post": "6ff25a1ebc0b1fdc7a8aa3507e46f22007da2969",
+  "pre": "2fa2855a5ccc8d373045d58da6f0311fca940944",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-54639",
+  "repo": "style-dictionary/style-dictionary",
+  "post": "209085d9782cfc0783c4d983f3f1bb2c515954ec",
+  "pre": "7a661bbe7aebe30793fd5c8bdc101696cf035d72",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-63402",
+  "repo": "i18next/i18next",
+  "post": "642137b7786d83661ec3ee53027798dc4b81d30a",
+  "pre": "cf7080d363c0bc775681215bba6513a3610dee8b",
+  "cat": "B"
+ },
+ {
+  "cve": "CVE-2026-54348",
+  "repo": "froxlor/froxlor",
+  "post": "a1eaca5a1601c8a30e00814a4fc73ad0c185f89e",
+  "pre": "9bf03de643a2edee4642bfc6c94db1f05253da02",
+  "cat": "C"
+ },
+ {
+  "cve": "CVE-2026-52771",
+  "repo": "YesWiki/yeswiki",
+  "post": "23d3cc124613b9428ab963b31807c08879a9c631",
+  "pre": "ed5b548a705c8091ba0282aaaba73ddda976abef",
+  "cat": "C"
+ },
+ {
+  "cve": "CVE-2026-52763",
+  "repo": "YesWiki/yeswiki",
+  "post": "5da27474c3ee62270c8a6b9d7055d494cdbd38e5",
+  "pre": "67a9462d3159a0ddff1d2471a8eeb11abfed866d",
+  "cat": "C"
+ },
+ {
+  "cve": "CVE-2026-75506",
+  "repo": "OliveTin/OliveTin",
+  "post": "4ef86abee7aac4e4ec4a3200c7ca491ca3501065",
+  "pre": "1396184777bee36eeea9c5a646744bd3e0f9d4e9",
+  "cat": "C"
+ }
+]

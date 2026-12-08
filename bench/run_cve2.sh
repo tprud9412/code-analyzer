@@ -1,13 +1,13 @@
 #!/bin/sh
 # 신규 CVE 61건(cve2): 저장소 하나씩 별도 프로세스로 분석 (메모리 절약, 저장소당 15분 제한) → 결과 병합 → 채점
 # usage: [CA=<분석기 폴더>] sh run_cve2.sh <tag>   (결과: bench_out/c2_<tag>_{pre,post}, c2_<tag>.txt)
-S="C:/Users/B-USER/ca-bench"
+S="${CA_BENCH:-C:/Users/B-USER/ca-bench}"
 V="$S/venv/Scripts/python.exe"
 # venv 런처(python.exe)는 실제 인터프리터를 자식으로 띄우므로 timeout 이 런처만 죽인다 → 기본 인터프리터를 직접 실행
-PYBASE="C:/Users/B-USER/.pyenv/pyenv-win/versions/3.12.10/python.exe"
+PYBASE="${PYBASE:-C:/Users/B-USER/.pyenv/pyenv-win/versions/3.12.10/python.exe}"
 SITE="$S/venv/Lib/site-packages"
 T=${1:-r0}
-cd "${CA:-C:/Users/B-USER/tprud9412/code-analyzer}"
+cd "${CA:-$(cd "$(dirname "$0")/.." && pwd)}"
 for side in pre post; do
   mkdir -p "$S/bench_out/c2_parts/$T/$side"
   for d in "$S/cve2/$side/grp"/*/; do

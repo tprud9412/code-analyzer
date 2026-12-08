@@ -1,0 +1,551 @@
+{
+ "CVE-2026-55548": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Yamcs: Insecure Direct Object Reference (IDOR) in PacketsApi allows unprivileged users to dump all telemetry packets",
+  "cat": "A"
+ },
+ "CVE-2026-55547": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Yamcs's Missing Authorization on Role and Privilege Enumeration Endpoints Allows Any Authenticated User to Disclose Full Security Configuration",
+  "cat": "A"
+ },
+ "CVE-2026-55545": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Yamcs's WebSocket subscription handlers omit the privilege checks their REST siblings enforce",
+  "cat": "A"
+ },
+ "CVE-2026-59955": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Apollo ConfigService access key authentication bypass via raw config file appId parsing",
+  "cat": "A"
+ },
+ "CVE-2026-59954": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Apollo ConfigService access key authentication bypass via appId parsing and non-canonical matching",
+  "cat": "A"
+ },
+ "CVE-2026-57300": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jenkins MCP Server Plugin missing a permission check",
+  "cat": "A"
+ },
+ "CVE-2026-57299": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jenkins Contrast Continuous Application Security Plugin missing permission checks",
+  "cat": "A"
+ },
+ "CVE-2026-57294": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jenkins EC2 Fleet Plugin has a missing permission check",
+  "cat": "A"
+ },
+ "CVE-2026-57291": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jenkins Gitee Plugin missing permission checks",
+  "cat": "A"
+ },
+ "CVE-2026-57286": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jenkins Git Parameter Plugin has a missing permission check that allows listing SCM branch and tag names ",
+  "cat": "A"
+ },
+ "CVE-2026-57285": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jenkins GitHub Branch Source Plugin has missing permission check that allows enumerating GitHub Enterprise server URLs",
+  "cat": "A"
+ },
+ "CVE-2026-56091": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Apache Shiro shiro-guice module vulnerable to authentication bypass",
+  "cat": "A"
+ },
+ "CVE-2026-111764": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "A2A Java SDK has a fail-open default task authorization",
+  "cat": "A"
+ },
+ "CVE-2026-85058": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "io.moquette:moquette-broker has a Missing Authorization issue",
+  "cat": "A"
+ },
+ "CVE-2026-40995": {
+  "lang": "java",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Spring Web Services: X.509 authentication bypasses Spring Security account checks",
+  "cat": "A"
+ },
+ "CVE-2026-77318": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jupyter MCP Server: Unauthenticated management routes can hijack the Jupyter backend in standalone HTTP mode",
+  "cat": "A"
+ },
+ "CVE-2026-69139": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "djangocms-moderation: Moderation comments disclosed to non-participant staff via the admin changelist",
+  "cat": "A"
+ },
+ "CVE-2026-69138": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "djangocms-versioning: Authorization Bypass Through User-Controlled Key and Missing Authorization",
+  "cat": "A"
+ },
+ "CVE-2026-116677": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "OpenWISP Controller CA CRL REST API does not scope requests to managed organizations",
+  "cat": "A"
+ },
+ "CVE-2026-123816": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "pyLoad has an authentication bypass in API key validation (check_apikey cache)",
+  "cat": "A"
+ },
+ "CVE-2026-107728": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Strawberry GraphQL: Synchronous permission checks can treat an awaitable authorization result as truthy",
+  "cat": "A"
+ },
+ "CVE-2026-61442": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "PraisonAI: Platform member PATCH routes allow owner resource rewrites and project lead reassignment delete bypass",
+  "cat": "A"
+ },
+ "CVE-2026-61440": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "PraisonAI: Platform members can rewrite shared labels and owner issue labels without owner/admin authorization",
+  "cat": "A"
+ },
+ "CVE-2026-61435": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "PraisonAI: Call API localhost-only authentication bypass via spoofed Host header",
+  "cat": "A"
+ },
+ "CVE-2026-43976": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "wger: cross-tenant admin notes/contracts leak via gym=None bypass (5 views)",
+  "cat": "A"
+ },
+ "CVE-2026-77244": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "[mcp-atlassian] Authentication bypass in HTTP transport: AtlassianOpaqueTokenVerifier accepts any non-empty token",
+  "cat": "A"
+ },
+ "CVE-2026-77243": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "MCP Atlassian: ENABLED_TOOLS / Toolset authorization bypass",
+  "cat": "A"
+ },
+ "CVE-2026-55485": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "piccolo-admin has a privilege escalation issue - admin to superuser via session-token disclosure in GET /api/tables/sessions/.",
+  "cat": "A"
+ },
+ "CVE-2026-114135": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Jupyter Server: Gateway WebSocket handler bypasses kernel execute authorization",
+  "cat": "A"
+ },
+ "CVE-2026-111058": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Mercury: Unauthenticated Remote Code Execution via /api/kernels",
+  "cat": "A"
+ },
+ "CVE-2026-107841": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "pacioli: A submit consent marker licensed cancellation of caller-named pre-existing documents",
+  "cat": "A"
+ },
+ "CVE-2026-116684": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "Model Context Protocol Python SDK: Server bearer-token authentication accepts tokens issued for a different resource server",
+  "cat": "A"
+ },
+ "CVE-2026-57176": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "social-auth-core Vulnerable to Account Takeover via Identity Binding Flaw in Vend Backend",
+  "cat": "A"
+ },
+ "CVE-2026-57178": {
+  "lang": "python",
+  "pat": [
+   "AUTH_BYPASS"
+  ],
+  "prim": ".",
+  "s": "social-auth-core: VK App backend accepts unsigned callback data when auth_key is missing",
+  "cat": "A"
+ },
+ "CVE-2026-104848": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Tinypool: Prototype Pollution gadget in worker options leads to Remote Code Execution",
+  "cat": "B"
+ },
+ "CVE-2026-104849": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Tinypool: Prototype Pollution Gadget to RCE in run() options",
+  "cat": "B"
+ },
+ "CVE-2026-102992": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "piscina: Prototype-pollution gadget in ThreadPool.options allows RCE via execArgv / loadBalancer / env",
+  "cat": "B"
+ },
+ "CVE-2026-53609": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Apostrophe has Server-Side Prototype Pollution in apos.util.set via patch operators that leads to process-wide authorization bypass",
+  "cat": "B"
+ },
+ "CVE-2026-71553": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "ApostropheCMS: 2nd-order prototype pollution via PATCH leading to single-request persistent DoS",
+  "cat": "B"
+ },
+ "CVE-2026-54335": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Prototype pollution in @feathersjs/commons _.merge via JSON-parsed __proto__",
+  "cat": "B"
+ },
+ "CVE-2026-49252": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "deepstream is vulnerable to prototype pollution",
+  "cat": "B"
+ },
+ "CVE-2026-48713": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "i18next-fs-backend vulnerable to prototype pollution via crafted missing-key string",
+  "cat": "B"
+ },
+ "CVE-2026-48714": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "i18next-http-middleware: MissingKeyHandler does not reject keys whose segments contain prototype-polluting names",
+  "cat": "B"
+ },
+ "CVE-2026-45302": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "parse-nested-form-data has Prototype Pollution via `__proto__` in FormData field names",
+  "cat": "B"
+ },
+ "CVE-2026-46510": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "form-data-objectizer: Prototype pollution in form-data-objectizer via bracket-notation form keys",
+  "cat": "B"
+ },
+ "CVE-2026-55091": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "flat-to-nested: Prototype pollution in flat-to-nested convert() via __proto__ parent/id key",
+  "cat": "B"
+ },
+ "CVE-2026-54737": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "@phun-ky/defaults-deep Has a Prototype Pollution issue via Unsafe Recursive Property Merging",
+  "cat": "B"
+ },
+ "CVE-2026-114142": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "toml-node: Prototype pollution: parsing a TOML document can write to Object.prototype",
+  "cat": "B"
+ },
+ "CVE-2026-104183": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "stream-json has a prototype pollution issue: Assembler writes this.current[this.key] on plain objects",
+  "cat": "B"
+ },
+ "CVE-2026-48170": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "scimPatch vulnerable to prototype pollution via unfiltered keys in patch",
+  "cat": "B"
+ },
+ "CVE-2026-8657": {
+  "lang": "ts",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": " jsondiffpatch patch APIs are vulnerable to prototype pollution",
+  "cat": "B"
+ },
+ "CVE-2026-67316": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Axios: Prototype pollution gadgets can alter axios request construction",
+  "cat": "B"
+ },
+ "CVE-2026-101909": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Axios: Prototype Pollution Gadget in axios toFormData Options",
+  "cat": "B"
+ },
+ "CVE-2026-118777": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Forge: Prototype Pollution in forge.http cookie handling via a malicious Set-Cookie",
+  "cat": "B"
+ },
+ "CVE-2026-116674": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "systeminformation has prototype pollution in `networkStats()` via the interface name",
+  "cat": "B"
+ },
+ "CVE-2026-54639": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "Style Dictionary - Prototype Pollution in convertTokenData utility function",
+  "cat": "B"
+ },
+ "CVE-2026-63402": {
+  "lang": "js",
+  "pat": [
+   "PROTO_POLLUTION"
+  ],
+  "prim": ".",
+  "s": "i18next deepExtend recurses into inherited built-ins, allowing corruption of shared built-in objects (DoS)",
+  "cat": "B"
+ },
+ "CVE-2026-54348": {
+  "lang": "php",
+  "pat": [
+   "SECOND_ORDER_INJECTION"
+  ],
+  "prim": ".",
+  "s": "Froxlor: Second-Order SQL Injection via `Admins.add` `ipaddress` Parameter Allows Full Database Exfiltration",
+  "cat": "C"
+ },
+ "CVE-2026-52771": {
+  "lang": "php",
+  "pat": [
+   "SECOND_ORDER_INJECTION"
+  ],
+  "prim": ".",
+  "s": "YesWiki: Second-Order SQL Injection in Page Delete API via Unescaped Page Tag (`ApiController::deletePage`)",
+  "cat": "C"
+ },
+ "CVE-2026-52763": {
+  "lang": "php",
+  "pat": [
+   "SECOND_ORDER_INJECTION"
+  ],
+  "prim": ".",
+  "s": "YesWiki: SQL injection via the `recentchanges` action `period` argument leads to arbitrary DB read",
+  "cat": "C"
+ },
+ "CVE-2026-75506": {
+  "lang": "go",
+  "pat": [
+   "SECOND_ORDER_INJECTION"
+  ],
+  "prim": ".",
+  "s": "OliveTin: Second-Order OS Command Injection via shellAfterCompleted",
+  "cat": "C"
+ }
+}

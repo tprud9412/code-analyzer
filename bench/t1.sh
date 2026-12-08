@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: CA=<dir> sh t1.sh <CVE-id...> : pre/post 하나씩 분석 → PROTO/AUTH 결과 요약
-S="C:/Users/B-USER/ca-bench"; PYBASE="C:/Users/B-USER/.pyenv/pyenv-win/versions/3.12.10/python.exe"; SITE="$S/venv/Lib/site-packages"
-cd "${CA:-C:/Users/B-USER/tprud9412/code-analyzer}"
+S="${CA_BENCH:-C:/Users/B-USER/ca-bench}"; PYBASE="${PYBASE:-C:/Users/B-USER/.pyenv/pyenv-win/versions/3.12.10/python.exe}"; SITE="$S/venv/Lib/site-packages"
+cd "${CA:-$(cd "$(dirname "$0")/.." && pwd)}"
 for c in "$@"; do for side in pre post; do
   o="$S/tmp_t1/$c-$side"; rm -rf "${o:?}"; mkdir -p "$o"
   while [ "$(awk '/MemFree/{print $2}' /proc/meminfo)" -lt 2000000 ]; do sleep 30; done

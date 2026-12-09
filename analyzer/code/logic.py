@@ -1082,6 +1082,9 @@ class LogicAnalyzer:
         return sorted(set(out))[:5]
 
     # ------------------------------------------------------------ 메인
+    # 테스트류 경로는 운영 공격면이 아니다 (예제·문서는 제외하지 않는다 — 정답이 예제 코드인 CVE 가 있다)
+    _TESTPATH = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|__mocks__|testdata|test_data|coverage)/|\.(?:test|spec|e2e|cy)\.")
+
     def run(self, ckpt_dir=None) -> list[dict]:
         """ckpt_dir 를 주면 진입점 프로파일을 500개 단위로, 최종 후보는 끝난 뒤 한 번 logic_ckpt.sqlite 에 저장 —
         다시 돌릴 때 (같은 입력이면) 이어서 하거나 통째로 건너뛴다"""
@@ -1136,7 +1139,7 @@ class LogicAnalyzer:
         cands.extend(self._owner_list_gaps())
         cands.extend(self._pair_check_gaps())
         cands.extend(self._secret_echo_gaps())
-        cands = [c for c in cands if c]
+        cands = [c for c in cands if c and not self._TESTPATH.search((c.get("file") or "").replace("\\", "/"))]
         g.entry_profiles = profiles
         if ck is not None:
             try:

@@ -3046,6 +3046,70 @@ class Graph:
         if n:
             print(f"[graph] 상속 속성까지 걸어 내려가는 경로 탐색 {n}개")
 
+    # 기본값이 있는 옵션 파라미터를 구조분해 → 호출자가 생략하면 프로토타입에서 상속된 값이 실행 옵션이 된다
+    # (Silent Spring, USENIX Sec 2023). 기존 proto-gadget 은 '객체 리터럴로 합친 옵션'만 다룬다.
+    _PDG_EXEC = ("filename", "runtime", "execArgv", "env", "shell", "execPath", "argv0", "cwd",
+                 "module", "script", "command", "entry", "loader")
+    _PDG_SAFE = re.compile(r"withNullPrototype|Object\.create\(\s*null\s*\)|hasOwnProperty|Object\.hasOwn\b|"
+                           r"__proto__")
+
+    def _proto_destructure_gadget_sinks(self, seen_line: set) -> None:
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
+                continue
+            if self._NONPROD_PATH.search(fn["file"]) or self._NONPROD_DIR2.search(fn["file"]):
+                continue
+            body = self._fn_src(fn) or ""
+            if "=" not in body or "{" not in body:
+                continue
+            head = body.split("{", 1)[0]
+            if "=" not in head:
+                continue                                   # 기본값 있는 파라미터가 없다
+            if self._PDG_SAFE.search(body):
+                continue
+            params = [x for x in (fn.get("params") or []) if x]
+            blines = body.split("\n")
+            for bi, ln in enumerate(blines):
+                # 구조분해 한 줄 찾기: const { a, b } = options   (정규식은 전부 POLY 라 문자열로 훑는다)
+                s = ln.strip()
+                kw = next((k for k in ("const", "let", "var") if s.startswith(k)), None)
+                if not kw:
+                    continue
+                s2 = s[len(kw):].lstrip()
+                if not s2.startswith("{") or "}" not in s2:
+                    continue
+                inner = s2[1:s2.index("}")]
+                rest = s2[s2.index("}") + 1:].lstrip()
+                if not rest.startswith("=") or rest.startswith("=="):
+                    continue
+                src = rest[1:].strip().rstrip(";").strip()
+                if src not in params:
+                    continue                               # 파라미터를 구조분해한 경우만
+                # 그 파라미터에 기본값이 있는가 (헤더에 'src ... =' 가 나오는지 — 문자열 검사)
+                hpos = head.find(src)
+                if hpos < 0 or "=" not in head[hpos:hpos + 80].split(",")[0]:
+                    continue
+                names = [x.strip().split(":")[0].strip() for x in inner.split(",")]
+                keys = [k for k in names if k in self._PDG_EXEC]
+                if not keys:
+                    continue
+                line = fn["line"] + bi
+                if (fid, line, "PROTO") in seen_line:
+                    continue
+                seen_line.add((fid, line, "PROTO"))
+                lines = self._file_lines(fn["repo"], fn["file"]) or []
+                self.sinks.append({"fid": fid, "rule": "js-proto-destructure-gadget", "cat": "PROTO", "sev": "high",
+                                   "file": fn["file"], "line": line, "repo": fn["repo"], "args": [],
+                                   "code": (lines[line - 1].strip()[:200] if 0 < line <= len(lines) else ""),
+                                   "detail": f"{fn['name']}() 가 기본값 있는 옵션 파라미터 {src} 를 구조분해해 실행 관련 키 "
+                                             f"{', '.join(keys)} 를 꺼낸다 — 호출자가 그 키를 생략하면 "
+                                             f"Object.prototype 에 오염된 값이 상속돼 그대로 워커·프로세스 실행 옵션이 된다 "
+                                             f"(널 프로토타입 객체로 감싸거나 hasOwn 확인 필요)"})
+                n += 1
+        if n:
+            print(f"[graph] 구조분해 프로토타입 오염 가젯 {n}개")
+
     def _proto_lookup_target_sinks(self, seen_line: set) -> None:
         """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
         C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
@@ -3377,6 +3441,7 @@ class Graph:
         self._proto_nested_assign_sinks(seen_line)
         self._proto_inherited_descend_sinks(seen_line)
         self._proto_inherited_walk_sinks(seen_line)
+        self._proto_destructure_gadget_sinks(seen_line)
         self._proto_state_key_sinks(seen_line)
         self._drop_bundled_dupe_sinks()
         self._regex_literal_sinks(seen_line)
@@ -4875,7 +4940,8 @@ class Graph:
     _QSB_VIEWBASE = re.compile(r"(?i)apiview|viewset|generic|listcreate|retrieve|update|destroy|detailview|"
                                r"listview|modelview|admin$|modeladmin")
     _QSB_HANDLER = re.compile(r"^(?:get|post|put|patch|delete|head|retrieve|list|create|update|"
-                              r"partial_update|destroy)$")
+                              r"partial_update|destroy|changelist_view|changeform_view|change_view|"
+                              r"add_view|delete_view|history_view|render_change_form|response_change)$")   # Django admin 뷰 메서드 포함
     _QSB_REQKEY = re.compile(r"kwargs\[|self\.kwargs|request\.(?:GET|POST|data|query_params)|"
                              r"\bpk\b|\bobject_id\b|\bid\b")
     _QSB_DIRECT = re.compile(r"get_object_or_404|\.objects\.")
@@ -4901,6 +4967,8 @@ class Graph:
                     body = self._fn_src(fn) or ""
                     if "self.get_object(" in body or "self.get_queryset(" in body:
                         continue                               # 프레임워크 조회를 쓰고 있다
+                    if "request.user" in body or "self.request.user" in body:
+                        continue                               # 요청자와 대조하는 객체 수준 검사가 있다
                     lines = body.split("\n")
                     for i, ln in enumerate(lines):
                         if not self._QSB_DIRECT.search(ln) or not self._QSB_REQKEY.search(ln):

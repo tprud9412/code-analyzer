@@ -1204,6 +1204,28 @@ def _no_caller_result(t, sink: dict) -> dict:
             "pruned": [], "pruned_count": 0, "states": 0, "fn_label": t._fn_label(sink["fid"]), "lang": fn["lang"]}
 
 
+_CFG_IDENT_WORDS = ("table", "schema", "keyspace", "collection", "db_name", "database", "index_name", "namespace")
+
+
+def _only_config_idents(sink: dict) -> bool:
+    """sink 인자의 식별자가 모두 '설정 식별자' 인가: self.sessions_table · table_name · SCHEMA · placeholders."""
+    ids = [i for a in (sink.get("args") or []) for i in (a.get("idents") or [])]
+    if not ids:
+        return False
+    for i in ids:
+        leaf = i[5:] if i.startswith("this.") else i
+        leaf = leaf.lstrip("$_")
+        if not leaf or "." in leaf or "[" in leaf or "(" in leaf:
+            return False
+        low = leaf.lower()
+        if low in ("placeholders", "placeholder") or (leaf.upper() == leaf and leaf[:1].isalpha() and len(leaf) > 1):
+            continue
+        if any(w in low for w in _CFG_IDENT_WORDS):
+            continue
+        return False
+    return True
+
+
 def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
     """ckpt_dir: 출력 폴더 — 주면 sink 결과를 500개 단위로 trace_ckpt.sqlite 에 저장하고, 다시 돌릴 때 이어서 한다"""
     from .ckpt import open_checkpoint
@@ -1249,6 +1271,11 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
                 drop = {"reason": "출력류 sink 인데 외부 입력이 확인되지 않음 (외부 입력 확인 시에만 보고)",
                         "verdict": r.get("verdict"), "confidence": r.get("confidence"), "fn": r.get("fn_label"),
                         "path": [st.get("label", "")[:80] for st in (p0.get("steps") or [])[:6]]}
+                r = None
+            if r and s.get("cat") == "SQLI" and r.get("verdict") == "NO_CALLER" and _only_config_idents(s):
+                # 호출자가 없고 끼워진 것이 설정에서 온 식별자(테이블·스키마 이름, 자리표시자 목록)뿐: 외부가 정할 수 없는 값이다.
+                # 호출자가 있거나 외부 입력이 확인되면 여기 오지 않는다 (테이블 이름을 요청에서 받는 경우는 그대로 보고).
+                drop = {"reason": "SQL 에 끼워진 값이 설정 식별자(테이블·스키마 이름)뿐이고 호출자가 없음", "verdict": r.get("verdict")}
                 r = None
             if ck is not None:
                 ck.add(keys[i], r if r is not None else {"_drop": drop})

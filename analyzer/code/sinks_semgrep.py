@@ -547,10 +547,10 @@ def register(rule, sanitizer) -> None:
     # src: javascript/angular/security/detect-angular-resource-loading.yaml#detect-angular-resource-loading
     rule('sg-js-xss-9', 'XSS', 'medium', 'js', ['resourceUrlWhitelist'], recv=None, kind='call', args='all', ctx=r"(?:(?<![\w$])'.*\*\*.+'(?![\w$]))", require_source=True, sg_src='javascript/angular/security/detect-angular-resource-loading.yaml#detect-angular-resource-loading')
     # src: typescript/react/security/audit/react-href-var.yaml#react-href-var
-    rule('sg-js-xss-10', 'XSS', 'medium', 'js', ['createElement'], recv=r'^React$', kind='call', args=(1,), sg_src='typescript/react/security/audit/react-href-var.yaml#react-href-var')
+    rule('sg-js-xss-10', 'XSS', 'medium', 'js', ['createElement'], recv=r'^React$', kind='call', args=(1,), code=r'href *:', sg_src='typescript/react/security/audit/react-href-var.yaml#react-href-var')
     # src: typescript/react/security/audit/react-href-var.yaml#react-href-var
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
-    rule('sg-js-xss-11', 'XSS', 'medium', 'js', ['createElement'], recv=r'^React$', kind='call', args=(0,), require_source=True, sg_src='typescript/react/security/audit/react-href-var.yaml#react-href-var')
+    rule('sg-js-xss-11', 'XSS', 'medium', 'js', ['createElement'], recv=r'^React$', kind='call', args=(0,), code=r'href *:', require_source=True, sg_src='typescript/react/security/audit/react-href-var.yaml#react-href-var')
     # src: javascript/jquery/security/audit/jquery-insecure-method.yaml#jquery-insecure-method
     rule('sg-js-xss-12', 'XSS', 'medium', 'js', ['after', 'before', 'getScript', 'html', 'prepend', 'wrap', 'wrapAll', 'wrapInner'], recv=r'^jQuery$', kind='call', args=(0,), require_source=True, sg_src='javascript/jquery/security/audit/jquery-insecure-method.yaml#jquery-insecure-method')
     # src: javascript/express/security/audit/express-xml2json-xxe-event.yaml#express-xml2json-xxe-event

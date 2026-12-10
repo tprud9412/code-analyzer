@@ -356,6 +356,53 @@ def open_doc():
     return redirect("/done")
 """,
     },
+    "py-weak-random": {
+        "bad_reset_token.py": """import random
+import string
+
+
+def make_reset_token():
+    chars = string.ascii_letters + string.digits
+    token = "".join(random.choice(chars) for _ in range(32))
+    return token
+""",
+        "bad_password_generator.py": """import random
+
+
+def password_generator(length=12):
+    chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+    return "".join(random.choice(chars) for i in range(length))
+""",
+        "bad_activation_code.py": """import random
+
+
+class Enrollment:
+    def save(self):
+        self.activation_code = "".join(random.choices("0123456789", k=6))
+""",
+        "ok_shuffle_dataset.py": """import random
+
+
+def split(rows, ratio=0.8):
+    random.shuffle(rows)
+    cut = int(len(rows) * ratio)
+    return rows[:cut], rows[cut:]
+""",
+        "ok_sample_batch.py": """import random
+
+
+def next_batch(sentence_ids, batch_size):
+    picked = random.sample(sentence_ids, min(len(sentence_ids), batch_size))
+    return [random.choice(picked) for _ in range(3)]
+""",
+        "ok_system_random.py": """import random
+
+
+def make_token():
+    rng = random.SystemRandom()
+    return "".join(rng.choice("abcdef0123456789") for _ in range(32))
+""",
+    },
     "js-proto-lens-pair": {
         "bad_pair.ts": '''
 export function handlePart(part: {path: string}, current: any): [any, (v: any) => void] {
@@ -1011,6 +1058,229 @@ app.get("/remember", (req, res) => {
 });
 """,
     },
+    "DJANGO": {
+        "XSS/urls.py": """from django.urls import path
+from . import bad_views_concat, ok_views_render, ok_views_cbv
+
+urlpatterns = [
+    path("hello/", bad_views_concat.hello),
+    path("search/", ok_views_render.search),
+    path("tpl/", ok_views_render.tpl),
+    path("page/", ok_views_cbv.Page.as_view()),
+]
+""",
+        "XSS/bad_views_concat.py": """from django.http import HttpResponse
+
+
+def hello(request):
+    name = request.GET.get("name", "")
+    return HttpResponse("<h1>Hello " + name + "</h1>")
+""",
+        "XSS/ok_views_render.py": """from django.shortcuts import render
+from django.template.response import TemplateResponse
+
+
+def search(request):
+    q = request.GET.get("q", "")
+    return render(request, "search.html", {"q": q})
+
+
+def tpl(request):
+    q = request.GET.get("q", "")
+    return TemplateResponse(request, "search.html", {"q": q})
+""",
+        "XSS/ok_views_cbv.py": """from django.views.generic import TemplateView
+
+
+class Page(TemplateView):
+    template_name = "page.html"
+
+    def get(self, request, *args, **kwargs):
+        self.extra_context = {"q": request.GET.get("q", "")}
+        return super().get(request, *args, **kwargs)
+""",
+    },
+    "GO_SSRF": {
+        "SSRF/bad_gin_proxy.go": """package main
+
+import (
+	"io"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+func main() {
+	r := gin.Default()
+	r.GET("/proxy", func(c *gin.Context) {
+		resp, err := http.Get(c.Query("url"))
+		if err != nil {
+			c.String(502, "bad gateway")
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		c.Data(200, "application/octet-stream", b)
+	})
+	r.Run()
+}
+""",
+        "SSRF/ok_cache_client_get.go": """package store
+
+type cacheClient interface {
+	Get(key string) ([]byte, error)
+}
+
+func load(client cacheClient, storageUnit string) ([]byte, error) {
+	item, err := client.Get(storageUnit)
+	if err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+""",
+    },
+    "SINKS59": {
+        "SSRF/src/Controller/BadUploadController.php": r"""<?php
+namespace App\Controller;
+
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Attribute\Route;
+
+class BadUploadController extends AbstractController
+{
+    public function __construct(private Filesystem $filesystem)
+    {
+    }
+
+    #[Route(path: '/upload-url', name: 'upload_url', methods: ['POST'])]
+    public function handleURLUpload(Request $request): JsonResponse
+    {
+        $url = $request->get('url', '');
+        $tmpFile = sys_get_temp_dir() . '/' . bin2hex(random_bytes(6));
+        $this->filesystem->copy($url, $tmpFile);
+
+        return new JsonResponse(['ok' => true]);
+    }
+}
+""",
+        "SSRF/src/Controller/OkCopyController.php": r"""<?php
+namespace App\Controller;
+
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\Routing\Attribute\Route;
+
+class OkCopyController extends AbstractController
+{
+    public function __construct(private Filesystem $filesystem)
+    {
+    }
+
+    #[Route(path: '/backup', name: 'backup', methods: ['POST'])]
+    public function backup(): JsonResponse
+    {
+        $this->filesystem->copy('/srv/app/config.yaml', '/srv/backup/config.yaml');
+
+        return new JsonResponse(['ok' => true]);
+    }
+}
+""",
+        "SQLI/bad_gin_orderby.go": """package main
+
+import (
+	"database/sql"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/gin-gonic/gin"
+)
+
+var db *sql.DB
+
+func main() {
+	r := gin.Default()
+	r.GET("/users", func(c *gin.Context) {
+		q := sq.Select("id", "name").From("users").OrderBy(c.Query("sort"))
+		rows, _ := q.RunWith(db).Query()
+		defer rows.Close()
+		c.String(200, "ok")
+	})
+	r.Run()
+}
+""",
+        "SQLI/ok_gin_orderby_const.go": """package main
+
+import (
+	"database/sql"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/gin-gonic/gin"
+)
+
+var db2 *sql.DB
+
+func main() {
+	r := gin.Default()
+	r.GET("/users2", func(c *gin.Context) {
+		q := sq.Select("id", "name").From("users").Where(sq.Eq{"name": c.Query("name")}).OrderBy("created_at DESC")
+		rows, _ := q.RunWith(db2).Query()
+		defer rows.Close()
+		c.String(200, "ok")
+	})
+	r.Run()
+}
+""",
+    },
+    "SQL_IDENT": {
+        "SQLI/ok_store_table_fstring.py": """import sqlite3
+
+
+class Store:
+    def __init__(self, path, table="sessions"):
+        self.conn = sqlite3.connect(path)
+        self.table = table
+        self.messages_table = table + "_messages"
+
+    def clear(self):
+        cur = self.conn.cursor()
+        cur.execute(f"DELETE FROM {self.table};")
+        cur.execute(f"DELETE FROM {self.messages_table} WHERE session_id = ?", ("x",))
+
+    def count(self):
+        cur = self.conn.cursor()
+        cur.execute(f"SELECT COUNT(*) FROM {self.table};")
+        return cur.fetchone()[0]
+""",
+        "SQLI/bad_store_raw_where.py": """import sqlite3
+
+
+class Finder:
+    def __init__(self, path, table="sessions"):
+        self.conn = sqlite3.connect(path)
+        self.table = table
+
+    def find(self, where):
+        cur = self.conn.cursor()
+        cur.execute(f"SELECT * FROM {self.table} WHERE {where}")
+        return cur.fetchall()
+""",
+        "SQLI/bad_flask_table_from_request.py": """import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@app.route("/dump")
+def dump():
+    table_name = request.args.get("table", "users")
+    cur = sqlite3.connect("a.db").cursor()
+    cur.execute(f"SELECT * FROM {table_name}")
+    return str(cur.fetchall())
+""",
+    },
 }
 
 
@@ -1051,7 +1321,7 @@ def run_rule_variants() -> list[str]:
         for grp, files in FLOWS.items():
             for rel in files:
                 # 묶음 이름이 범주가 아니면(JVM_GO) 경로 첫 폴더가 범주다: "SQLI/src/main/java/…"
-                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP") else grp
+                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP", "DJANGO", "GO_SSRF", "SINKS59", "SQL_IDENT") else grp
                 got = any(c == cat and f.endswith("flows/" + grp + "/" + rel) for c, f in live)
                 if _is_bad(rel) and not got:
                     errs.append(f"미탐: {cat} 흐름이 {rel} 에서 나와야 한다")
@@ -1062,6 +1332,21 @@ def run_rule_variants() -> list[str]:
 
 # (규칙, 줄, 무해 여부)
 TEMPLATE_CASES = [
+    ("blade-raw", "{!! $x == $y ? 'selected' : '' !!}", True),
+    ("blade-raw", "{!! $this->makePartial('connector/connector_items') !!}", True),
+    ("blade-raw", "{!! csrf_field() !!}", True),
+    ("blade-raw", "{!! $items->links() !!}", True),
+    ("blade-raw", "@if($f) {!! lang('admin::lang.text_x') !!} @endif", True),
+    ("blade-raw", "{!! lang($field->comment) !!}", False),
+    ("blade-raw", "{!! $post->body !!}", False),
+    ("blade-raw", "<a>{!! data_get($column, 'title') !!}</a>", False),
+    ("blade-raw", "{!! request('q') !!}", False),
+    ("blade-raw", "{!! $a ? $b : '' !!}", False),
+    ("blade-raw", "{!! csrf_field() !!} {!! $post->body !!}", False),
+    ("hardcoded-secret", 'aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"', True),
+    ("hardcoded-secret", 'API_TOKEN="9f8a7b6c5d4e3f2a1b0c"', False),
+    ("yml-secret", "          DB_PASSWORD: password", True),
+    ("yml-secret", "  db_password: S3cr3t!x9", False),
     ("inline-dom-sink", "el.innerHTML = '<span class=\"a\">Loading</span>';", True),
     ("inline-dom-sink", 'el.innerHTML = "";', True),
     ("inline-dom-sink", "el.innerHTML = '<b>' + err.message + '</b>';", False),

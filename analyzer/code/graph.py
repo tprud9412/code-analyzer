@@ -2046,6 +2046,8 @@ class Graph:
                             pass
                     if re.search(r["unless_file"], file_code[key]) and self._guard_applies(fn, call, r["unless_file"], file_code[key]):
                         continue
+                if r.get("fnctx") and not S._rx(r["fnctx"]).search(call["code"] + " " + fn["name"] + " " + (fn.get("cls") or "")):
+                    continue                    # 호출 줄·함수/클래스 이름에 해당 맥락이 있을 때만 (예: 보안 값 생성)
                 if r.get("if_repo") and not self._repo_build_match(fn["repo"], r["if_repo"]):
                     continue
                 if r.get("if_file"):
@@ -3899,6 +3901,19 @@ class Graph:
     _DB_RESULT = re.compile(r"\b(execute|executemany|query|fetch\w*|scalars?|scalar_one\w*|first|one|all|objects|select|"
                             r"find\w*|get_or_404|filter\w*|aggregate|read_sql\w*|cursor)\s*\(")
 
+    @staticmethod
+    def _py_template_ret(text: str) -> bool:
+        """템플릿 렌더링 결과나 부모 뷰의 응답을 그대로 반환: render(request, "t.html", ctx) / TemplateResponse(…) /
+        self.render_to_response(…) / super().get(…). 템플릿은 자동 이스케이프되고 (|safe 는 템플릿 규칙이 본다),
+        부모 뷰 위임은 이 함수가 본문을 만들지 않는다."""
+        t = text.lstrip()
+        if t.startswith("await "):
+            t = t[6:].lstrip()
+        if t.startswith("super()."):
+            return True
+        head = t.split("(", 1)[0]
+        return "(" in t and head.rsplit(".", 1)[-1] in ("render", "TemplateResponse", "render_to_response", "render_to_string")
+
     def _from_db(self, fn: dict, text: str) -> bool:
         """반환값이 DB 조회 결과에서 온 값인지 (반사형 XSS 가 아닌 저장 데이터 출력 → 반환값 sink 에서 제외)"""
         if self._DB_RESULT.search(text):
@@ -4028,7 +4043,7 @@ class Graph:
                         self._java_body_handler(fn):
                     cat, rule, sev = "XSS", "java-return-param", "medium"
                 elif fn["lang"] == "python" and self._flask_like(fn) and not self._PY_NON_HTML_RET.match(text) and \
-                        not self._from_db(fn, text):
+                        not self._py_template_ret(text) and not self._from_db(fn, text):
                     # Flask/Django: 핸들러가 돌려준 문자열은 text/html 응답 본문 → 외부 값이 이스케이프 없이 들어가면 XSS
                     cat, rule, sev = "XSS", "py-return-body", "medium"
                 if not cat or (fid, a["line"], cat) in seen_line:

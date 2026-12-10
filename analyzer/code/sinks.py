@@ -111,7 +111,7 @@ rule("java-groovy-eval", "CODE", "critical", "java", ["me", "x", "xy", "xyz"], r
 rule("java-mvel", "CODE", "critical", "java", ["eval", "compileExpression", "executeExpression"], recv=r"^MVEL$")
 rule("java-el", "CODE", "critical", "java", ["createValueExpression", "createMethodExpression", "createExpression",
                                              "createScript"], recv=r"(?i)factory|jexl|engine|expression")
-rule("java-ser-utils", "DESER", "critical", "java", ["deserialize"], recv=r"(?i)SerializationUtils|serializer|SerialUtil")
+rule("java-ser-utils", "DESER", "critical", "java", ["deserialize"], recv=r"(?i)SerializationUtils|(?<![dD][eE])serializer|SerialUtil")
 rule("java-kryo", "DESER", "high", "java", ["readObject", "readClassAndObject"], recv=r"(?i)kryo|hessian|input|^in$")
 rule("java-jackson-typing", "DESER", "high", "java", ["enableDefaultTyping", "activateDefaultTyping",
                                                       "enableDefaultTypingAsProperty"], always=True)
@@ -238,6 +238,12 @@ rule("php-eval", "CODE", "critical", "php", ["eval", "assert"], recv="")
 rule("php-create-function", "CODE", "critical", "php", ["create_function"], recv="", args="all")
 rule("php-var-func", "CODE", "high", "php", name_re=r"^\$\w+$", recv="", args="all", require_source=True)
 rule("php-callback", "CODE", "high", "php", ["call_user_func", "call_user_func_array"], recv="", require_source=True)
+# 문자열을 템플릿 소스로 렌더링 (SilverStripe SSViewer / TemplateEngine): 편집 가능한 메일 제목·본문 같은 저장값이 들어가면
+# 템플릿 문법이 실행된다 (CWE-1336). 저장값을 거치는 2차 유형이라 외부 입력 확인을 요구하지 않는다.
+rule("ssti-php-silverstripe-source", "SSTI", "high", "php", ["fromString", "execute_string"], recv=r"^SSViewer$")
+rule("ssti-php-renderstring", "SSTI", "high", "php", ["renderString"], recv=r"(?i)engine|viewer|template|twig|renderer|blade")
+# Symfony Filesystem::copy() 는 원격 URL 도 받는다: 요청에서 온 URL 을 그대로 넘기면 서버가 그 주소로 요청한다 (CWE-918)
+rule("php-symfony-fs-copy-url", "SSRF", "high", "php", ["copy"], recv=r"(?i)filesystem|^fs$", args=[0], require_source=True)
 # 템플릿 엔진에 위험한 PHP 함수를 필터/함수로 그대로 노출: new TwigFilter('unserialize', 'unserialize')
 # 템플릿에 들어가는 값은 요청 데이터인 경우가 많아, 필터가 곧 역직렬화·명령 실행 통로가 된다 (CWE-502/94).
 rule("php-twig-dangerous-callable", "DESER", "high", "php", ["TwigFilter", "TwigFunction", "Twig_SimpleFilter", "Twig_SimpleFunction",
@@ -358,11 +364,15 @@ rule("py-lxml", "XXE", "high", "python", ["fromstring", "parse", "XML"], recv=r"
      noctx=r"resolve_entities\s*=\s*False")   # 파서 변수에 resolve_entities=False 로 만든 XMLParser
 rule("py-xml-entities", "XXE", "high", "python", ["fromstring", "parse", "XML", "XMLParser"], code=r"resolve_entities\s*=\s*True|load_dtd\s*=\s*True")
 rule("py-imagemath", "CODE", "critical", "python", ["eval", "unsafe_eval", "lambda_eval"], recv=r"^ImageMath$")
+# 보안 값(토큰·비밀번호·솔트·인증 코드 …)을 만드는 맥락에서만: 표본 추출·셔플·시뮬레이션의 random 은 약점이 아니다.
 # 실수 분포 함수(uniform/gauss/…)는 지터·시뮬레이션용이라 뺀다. 지터/백오프/지연 계산과 확률 비교(random() < 0.1)도 보안 난수가 아니다
 rule("py-weak-random", "CONFIG", "low", "python", ["random", "randint", "randrange", "choice", "choices", "shuffle", "sample",
                                                      "getrandbits", "randbytes"],
      recv=r"^(random|rnd|np\.random|numpy\.random)$",
-     nocode=r"SystemRandom|secrets\.|[Jj]itter|[Bb]ackoff|[Dd]elay|sleep\(|random\(\) *[<>]=? *[01]?\.[0-9]", always=True)
+     nocode=r"SystemRandom|secrets\.|[Jj]itter|[Bb]ackoff|[Dd]elay|sleep\(|random\(\) *[<>]=? *[01]?\.[0-9]", fnctx=r"(?i)token|secret|passw|pwd|nonce|salt|otp|session|csrf|api_?key|auth|verif|reset|invite|captcha|cookie|signature|_key|key_|uuid|credential|activation|_code|_pin",
+     always=True)
+# GDAL/OGR: 속성 필터·SQL 을 문자열로 조립 (OGR SQL 방언 인젝션, CWE-89/943)
+rule("py-ogr-sql", "SQLI", "high", "python", ["SetAttributeFilter", "ExecuteSQL"], concat=True)
 rule("py-cookie-insecure", "CONFIG", "low", "python", ["set_cookie"], ctx=r"secure\s*=\s*False", always=True)
 rule("py-cookie-nosecure", "CONFIG", "low", "python", ["set_cookie"], noctx=r"secure\s*=", always=True)
 rule("py-trust-session", "TRUST", "medium", "python", ["=[]", "setdefault", "update"], recv=r"(?i)(^|\.)session$", kind=None, args="all",
@@ -798,7 +808,9 @@ NUMERIC = {"SQLI", "NOSQLI", "CMDI", "PATH", "LFI", "SSRF", "XSS", "CODE", "REDI
 rule("js-jquery-html", "XSS", "medium", "js", ["html", "append", "prepend", "after", "before", "wrap", "wrapAll", "wrapInner", "appendTo",
                                               "insertAfter", "insertBefore", "prependTo", "replaceWith"],
      recv=r"^(\$|jQuery)\(.*\)$|^\$\w*$|^\$el$|^jq\w*$", args="all", require_source=True, nocode=r"\.(html|append)\(\s*\)")
-rule("js-jquery-ctor", "XSS", "medium", "js", ["$", "jQuery", "parseHTML", "globalEval"], recv=r"^(|\$|jQuery)$", args=[0], require_source=True)
+# DOM 요소·이벤트 대상을 감싸는 $(el) / $(e.currentTarget) / $(this) 는 HTML 문자열 해석이 아니다
+rule("js-jquery-ctor", "XSS", "medium", "js", ["$", "jQuery", "parseHTML", "globalEval"], recv=r"^(|\$|jQuery)$", args=[0], require_source=True,
+     nocode=r"(?:[$]|jQuery)[(] *(?:this|(?:e|ev|evt|event)[.](?:currentTarget|relatedTarget|target|delegateTarget)|button|btn|el|elem|element|node|base|wrapper|container|form|item|row|modal|dialog|input|link|self|that|[$][A-Za-z0-9_]+) *[)]")
 rule("js-contextual-fragment", "XSS", "medium", "js", ["createContextualFragment"], args=[0], require_source=True)
 rule("js-sethtml-unsafe", "XSS", "medium", "js", ["setHTMLUnsafe", "parseHTMLUnsafe", "setInnerHTMLUnsafe", "setOuterHTMLUnsafe"],
      args="all", require_source=True)
@@ -953,7 +965,7 @@ rule("java-lookup-defineclass", "CODE", "critical", "java", ["defineClass", "def
 rule("java-jexl2", "CODE", "critical", "java", ["getProperty", "setProperty", "createTemplate", "prepare"], recv=r"(?i)jexl|jxlt|engine", args=[1, 0])
 rule("java-mvel-runtime", "CODE", "critical", "java", ["execute", "eval"], recv=r"^(MVELRuntime|TemplateRuntime)$", args=[0, 1])
 rule("java-struts-ognl", "CODE", "critical", "java", ["findValue","findString","tryFindValue","setParameter","getValueUsingOgnl","translateVariables","translateVariablesCollection","callMethod","setProperties","getText","findText","isTrue"], recv=r"(?i)ognl|valueStack|stack|TextParseUtil|StrutsUtil|LocalizedTextUtil|textProvider", args=[0])
-rule("java-deser-libs", "DESER", "critical", "java", ["jsonToJava","readObject","deserialize","toJava","fromJSON","loadType","loadStream","loadStreamOfType","read","readObjectOrNull"], recv=r"(?i)JsonReader|JSONDeserializer|JSONSerializer|YamlReader|YamlConfig|^Yaml$|kryo|serializer", args=[0], require_source=True)
+rule("java-deser-libs", "DESER", "critical", "java", ["jsonToJava","readObject","deserialize","toJava","fromJSON","loadType","loadStream","loadStreamOfType","read","readObjectOrNull"], recv=r"(?i)JsonReader|JSONDeserializer|JSONSerializer|YamlReader|YamlConfig|^Yaml$|kryo|(?<![dD][eE])serializer", args=[0], require_source=True)
 rule("java-castor", "DESER", "high", "java", ["unmarshal"], recv=r"(?i)castor|Unmarshaller", if_file=r"org\.exolab\.castor", args=[0])
 rule("java-xxe-dom4j-text", "XXE", "high", "java", ["parseText"], recv=r"^DocumentHelper$", args=[0], require_source=True)
 rule("java-xxe-schema", "XXE", "medium", "java", ["newSchema", "validate"], recv=r"(?i)schemaFactory|factory|sf$|validator", unless_file=r"ACCESS_EXTERNAL_DTD|ACCESS_EXTERNAL_SCHEMA|FEATURE_SECURE_PROCESSING")
@@ -1409,7 +1421,10 @@ rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create",
 rule("go-servefile", "PATH", "high", "go", ["ServeFile"], recv=r"^http$", args=[2])
 rule("go-gin-file", "PATH", "high", "go", ["File", "FileAttachment", "Attachment", "Inline", "SendFile", "Download"],
      recv=r"^(c|ctx|context)$", args=[0])
-rule("go-http-get", "SSRF", "high", "go", ["Get", "Post", "Head", "PostForm"], recv=r"^http$|(?i:client)$", args=[0])
+# 쿼리 빌더(squirrel/goqu/gorm)의 원문 조각: ORDER BY · GROUP BY · HAVING · JOIN 절은 바인딩되지 않는다 (CWE-89)
+rule("go-qb-raw-fragment", "SQLI", "high", "go", ["OrderBy", "GroupBy", "Having", "Joins"], args=[0], require_source=True)
+rule("go-goqu-literal", "SQLI", "high", "go", ["L", "Lit"], recv=r"^goqu$", args=[0], require_source=True)
+rule("go-http-get", "SSRF", "high", "go", ["Get", "Post", "Head", "PostForm"], recv=r"^http$|(?i:client)$", args=[0], require_source=True)
 rule("go-http-newreq", "SSRF", "high", "go", ["NewRequest"], recv=r"^http$", args=[1])
 rule("go-http-newreq-ctx", "SSRF", "high", "go", ["NewRequestWithContext"], recv=r"^http$", args=[2])
 rule("go-redirect", "REDIRECT", "medium", "go", ["Redirect"], recv=r"^http$", args=[2])

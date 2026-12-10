@@ -416,6 +416,40 @@ _SAFE_RAW_CALLS = ("csrf_input", "csrf_field", "csrf_token", "xsrf_form_html", "
                    "form_rest", "form_errors", "form_label", "render_esi", "encore_entry_link_tags", "encore_entry_script_tags")
 
 
+_QS = chr(39) + chr(34)
+_PLACEHOLDER_SECRETS = frozenset(("password", "secret", "changeme", "change-me", "change_me", "example", "dummy", "xxx", "xxxx",
+                                  "your-password", "your_password", "yourpassword", "placeholder", "<password>", "todo", "none", "null"))
+# 프레임워크가 만든 마크업을 돌려주는 Blade 호출 (값이 아니라 뷰/폼/페이지네이션 조각)
+_BLADE_HTML_CALLS = ("csrf_field(", "method_field(", "->links(", "->render(", "->toHtml(", "makePartial(", "->partial(", "Form::", "Html::",
+                     "form_open(", "form_close(", "json_encode(", "Js::from(", "->renderComponent(", "$slot", "view(")
+_BLADE_L10N = ("lang(", "__(", "trans(", "trans_choice(", "@lang(")
+
+
+def _str_literal(t: str) -> bool:
+    t = t.strip()
+    return len(t) >= 2 and t[0] in _QS and t[-1] == t[0] and t[0] not in t[1:-1] and "$" not in t and "{" not in t
+
+
+def _blade_benign(expr: str) -> bool:
+    """{!! expr !!} 의 expr 이 외부 값을 그대로 내보내는 것이 아닌 경우: 리터럴만 고르는 삼항, 프레임워크 마크업 호출,
+    인자가 리터럴뿐인 번역 호출. 요청 값이 보이면 판단하지 않는다."""
+    if not expr or any(w in expr for w in ("$request", "request(", "old(", "$_", "input(")):
+        return False
+    if "?" in expr and ":" in expr:
+        tail = expr.split("?", 1)[1]
+        yes, no = tail.rsplit(":", 1) if ":" in tail else (tail, "")
+        if _str_literal(yes) and _str_literal(no):
+            return True
+    if any(c in expr for c in _BLADE_HTML_CALLS):
+        return True
+    for h in _BLADE_L10N:
+        if expr.startswith(h) and expr.endswith(")"):
+            inner = expr[len(h):-1]
+            if "$" not in inner and "(" not in inner:
+                return True
+    return False
+
+
 def _benign_template_hit(rid: str, line: str) -> bool:
     """줄 정규식이 걸렸지만 보고할 이유가 없는 경우.
 
@@ -433,6 +467,16 @@ def _benign_template_hit(rid: str, line: str) -> bool:
         if len(rhs) >= 2 and rhs[0] in "'\"" and rhs[-1] == rhs[0] and rhs[0] not in rhs[1:-1] and "\\" not in rhs:
             return True
         return False
+    if rid == "blade-raw":
+        segs = line.split("{!!")[1:]
+        return bool(segs) and all("!!}" in sg and _blade_benign(sg.split("!!}", 1)[0].strip()) for sg in segs)
+    if rid in ("yml-secret", "hardcoded-secret"):
+        # 문서용 예시 키 (AWS 문서의 …EXAMPLEKEY / AKIA…EXAMPLE) 와 자리표시자 값
+        if "EXAMPLE" in line:
+            return True
+        val = line.split(":", 1)[-1] if rid == "yml-secret" else line.split("=", 1)[-1]
+        val = val.split(" #", 1)[0].strip().strip(_QS).lower()
+        return val in _PLACEHOLDER_SECRETS
     if rid != "jinja-safe":
         return False
     low = line
@@ -658,7 +702,8 @@ def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
             if exts is None and (is_php or ext in CONFIG_EXT):
                 continue
             if rx.search(line):
-                if rid in ("jinja-safe", "inline-dom-sink") and _benign_template_hit(rid, line):
+                if rid in ("jinja-safe", "inline-dom-sink", "blade-raw", "yml-secret", "hardcoded-secret") and \
+                        _benign_template_hit(rid, line):
                     continue
                 out.append({"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,
                             "code": line.strip()[:300]})

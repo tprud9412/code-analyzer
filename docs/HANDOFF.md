@@ -771,3 +771,46 @@ cve2 의 85~89% 에는 61건에 맞춰 다듬은 몫이 섞여 있다. 미탐 42
 ### 17.5 테스트
 - `tests/sink_variants_test.py` (새로): 호출 단위 sink 변형 228건 (PATH/SSRF/DESER/CMDI/CODE/SSTI/XXE/REDIRECT/XSS/SQLI × 5개 언어).
 - `tests/variants_test.py`: 126건으로 확장 — 요청→sink 흐름 변형(`FLOWS`), Java/Go, MCP, 프로토 병합 이름 충돌.
+
+---
+
+## 18. 규칙 고도화 11차 (2026-12-11, d59) — 54/61 유지, 후보 −5.7%
+
+`reg_guard.py c2_d58f.json c2_d59.json` → **놓침 0건**, 새로 잡음 0건 (cve2 에는 해당 유형이 없다 — 효과는 cve3 로 잰다, 18.3).
+
+| 지표 | d58 | d59 |
+|---|---|---|
+| strict (cve2) | 54/61 | 54/61 |
+| 수정 후에도 남음 | 14 | 14 |
+| findings | 6,312 | 5,747 |
+| 검토 후보 | 8,222 | **7,751 (−5.7%)** |
+| 정답 파일 밖 후보 | 3,410 | 3,230 |
+| 정답 파일 적중(후보) | 9.5% | 10.0% |
+
+모든 감산 항목은 `H:/ca-bench/whatif_pred.py <c2|c3> <tag> "<finding 식>"` 으로 **두 세트 모두** 정탐 손실 0 을 확인한 뒤 넣었다
+(whatif_drop 의 채점 함수를 쓰되, 버릴 조건을 파이썬 식으로 준다 — 규칙 id 가 아니라 코드 모양으로 가정할 때).
+
+### 18.1 노이즈 축소
+- **설정 식별자만 끼운 SQL** (py-execute −228): `cur.execute(f"DELETE FROM {self.table}")` 처럼 끼워진 것이 `self.*table*` ·
+  `schema` · `keyspace` · 대문자 상수 · `placeholders` 뿐이고 **호출자가 없을 때** 버린다 (`trace._only_config_idents`).
+  테이블 이름을 요청에서 받으면 호출자·외부 입력이 있으므로 여기 오지 않는다. `where` 같은 조립 절이 섞여 있으면 그대로 보고.
+- **`js-jquery-ctor`** (−126): `$(button)` · `$(e.currentTarget)` · `$(this)` 는 DOM 요소를 감싸는 것이지 HTML 해석이 아니다.
+- **`py-weak-random`** (−76): 호출 줄·함수/클래스 이름에 보안 값 맥락(token·password·salt·otp·activation_code …)이 있을 때만.
+  표본 추출·셔플·시뮬레이션의 `random` 은 약점이 아니다. 새 규칙 옵션 `fnctx` (호출 줄 + 함수·클래스 이름에 대한 정규식).
+- **`py-return-body`** (−36): `render(request, "t.html", ctx)` · `TemplateResponse(…)` · `render_to_response(…)` · `super().get(…)`
+  는 자동 이스케이프되는 템플릿 렌더링/부모 뷰 위임이라 반환값 XSS 가 아니다.
+- **Blade `{!! !!}`**: 프레임워크가 만든 마크업(`csrf_field()`, `->links()`, `makePartial()`, `Form::`), 리터럴만 고르는 삼항,
+  리터럴 인자 번역 호출 제외. 한 줄에 여러 개면 전부 해당해야 한다.
+- **예시 비밀값**: AWS 문서의 `…EXAMPLEKEY`, `password: password` 같은 자리표시자.
+- `go-http-get` 에 외부 입력 확인 (`memcached client.Get(key)`), `java-ser-utils`/`java-deser-libs` 가 `…Deserializer.deserialize()`
+  (Jackson) 를 자바 직렬화로 보던 것, `sg-js-xss-10/11` (react-href-var) 가 `React.createElement` 전부를 잡던 것.
+
+### 18.2 sink 보강 (cve3 미탐에서 찾은 유형 단위 공백)
+- `ssti-php-silverstripe-source` (`SSViewer::fromString/execute_string`), `ssti-php-renderstring` (`$engine->renderString($x)`):
+  편집 가능한 저장값(메일 제목·본문)을 템플릿으로 렌더링. 저장값을 거치므로 외부 입력 확인을 요구하지 않는다.
+- `php-symfony-fs-copy-url`: `$filesystem->copy($url, …)` — Symfony Filesystem 은 원격 URL 도 복사한다 (SSRF).
+- `go-qb-raw-fragment` (`OrderBy/GroupBy/Having/Joins`), `go-goqu-literal` (`goqu.L`): 바인딩되지 않는 절.
+- `py-ogr-sql`: GDAL/OGR `SetAttributeFilter` / `ExecuteSQL` 에 조립한 문자열.
+
+### 18.3 cve3 결과
+(아래 표는 cve3 d59 실행이 끝난 뒤 채운다.)

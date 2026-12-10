@@ -545,3 +545,44 @@ systeminformation 은 `.split(' ')` 로 명령 출력을 파싱하지만 `shift(
 ### 13.4 '수정 후에도 남음' 은 13건 그대로
 위 변경으로 praisonai 61440/61442 의 IDOR·형제·STATE_SKIP 플래그는 사라졌지만, 수정된 라우트에서
 MASS_ASSIGN 등 다른 근거가 남아 CVE 단위 지표는 그대로다. 11.3 의 분류(상류 미수정 4 · 채점 한계 3 · 실제 오탐 6)는 유효하다.
+
+---
+
+## 14. 규칙 고도화 7차 (2026-12-10, d54) — 47/61, 후보 −16%
+
+`reg_guard.py c2_d53.json c2_d54.json --allow-still CVE-2026-69138` → **놓침 0건**.
+
+| 지표 | d53 | d54 |
+|---|---|---|
+| strict | 46/61 (75%) | **47/61 (77%)** |
+| candidates 총량 | 12,612 | **10,629 (−16%)** |
+| TEMPLATE 후보 | 3,244 | **1,257 (−61%)** |
+| 정답 파일 밖 접근통제 후보 | 4,145 | 4,145 (±0) |
+
+### 14.1 깨져 있던 semgrep 이식 템플릿 규칙 2개 수정
+TEMPLATE 후보의 62%(2,008건)가 이 두 규칙이었고 표본이 전부 오탐이었다.
+
+- `sg-py-config-1` (system-wildcard-detected): `(tar|chmod|chown|rsync)(.*?)\*` 에 시스템 호출 문맥이 없어서
+  `def make_anchor(target, head, *, x)` (tar ⊂ **tar**get + 키워드 전용 인자 `*`) 와 docstring 의 `**굵게**` 에 걸렸다.
+  → `os.system/os.popen/subprocess.*(` 호출 안에서만 본다.
+- `sg-secret-60` (gitleaks generic-api-key): 원본의 엔트로피 조건이 이식에서 빠져 `tokenIsHan = characterIsHan;`,
+  `token: CancelToken;` 같은 일반 대입에 걸렸다.
+  → 값이 따옴표 문자열 · 숫자와 영문이 섞인 20자 이상 · 자리표시자(your_/example/changeme/`${…}`) 아님.
+
+둘 다 redos SAFE. 처음 시도한 와일드카드 대체식들은 '검색 재시작' 때문에 POLY 였고, 공백 없는 토큰을
+최대 4개로 제한한 형태가 SAFE 였다.
+
+### 14.2 새로 잡은 1건 — `decl-sibling-missing-authz`
+권한 검사를 메서드 본문이 아니라 선언형 목록으로 구성하는 코드에서, 같은 생성자로 만든 형제 목록의 절반 이상
+(3개 이상)에 권한 술어(`user_can_*`/`has_perm` 등)가 있는데 일부만 빠진 경우.
+CVE-2026-69138 djangocms-versioning: `check_revert`·`check_archive`·… 는 `user_can_change` 를 포함하는데
+`check_discard`·`check_edit_redirect` 에는 없었다. cve2 전체에서 이 규칙은 4건만 발화했다.
+
+**69138 이 post 에도 남는 이유**: 수정 후에도 `check_lock`·`check_unlock` 목록에는 사용자 권한 술어가 없다
+(잠금 상태 조건만 있다). 규칙이 말하는 그대로의 상태라 `--allow-still CVE-2026-69138` 로 둔다.
+
+### 14.3 고치지 않기로 한 오탐 (정탐과 묶여 있음)
+- CVE-2026-116684 mcp: `POST /token` (OAuth 토큰 엔드포인트)을 '인증 미확인 상태로 데이터 변경' 으로 올린다.
+  토큰 엔드포인트는 원래 공개 인증 흐름이라 오탐인데, 이 CVE 의 정답 위치 적중이 바로 그 후보라서
+  고치면 정탐 1건을 잃는다.
+- CVE-2026-114142 toml: 11.3 · 7.5 와 동일 (널 프로토타입 팩토리 인식 시 정탐 손실).

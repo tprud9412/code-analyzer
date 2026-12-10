@@ -25,7 +25,8 @@ SRC_RULES_EXTRA = [
     ({'.cjs', '.js', '.mjs', '.ts'}, 'CODE', 'sg-js-code-4', re.compile(r'--remote-debugging-targets'),
      '[semgrep] Remote debugging protocol does not perform any authentication, so exposing it too widely can be a security risk.'),
     # src: python/lang/security/audit/system-wildcard-detected.yaml#system-wildcard-detected
-    ({'.py'}, 'CONFIG', 'sg-py-config-1', re.compile(r'(tar|chmod|chown|rsync)(.*?)\*'),
+    ({'.py'}, 'CONFIG', 'sg-py-config-1', re.compile(r"(?:os\.system|os\.popen|subprocess\.(?:run|call|Popen|check_output|check_call))\(\s?f?['\"]"
+                                                           r"(?:tar|chmod|chown|rsync)(?: [^\s*]{1,40}){0,4} [^\s*]{0,40}\*"),
      '[semgrep] Detected use of the wildcard character in a system call that spawns a shell. This subjects the wildcard to normal shell expansion, which can'),
     # src: ruby/aws-lambda/security/activerecord-sqli.yaml#activerecord-sqli
     ({'.rb'}, 'SQLI', 'sg-rb-sqli-1', re.compile(r'ActiveRecord::Base\.connection\s*(\.|::)\s*execute(?![\w?!])\s*\(?(?=.*?(?:\bparams\b|\brequest\.(?:params|body|query_string|headers|cookies|env|path|url|fullpath|raw_post_data)\b|\bcookies\[))'),
@@ -424,7 +425,10 @@ SRC_RULES_EXTRA = [
     ({'.cjs', '.js', '.json', '.mjs', '.py', '.rb', '.ts', '.yaml', '.yml'}, 'CONFIG', 'sg-secret-59', re.compile('(?i)\\b(AIza[0-9A-Za-z\\\\-_]{35})(?:[\'|\\"|\\n|\\r|\\s|\\x60|;]|$)'),
      '[semgrep] A gitleaks gcp-api-key was detected which attempts to identify hard-coded credentials. It is not recommended to store credentials in source-'),
     # src: generic/secrets/gitleaks/generic-api-key.yaml#generic-api-key
-    ({'.cjs', '.js', '.json', '.mjs', '.py', '.rb', '.ts', '.yaml', '.yml'}, 'CONFIG', 'sg-secret-60', re.compile('^(?=.*?(?i:(?:key|api|token|secret|client|passwd|password|auth|access)(?:[0-9a-z\\-_\\t.]{0,20})(?:[\\s|\']|[\\s|"]){0,3}(?:=|>|:=|\\|\\|:|<=|=>|:)(?:\'|@\\"|\\"|\\s|=|\\x60){0,5}(?!([a-z]+\\.[a-zA-Z]+)|.*(\\d{4}-\\d{2}-\\d{2})|:*(?!("|\'))[0-9A-Za-z]+\\.[0-9A-Za-z]+,|[A-Z]+_[A-Z]+_)(?P<CONTENT>[0-9a-z\\-_.=\\~@]{10,150})(?:[\'|\\"|\\n|\\r|\\s|\\x60|;]|$)))(?!.*(?:(?i:.*(omitted|arn:aws|(pub.*key|public.*key)|clientToken|symbol|cache|author\\.).*)|(?:(\\w|\\.)\\1{5})))'),
+    ({'.cjs', '.js', '.json', '.mjs', '.py', '.rb', '.ts', '.yaml', '.yml'}, 'CONFIG', 'sg-secret-60', re.compile(
+        r"(?i)(?:key|token|secret|passwd|password)[a-z0-9_]{0,20}['\"]?\s{0,3}[:=]\s{0,3}['\"]"
+        r"(?!(?:your|example|changeme|change_me|placeholder|dummy|sample|xxxx|test|none|null|true|false|<|\$|\{))"
+        r"(?=[^'\"\n]{0,150}\d)(?=[^'\"\n]{0,150}[a-z])[0-9a-z\-_.=~@+/]{20,150}['\"]"),
      '[semgrep] A gitleaks generic-api-key was detected which attempts to identify hard-coded credentials. It is not recommended to store credentials in sou'),
     # src: generic/secrets/gitleaks/github-app-token.yaml#github-app-token
     ({'.cjs', '.js', '.json', '.mjs', '.py', '.rb', '.ts', '.yaml', '.yml'}, 'CONFIG', 'sg-secret-61', re.compile(r'(ghu|ghs)_[0-9a-zA-Z]{36}'),

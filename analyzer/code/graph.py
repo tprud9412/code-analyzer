@@ -2123,6 +2123,7 @@ class Graph:
         self._optional_sig_sinks()
         self._optional_authz_sinks()
         self._deviant_guard_sinks()
+        self._decl_sibling_authz_sinks()
         self._auth_cache_partial_key_sinks()
         self._orm_secret_column_sinks()
         self._helper_authz_sinks()
@@ -5275,6 +5276,68 @@ class Graph:
             n += 1
         if n:
             print(f"[graph] 식별자만으로 색인한 인증 캐시 {n}개")
+
+    # 선언형 조건 목록의 형제 편차 (권한 술어가 빠진 목록) — Engler et al. SOSP'01, CWE-862
+    _DSA_PRED = ("user_can", "has_perm", "has_permission", "permission", "authoriz", "is_owner", "can_change",
+                 "can_edit", "can_delete", "can_publish", "require_role", "is_admin", "is_staff", "is_superuser")
+
+    def _decl_sibling_authz_sinks(self) -> None:
+        n = 0
+        files = defaultdict(set)
+        for fn in self.funcs.values():
+            if fn.get("lang") == "python" and not self._NONPROD_PATH.search(fn["file"]):
+                files[fn["repo"]].add(fn["file"])
+        for repo, flist in files.items():
+            for file in flist:
+                ls = self._file_lines(repo, file) or []
+                blocks = defaultdict(list)                  # 생성자 이름 -> [(대입 이름, 줄, 블록 텍스트)]
+                i = 0
+                while i < len(ls):
+                    line = ls[i]
+                    s = line.strip()
+                    ind = len(line) - len(line.lstrip())
+                    if ind == 0 or "=" not in s or s.startswith(("#", "def ", "@", "return", "if ", "for ", "self.")):
+                        i += 1
+                        continue
+                    lhs, rhs = s.split("=", 1)
+                    name, rhs = lhs.strip(), rhs.strip()
+                    ctor = rhs.split("(", 1)[0].strip()
+                    if not name.isidentifier() or "(" not in rhs or not ctor.isidentifier() or not ctor[:1].isupper():
+                        i += 1
+                        continue
+                    depth, j, buf = 0, i, []
+                    while j < len(ls) and j < i + 40:
+                        seg = ls[j] if j > i else rhs
+                        depth += seg.count("(") + seg.count("[") - seg.count(")") - seg.count("]")
+                        buf.append(seg)
+                        if depth <= 0:
+                            break
+                        j += 1
+                    blocks[ctor].append((name, i + 1, " ".join(buf)))
+                    i = j + 1
+                for ctor, lst in blocks.items():
+                    if len(lst) < 4:
+                        continue
+                    guarded = [b for b in lst if any(pd in b[2] for pd in self._DSA_PRED)]
+                    if len(guarded) < 3 or len(guarded) * 2 < len(lst):       # 절반 이상 + 3개 이상이 권한 술어를 가질 때
+                        continue
+                    fid = self.file_scope.get((repo, file)) or next(
+                        (f["id"] for f in self.funcs.values() if f["repo"] == repo and f["file"] == file), None)
+                    if not fid:
+                        continue
+                    for name, lineno, txt in lst:
+                        if any(pd in txt for pd in self._DSA_PRED):
+                            continue
+                        self.sinks.append({"fid": fid, "rule": "decl-sibling-missing-authz", "cat": "AUTH", "sev": "high",
+                                           "file": file, "line": lineno, "repo": repo, "args": [], "lib_fallback": True,
+                                           "code": (ls[lineno - 1].strip()[:200] if lineno <= len(ls) else name),
+                                           "detail": f"{ctor}(...) 로 선언한 조건 목록 {len(lst)}개 중 {len(guarded)}개에는 권한 술어"
+                                                     f"(user_can_*/has_perm 등)가 있는데 {name} 에는 없다 — 이 목록으로 "
+                                                     f"허용 여부를 정하는 동작은 권한 확인 없이 실행될 수 있다 "
+                                                     f"(형제 선언과 다른 일탈, CWE-862)"})
+                        n += 1
+        if n:
+            print(f"[graph] 권한 술어가 빠진 선언형 조건 목록 {n}개")
 
     def _deviant_guard_sinks(self) -> None:
         n = 0

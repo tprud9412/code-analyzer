@@ -489,3 +489,59 @@ systeminformation 은 `.split(' ')` 로 명령 출력을 파싱하지만 `shift(
 - `bench/miss_why.py` — 미탐을 '정답 위치를 못 짚음' vs '짚었지만 채점 범주에서 제외' 로 분류
   (후자 5건은 대부분 우연한 위치 일치여서 범주를 바꾸는 건 채점기 꼼수다. 단 CVE-2026-61435 는
   우리 SSRF 탐지가 정답 함수를 정확히 짚었는데 advisory 제목 기준 cat=A 로 분류돼 제외되는 분류 불일치)
+
+---
+
+## 13. 규칙 고도화 6차 (2026-12-10, d53) — 46/61, findings −36%
+
+`reg_guard.py c2_d48.json c2_d53.json` → **놓침 0건**.
+
+| 지표 | d48 | d53 |
+|---|---|---|
+| strict | 44/61 (72%) | **46/61 (75%)** |
+| findings 총량 | 10,690 | **6,851 (−36%)** |
+| candidates 총량 | 16,722 | **12,612 (−25%)** |
+| 정답 파일 밖 접근통제 후보 | 4,193 | 4,145 (−48) |
+
+### 13.1 버그 수정 — 상수 평가 크래시로 파일 통째 누락
+`consteval.py` 가 해시할 수 없는 원소를 담은 집합 상수(`{[1], 2}`)를 만나면 `TypeError` 로 죽었고, 그 예외가
+파일 추출 전체를 중단시켜 **파일이 '파싱 실패(TypeError)' 로 분석에서 통째로 빠졌다**. cve2 에서는 1개 파일뿐이었지만
+그게 CVE-2026-123816 의 정답 파일(pyLoad `src/pyload/core/api/__init__.py`, `Api.check_apikey` 가 있는 1,800줄)이었다.
+평가할 수 없으면 `_UNKNOWN` 을 돌리도록 고쳤다. 사각지대 확인은 각 분석 출력의 `blindspots.json` →
+`repos.<repo>.skipped` 에서 '파싱 실패' 항목을 보면 된다.
+
+### 13.2 새로 잡은 2건
+
+| CVE | 패키지 | 규칙 | 근거 |
+|---|---|---|---|
+| 123816 | pyLoad | `auth-cache-partial-key` (+13.1 버그 수정) | CWE-305 |
+| 55485 | piccolo-api | `orm-secret-column-unmarked` | CWE-200/522 · 일탈 동작 |
+
+- **`auth-cache-partial-key`** — 검증 함수가 (식별자, 비밀) 두 부분을 확인하는데 성공 결과를 식별자만으로 캐시.
+  한 번 인증된 뒤에는 식별자만 맞고 비밀이 틀린 요청도 캐시 적중으로 통과한다. 판정: 같은 함수에서 이름에
+  cache 가 들어간 저장소를 키 K 로 조회 + 검증 성격 호출에 K 와 다른 값을 함께 넘김 + 그 값이 캐시 키에 없음.
+- **`orm-secret-column-unmarked`** — 같은 저장소가 `secret=True` 를 쓰는데(그 표시를 지원·사용하는 코드베이스)
+  토큰·비밀번호 이름의 ORM 컬럼 하나만 표시가 빠져 자동 CRUD API·직렬화로 노출. piccolo 에서
+  `SessionsBase.token` 이 빠져 세션 토큰이 GET /api/tables/sessions/ 로 나갔다. 같은 형태의
+  `token_auth/tables.py` 의 `token` 도 잡히는데, 상류가 표시하지 않은 같은 결함이라 타당한 지적이다.
+
+### 13.3 정밀도·노이즈 (모두 정탐 손실 0 확인)
+- **PATH 규칙 10개에 `require_source`** (py-open, py-pathlib, py-file-ops, py-shutil2, py-os-path2, js-fs, js-fs2,
+  php-file, go-file, java-file). 상수·설정 경로 파일 접근은 경로 조작이 아니다. e2e 의 PATH 정탐 3건
+  (외부·내부 진입점 입력)은 그대로 남는다. LFI(php-include)·ReDoS·리다이렉트는 손대지 않았다.
+- **분석기가 SANITIZED 로 결론 낸 sink 는 검토 후보에서 제외** (findings.json 에는 남긴다 — 감사 기록이고
+  e2e 가 거기서 검사한다). d48 기준 516건. 정답 적중을 SANITIZED 에만 기대는 CVE 는 0건
+  (`bench/check_sanitized_tp.py`).
+- **살균 함수 제공 객체를 오염 식별자에서 제외** — `$dbService->query("... {$dbService->escape($tag)}")` 에서
+  escape() 는 살균으로 잡히는데 같은 식의 `$dbService->prefixTable()` 때문에 `dbService` 가 남은 식별자로 살아
+  서비스 객체를 오염원처럼 추적했다. 이제 판정이 SANITIZED 로 바뀐다 (yeswiki 52771 post 의 626줄).
+- **경로 범위 자원과 같은 이름의 인가 의존성 인식** — `/workspaces/{workspace_id}/…` + `Depends(require_workspace_member)`
+  를 객체 수준 인가로 본다 (IDOR 플래그 제외 · 형제 대비 권한 검사 없음 플래그 제외). 기존엔 admin/role/perm/scope
+  단어만 봤다.
+- **STATE_SKIP 에서 타입 생성 제외** — `issue\w*`(쿠폰 발급) 같은 동사 패턴이 `IssueService()`, `Issue()` 같은
+  PascalCase 생성자까지 잡아 단순 조회 라우트가 '선행 확인 없는 상태 변경' 으로 올라왔다. Go·C# 은 메서드도
+  PascalCase 라 제외하지 않는다.
+
+### 13.4 '수정 후에도 남음' 은 13건 그대로
+위 변경으로 praisonai 61440/61442 의 IDOR·형제·STATE_SKIP 플래그는 사라졌지만, 수정된 라우트에서
+MASS_ASSIGN 등 다른 근거가 남아 CVE 단위 지표는 그대로다. 11.3 의 분류(상류 미수정 4 · 채점 한계 3 · 실제 오탐 6)는 유효하다.

@@ -70,7 +70,14 @@ def _ev(n):
             return _UNKNOWN
     if isinstance(n, (ast.List, ast.Tuple, ast.Set)):
         vals = [_ev(x) for x in n.elts]
-        return _UNKNOWN if any(x is _UNKNOWN for x in vals) else (set(vals) if isinstance(n, ast.Set) else vals)
+        if any(x is _UNKNOWN for x in vals):
+            return _UNKNOWN
+        if isinstance(n, ast.Set):
+            try:
+                return set(vals)
+            except TypeError:                        # 해시할 수 없는 원소 ({[1], 2}) — 평가 불가로 본다
+                return _UNKNOWN
+        return vals
     if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
         a, b = _ev(n.left), _ev(n.right)
         if a is _UNKNOWN or b is _UNKNOWN:

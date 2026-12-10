@@ -2123,6 +2123,8 @@ class Graph:
         self._optional_sig_sinks()
         self._optional_authz_sinks()
         self._deviant_guard_sinks()
+        self._auth_cache_partial_key_sinks()
+        self._orm_secret_column_sinks()
         self._helper_authz_sinks()
         self._path_parsed_identity_sinks()
         self._norm_mismatch_sinks()
@@ -5140,6 +5142,139 @@ class Graph:
                     n += 1
         if n:
             print(f"[graph] 계정 상태 검사 없는 AuthenticationProvider {n}개")
+
+    # ORM 자격증명 컬럼의 비밀 표시 누락 (같은 저장소가 secret=True 를 쓰는데 하나만 빠짐 — 일탈 동작)
+    _OSC_NAMES = ("token", "password", "passwd", "secret", "api_key", "apikey", "session_key", "refresh_token",
+                  "access_token", "private_key", "otp_secret", "totp_secret", "password_hash")
+    _OSC_BASE = ("table", "model", "document", "base")
+
+    def _orm_secret_column_sinks(self) -> None:
+        n = 0
+        files = defaultdict(set)
+        for fn in self.funcs.values():
+            if fn.get("lang") == "python" and not self._NONPROD_PATH.search(fn["file"]):
+                files[fn["repo"]].add(fn["file"])
+        for repo, flist in files.items():
+            texts = {f: self._file_lines(repo, f) or [] for f in flist}
+            if not any("secret=True" in "\n".join(ls) for ls in texts.values()):
+                continue                                   # 이 저장소는 비밀 표시를 쓰지 않는다
+            for file, ls in texts.items():
+                cls, cls_ind = None, -1
+                for i, line in enumerate(ls):
+                    s = line.strip()
+                    ind = len(line) - len(line.lstrip())
+                    if s.startswith("class ") and "(" in s:
+                        bases = s.split("(", 1)[1].split(")", 1)[0].lower()
+                        cls = s[6:].split("(", 1)[0].strip() if any(b in bases for b in self._OSC_BASE) else None
+                        cls_ind = ind
+                        continue
+                    if cls is None or not s or ind <= cls_ind:
+                        if s and ind <= cls_ind:
+                            cls = None
+                        continue
+                    if s.startswith(("#", "def ", "@", "async ")) or "=" not in s:
+                        continue
+                    lhs, rhs = s.split("=", 1)
+                    if rhs.startswith("="):
+                        continue
+                    name = lhs.split(":", 1)[0].strip()
+                    if name.lower() not in self._OSC_NAMES:
+                        continue
+                    rhs = rhs.strip()
+                    ctor = rhs.split("(", 1)[0].strip()
+                    if "(" not in rhs or not ctor[:1].isupper():
+                        continue                           # 컬럼 생성자 호출이 아니다
+                    if ctor in ("Secret", "SecretStr", "Password", "PasswordField"):
+                        continue
+                    span = " ".join(x.strip() for x in ls[i:i + 5])
+                    if "secret=True" in span or "exclude=True" in span or "write_only=True" in span:
+                        continue
+                    fid = self.file_scope.get((repo, file)) or next(
+                        (f["id"] for f in self.funcs.values() if f["repo"] == repo and f["file"] == file), None)
+                    if not fid:
+                        continue
+                    if any(sk.get("rule") == "orm-secret-column-unmarked" and sk.get("file") == file
+                           and sk.get("line") == i + 1 for sk in self.sinks):
+                        continue
+                    self.sinks.append({"fid": fid, "rule": "orm-secret-column-unmarked", "cat": "AUTH", "sev": "high",
+                                       "file": file, "line": i + 1, "repo": repo, "args": [], "lib_fallback": True,
+                                       "code": s[:200],
+                                       "detail": f"{cls}.{name} 는 자격증명 컬럼인데 secret=True 표시가 없다 — 같은 저장소의 다른 "
+                                                 f"민감 컬럼은 표시해서 자동 CRUD API·직렬화에서 빠지는데, 이 컬럼은 그대로 응답에 "
+                                                 f"나가 세션·계정 탈취로 이어질 수 있다 (CWE-200/522)"})
+                    n += 1
+        if n:
+            print(f"[graph] 비밀 표시가 빠진 ORM 자격증명 컬럼 {n}개")
+
+    # 자격증명 검증 캐시를 식별자 부분만으로 색인 (CWE-305) — 비밀이 틀려도 캐시 적중으로 통과
+    _ACK_VERIFY = ("check", "verify", "validate", "auth", "authenticate", "lookup_key", "find_key")
+
+    def _auth_cache_partial_key_sinks(self) -> None:
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "python" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            nm = (fn.get("name") or "").lower()
+            if not any(w in nm for w in ("key", "token", "auth", "credential", "session", "login", "verify", "check")):
+                continue
+            body = self._fn_src(fn) or ""
+            if "cache" not in body.lower():
+                continue
+            lines = body.split("\n")
+            # 캐시 조회 키 찾기
+            ck = None
+            for i, ln in enumerate(lines):
+                s = ln.strip()
+                low = s.lower()
+                if "cache" not in low:
+                    continue
+                key = None
+                if " in self." in s and "cache" in s.split(" in self.", 1)[1].lower():
+                    key = s.split(" in self.", 1)[0].replace("if ", "").replace("elif ", "").strip()
+                elif "cache[" in low:
+                    seg = s[low.index("cache[") + 6:]
+                    key = seg.split("]", 1)[0].strip()
+                elif "cache.get(" in low:
+                    seg = s[low.index("cache.get(") + 10:]
+                    key = seg.split(")", 1)[0].split(",", 1)[0].strip()
+                if key and key.isidentifier():
+                    ck = (key, i)
+                    break
+            if not ck:
+                continue
+            key, cline = ck
+            # 같은 함수에서 그 키와 다른 값을 함께 넘기는 검증 호출이 있는가
+            other = None
+            for c in self._calls_by_caller.get(fid, []):
+                cn = (c.get("name") or "").lower()
+                if not any(v in cn for v in self._ACK_VERIFY):
+                    continue
+                args = [(a.get("text") or "").strip() for a in (c.get("args") or [])]
+                if len(args) < 2 or key not in args:
+                    continue
+                rest = [a for a in args if a and a != key and not a[:1].isdigit() and a not in ("True", "False", "None")]
+                if rest:
+                    other = (rest[0], c)
+                    break
+            if not other:
+                continue
+            secret, vcall = other
+            # 비밀 부분이 캐시 키에 들어가는지 (key 자체가 secret 을 포함하면 안전)
+            if secret.split("[", 1)[0] in key:
+                continue
+            line = (fn.get("line") or 1) + cline
+            if any(s.get("rule") == "auth-cache-partial-key" and s.get("fid") == fid for s in self.sinks):
+                continue
+            self.sinks.append({"fid": fid, "rule": "auth-cache-partial-key", "cat": "AUTH", "sev": "high",
+                               "file": fn["file"], "line": line, "repo": fn["repo"], "args": [], "lib_fallback": True,
+                               "code": lines[cline].strip()[:200],
+                               "detail": f"{fn['name']}() 가 검증 결과를 '{key}' 로만 캐시하는데 실제 검증 "
+                                         f"{vcall.get('name')}() 는 '{secret[:40]}' 까지 확인한다 — 한 번 인증된 뒤에는 "
+                                         f"식별자만 맞고 비밀이 틀린 요청도 캐시 적중으로 통과한다 (CWE-305). "
+                                         f"캐시 키에 자격증명 전체(또는 그 해시)를 써야 함"})
+            n += 1
+        if n:
+            print(f"[graph] 식별자만으로 색인한 인증 캐시 {n}개")
 
     def _deviant_guard_sinks(self) -> None:
         n = 0

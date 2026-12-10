@@ -1083,6 +1083,9 @@ class LogicAnalyzer:
 
     # ------------------------------------------------------------ 메인
     # 테스트류 경로는 운영 공격면이 아니다 (예제·문서는 제외하지 않는다 — 정답이 예제 코드인 CVE 가 있다)
+    # 경로 범위 자원에 대한 인가 의존성 (require_workspace_member 류) — 객체 수준 인가로 본다
+    _DEP_AUTHZ_RE = re.compile(r"(?i)require|ensure|verify|check|assert|current|authoriz|member|access")
+    _DEP_WORD_RE = re.compile(r"[a-z]{4,}")
     _TESTPATH = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|__mocks__|testdata|test_data|coverage)/|\.(?:test|spec|e2e|cy)\.")
 
     def run(self, ckpt_dir=None) -> list[dict]:
@@ -1170,7 +1173,10 @@ class LogicAnalyzer:
                              "via": [self.label(x["dst"]) for x in path]})
             for c in g._calls_by_caller.get(rf, []):
                 if STATE_ACT_RE.match(c["name"]) and not (c["name"] in ("reject", "resolve") and not c.get("recv")) and \
-                        c["name"] not in ("transferTo", "transferFrom"):     # MultipartFile.transferTo = 파일 저장
+                        c["name"] not in ("transferTo", "transferFrom") and \
+                        not (c["name"][:1].isupper() and (rfn.get("lang") or "") not in ("go", "csharp")):
+                    # MultipartFile.transferTo = 파일 저장 · PascalCase 호출은 타입 생성(IssueService(), Issue())이지
+                    # 상태 변경 동작이 아니다 (Go·C# 은 메서드도 PascalCase 라 제외하지 않는다)
                     # Promise 콜백의 reject()/resolve() 는 업무 상태 변경이 아니다
                     acts.append({**_ev("state-action", f"{self.label(rf)}: {c['name']}()", rfn["repo"], rfn["file"], c["line"], c["code"]),
                                  "depth": d})
@@ -1453,6 +1459,17 @@ class LogicAnalyzer:
             score += 1
         if admin_like and p["role"]:
             ids = []        # 역할 검사가 있는 관리 기능은 임의 id 대상 작업이 의도된 동작 (DELETE /admin/users/:id + requireAdmin)
+        # 경로의 범위 자원과 같은 이름을 가진 인가 의존성이 있으면 객체 수준 인가로 본다
+        # (멤버십을 의존성에서 확인하고 질의를 그 범위로 한정하는 멀티테넌트 방식)
+        _scope_dep = False
+        _deps = " ".join(str(v) for v in (fn.get("param_defaults") or {}).values()
+                         if re.search(r"\b(Depends|Security)\(", str(v)))
+        if _deps and self._DEP_AUTHZ_RE.search(_deps):
+            _words = {w.rstrip("s") for w in self._DEP_WORD_RE.findall((e.get("path") or "").lower())}
+            _words -= {"api", "http", "https", "index", "list", "view", "page", "data", "item", "detail"}
+            _scope_dep = any(w and w in _deps.lower() for w in _words)
+        if _scope_dep and not p["owner_cmp"]:
+            ids = []
         if ids and (writes or reads) and not p["principal"] and not p["owner_cmp"]:
             score += 3
             flags.append(f"식별자 입력({', '.join(i['name'] for i in ids[:4])})이 데이터 접근까지 가는데 로그인 사용자 사용/비교가 보이지 않음 (IDOR 후보)")
@@ -1522,11 +1539,11 @@ class LogicAnalyzer:
                              f"다른 사용자 소유로 지정·변경 가능 (허용 필드 목록 {of[2]})")
         shared = [s for s in p.get("siblings", []) if s["kind"] == "shared-callee"]
         same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class"]
-        if shared and not public_flow and not admin_gate:
+        if shared and not public_flow and not admin_gate and not _scope_dep:
             score += 3
             flags.append("같은 내부 함수(" + ", ".join(sorted({s['shared'] for s in shared})[:3]) +
                          ")를 부르는 다른 진입점에는 권한 검사가 있는데 여기에는 없음")
-        elif same_cls and not public_flow and (writes or meth_eff in ("POST", "PUT", "PATCH", "DELETE")):
+        elif same_cls and not public_flow and not _scope_dep and (writes or meth_eff in ("POST", "PUT", "PATCH", "DELETE")):
             score += 1
             flags.append("같은 클래스의 다른 진입점(" + ", ".join(s["other_route"] for s in same_cls[:2]) + ")에는 권한 검사가 있음")
         # 같은 라우터/클래스에서 같은 식별자를 받는 형제는 소유자 조건(owner_id = 로그인 사용자)으로 조회하는데 여기는 없음

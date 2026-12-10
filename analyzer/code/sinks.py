@@ -129,7 +129,7 @@ rule("java-xxe-transform", "XXE", "medium", "java", ["newTransformer", "transfor
      unless_file=r"ACCESS_EXTERNAL|FEATURE_SECURE_PROCESSING")
 rule("java-file", "PATH", "high", "java",
      ["File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter", "RandomAccessFile", "PrintWriter"],
-     recv="new", kind="new", args="all")
+     recv="new", kind="new", args="all", require_source=True)
 rule("java-paths", "PATH", "high", "java", ["get", "of"], recv=r"^(Paths|Path)$", args="all")
 rule("java-files", "PATH", "high", "java",
      ["readAllBytes", "readAllLines", "readString", "lines", "newInputStream", "newOutputStream", "newBufferedReader",
@@ -255,7 +255,7 @@ rule("php-include", "LFI", "critical", "php", ["include", "require"], kind="incl
 rule("php-file", "PATH", "high", "php", ["file_get_contents", "fopen", "readfile", "file", "unlink",
                                           "file_put_contents", "copy", "rename", "opendir", "scandir",
                                           "highlight_file", "show_source", "parse_ini_file", "fpassthru", "rmdir",
-                                          "mkdir", "simplexml_load_file"], recv="", nocode=r"php://input")
+                                          "mkdir", "simplexml_load_file"], recv="", nocode=r"php://input", require_source=True)
 rule("php-upload", "PATH", "high", "php", ["move_uploaded_file"], recv="", args=[1])
 rule("py-send-header-location", "REDIRECT", "medium", "python", ["send_header"], args=[1], code=r"(?i)[\"']Location[\"']")
 rule("py-send-header", "HEADER", "low", "python", ["send_header"], args=[1], require_source=True)
@@ -377,7 +377,7 @@ rule("py-archive", "PATH", "high", "python", ["extractall", "extract"], recv=r"(
      args=[], recv_arg=True)
 rule("py-pathlib", "PATH", "high", "python", ["read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink",
                                               "rmdir", "touch", "iterdir", "rename", "replace"],
-     recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True)
+     recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True, require_source=True)
 rule("py-aiofiles", "PATH", "high", "python", ["open"], recv=r"^(aiofiles|io|codecs)$")
 rule("py-filestorage", "PATH", "high", "python", ["save"], recv=r"(?i)(file|upload|^f$|storage|attachment|image|img)\w*$")
 rule("py-markup", "XSS", "medium", "python", ["Markup", "mark_safe", "SafeString"], recv=r"^(|markupsafe|flask|django\.utils\.safestring|jinja2)$")
@@ -391,9 +391,9 @@ rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "
 rule("py-requests-req", "SSRF", "high", "python", ["request"], recv=r"(?i)(requests|httpx|session|client|http)",
      args=[1])
 rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$")
-rule("py-open", "PATH", "high", "python", ["open"], recv="")
+rule("py-open", "PATH", "high", "python", ["open"], recv="", require_source=True)
 rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "copy", "copyfile", "move", "listdir",
-                                                "rename"], recv=r"^(os|shutil)$")
+                                                "rename"], recv=r"^(os|shutil)$", require_source=True)
 # 존재/속성 확인 (파일 존재 여부 노출 · 경로 탐색) — 낮은 심각도
 rule("py-path-probe", "PATH", "low", "python", ["exists", "isfile", "isdir", "getsize", "getmtime", "stat", "access", "lstat",
                                                 "scandir", "walk", "glob", "mkdir", "makedirs"],
@@ -498,12 +498,12 @@ rule("js-shell-wrapper", "CMDI", "critical", "js", ["sh", "shell", "shellExec", 
 rule("js-shelljs", "CMDI", "critical", "js", ["exec"], recv=r"(?i)^(shell|shelljs|sh|\$)$", args=[0], concat=True)
 rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="")
 rule("js-fs2", "PATH", "high", "js", ["copyFile", "copyFileSync", "rename", "renameSync", "link", "symlink", "cp", "cpSync"],
-     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1])
+     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1], require_source=True)
 rule("js-fs", "PATH", "high", "js", ["readFile", "readFileSync", "createReadStream", "writeFile", "writeFileSync",
                                       "createWriteStream", "appendFile", "appendFileSync", "unlink", "unlinkSync",
                                       "readdir", "readdirSync", "rm", "rmSync", "access", "stat", "open", "openSync",
                                       "readJson", "readJSON", "outputFile", "remove", "rmdir", "rmdirSync", "existsSync"],
-     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|file_?system|fsModule|nodeFs|)$", args=[0])
+     recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|file_?system|fsModule|nodeFs|)$", args=[0], require_source=True)
 rule("js-sendfile", "PATH", "high", "js", ["sendFile", "download", "attachment"], recv=r"(?i)^(res|response|reply|ctx)$",
      args=[0], nocode=r"root\s*:")
 rule("js-unserialize", "DESER", "critical", "js", ["unserialize", "deserialize"], recv=r"(?i)serial|^$")
@@ -892,8 +892,8 @@ rule("py-aiohttp-request", "SSRF", "high", "python", ["request"], recv=r"^aiohtt
 rule("py-sqla-ddl", "SQLI", "high", "python", ["DDL"], recv=r"^(sa|sqlalchemy|schema|)$", args=[0], concat=True)
 rule("py-django-template-expr", "SQLI", "medium", "python", ["Func", "Expression"], ctx=r"template\s*=", concat=True, require_source=True)
 rule("py-python-ldap", "LDAP", "high", "python", ["search", "search_s", "search_st", "search_ext", "search_ext_s"], recv=r"(?i)ldap|^l$|^con$|conn", args=[0, 2], concat=True)
-rule("py-os-path2", "PATH", "high", "python", ["open", "chmod", "chown", "lchown", "link", "symlink", "truncate", "utime", "mkfifo", "replace"], recv=r"^os$", args=[0, 1])
-rule("py-shutil2", "PATH", "high", "python", ["copytree", "copy2", "copyfileobj", "make_archive", "unpack_archive", "chown"], recv=r"^shutil$", args=[0, 1])
+rule("py-os-path2", "PATH", "high", "python", ["open", "chmod", "chown", "lchown", "link", "symlink", "truncate", "utime", "mkfifo", "replace"], recv=r"^os$", args=[0, 1], require_source=True)
+rule("py-shutil2", "PATH", "high", "python", ["copytree", "copy2", "copyfileobj", "make_archive", "unpack_archive", "chown"], recv=r"^shutil$", args=[0, 1], require_source=True)
 rule("py-fileio", "PATH", "high", "python", ["FileIO"], recv=r"^(io|)$", args=[0])
 rule("py-django-static-serve", "PATH", "high", "python", ["serve"], recv=r"(?i)static|views", args=[1])
 rule("py-django-resp-family", "XSS", "medium", "python", ["HttpResponseBadRequest", "HttpResponseNotFound", "HttpResponseForbidden", "HttpResponseServerError", "HttpResponseNotAllowed", "HttpResponseGone"], args=[0], require_source=True)
@@ -1336,6 +1336,7 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
     hit = []
     text = expr.get("text", "")
     san_texts = []
+    san_prov = set()
     for c in calls:
         s = is_sanitizer(c, lang, cat)
         if s:
@@ -1343,6 +1344,9 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
                         "text": c["text"], "idents": c["idents"]})
             san_texts.append(c["text"])
             text = text.replace(c["text"], "")
+            rv = (c.get("recv") or "").lstrip("$").split("->")[-1].split(".")[-1]
+            if rv and rv.isidentifier() and rv not in ("this", "self"):
+                san_prov.add(rv)                       # $dbService->escape(..) 의 dbService = 살균 제공자
     for c in calls:
         if any(c["text"] == st for st in san_texts):
             continue
@@ -1357,7 +1361,7 @@ def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], li
             keep.extend(i for i in c["idents"] if re.search(r"(?<![\w$.])" + re.escape(i) + r"(?![\w$])", ctext))
             continue
         keep.extend(c["idents"])
-    keep = [i for i in dict.fromkeys(keep)]
+    keep = [i for i in dict.fromkeys(keep) if i not in san_prov]
     sources = [s for s in expr.get("sources", []) if s in text] if hit else list(expr.get("sources", []))
     return keep, sources, hit
 
@@ -1381,7 +1385,7 @@ rule("go-exec", "CMDI", "critical", "go", ["Command", "CommandContext"], recv=r"
 rule("go-syscall-exec", "CMDI", "critical", "go", ["Exec", "StartProcess", "ForkExec"], recv=r"^(syscall|os)$", args=[0, 1])
 rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll", "Rename",
                                        "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate", "Lstat", "Stat"],
-     recv=r"^(os|ioutil)$", args=[0])
+     recv=r"^(os|ioutil)$", args=[0], require_source=True)
 rule("go-servefile", "PATH", "high", "go", ["ServeFile"], recv=r"^http$", args=[2])
 rule("go-gin-file", "PATH", "high", "go", ["File", "FileAttachment", "Attachment", "Inline", "SendFile", "Download"],
      recv=r"^(c|ctx|context)$", args=[0])

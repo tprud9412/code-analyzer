@@ -628,3 +628,70 @@ CVE-2026-54348 Froxlor: `implode(", ", json_decode($this->getUserDetail('ip'), t
 **첫 구현은 froxlor 한 저장소에서 64건이 나왔다.** 코드가 직접 만든 id 배열까지 걸렸기 때문이다. 원소 모양을
 외부가 정할 수 있는 건 배열이 **텍스트를 풀어서 만든 것**일 때이므로 (json_decode / unserialize / explode /
 요청 슈퍼글로벌 — 인라인이거나 같은 함수에서 그렇게 대입) 그 경우로 좁혔다 → 8건, 정탐 유지, post 깨끗.
+
+---
+
+## 16. 규칙 고도화 9차 (2026-12-11, d57) — 48/61 → 52/61, 후보 −10%, 변형 테스트·검증 세트 추가
+
+`reg_guard.py c2_d56.json c2_d57.json` → **놓침 0건**, 새로 잡음 4건 (57300, 61435, 111058, 52763).
+
+| 지표 | d56 | d57 |
+|---|---|---|
+| strict | 48/61 (79%) | **52/61 (85%)** |
+| 수정 후에도 남음 | 14 | 14 |
+| findings | 6,642 | 6,410 |
+| 검토 후보 | 9,110 | **8,231 (−10%)** |
+| 정답 파일 밖 후보 | 3,853 | 3,730 |
+| 정답 파일 적중(후보) | 7.9% | 8.6% |
+
+### 16.1 새 규칙 (가산적)
+- **`auth-fail-open-unset-secret`** (Python): `if SECRET:` 블록 안에서만 요청 토큰을 비교·거부. 비밀값을 설정하지 않으면
+  검사가 통째로 건너뛰어진다 (CWE-636/306). CVE-2026-61435 PraisonAI `if CALL_SERVER_TOKEN:` (수정: `if not X: raise`).
+  같은 함수에 `if not X` / `X is None` 분기나 else/elif 가 있으면 fail-closed 로 본다. 모듈 상수는 설정에서 오는 값만
+  (지역 변수·파라미터 제외). cve2 전체 12건 (정탐 2, 나머지도 같은 유형의 실제 선택적 인증).
+- **`php-sql-raw-param`**: 파라미터를 변환·이스케이프·허용 목록 없이 SQL 문자열의 따옴표 안에 직접 끼움
+  (`'$p'`, `'{$p}'`, `'" . $p . "'`). 자체 DAO 래퍼(`$db->loadAll(...)`)로 넘겨도 문자열을 만든 줄에서 잡는다.
+  CVE-2026-52763 YesWiki. 10.1 에서 폐기한 '래퍼 sink 승격'(후보 3~5배)과 달리 저장소당 1~2건이다.
+- **`jenkins-tool-missing-permission`**: Jenkins 플러그인의 `@Tool` 류 원격 도구 메서드가 작업 정의(파이프라인 원본
+  스크립트·SCM·config·자격 증명)를 읽어 돌려주면서 권한 검사가 없음. CVE-2026-57300. Stapler 규칙과 같은 근거.
+- **`py-jupyter-auth-disabled`**: Jupyter 서버를 빈 토큰/비밀번호 또는 `disable_check_xsrf=True` 로 띄움. CVE-2026-111058.
+- 진입점: FastMCP `@mcp.custom_route("/p", ["PUT"])`.
+
+### 16.2 노이즈 축소 (감산적 — whatif 로 정탐 손실 0 확인 후 전체 실행)
+- **STATE_SKIP 근거에서 인프라 호출 제외** (194 → 41): 추적 트랜잭션 `setStatus()/complete()`, 검증 `verify_session()/
+  verifySignature()`, `markdown()/mark_safe()`, 뮤텍스 `Unlock()`, `publishEvent()`, 응답 코드 `response.setStatus()`,
+  그리고 8개 이상의 진입점이 함께 거치는 공용 도우미 안의 호출. 업무 상태 변경(`order.approve()`)은 그대로.
+- **심각도 low + NO_CALLER 는 검토 후보에서 제외** (findings.json 에는 남음). java-log-injection 383건 등.
+- **파일 스캔 ReDoS 다항형**: '함수 파라미터에 적용'만으로 보고하던 것을 값 추적(`redos-poly`, 외부 입력 확인)으로.
+- **`py-weak-random`**: 실수 분포 함수(uniform/gauss…)와 지터·백오프·지연·확률 비교 줄 제외.
+- **템플릿**: 리터럴만 넣는 `innerHTML = '…'`, `|json_encode|raw`, `|tojson|safe`, CSRF/폼 도우미, 리터럴 번역문 `_t('K')|raw`.
+
+### 16.3 변형 테스트 `tests/variants_test.py`
+새 규칙·필터마다 **변형(잡아야 함)과 닮은꼴 안전 코드(잡으면 안 됨)** 를 임시 저장소로 만들어 전체 분석을 돌린다.
+파일 이름이 `bad_*` 면 그 규칙이 나와야 하고 `ok_*` 면 나오면 안 된다. 노이즈 필터를 넣다가 정탐을 죽였는지,
+새 규칙이 안전한 변형까지 잡는지 여기서 먼저 걸린다. 규칙을 추가·축소할 때 반드시 사례를 같이 넣는다.
+
+### 16.4 검증 세트 cve3 (과적합 확인용)
+cve2 61건에 맞춰 규칙을 다듬어 왔으므로, 규칙이 한 번도 본 적 없는 권고로 따로 잰다.
+`bench/ghsa_build.py` 가 GitHub Security Advisory 에서 유형별 최신 권고를 고른다 (조회만):
+A 인증우회 · B 프로토 오염 · D 경로 조작 · E SSRF · F XSS · G 역직렬화 · H 명령/코드/템플릿 실행 · I SQLi · J XXE/리다이렉트,
+51건 (`bench/cve3/truth.json`). 소스는 `CVE2_DIR=H:/ca-bench/cve3 python cve2_fetch.py`,
+정답표는 `CVE_SET_DIR=H:/ca-bench/cve3 python cve2_truth_build.py`, 채점은 `eval_cve3.py` (유형별 인정 범주 확장).
+
+    SET=cve3 PFX=c3 TRUTH=<repo>/bench/cve3/truth.json EVAL=eval_cve3.py CA=<분석기> sh run_cve2.sh <tag>
+
+**cve3 에 맞춰 규칙을 만들지 말 것** — 미탐 원인을 분류해 '유형 단위'의 공백(예: 언어별 sink 누락)만 메운다.
+
+### 16.5 도구 수정
+- `whatif_drop.py`: 병합된 출력에서 `finding_idx` 는 레포별 번호라 후보↔finding 연결이 틀렸다 → (repo, file, line, rule) 로.
+  (STRICT 계산은 findings 기준이라 15.1 의 결론은 그대로다. 후보 감소량 표시만 틀렸었다.)
+- `run_cve2.sh`: `SET/PFX/TRUTH/EVAL` 환경변수로 다른 세트 실행. **실행 중에 이 스크립트를 편집하지 말 것** —
+  sh 가 파일을 오프셋으로 읽어 마지막 병합·채점 단계가 깨진다 (이번에 겪음, 채점은 수동으로 다시 실행).
+
+### 16.6 남은 미탐 9건
+| 분류 | CVE |
+|---|---|
+| 정답표 한계 | 54737, 77243, 77244, 54639(정답 커밋이 취약 함수를 추가한 커밋), 77318(취약 경로는 잡히지만 정답 위치가 수정 지점뿐) |
+| 보고 위치 불일치 | 75506 (sink 는 플랫폼별 래퍼 `executor_unix.go`, 정답은 호출 함수) |
+| 저장소 고유 로직 | 107841, 57176 |
+| dev58 에서 진행 | 45302 (`js-proto-lens-pair`) |

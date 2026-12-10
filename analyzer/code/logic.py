@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import collections
 import re
 from collections import defaultdict, deque
 from pathlib import Path
@@ -133,6 +134,40 @@ STATE_ACT_RE = re.compile(r"(?i)^(mark\w*|approve\w*|confirm\w*|complete\w*|refu
                           r"publish\w*|accept\w*|reject\w*|finali[sz]e\w*|redeem\w*|use(Coupon|Point)\w*|"
                           r"change(Status|State|Grade|Role|Level)\w*|set(Status|State|Paid|Approved|Verified)\w*|"
                           r"upgrade\w*|unlock\w*|verify\w*|deposit\w*|send(Money|Point)\w*)$")
+_INFRA_ACT_NAMES = {"verify", "markdown", "mark_safe", "marksafe", "markdownify", "setstatuscode", "publishevent",
+                    "rejectvalue", "publish_sync"}
+_INFRA_VERIFY = ("session", "signature", "token", "password", "csrf", "hash", "jwt", "captcha", "cert", "checksum")
+_INFRA_RECV = ("transaction", "tx", "span", "response", "resp", "res", "fut", "future", "task", "timer", "hasher",
+               "digest", "websocket", "ws", "socket", "consumer", "pending", "promise", "deferred", "bus", "publisher",
+               "emitter", "producer", "errors", "mu", "mutex", "lock")
+
+
+def _infra_state_action(detail: str, code: str) -> bool:
+    """'라벨: 이름()' 형태의 상태 변경 근거가 업무 상태가 아니라 인프라 호출인가.
+
+    verify_session()/verifySignature() 는 검사, markdown()/mark_safe() 는 변환, transaction.setStatus()/complete() 는
+    추적 기록, mu.Unlock() 은 뮤텍스, publisher.publishEvent() 는 알림, response.setStatus() 는 HTTP 응답 코드다."""
+    name = detail.rsplit(": ", 1)[-1]
+    name = name[:-2] if name.endswith("()") else name
+    low = name.lower()
+    if low in _INFRA_ACT_NAMES or low.startswith("rejectif"):
+        return True
+    if low.startswith("verify") and any(w in low for w in _INFRA_VERIFY):
+        return True
+    i = (code or "").find("." + name + "(")
+    if i <= 0:
+        return False
+    j = i
+    while j > 0 and (code[j - 1].isalnum() or code[j - 1] in "_$"):
+        j -= 1
+    recv = code[j:i].lower()
+    if not recv:
+        return False
+    if low == "unlock":
+        return "lock" in recv or recv in ("mu", "mutex", "m")
+    return any(recv == w or recv.endswith(w) or recv.endswith("_" + w) for w in _INFRA_RECV)
+
+
 STATE_CHECK_RE = re.compile(r"(?i)(getStatus\(\)|\.status\b|\[['\"]status['\"]\]|\bstatus\s*(==|!=|===|in\b)|"
                             r"getState\(\)|\.state\b|\bstate\s*(==|!=|===)|is(Paid|Verified|Approved|Confirmed|"
                             r"Completed|Active|Valid)\w*\(|STATUS_|Status\.\w+|State\.\w+|\bstep\b|\bphase\b|"
@@ -2057,7 +2092,18 @@ class LogicAnalyzer:
                               "서버에 저장된 상태(세션/DB)로 다시 확인하는가?"],
                 "request_template": self._request(fid, p, mode="state", override={inp["name"]: _flip(inp["name"])}),
             })
-        if p["state_actions"] and not p["sess_r"] and not p["state_check"]:
+        # 근거로 쓸 상태 변경만 추린다: 인프라 호출과, 8개 이상의 진입점이 함께 거치는 공용 도우미 안의 호출은 뺀다
+        shared = getattr(self, "_state_shared", None)
+        if shared is None or getattr(self, "_state_shared_of", None) is not profiles:
+            shared = collections.Counter()
+            for op in profiles.values():
+                for d in {a["detail"] for a in op["state_actions"] if a.get("depth", 0) >= 1}:
+                    shared[d] += 1
+            self._state_shared, self._state_shared_of = shared, profiles
+        biz_acts = [a for a in p["state_actions"]
+                    if not _infra_state_action(a.get("detail", ""), a.get("code", ""))
+                    and not (a.get("depth", 0) >= 1 and shared[a["detail"]] >= 8)]
+        if biz_acts and not p["sess_r"] and not p["state_check"]:
             score = 4 + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + (1 if p["auth"]["status"] in ("PUBLIC", "UNKNOWN") else 0)
             same_repo_flow = [o for o, op in profiles.items() if o != fid and op["sess_w"] and g.funcs[o]["repo"] == fn["repo"]]
             if same_repo_flow:
@@ -2070,11 +2116,11 @@ class LogicAnalyzer:
                 "title": f"{e.get('method')} {e.get('path')} — 상태 변경 전 선행 단계 확인이 보이지 않음",
                 "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
                 "entry": self._entry_info(fid, p),
-                "flags": [f"상태 변경 호출: {', '.join(a['detail'] for a in p['state_actions'][:3])}",
+                "flags": [f"상태 변경 호출: {', '.join(a['detail'] for a in biz_acts[:3])}",
                           "세션 값 읽기/상태 조건이 이 진입점과 2단계 안쪽 함수에서 보이지 않음"] +
                          ([f"같은 레포에 세션 단계 값을 저장하는 진입점 있음: {', '.join(self.label(o) for o in same_repo_flow[:3])}"] if same_repo_flow else []),
-                "evidence": [{k: v for k, v in a.items() if k != "depth"} for a in p["state_actions"][:6]],
-                "facts": {"state_actions": [a["detail"] for a in p["state_actions"]], "related_writers": [self.label(o) for o in same_repo_flow[:5]]},
+                "evidence": [{k: v for k, v in a.items() if k != "depth"} for a in biz_acts[:6]],
+                "facts": {"state_actions": [a["detail"] for a in biz_acts], "related_writers": [self.label(o) for o in same_repo_flow[:5]]},
                 "questions": ["이 요청을 앞 단계(인증/결제/승인 등) 없이 바로 보내면 처리되는가?",
                               "호출되는 서비스/DB 쪽에서 상태를 확인하는가? (2단계보다 깊은 곳, 다른 레포 포함)"],
                 "request_template": self._request(fid, p, mode="plain"),

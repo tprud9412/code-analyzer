@@ -410,6 +410,67 @@ TEMPLATE_RULES = [
 SKIP_LINE = re.compile(r"^\s*(//|<!--|\*|#)")
 
 
+_SAFE_PIPE_PREV = ("json_encode", "tojson", "escape", "e", "escapejs", "url_encode", "urlencode", "striptags", "int", "float",
+                   "length", "abs", "round", "number_format", "date")
+_SAFE_RAW_CALLS = ("csrf_input", "csrf_field", "csrf_token", "xsrf_form_html", "form_widget", "form_row", "form_start", "form_end",
+                   "form_rest", "form_errors", "form_label", "render_esi", "encore_entry_link_tags", "encore_entry_script_tags")
+
+
+def _benign_template_hit(rid: str, line: str) -> bool:
+    """줄 정규식이 걸렸지만 보고할 이유가 없는 경우.
+
+    inline-dom-sink: innerHTML 에 문자열 리터럴 하나만 넣는다 (변수·연결 없음).
+    jinja-safe: |raw / |safe 바로 앞 필터가 이미 인코딩이거나(json_encode, e, …), 프레임워크가 만든 폼/CSRF 마크업이거나,
+    인자가 리터럴뿐인 번역 호출 {{ _t('KEY')|raw }} 이다."""
+    if rid == "inline-dom-sink":
+        i = line.find(".innerHTML")
+        if i < 0:
+            return False
+        rhs = line[i + 10:].strip()
+        if not rhs.startswith("=") or rhs.startswith("=="):
+            return False
+        rhs = rhs[1:].strip().rstrip(";").strip()
+        if len(rhs) >= 2 and rhs[0] in "'\"" and rhs[-1] == rhs[0] and rhs[0] not in rhs[1:-1] and "\\" not in rhs:
+            return True
+        return False
+    if rid != "jinja-safe":
+        return False
+    low = line
+    hits = 0
+    pos = 0
+    while True:
+        j = low.find("|", pos)
+        if j < 0:
+            break
+        pos = j + 1
+        word = low[j + 1:].lstrip()
+        if not (word.startswith("raw") or word.startswith("safe")):
+            continue
+        tail = word[3:] if word.startswith("raw") else word[4:]
+        if tail[:1].isalnum() or tail[:1] == "_":
+            continue
+        hits += 1
+        head = low[:j].rstrip()
+        k = head.rfind("{{")
+        expr = head[k + 2:].strip() if k >= 0 else ""
+        if k < 0 or "}}" in head[k:]:
+            return False                              # 여러 줄에 걸친 식 — 판단하지 않는다
+        prev = expr.rsplit("|", 1)[-1].strip() if "|" in expr else ""
+        pname = prev.split("(", 1)[0].strip()
+        if pname in _SAFE_PIPE_PREV:
+            continue
+        cname = expr.split("(", 1)[0].strip()
+        if "(" in expr and cname in _SAFE_RAW_CALLS and expr.endswith(")"):
+            continue
+        if "(" in expr and expr.endswith(")") and "|" not in expr and "~" not in expr:
+            inner = expr[expr.find("(") + 1:-1].strip()
+            if len(inner) >= 2 and inner[0] in "'\"" and inner[-1] == inner[0] and inner[0] not in inner[1:-1] \
+                    and cname in ("_t", "__", "_", "trans", "gettext", "lang", "t"):
+                continue
+        return False
+    return hits > 0 and "autoescape" not in low
+
+
 def template_ext(path: Path) -> str:
     n = path.name.lower()
     if n in ("makefile", "gnumakefile") or n.endswith(".mk"):
@@ -597,6 +658,8 @@ def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
             if exts is None and (is_php or ext in CONFIG_EXT):
                 continue
             if rx.search(line):
+                if rid in ("jinja-safe", "inline-dom-sink") and _benign_template_hit(rid, line):
+                    continue
                 out.append({"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,
                             "code": line.strip()[:300]})
                 break

@@ -2119,9 +2119,11 @@ class Graph:
         self._const_token_sinks()
         self._proto_key_auth_sinks()
         self._stapler_perm_sinks()
+        self._jenkins_tool_perm_sinks()
         self._unawaited_auth_sinks()
         self._optional_sig_sinks()
         self._optional_authz_sinks()
+        self._fail_open_secret_sinks()
         self._deviant_guard_sinks()
         self._decl_sibling_authz_sinks()
         self._auth_cache_partial_key_sinks()
@@ -3278,6 +3280,80 @@ class Graph:
         if n:
             print(f"[graph] implode 로 만든 SQL IN 절 {n}개")
 
+    # PHP: 파라미터를 변환 없이 SQL 문자열에 직접 끼움 — 변환/검증으로 보는 표현
+    _PSR_SAFE = ("intval(", "(int)", "(float)", "floatval(", "is_numeric(", "ctype_digit(", "ctype_alnum(", "escape(",
+                 "quote(", "real_escape_string(", "addslashes(", "in_array(", "preg_match(", "absint(", "filter_var(",
+                 "sanitize", "prepare(", "bindparam(", "bindvalue(", "(bool)", "array_key_exists(", "is_int(", "checkdate(",
+                 "strtotime(", "date(", "datetime", "preg_replace(", "htmlspecialchars(", "md5(", "sha1(", "hash(")
+    _PSR_SQL = (("select ", " from"), ("update ", " set "), ("insert into", ""), ("delete from", ""), (" where ", ""))
+    _PSR_SAFE_TYPES = ("int", "float", "bool", "array", "datetime", "datetimeinterface", "?int", "?float", "?bool")
+
+    def _php_sql_raw_param_sinks(self, seen_line: set) -> None:
+        """function f($minDate) { $db->loadAll("… time >= '$minDate' …"); } — 파라미터가 따옴표 안에 그대로 들어간다.
+        같은 함수에서 그 파라미터가 정수 변환·이스케이프·허용 목록·정규식 검사를 한 번이라도 거치면 보고하지 않는다."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "php" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            params = [q for q in (fn.get("params") or []) if q]
+            if not params:
+                continue
+            body = self._fn_src(fn) or ""
+            low = body.lower()
+            if not any(a in low and b in low for a, b in self._PSR_SQL):
+                continue
+            ptypes = {str(k).lstrip("$"): str(v or "").lower() for k, v in (fn.get("param_types") or {}).items()}
+            lines = body.split("\n")
+            for prm in params:
+                name = str(prm).lstrip("$&")
+                if not name.isidentifier() or ptypes.get(name, "") in self._PSR_SAFE_TYPES:
+                    continue
+                var = "$" + name
+                forms = ("'" + var + "'", "'{" + var + "}'", "'%" + var + "%'", "'%{" + var + "}%'",
+                         "'\" . " + var + " . \"'", "' . " + var + " . '", "'\"." + var + ".\"'", "'." + var + ".'")
+                hit = None
+                for i, ln in enumerate(lines):
+                    if i == 0 or not any(f in ln for f in forms):
+                        continue
+                    l2 = ln.lower()
+                    if not any(a in l2 and b in l2 for a, b in self._PSR_SQL):
+                        continue
+                    hit = (i, ln)
+                    break
+                if not hit:
+                    continue
+                # 함수 어디에서든 그 변수가 변환/검증을 거쳤는가 (선언 줄 제외)
+                guarded = False
+                for ln in lines[1:]:
+                    k = ln.find(var)
+                    while k >= 0:
+                        nxt = ln[k + len(var):k + len(var) + 1]
+                        if not (nxt.isalnum() or nxt == "_"):
+                            if any(sf in ln.lower() for sf in self._PSR_SAFE):
+                                guarded = True
+                                break
+                        k = ln.find(var, k + 1)
+                    if guarded:
+                        break
+                if guarded:
+                    continue
+                i, ln = hit
+                line = (fn.get("line") or 1) + i
+                if (fid, line, "SQLI") in seen_line:
+                    continue
+                seen_line.add((fid, line, "SQLI"))
+                self.sinks.append({"fid": fid, "rule": "php-sql-raw-param", "cat": "SQLI", "sev": "high",
+                                   "file": fn["file"], "line": line, "repo": fn["repo"], "lib_fallback": True,
+                                   "args": [{"text": var, "idents": [name], "literal": False, "sources": [], "calls": [],
+                                             "free": [name]}],
+                                   "code": ln.strip()[:200],
+                                   "detail": f"파라미터 {var} 가 정수 변환·이스케이프·허용 목록 검사 없이 SQL 문자열의 따옴표 안에 그대로 "
+                                             "들어간다 — 호출자가 넘긴 값에 작은따옴표가 있으면 쿼리 구조가 바뀐다 "
+                                             "(자리표시자 바인딩 또는 이스케이프 필요 · CWE-89)"})
+                n += 1
+        if n:
+            print(f"[graph] 파라미터를 직접 끼운 SQL 문자열 {n}개")
+
     def _proto_lookup_target_sinks(self, seen_line: set) -> None:
         """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
         C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
@@ -3471,7 +3547,20 @@ class Graph:
                         m = re.search(r"/[dgimsuvy]*\s*\.\s*(?:test|exec)\(([^)]*)", ln) or re.search(r"\bre\.\w+\([^,]+,([^)]*)", ln)
                         used = m.group(1) if m else ""
                     words = set(re.findall(r"[A-Za-z_$][\w$]*", used))
-                    if not (words & params or re.search(r"\b(req|request|ctx|headers|query|body|params|argv|cookies)\b", used)):
+                    direct = re.search(r"\b(req|request|ctx|headers|query|body|params|argv|cookies)\b", used)
+                    if not (words & params or direct):
+                        continue
+                    if not direct and enc is not None:
+                        # 파라미터에 적용된 다항형: 그 파라미터에 외부 입력이 닿을 때만 보고 (값 추적에 맡긴다)
+                        k = (enc["id"], i, "DOS")
+                        if k in seen_line or (fs.get("id", fn["id"]), i, "DOS") in seen_line:
+                            continue
+                        seen_line.add(k)
+                        self.sinks.append({"fid": enc["id"], "rule": "redos-poly", "cat": "DOS", "sev": "low",
+                                           "file": fn["file"], "line": i, "code": ln.strip()[:200], "repo": fn["repo"],
+                                           "args": [{"text": w, "idents": [w], "literal": False, "sources": [], "calls": [],
+                                                     "free": [w]} for w in sorted(words & params)[:3]],
+                                           "require_source": True, "redos": "POLY", "detail": self._rx_detail(r, p)})
                         continue
                 k = (fs.get("id", fn["id"]), i, "DOS")
                 if k in seen_line:
@@ -3617,6 +3706,7 @@ class Graph:
         self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)
         self._php_implode_in_sinks(seen_line)
+        self._php_sql_raw_param_sinks(seen_line)
         # obj[key] = v 규칙 sink: 같은 함수가 __proto__ 와 constructor 를 모두 차단하면 (CodeQL DenyListEqualityGuard) 제외
         gcache: dict = {}
         keep = []
@@ -4609,6 +4699,49 @@ class Graph:
         if n:
             print(f"[graph] Jenkins Stapler 웹 메서드 권한 검사 누락 후보 {n}개")
 
+    # 작업 정의(= config.xml 과 같은 수준의 내용)를 읽는 호출: 파이프라인 원본 스크립트 · SCM 설정 · 설정 파일 · 자격 증명
+    _JT_DEF = ("getOriginalScript(", "getOriginalLoadedScripts(", "getConfigFile(", ".getSCMs(", ".getScm(", "getDefinition(",
+               "CredentialsProvider.", "lookupCredentials", "getPlainText(", "Items.toXml(", "writeConfigDotXml(")
+
+    def _jenkins_tool_perm_sinks(self) -> None:
+        """Jenkins 플러그인에서 @Tool 류 애노테이션으로 원격(에이전트/MCP)에 노출된 public 메서드가 작업 정의를 읽어 돌려주는데
+        메서드와 같은 클래스 도우미 어디에도 checkPermission/hasPermission 이 없으면 → 읽기 권한만 있는 사용자가
+        파이프라인 소스·SCM 설정을 열람 (CWE-862). Item.READ 만으로는 config.xml 을 볼 수 없다는 Jenkins 권한 모델 기준."""
+        n = 0
+        file_ok: dict = {}
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "java" or not fn.get("cls"):
+                continue
+            if not any(str(a.get("name") or "").endswith("Tool") for a in (fn.get("annotations") or [])):
+                continue
+            key = (fn["repo"], fn["file"])
+            if key not in file_ok:
+                file_ok[key] = not self._NONPROD_PATH.search(fn["file"]) and \
+                    bool(self._ST_FILE.search("\n".join((self._file_lines(*key) or [])[:200])))
+            if not file_ok[key]:
+                continue
+            body = self._fn_src(fn)
+            texts = [body]
+            for mid in self.methods_by_cls.get((fn["repo"], fn["cls"]), []):
+                nm = self.funcs[mid].get("name") or ""
+                if mid != fid and len(nm) >= 4 and (nm + "(") in body:
+                    texts.append(self._fn_src(self.funcs[mid]))
+            alltext = "\n".join(texts)
+            sens = next((w for w in self._JT_DEF if w in body), None)
+            if not sens or self._ST_GUARD.search(alltext):
+                continue
+            lines = body.split("\n")
+            li = next((i for i, l in enumerate(lines) if sens in l), 0)
+            self.sinks.append({"fid": fid, "rule": "jenkins-tool-missing-permission", "cat": "AUTH", "sev": "high",
+                               "file": fn["file"], "line": fn["line"] + li, "code": (lines[li] if li < len(lines) else "").strip()[:200],
+                               "repo": fn["repo"], "args": [], "lib_fallback": True,
+                               "detail": f"원격 도구 메서드 {fn['cls']}.{fn['name']}() 가 작업 정의({sens.strip('.(')})를 읽어 돌려주지만 "
+                                         "checkPermission/hasPermission 권한 검사가 없음 → Item.READ 만 있는 사용자가 파이프라인 스크립트·SCM "
+                                         "설정을 열람 가능 (config.xml 과 같은 수준: Item.EXTENDED_READ 확인 필요)"})
+            n += 1
+        if n:
+            print(f"[graph] Jenkins 도구 메서드 권한 검사 누락 후보 {n}개")
+
     # 비동기 권한 검사 결과를 await 없이 조건으로 씀 → 코루틴/Promise 객체는 항상 참 (typescript-eslint no-misused-promises,
     # Pyright reportUnusedCoroutine / CPython "coroutine was never awaited" 와 같은 버그 종류) → 검사가 언제나 통과 (인증 우회)
     _AW_AUTH = re.compile(r"(?i)perm|auth|allow|access|grant|^can_?[A-Za-z]|^is_?(?:admin|staff|owner|member|allowed|authori)|"
@@ -4930,6 +5063,68 @@ class Graph:
                     n += 1
         if n:
             print(f"[graph] 공급자가 없으면 통과하는 권한 검사(fail-open) 후보 {n}개")
+
+    _FOS_WORDS = ("token", "secret", "api_key", "apikey", "password", "passwd", "auth_key", "access_key", "credential")
+    _FOS_DENY = ("raise ", "abort(", ".close(", "return ", "HTTPException", "401", "403", "Unauthorized", "Forbidden")
+    _FOS_ORIGIN = ("getenv", "environ", "config", "settings", "Config", "Settings", "= None", "os.env")
+
+    def _fail_open_secret_sinks(self) -> None:
+        """if SECRET: (요청 값과 SECRET 비교 → 거부) 형태에서 SECRET 미설정 시 거부 분기가 없는 Python 함수.
+        같은 함수에 `if not SECRET:` 로 거부하는 분기가 있거나 else/elif 가 붙어 있으면 fail-closed 로 보고 넘어간다."""
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "python" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn) or ""
+            if "if " not in body or not any(w in body.lower() for w in self._FOS_WORDS):
+                continue
+            lines = body.split("\n")
+            for i, ln in enumerate(lines):
+                st = ln.strip()
+                if not (st.startswith("if ") and st.endswith(":")):
+                    continue
+                name = st[3:-1].strip()
+                if not name or not all(part.isidentifier() for part in name.split(".")) or name.count(".") > 2:
+                    continue
+                leaf = name.rsplit(".", 1)[-1].lower()
+                if not any(w in leaf for w in self._FOS_WORDS):
+                    continue
+                ind = len(ln) - len(ln.lstrip())
+                blk, j = [], i + 1
+                while j < len(lines):
+                    lj = lines[j]
+                    if lj.strip() and len(lj) - len(lj.lstrip()) <= ind:
+                        break
+                    blk.append(lj)
+                    j += 1
+                nxt = lines[j].strip() if j < len(lines) else ""
+                if nxt.startswith(("else:", "elif ")):
+                    continue                               # 미설정 분기가 따로 있다
+                btxt = "\n".join(blk)
+                cmp_ = any(f in btxt for f in ("!= " + name, "== " + name, name + " !=", name + " ==")) or \
+                    ("compare_digest(" in btxt and name in btxt)
+                if not cmp_ or not any(d in btxt for d in self._FOS_DENY):
+                    continue
+                if ("if not " + name) in body or (name + " is None") in body:
+                    continue                               # 미설정이면 거부/별도 처리
+                if "." not in name:
+                    flines = self._file_lines(fn["repo"], fn["file"]) or []
+                    org = [l for l in flines if l.startswith(name + " =") or l.startswith(name + ":")]
+                    if not org or not any(o in l for l in org for o in self._FOS_ORIGIN):
+                        continue                           # 설정에서 오는 모듈 상수만 (지역 변수·파라미터 제외)
+                line = (fn.get("line") or 1) + i
+                if any(x.get("rule") == "auth-fail-open-unset-secret" and x.get("fid") == fid for x in self.sinks):
+                    break
+                self.sinks.append({"fid": fid, "rule": "auth-fail-open-unset-secret", "cat": "AUTH", "sev": "high",
+                                   "file": fn["file"], "line": line, "repo": fn["repo"], "args": [],
+                                   "lib_fallback": True, "code": st[:200],
+                                   "detail": f"{fn['name']}() 는 {name} 이 설정돼 있을 때만 요청의 토큰을 비교한다 — 설정하지 않으면 "
+                                             f"검사 블록이 통째로 건너뛰어져 누구나 통과한다 (fail-open · CWE-636/306). "
+                                             f"`if not {name}: 거부` 로 바꿔 미설정을 거부로 처리해야 한다"})
+                n += 1
+                break
+        if n:
+            print(f"[graph] 비밀값 미설정 시 통과하는 인증 검사(fail-open) 후보 {n}개")
 
     # 같은 내부 헬퍼를 부르는 형제 메서드 중 권한 검사 누락 (Engler et al. SOSP'01 일탈 동작, CWE-862)
     _HAZ_FIELD = re.compile(r"(?i)author|permission|acl|entitle|access|policy|security")

@@ -33,6 +33,8 @@ def _injection_candidates(g, findings) -> list[dict]:
         prio = PRIO_BY_VERDICT.get(f["verdict"], "P2")
         if f["verdict"] == "SANITIZED":
             continue        # 분석기가 안전 처리됨으로 결론 낸 sink — 검토 후보가 아니다 (findings.json 에는 남는다)
+        if f["verdict"] == "NO_CALLER" and s.get("sev") == "low":
+            continue        # 영향이 낮은 유형인데 도달하는 진입점도 없다 — 검토 후보가 아니다 (findings.json 에는 남는다)
         if s.get("cat") == "LOG":
             prio = "P3"     # 로그 위조 단독은 영향이 낮음(정보성). Log4Shell 은 JNDI 규칙으로 따로 잡는다
         steps = []

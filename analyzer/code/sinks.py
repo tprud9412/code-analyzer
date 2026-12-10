@@ -351,11 +351,11 @@ rule("py-lxml", "XXE", "high", "python", ["fromstring", "parse", "XML"], recv=r"
      noctx=r"resolve_entities\s*=\s*False")   # 파서 변수에 resolve_entities=False 로 만든 XMLParser
 rule("py-xml-entities", "XXE", "high", "python", ["fromstring", "parse", "XML", "XMLParser"], code=r"resolve_entities\s*=\s*True|load_dtd\s*=\s*True")
 rule("py-imagemath", "CODE", "critical", "python", ["eval", "unsafe_eval", "lambda_eval"], recv=r"^ImageMath$")
+# 실수 분포 함수(uniform/gauss/…)는 지터·시뮬레이션용이라 뺀다. 지터/백오프/지연 계산과 확률 비교(random() < 0.1)도 보안 난수가 아니다
 rule("py-weak-random", "CONFIG", "low", "python", ["random", "randint", "randrange", "choice", "choices", "shuffle", "sample",
-                                                     "uniform", "getrandbits", "normalvariate", "gauss", "triangular", "betavariate",
-                                                     "expovariate", "gammavariate", "lognormvariate", "vonmisesvariate", "paretovariate",
-                                                     "weibullvariate", "randbytes"],
-     recv=r"^(random|rnd|np\.random|numpy\.random)$", nocode=r"SystemRandom|secrets\.", always=True)
+                                                     "getrandbits", "randbytes"],
+     recv=r"^(random|rnd|np\.random|numpy\.random)$",
+     nocode=r"SystemRandom|secrets\.|[Jj]itter|[Bb]ackoff|[Dd]elay|sleep\(|random\(\) *[<>]=? *[01]?\.[0-9]", always=True)
 rule("py-cookie-insecure", "CONFIG", "low", "python", ["set_cookie"], ctx=r"secure\s*=\s*False", always=True)
 rule("py-cookie-nosecure", "CONFIG", "low", "python", ["set_cookie"], noctx=r"secure\s*=", always=True)
 rule("py-trust-session", "TRUST", "medium", "python", ["=[]", "setdefault", "update"], recv=r"(?i)(^|\.)session$", kind=None, args="all",
@@ -908,6 +908,11 @@ rule("py-weak-ssl-version", "CONFIG", "medium", "python", ["wrap_socket", "SSLCo
 rule("py-paramiko-autoadd", "CONFIG", "medium", "python", ["set_missing_host_key_policy"], ctx=r"AutoAddPolicy|WarningPolicy", always=True)
 rule("py-weak-cipher", "CONFIG", "medium", "python", ["new", "ARC4", "Blowfish", "CAST5", "IDEA", "SEED", "TripleDES", "ECB"], recv=r"(?i)^(DES|DES3|ARC2|ARC4|Blowfish|XOR|CAST|algorithms|modes|Crypto\.Cipher\.\w+|Cryptodome\.Cipher\.\w+)$", always=True)
 rule("py-weak-key-size", "CONFIG", "medium", "python", ["generate_private_key", "generate", "generate_parameters"], ctx=r"key_size\s*=\s*(512|768|1024)\b|\bgenerate\(\s*(512|768|1024)\b|SECP192R1|SECT163", always=True)
+# Jupyter 서버를 빈 토큰/비밀번호 또는 XSRF 검사 끔으로 띄움 — 커널 API(/api/kernels)가 무인증 원격 코드 실행 통로가 된다
+rule("py-jupyter-auth-disabled", "AUTH", "high", "python",
+     ["append", "extend", "insert", "Popen", "run", "call", "check_call", "check_output", "system", "launch_instance",
+      "launch_new_instance", "main", "initialize"],
+     code=r"(ServerApp|NotebookApp|IdentityProvider)\.(token|password)=(''|\"\")|disable_check_xsrf=True", always=True)
 rule("py-cors-wildcard", "CONFIG", "medium", "python", ["add_middleware", "CORS", "CORSMiddleware"], ctx=r"allow_origins\s*=\s*\[\s*['\"]\*['\"]|origins\s*=\s*['\"]\*['\"]|allow_origin_regex\s*=\s*[rf]?['\"]\^?\.[*+]", always=True)
 rule("java-mongo-parse", "NOSQLI", "high", "java", ["parse"], recv=r"^(BasicDBObject|Document|BsonDocument|JSON|BasicDBObjectBuilder)$", args=[0], require_source=True)
 rule("java-mongo-where", "NOSQLI", "high", "java", ["where"], recv=r"^Filters$", args=[0])

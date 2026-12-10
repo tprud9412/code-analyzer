@@ -28,7 +28,11 @@ def filtered(cands, finds, drop):
     """drop(finding) 이 참인 finding 과 그 finding 에서 나온 후보를 뺀다."""
     gone = {i for i, f in enumerate(finds) if drop(f)}
     keep_f = [f for i, f in enumerate(finds) if i not in gone]
-    keep_c = [c for c in cands if not (c.get("type") == "INJECTION" and c.get("finding_idx") in gone)]
+    # 병합된 출력에서는 finding_idx 가 레포별 번호라 쓸 수 없다 → (레포, 파일, 줄, 규칙) 으로 잇는다
+    gk = {((f.get("sink") or {}).get("repo"), (f.get("sink") or {}).get("file"), (f.get("sink") or {}).get("line"),
+           (f.get("sink") or {}).get("rule")) for i, f in enumerate(finds) if i in gone}
+    keep_c = [c for c in cands if not (c.get("type") == "INJECTION" and
+                                       (c.get("repo"), c.get("file"), c.get("line"), (c.get("facts") or {}).get("rule")) in gk)]
     return keep_c, keep_f, len(gone)
 
 

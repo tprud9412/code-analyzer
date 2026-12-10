@@ -12,22 +12,24 @@ PYBASE="${PYBASE:-C:/Users/성세경/AppData/Local/Programs/Python/Python312/pyt
 SITE="${SITE:-$CA/.venv/Lib/site-packages}"
 [ -d "$SITE" ] || SITE="$BENCH/../.venv/Lib/site-packages"
 T=${1:-r0}
+# 다른 세트(cve3 등): SET=cve3 PFX=c3 TRUTH=<truth.json> EVAL=eval_cve3.py
+SET="${SET:-cve2}"; PFX="${PFX:-c2}"; TRUTH="${TRUTH:-$BENCH/cve2/truth.json}"; EVAL="${EVAL:-eval_cve2.py}"
 cd "$CA"
 for side in pre post; do
-  mkdir -p "$S/bench_out/c2_parts/$T/$side"
-  for d in "$S/cve2/$side/grp"/*/; do
+  mkdir -p "$S/bench_out/${PFX}_parts/$T/$side"
+  for d in "$S/$SET/$side/grp"/*/; do
     c=$(basename "$d")
-    o="$S/bench_out/c2_parts/$T/$side/$c"
+    o="$S/bench_out/${PFX}_parts/$T/$side/$c"
     [ -f "$o/candidates.json" ] && continue
     # 남은 메모리가 MINFREE_KB(기본 2GB)보다 적으면 늘어날 때까지 기다렸다가 진행 (중단하지 않음)
     while [ "$(awk '/MemFree/{print $2}' /proc/meminfo)" -lt "${MINFREE_KB:-2000000}" ]; do sleep 30; done
-    PYTHONPATH="$SITE" timeout -s KILL 900 "$PYBASE" cli.py analyze "$S/cve2/$side" --only "grp/$c\$" --out "$o" --workers 1 \
+    PYTHONPATH="$SITE" timeout -s KILL 900 "$PYBASE" cli.py analyze "$S/$SET/$side" --only "grp/$c\$" --out "$o" --workers 1 \
       > "$o.log" 2>&1 || echo "FAIL $side $c"
     rm -rf "$o/graph.snapshot.pkl" "$o/graph.snapshot.sig" "$o/cache" "$o/ai" "$o/report_data" "$o/report.html" "$o/trace_ckpt.sqlite" "$o/logic_ckpt.sqlite" "$o/analyzer.db" "$o/analyzer.db-wal" "$o/analyzer.db-shm" "$o/results.sarif" "$o/dast_targets_all.json" "$o/dashboard_state.pkl"
     echo "done $side $c"
   done
-  "$V" "$BENCH/az_merge.py" "$S/bench_out/c2_parts/$T/$side" "$S/bench_out/c2_${T}_$side"
+  "$V" "$BENCH/az_merge.py" "$S/bench_out/${PFX}_parts/$T/$side" "$S/bench_out/${PFX}_${T}_$side"
 done
-"$V" -I "$BENCH/eval_cve2.py" --truth "$BENCH/cve2/truth.json" --pre "$S/bench_out/c2_${T}_pre" --post "$S/bench_out/c2_${T}_post" \
-  --json "$S/c2_$T.json" > "$S/c2_$T.txt" 2>&1
-echo "=== cve2 $T 끝"
+"$V" -I "$BENCH/$EVAL" --truth "$TRUTH" --pre "$S/bench_out/${PFX}_${T}_pre" --post "$S/bench_out/${PFX}_${T}_post" \
+  --json "$S/${PFX}_$T.json" > "$S/${PFX}_$T.txt" 2>&1
+echo "=== $SET $T 끝"

@@ -548,6 +548,11 @@ class _Fw:
                         guards = re.findall(r"\w+", str(kv.get("guards", "")) + " " + str(kv.get("dependencies", "")))
                         self.add(f["id"], meth, _q(args[0]), "bottle" if "bottle" in text else "litestar", file, a["line"],
                                  f"@{nm}({args[0]})", self.mw(guards))
+                    elif nm == "custom_route" and recv and args and _q(args[0]).startswith("/"):
+                        # FastMCP: @mcp.custom_route("/api/connect", ["PUT"]) / methods=["PUT"] — MCP 인증과 별개로 붙는 Starlette 경로
+                        ms = re.findall(r"GET|POST|PUT|DELETE|PATCH", (str(kv.get("methods", "")) + " " + " ".join(args[1:2])).upper())
+                        self.add(f["id"], ms[0] if ms else "ANY", _q(args[0]), "starlette", file, a["line"],
+                                 f"@{recv}.custom_route({args[0]})")
                     elif nm in ("field", "mutation", "subscription") and recv in ("strawberry",) and f.get("cls"):
                         perms = re.findall(r"\w+", str(kv.get("permission_classes", "")))
                         op = "Mutation" if nm == "mutation" else ("Subscription" if nm == "subscription" else f["cls"])

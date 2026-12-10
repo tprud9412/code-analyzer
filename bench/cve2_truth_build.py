@@ -5,13 +5,16 @@
 출력 : authz_truth.json
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 S = Path(__file__).resolve().parent
+# 세트 폴더: 기본은 bench/cve2. 다른 세트(cve3 등)는 CVE_SET_DIR 로 지정 (meta/fetch_plan/annot/pre/post 가 그 안에 있어야 한다)
+D = Path(os.environ.get("CVE_SET_DIR") or S / "cve2")
 sys.path.insert(0, str(S))
-A = json.load(open(S / "cve2" / "annot.json", encoding="utf-8"))
+A = json.load(open(D / "annot.json", encoding="utf-8"))
 
 SRC = re.compile(r"\.(java|kt|kts|groovy|js|jsx|ts|tsx|mjs|cjs|py|php|rb|go|ya?ml|xml)$")
 NOISE = re.compile(r"(?i)(^|/)(tests?|spec|specs|__tests__|testing|e2e|cypress|docs?|fixtures?|changelog|translations?|locales?|"
@@ -240,14 +243,14 @@ def read_lines(p: Path):
 
 
 def main():
-    meta = {m["cve"]: m for m in json.load(open(S / "cve2" / "meta.json", encoding="utf-8"))}
-    plan = {p["cve"]: p for p in json.load(open(S / "cve2" / "fetch_plan.json"))}
+    meta = {m["cve"]: m for m in json.load(open(D / "meta.json", encoding="utf-8"))}
+    plan = {p["cve"]: p for p in json.load(open(D / "fetch_plan.json"))}
     out = []
     for cve, an in A.items():
         m, p = meta[cve], plan[cve]
         c = next(c for c in m["commits"] if c["sha"] == p["post"])
-        pre_root = S / "cve2" / "pre" / "grp" / cve
-        post_root = S / "cve2" / "post" / "grp" / cve
+        pre_root = D / "pre" / "grp" / cve
+        post_root = D / "post" / "grp" / cve
         files = []
         for f in c["files"]:
             fn = f["filename"]
@@ -339,7 +342,7 @@ def main():
         nf = sum(len(f["functions"]) for f in files)
         print(f"{cve:16} {lang:7} files={len(files):2} prim={sum(f['primary'] for f in files)} funcs={nf:2} "
               f"{'; '.join(n for f in files if f['primary'] for n in f['functions'])[:110]}")
-    (S / "cve2" / "truth.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    (D / "truth.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     print("saved", len(out))
 
 

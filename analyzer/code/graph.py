@@ -3110,6 +3110,108 @@ class Graph:
         if n:
             print(f"[graph] 구조분해 프로토타입 오염 가젯 {n}개")
 
+    # 경로 분할기에 위험 키 필터 없음 (CodeQL js/prototype-pollution-utility · 수정 지점 = 분할하는 함수)
+    _PPS_WRITE = re.compile(r"^[\w$.]+\[[\w$.]+\]$")
+
+    def _proto_path_splitter_sinks(self, seen_line: set) -> None:
+        n = 0
+        by_file = defaultdict(list)
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
+                by_file[(fn["repo"], fn["file"])].append(fid)
+        for (repo, file), fids in by_file.items():
+            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+                continue
+            ftext = "\n".join(self._file_lines(repo, file) or [])
+            if ".split(" not in ftext:
+                continue
+            # 차단목록 신호는 '인용된' __proto__ 만 본다 (주석의 Array.prototype.includes 나
+            # class constructor( 를 _pp_guards 가 차단으로 오인한다)
+            if any(q + "__proto__" + q in ftext for q in ("'", '"', "`")):
+                continue                                   # 파일 어딘가에 위험 키 차단이 있다
+            # 계산된 속성 쓰기의 '키' 를 모아 둔다 (분할 결과가 여기로 흘러야 보고한다)
+            wkeys = set()
+            for f2 in fids:
+                for k in (self.funcs[f2].get("assigns") or {}):
+                    m2 = self._PPS_WRITE.match(re.sub(r"\s+", "", self._ts_uncast(k)))
+                    if m2:
+                        kk = re.sub(r"\s+", "", self._ts_uncast(k))
+                        wkeys.add(kk[kk.find("[") + 1:-1])
+            if not wkeys:
+                continue
+            for fid in fids:
+                fn = self.funcs[fid]
+                params = [x for x in (fn.get("params") or []) if x]
+                if not params:
+                    continue
+                body = self._fn_src(fn) or ""
+                if "return" not in body or ".split(" not in body:
+                    continue
+                blines = body.split("\n")
+                # 파라미터를 split 해서 돌려주는 줄 (문자열 검사 — 정규식은 역추적 위험)
+                for bi, ln in enumerate(blines):
+                    if ".split(" not in ln:
+                        continue
+                    if not any(pv in body for pv in params):
+                        break                              # 파라미터를 전혀 쓰지 않는 함수
+                    nm = (fn.get("name") or "")
+                    if not re.search(r"(?i)path|split|token|seg|key|resolve|parse", nm + " " + ln):
+                        continue
+                    if not nm or not nm.isidentifier():
+                        continue
+                    # 같은 파일에서 이 분할기의 결과를 받는 변수들
+                    held = set()
+                    for f3 in fids:
+                        b3 = self._ts_uncast(self._fn_src(self.funcs[f3]) or "")
+                        if nm + "(" not in b3:
+                            continue
+                        for k3, lst3 in (self.funcs[f3].get("assigns") or {}).items():
+                            if any(nm + "(" in (a3.get("text") or "") for a3 in lst3):
+                                held.add(re.sub(r"\s+", "", self._ts_uncast(k3)))
+                    if not held:
+                        continue                           # 같은 파일에서 결과를 받아 쓰는 곳이 없다
+                    # 그 변수에서 꺼낸 값이 쓰기 키인가 (V[i] / V.pop() / V.shift() / for (x of V))
+                    # 분할 결과에서 '마지막 세그먼트' 를 꺼낸 변수를 모은다 (중첩 설정 관용구)
+                    lastvars = set()
+                    for f3 in fids:
+                        b3 = self._ts_uncast(self._fn_src(self.funcs[f3]) or "")
+                        for l3 in b3.split("\n"):
+                            if "=" not in l3:
+                                continue
+                            lhs, _, rhs = l3.partition("=")
+                            if not any(v3 and v3 in rhs for v3 in held):
+                                continue
+                            flat = rhs.replace(" ", "")
+                            if not (".pop()" in flat or ".shift()" in flat or ".at(-1)" in flat
+                                    or "length-1]" in flat):
+                                continue
+                            tok = lhs.strip()
+                            for kw in ("const", "let", "var"):
+                                if tok.startswith(kw + " "):
+                                    tok = tok[len(kw):].strip()
+                            tok = tok.split(":")[0].strip()
+                            if tok and tok.isidentifier():
+                                lastvars.add(tok)
+                    if not (lastvars & wkeys):
+                        continue                           # 마지막 세그먼트가 쓰기 키로 쓰이지 않는다
+                    line = (fn.get("line") or 1) + bi
+                    if (fid, line, "PROTO") in seen_line:
+                        break
+                    seen_line.add((fid, line, "PROTO"))
+                    lines = self._file_lines(repo, file) or []
+                    self.sinks.append({"fid": fid, "rule": "js-proto-unfiltered-path-split", "cat": "PROTO",
+                                       "sev": "high", "file": file, "line": line, "repo": repo, "args": [],
+                                       "require_source": False, "lib_fallback": True,
+                                       "code": (lines[line - 1].strip()[:200] if 0 < line <= len(lines) else ln.strip()[:200]),
+                                       "detail": f"{nm}() 가 외부에서 받은 문자열을 경로 세그먼트로 쪼개 돌려주는데 "
+                                                 f"'__proto__'·'constructor'·'prototype' 세그먼트를 거부하지 않는다 — "
+                                                 f"같은 파일이 그 세그먼트를 계산된 속성 쓰기의 키로 쓰므로 프로토타입에 "
+                                                 f"도달한다. 분할하는 이 지점에서 거부하면 모든 사용처가 안전해진다 (CWE-1321)"})
+                    n += 1
+                    break
+        if n:
+            print(f"[graph] 위험 키를 거르지 않는 경로 분할기 {n}개")
+
     def _proto_lookup_target_sinks(self, seen_line: set) -> None:
         """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
         C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
@@ -3442,6 +3544,7 @@ class Graph:
         self._proto_inherited_descend_sinks(seen_line)
         self._proto_inherited_walk_sinks(seen_line)
         self._proto_destructure_gadget_sinks(seen_line)
+        self._proto_path_splitter_sinks(seen_line)
         self._proto_state_key_sinks(seen_line)
         self._drop_bundled_dupe_sinks()
         self._regex_literal_sinks(seen_line)

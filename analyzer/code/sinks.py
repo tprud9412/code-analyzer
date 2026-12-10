@@ -338,7 +338,7 @@ rule("py-asyncio-exec", "CMDI", "high", "python", ["create_subprocess_exec"], re
      py_shell=True)
 rule("py-eval", "CODE", "critical", "python", ["eval", "exec", "compile"], recv="")
 rule("py-reflect", "REFLECT", "medium", "python", ["getattr", "__import__", "import_module"],
-     recv=r"^(|importlib)$", args="all")
+     recv=r"^(|importlib)$", args="all", require_source=True)
 rule("py-pickle", "DESER", "critical", "python", ["loads", "load", "Unpickler"],
      recv=r"^(pickle|cPickle|_pickle|dill|marshal|shelve|jsonpickle)$")
 rule("py-jsonpickle", "DESER", "critical", "python", ["decode"], recv=r"^jsonpickle$")
@@ -397,10 +397,10 @@ rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "co
 # 존재/속성 확인 (파일 존재 여부 노출 · 경로 탐색) — 낮은 심각도
 rule("py-path-probe", "PATH", "low", "python", ["exists", "isfile", "isdir", "getsize", "getmtime", "stat", "access", "lstat",
                                                 "scandir", "walk", "glob", "mkdir", "makedirs"],
-     recv=r"^(os|os\.path|path|glob|shutil)$", args=[0])
+     recv=r"^(os|os\.path|path|glob|shutil)$", args=[0], require_source=True)
 rule("py-pathlib-probe", "PATH", "low", "python", ["exists", "is_file", "is_dir", "stat", "glob", "rglob", "mkdir",
                                                    "lstat", "samefile", "chmod", "symlink_to"],
-     recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True)
+     recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True, require_source=True)
 rule("py-send-file", "PATH", "high", "python", ["send_file", "FileResponse"], args=[0])
 rule("py-send-from-dir", "PATH", "medium", "python", ["send_from_directory"], args=[0])
 rule("py-redirect", "REDIRECT", "medium", "python", ["redirect", "HttpResponseRedirect", "RedirectResponse"])

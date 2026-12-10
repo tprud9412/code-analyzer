@@ -1224,7 +1224,9 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
             if r is None:
                 drop = {"reason": "외부 입력이 닿는 경로를 찾지 못함 (상수·내부 값만 도달하거나 호출자 없음)"}
             if r and s.get("require_source") and not r.get("source_confirmed") and \
-                    not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER"):
+                    not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER") and \
+                    not (r.get("verdict") == "SANITIZED" and r.get("sanitized_paths")):
+                # SANITIZED = 외부 입력이 살균을 거쳐 도달 → 소스가 있었던 경우라 감사 기록으로 남긴다
                 # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지) — 판정 요약은 보관
                 p0 = (r.get("paths") or [{}])[0]
                 drop = {"reason": "출력류 sink 인데 외부 입력이 확인되지 않음 (외부 입력 확인 시에만 보고)",

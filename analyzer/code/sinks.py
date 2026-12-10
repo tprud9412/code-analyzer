@@ -387,10 +387,10 @@ rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "
      # SQLAlchemy db.session.get(Model, id) / db.session.delete(obj) 는 HTTP 가 아니다
      unless_recv=r"(?i)(^|\.)(db|database|orm|sa)\.session$|^db_?session$",
      recv=r"(?i)(^|\.)_?(requests|httpx|sess|session|s|client|http|aiohttp|ac|aclient|async_client|http_client|"
-          r"urllib3|pool|pool_manager)$|^(Session|Client|AsyncClient|PoolManager|ClientSession)$")
+          r"urllib3|pool|pool_manager)$|^(Session|Client|AsyncClient|PoolManager|ClientSession)$", require_source=True)
 rule("py-requests-req", "SSRF", "high", "python", ["request"], recv=r"(?i)(requests|httpx|session|client|http)",
      args=[1])
-rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$")
+rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$", require_source=True)
 rule("py-open", "PATH", "high", "python", ["open"], recv="", require_source=True)
 rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "copy", "copyfile", "move", "listdir",
                                                 "rename"], recv=r"^(os|shutil)$", require_source=True)
@@ -473,7 +473,7 @@ rule("js-assign-html", "XSS", "medium", "js", ["=innerHTML", "=outerHTML", "=dan
 rule("js-insert-html", "XSS", "medium", "js", ["insertAdjacentHTML"], args=[1])
 rule("js-ctx-body", "XSS", "medium", "js", ["=body"], recv=r"^(ctx|this|context)$", kind="assign", concat=True)
 rule("js-location-assign", "REDIRECT", "medium", "js", ["=href", "=location"], recv=r"(?i)location|window|document|^$",
-     kind="assign")
+     kind="assign", require_source=True)
 rule("js-location-call", "REDIRECT", "medium", "js", ["assign", "replace"], recv=r"(?i)^(window\.)?location$")
 rule("js-window-open", "REDIRECT", "low", "js", ["open"], recv=r"^window$", require_source=True)
 rule("js-next-redirect", "REDIRECT", "medium", "js", ["redirect", "permanentRedirect"], recv=r"^(NextResponse|)$")
@@ -483,7 +483,7 @@ rule("js-vm", "CODE", "critical", "js", ["runInNewContext", "runInThisContext", 
 rule("js-require", "REFLECT", "medium", "js", ["require", "import"], recv="")
 rule("js-axios", "SSRF", "high", "js", ["get", "post", "put", "delete", "patch", "head", "request", "options"],
      recv=r"(?i)(axios|http|https|httpService|client|api|request|got|superagent|needle|instance|undici|fetch)\w*$|"
-          r"^(api|http|svc|client)[A-Z0-9_]\w*$")
+          r"^(api|http|svc|client)[A-Z0-9_]\w*$", require_source=True)
 rule("js-jwt-jku-fetch", "SSRF", "high", "js", ["fetch", "get", "request", "axios", "got"], kind=None,
      ctx=r"(?i)\.(jku|x5u)\b", always=True)
 rule("js-jwt-literal-secret", "CONFIG", "medium", "js", ["sign", "verify"], recv=r"(?i)^jwt$|jsonwebtoken|^jws$",
@@ -496,7 +496,7 @@ rule("js-shell-file-read", "PATH", "high", "js", ["exec", "execSync", "spawn", "
 rule("js-shell-wrapper", "CMDI", "critical", "js", ["sh", "shell", "shellExec", "execSh", "execa", "execaSync", "execaCommand",
                                                    "execaCommandSync", "exec_sh", "runCommand", "cmd", "spawnSync"], args=[0], concat=True)
 rule("js-shelljs", "CMDI", "critical", "js", ["exec"], recv=r"(?i)^(shell|shelljs|sh|\$)$", args=[0], concat=True)
-rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="")
+rule("js-fetch", "SSRF", "high", "js", ["fetch", "axios", "got", "request", "needle"], recv="", require_source=True)
 rule("js-fs2", "PATH", "high", "js", ["copyFile", "copyFileSync", "rename", "renameSync", "link", "symlink", "cp", "cpSync"],
      recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|)$", args=[0, 1], require_source=True)
 rule("js-fs", "PATH", "high", "js", ["readFile", "readFileSync", "createReadStream", "writeFile", "writeFileSync",

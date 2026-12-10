@@ -586,3 +586,45 @@ CVE-2026-69138 djangocms-versioning: `check_revert`·`check_archive`·… 는 `u
   토큰 엔드포인트는 원래 공개 인증 흐름이라 오탐인데, 이 CVE 의 정답 위치 적중이 바로 그 후보라서
   고치면 정탐 1건을 잃는다.
 - CVE-2026-114142 toml: 11.3 · 7.5 와 동일 (널 프로토타입 팩토리 인식 시 정탐 손실).
+
+---
+
+## 15. 규칙 고도화 8차 (2026-12-10, d56) — 48/61, 후보 −14%
+
+`reg_guard.py c2_d54.json c2_d56.json` → **놓침 0건**.
+
+| 지표 | d54 | d56 |
+|---|---|---|
+| strict | 47/61 (77%) | **48/61 (79%)** |
+| candidates 총량 | 10,629 | **9,110 (−14%)** |
+| 정답 파일 밖 접근통제 후보 | 4,145 | **3,853 (−292)** |
+| 정답 파일 적중(후보) | 7.0% | 7.9% |
+
+### 15.1 `bench/whatif_drop.py` — 전체 실행 없이 재현율 영향 미리 보기
+`--scan` 으로 규칙마다 '외부 입력 미확인 건(또는 --verdict NO_CALLER)을 버리면' STRICT 가 몇 건 줄고 findings 가
+몇 건 줄지 계산한다 (eval_cve2 의 채점 함수를 그대로 쓴다). require_source 를 붙일 규칙을 고를 때 2~3시간짜리
+전체 실행 전에 먼저 본다. 근사치다 — 실제 require_source 는 trace 단계에서 동작한다.
+d54 기준: `js-proto-merge` 의 NO_CALLER 를 버리면 CVE-2026-101909 를 잃는다 (건드리지 말 것).
+
+### 15.2 정밀도
+- **SSRF·리다이렉트 규칙에 `require_source`**: py-requests, py-urlopen, js-axios, js-fetch, js-location-assign.
+  SSRF 는 URL 이 외부 영향 아래 있을 때만 성립한다. whatif 로 정탐 손실 0 확인 후 적용.
+  **SQLI·CMDI 규칙에는 붙이지 않았다** — 저장값을 거치는 2차 인젝션은 '외부 입력 미확인' 으로 보이기 때문에
+  붙이면 그 탐지가 죽는다.
+- **다항(POLY) ReDoS 는 매칭 대상에 외부 입력이 닿을 때만** (규칙 id `redos-poly`, require_source + 매칭 대상 인자).
+  호출 기반 두 경로가 POLY 정규식을 아무 변수에나 적용해도, 입력이 없는 `re.compile()` 만으로도 보고했다 (823건, 전부 POLY).
+  지수형(EXP)은 그대로 `redos-pattern` 으로 무조건 보고한다. 정의 줄 기반 경로의 기존 POLY 정책은 그대로다.
+- **require_source 버림에서 SANITIZED 제외**: SANITIZED 는 '외부 입력이 살균을 거쳐 도달' 이라 소스가 있었던 경우다.
+  SSRF 규칙에 require_source 를 붙이자 e2e 의 fastapi-svc/pricing.py:13 (허용 목록을 거친 httpx.get → SANITIZED)
+  기록이 사라져서 드러났다. findings.json 에는 남기고 검토 후보에는 나가지 않는다.
+  부작용: 기존 require_source 규칙들의 SANITIZED 기록이 findings.json 에 다시 나타난다
+  (java-log-injection +221, py-reflect +142 등). 검토 후보 수에는 영향이 없다.
+
+### 15.3 새로 잡은 1건 — `php-implode-in-sqli`
+배열을 `implode()` 로 SQL `IN (...)` 절에 그대로 이어 붙이는 패턴 (CWE-89, 2차 인젝션 포함).
+CVE-2026-54348 Froxlor: `implode(", ", json_decode($this->getUserDetail('ip'), true))` (수정: `array_map('intval', …)`).
+5장에 남아 있던 real8 미탐 'implode IN 절 SQLi' 와 같은 유형이다.
+
+**첫 구현은 froxlor 한 저장소에서 64건이 나왔다.** 코드가 직접 만든 id 배열까지 걸렸기 때문이다. 원소 모양을
+외부가 정할 수 있는 건 배열이 **텍스트를 풀어서 만든 것**일 때이므로 (json_decode / unserialize / explode /
+요청 슈퍼글로벌 — 인라인이거나 같은 함수에서 그렇게 대입) 그 경우로 좁혔다 → 8건, 정탐 유지, post 깨끗.

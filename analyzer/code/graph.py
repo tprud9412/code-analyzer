@@ -3215,6 +3215,69 @@ class Graph:
         if n:
             print(f"[graph] 위험 키를 거르지 않는 경로 분할기 {n}개")
 
+    # PHP: implode() 로 만든 SQL IN (...) 절 — 원소가 정수 변환·인용을 거치지 않으면 SQLi (CWE-89, 2차 인젝션 포함)
+    _PII_SAFE = ("intval", "is_numeric", "quote", "escape", "absint", "(int)", "ctype_digit", "floatval",
+                 "array_fill", "placeholder", "'?'", '"?"')
+
+    # 원소 모양을 외부가 정할 수 있는 배열 출처: 텍스트를 풀어서 만든 배열 · 요청 값
+    _PII_ORIGIN = ("json_decode(", "unserialize(", "explode(", "$_get", "$_post", "$_request", "$_cookie",
+                   "str_getcsv(", "preg_split(", "getparam(", "->input(", "->query(")
+
+    def _php_implode_in_sinks(self, seen_line: set) -> None:
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "php" or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn) or ""
+            low = body.lower()
+            if "implode(" not in low or " in (" not in low:
+                continue
+            lines = body.split("\n")
+            for i, ln in enumerate(lines):
+                l2 = ln.lower()
+                k = l2.find("implode(")
+                if k < 0 or " in (" not in l2[:k]:
+                    continue                               # IN ( 뒤에 implode 가 이어지는 형태만
+                inner = ln[k + 8:]
+                depth, j = 1, 0
+                while j < len(inner) and depth:
+                    depth += 1 if inner[j] == "(" else -1 if inner[j] == ")" else 0
+                    j += 1
+                call = inner[:j]
+                if any(s in call.lower() for s in self._PII_SAFE):
+                    continue                               # 인라인 변환: implode(',', array_map('intval', $x))
+                arg = call.rsplit(",", 1)[-1].strip().rstrip(")").strip()
+                origin = any(o in call.lower() for o in self._PII_ORIGIN)
+                if arg.startswith("$") and arg[1:].isidentifier():
+                    # 같은 함수에서 그 변수가 변환을 거쳐 대입됐는가 / 텍스트를 풀어 만든 배열인가
+                    safe = False
+                    for l3 in lines:
+                        s3 = l3.strip()
+                        if not (s3.startswith(arg) and "=" in s3):
+                            continue
+                        if any(s in s3.lower() for s in self._PII_SAFE):
+                            safe = True
+                            break
+                        if any(o in s3.lower() for o in self._PII_ORIGIN):
+                            origin = True
+                    if safe:
+                        continue
+                if not origin:
+                    continue                               # 코드가 직접 만든 배열 — 원소 모양을 외부가 정하지 못한다
+                line = (fn.get("line") or 1) + i
+                if (fid, line, "SQLI") in seen_line:
+                    continue
+                seen_line.add((fid, line, "SQLI"))
+                self.sinks.append({"fid": fid, "rule": "php-implode-in-sqli", "cat": "SQLI", "sev": "high",
+                                   "file": fn["file"], "line": line, "repo": fn["repo"], "args": [],
+                                   "lib_fallback": True, "code": ln.strip()[:200],
+                                   "detail": "배열을 implode() 로 SQL IN (...) 절에 그대로 이어 붙인다 — 원소가 정수 변환·인용을 "
+                                             "거치지 않아 원소 하나에 SQL 을 넣을 수 있다. 배열이 저장됐다 나오는 값이면 2차 인젝션 "
+                                             "(array_map('intval', …) 또는 자리표시자 바인딩 필요 · CWE-89)"})
+                n += 1
+        if n:
+            print(f"[graph] implode 로 만든 SQL IN 절 {n}개")
+
     def _proto_lookup_target_sinks(self, seen_line: set) -> None:
         """프로토타입 오염 — 조회 결과를 쓰기 대상으로 넘김 (ObjLupAnsys, Li et al. CCS'21 의 객체 조회 모델):
         C 안에서 X[k] (k = 함수 입력에서 나온 값 — 라이브러리에서는 호출자가 준 데이터가 곧 공격자 입력) 를 조회한 결과를
@@ -3553,6 +3616,7 @@ class Graph:
         self._regex_literal_sinks(seen_line)
         self._php_view_var_sinks(seen_line)
         self._kt_literal_compare(seen_line)
+        self._php_implode_in_sinks(seen_line)
         # obj[key] = v 규칙 sink: 같은 함수가 __proto__ 와 constructor 를 모두 차단하면 (CodeQL DenyListEqualityGuard) 제외
         gcache: dict = {}
         keep = []
@@ -3605,8 +3669,11 @@ class Graph:
                 rk = self._rx_text_kind(rv[0], fn["lang"], full=call["name"] in ("fullmatch", "matches")) if rv else None
                 if rk and (fn["id"], call["line"], "DOS") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "DOS"))
-                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "medium" if rk["kind"] == "EXP" else "low",
-                                       "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
+                    _poly = rk["kind"] != "EXP"         # 다항형은 매칭 대상(인자 0)에 외부 입력이 닿을 때만
+                    self.sinks.append({"fid": fn["id"], "rule": "redos-poly" if _poly else "redos-pattern", "cat": "DOS",
+                                       "sev": "low" if _poly else "medium",
+                                       "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"],
+                                       "args": [call["args"][0]] if _poly else [], "require_source": _poly,
                                        "redos": rk["kind"], "detail": self._rx_detail(rk, f"{call['recv']} = {rv[0][:50]}")})
             if call["name"] in ("compile", "RegExp", "matches", "match", "search", "test", "preg_match", "fullmatch") and call["args"]:
                 a0 = call["args"][0]
@@ -3617,10 +3684,16 @@ class Graph:
                     if cv and re.match(r"""^[rbuRBU]*['"/`]""", cv[0]) and len(call["args"]) > 1 and not call["args"][1]["literal"]:
                         a0 = {**a0, "literal": True, "text": cv[0]}
                 rk = self._rx_text_kind(a0["text"], fn["lang"], full=call["name"] in ("fullmatch", "matches")) if a0["literal"] else None
+                _poly = bool(rk) and rk["kind"] != "EXP"
+                _inp = [a for a in call["args"][1:] if not a.get("literal")][:1]      # 매칭 대상 (re.search(pat, x) 의 x)
+                if _poly and not _inp:
+                    rk = None                            # 입력 없는 compile()/RegExp() 의 다항형 — 쓰는 지점에서 판정
                 if rk and (fn["id"], call["line"], "DOS") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "DOS"))
-                    self.sinks.append({"fid": fn["id"], "rule": "redos-pattern", "cat": "DOS", "sev": "medium" if rk["kind"] == "EXP" else "low",
-                                       "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"], "args": [],
+                    self.sinks.append({"fid": fn["id"], "rule": "redos-poly" if _poly else "redos-pattern", "cat": "DOS",
+                                       "sev": "low" if _poly else "medium",
+                                       "file": fn["file"], "line": call["line"], "code": call["code"], "repo": fn["repo"],
+                                       "args": _inp if _poly else [], "require_source": _poly,
                                        "redos": rk["kind"], "detail": self._rx_detail(rk, a0["text"][:60])})
         for lst in self.classes.values():
             for c in lst:

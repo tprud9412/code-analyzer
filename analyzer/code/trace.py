@@ -759,6 +759,23 @@ class Tracer:
         _PKG_CACHE.clear()
         self.g = g
         _G = g
+        S.CONST_MAP_NAMES = self._const_map_names(g)
+
+    @staticmethod
+    def _const_map_names(g) -> set:
+        """모듈 수준에서 사전 리터럴로만 정의되고 어떤 함수에서도 다시 대입되지 않는 Python 대문자 이름 (허용 목록 매핑용 상수)."""
+        ok, bad = set(), set()
+        for fn in g.funcs.values():
+            if fn.get("lang") != "python":
+                continue
+            for name, asg in (fn.get("assigns") or {}).items():
+                if not (name[:1].isupper() and name.upper() == name and len(name) >= 2):
+                    continue
+                if fn.get("kind") == "file" and asg and all((x.get("text") or "").lstrip().startswith("{") for x in asg):
+                    ok.add(name)
+                else:
+                    bad.add(name)
+        return ok - bad
 
     def _fn_label(self, fid: str) -> str:
         fn = self.g.funcs.get(fid)

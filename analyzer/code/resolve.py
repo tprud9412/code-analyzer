@@ -207,7 +207,17 @@ class Resolver:
         return own[:1] or self.g.classes.get((fn["repo"], fn["cls"]), [])[:1]
 
     def _own_methods(self, c: dict, mname: str) -> list[str]:
-        return [m for m in c["methods"] if self.g.funcs.get(m, {}).get("name") == mname]
+        # 클래스마다 이름 → 메서드 id 색인을 한 번만 만든다 (구현체가 많은 저장소에서 호출마다 전체를 훑으면 수 분이 걸린다).
+        # 결과와 순서는 전체를 훑을 때와 같다. 메서드 수가 바뀌면 다시 만든다.
+        cache = self.__dict__.setdefault("_own_idx", {})
+        key = id(c)
+        hit = cache.get(key)
+        if hit is None or hit[0] != len(c["methods"]) or hit[2] is not c:
+            idx: dict = {}
+            for m in c["methods"]:
+                idx.setdefault(self.g.funcs.get(m, {}).get("name"), []).append(m)
+            hit = cache[key] = (len(c["methods"]), idx, c)
+        return list(hit[1].get(mname, ()))
 
     def methods_of(self, classes: list[dict], mname: str) -> list[str]:
         g = self.g

@@ -64,6 +64,33 @@ async def stream(websocket):
             return
     await websocket.accept()
 ''',
+        "bad_optional_middleware.py": '''
+from starlette.middleware.authentication import AuthenticationMiddleware
+
+
+class Server:
+    def __init__(self, verifier=None):
+        self._token_verifier = verifier
+
+    def http_app(self, app):
+        if self._token_verifier:
+            app.add_middleware(AuthenticationMiddleware, backend=Backend(self._token_verifier))
+        return app
+''',
+        "ok_middleware_always.py": '''
+from starlette.middleware.authentication import AuthenticationMiddleware
+
+
+class Server2:
+    def __init__(self, verifier):
+        self._token_verifier = verifier
+
+    def http_app(self, app):
+        if not self._token_verifier:
+            raise RuntimeError("token verifier required")
+        app.add_middleware(AuthenticationMiddleware, backend=Backend(self._token_verifier))
+        return app
+''',
         "ok_fail_closed.py": '''
 import os
 from fastapi import HTTPException
@@ -99,6 +126,21 @@ def same(token, other):
             return False
     return True
 ''',
+        "ok_middleware_always_security.py": """from mcp.server.fastmcp import FastMCP
+from starlette.middleware.authentication import AuthenticationMiddleware
+
+
+class Server(FastMCP):
+    def streamable_http_app(self):
+        app = super().streamable_http_app()
+        app.add_middleware(
+            ManagementRouteSecurityMiddleware,
+            token_verifier=self._token_verifier,
+        )
+        if self._token_verifier:
+            app.add_middleware(AuthenticationMiddleware, backend=BearerAuthBackend(self._token_verifier))
+        return app
+""",
     },
     # ------------------------------------------------------------ 파라미터를 SQL 문자열에 직접 끼움
     "php-sql-raw-param": {
@@ -120,6 +162,16 @@ class UserStore {
 class TagStore {
     public function byTag($tag) {
         return $this->dao->rows('select * from tags where tag = \\'' . $tag . '\\'');
+    }
+}
+''',
+        "ok_not_sql_message.php": '''<?php
+class ParamCheck {
+    public function need($param) {
+        throw new Exception('Requested parameter "' . $param . '" is empty where it should not be');
+    }
+    public function label($name) {
+        return "Select '$name' from the list";
     }
 }
 ''',
@@ -214,6 +266,751 @@ def build3(argv, tok):
     return new_argv
 ''',
     },
+    # ------------------------------------------------------------ 동적 키 읽기/쓰기 쌍 (lens)
+    "redirect-prefix-only-check": {
+        "bad_django_next_negated.py": """from django.shortcuts import redirect
+from django.urls import reverse
+from django.views.generic.base import RedirectView
+
+
+class Confirm(RedirectView):
+    def get_redirect_url(self, *args, **kwargs):
+        self.url = self.request.GET.get("next", reverse("index"))
+        if not self.url.startswith("/"):
+            self.url = reverse("index")
+        return self.url
+""",
+        "bad_flask_next.py": """from flask import Flask, request, redirect
+app = Flask(__name__)
+
+
+@app.route("/login", methods=["POST"])
+def login():
+    next_url = request.args.get("next", "/")
+    if next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("/")
+""",
+        "bad_express_return_to.js": """const express = require("express");
+const app = express();
+
+app.get("/sso/callback", (req, res) => {
+  const returnTo = req.query.returnTo || "/";
+  if (!returnTo.startsWith("/")) {
+    return res.redirect("/");
+  }
+  res.redirect(returnTo);
+});
+""",
+        "bad_helper_validator.py": """from flask import redirect
+
+
+def safe_redirect(target_url):
+    # only same-site paths
+    if target_url and target_url.startswith("/"):
+        return redirect(target_url)
+    return redirect("/")
+""",
+        "ok_flask_double_slash.py": """from flask import Flask, request, redirect
+app = Flask(__name__)
+
+
+@app.route("/login2", methods=["POST"])
+def login2():
+    next_url = request.args.get("next", "/")
+    if next_url.startswith("/") and not next_url.startswith("//"):
+        return redirect(next_url)
+    return redirect("/")
+""",
+        "ok_django_allowed_host.py": """from django.shortcuts import redirect
+from django.utils.http import url_has_allowed_host_and_scheme
+
+
+def after_login(request):
+    nxt = request.GET.get("next", "/")
+    if nxt.startswith("/") and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}):
+        return redirect(nxt)
+    return redirect("/")
+""",
+        "ok_client_base_join.py": """import requests
+
+
+class Api:
+    base = "https://api.example.com"
+
+    def get(self, url):
+        if url.startswith("/"):
+            url = self.base + url
+        return requests.get(url, timeout=5)
+""",
+        "ok_file_path_prefix.py": """import os
+from flask import request, redirect
+
+
+def open_doc():
+    path = request.args.get("path", "")
+    if path.startswith("/"):
+        path = path[1:]
+    with open(os.path.join("/srv/docs", os.path.basename(path))) as fh:
+        fh.read()
+    return redirect("/done")
+""",
+    },
+    "js-proto-lens-pair": {
+        "bad_pair.ts": '''
+export function handlePart(part: {path: string}, current: any): [any, (v: any) => void] {
+  const obj = current
+  return [
+    obj[part.path],
+    val => (obj[part.path] = val),
+  ]
+}
+''',
+        "bad_pair_block.js": '''
+function lens(o, k) {
+  return [o[k], v => { o[k] = v }]
+}
+module.exports = { lens }
+''',
+        "ok_guarded.ts": '''
+const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype'])
+export function handlePartSafe(part: {path: string}, current: any): [any, (v: any) => void] {
+  if (FORBIDDEN.has(part.path)) {
+    throw new Error('forbidden')
+  }
+  const obj = current
+  return [
+    obj[part.path],
+    val => (obj[part.path] = val),
+  ]
+}
+''',
+        "ok_setter_only.js": '''
+function setter(o, k) {
+  return v => { o[k] = v }
+}
+module.exports = { setter }
+''',
+        "ok_fixed_key.js": '''
+function nameLens(o) {
+  return [o['name'], v => { o['name'] = v }]
+}
+module.exports = { nameLens }
+''',
+    },
+}
+
+
+# 흐름 변형: 요청 값 → sink. 파일 이름이 bad_* 면 그 범주의 (SANITIZED 가 아닌) finding 이 나와야 하고, ok_* 면 나오면 안 된다.
+# 닮은꼴 안전 코드(이스케이프·바인딩·허용 목록·상수)를 잡으면 오탐, 변형을 놓치면 미탐이다.
+FLOWS: dict[str, dict[str, str]] = {
+    "CMDI": {
+        "bad_flask_os_system.py": """
+import os
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/ping")
+def ping():
+    host = request.args.get("host")
+    os.system("ping -c 1 " + host)
+    return "ok"
+""",
+        "bad_flask_popen_fstring.py": """
+import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/log")
+def log():
+    name = request.args["name"]
+    out = subprocess.check_output(f"git log {name}", shell=True)
+    return out
+""",
+        "ok_flask_arg_list.py": """
+import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/ls")
+def ls():
+    name = request.args["name"]
+    return subprocess.check_output(["ls", "--", name])
+""",
+        "ok_flask_shlex_quote.py": """
+import os
+import shlex
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/ping2")
+def ping2():
+    host = request.args.get("host")
+    os.system("ping -c 1 " + shlex.quote(host))
+    return "ok"
+""",
+        "bad_express_exec.js": """
+const express = require('express')
+const { exec } = require('child_process')
+const app = express()
+app.get('/run', (req, res) => {
+  exec('ls ' + req.query.dir, (e, out) => res.send(out))
+})
+""",
+        "ok_express_execfile.js": """
+const express = require('express')
+const { execFile } = require('child_process')
+const app = express()
+app.get('/run2', (req, res) => {
+  execFile('ls', ['--', req.query.dir], (e, out) => res.json({ out }))
+})
+""",
+        "bad_php_system.php": """<?php
+$host = $_GET['host'];
+system("ping -c 1 " . $host);
+""",
+        "ok_php_escapeshellarg.php": """<?php
+$host = $_GET['host'];
+system("ping -c 1 " . escapeshellarg($host));
+""",
+    },
+    "SQLI": {
+        "bad_flask_fstring.py": """
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/user")
+def user():
+    name = request.args.get("name")
+    cur = sqlite3.connect("a.db").cursor()
+    cur.execute(f"select * from users where name = '{name}'")
+    return str(cur.fetchall())
+""",
+        "bad_flask_order_by.py": """
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/list")
+def lst():
+    col = request.args.get("sort")
+    cur = sqlite3.connect("a.db").cursor()
+    cur.execute("select * from users order by " + col)
+    return str(cur.fetchall())
+""",
+        "ok_flask_bound.py": """
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/user2")
+def user2():
+    name = request.args.get("name")
+    cur = sqlite3.connect("a.db").cursor()
+    cur.execute("select * from users where name = ?", (name,))
+    return str(cur.fetchall())
+""",
+        "ok_flask_allowlist_sort.py": """
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+COLS = {"name": "name", "age": "age"}
+
+@app.route("/list2")
+def lst2():
+    col = COLS.get(request.args.get("sort"), "name")
+    cur = sqlite3.connect("a.db").cursor()
+    cur.execute("select * from users order by " + col)
+    return str(cur.fetchall())
+""",
+        "bad_flask_upper_request_alias.py": """
+import sqlite3
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/list3")
+def lst3():
+    QS = request.args
+    col = QS.get("sort")
+    cur = sqlite3.connect("a.db").cursor()
+    cur.execute("select * from users order by " + col)
+    return str(cur.fetchall())
+""",
+        "bad_express_concat.js": """
+const express = require('express')
+const mysql = require('mysql')
+const pool = mysql.createPool({})
+const app = express()
+app.get('/u', (req, res) => {
+  pool.query("select * from users where id = " + req.query.id, (e, rows) => res.json(rows))
+})
+""",
+        "ok_express_placeholder.js": """
+const express = require('express')
+const mysql = require('mysql')
+const pool = mysql.createPool({})
+const app = express()
+app.get('/u2', (req, res) => {
+  pool.query("select * from users where id = ?", [req.query.id], (e, rows) => res.json(rows))
+})
+""",
+        "bad_php_mysqli.php": """<?php
+$id = $_GET['id'];
+$r = mysqli_query($conn, "select * from users where id = '" . $id . "'");
+""",
+        "ok_php_intval.php": """<?php
+$id = intval($_GET['id']);
+$r = mysqli_query($conn, "select * from users where id = " . $id);
+""",
+        "ok_php_real_escape.php": """<?php
+$name = mysqli_real_escape_string($conn, $_GET['name']);
+$r = mysqli_query($conn, "select * from users where name = '" . $name . "'");
+""",
+    },
+    "PATH": {
+        "bad_flask_open.py": """
+import os
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/dl")
+def dl():
+    name = request.args.get("name")
+    with open(os.path.join("/srv/files", name)) as f:
+        return f.read()
+""",
+        "ok_flask_basename.py": """
+import os
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/dl2")
+def dl2():
+    name = os.path.basename(request.args.get("name"))
+    with open(os.path.join("/srv/files", name)) as f:
+        return f.read()
+""",
+        "bad_express_readfile.js": """
+const express = require('express')
+const fs = require('fs')
+const path = require('path')
+const app = express()
+app.get('/f', (req, res) => {
+  res.send(fs.readFileSync(path.join('/srv/files', req.query.name), 'utf8'))
+})
+""",
+        "bad_php_readfile.php": """<?php
+$f = $_GET['f'];
+readfile("/srv/files/" . $f);
+""",
+        "ok_php_basename.php": """<?php
+$f = basename($_GET['f']);
+readfile("/srv/files/" . $f);
+""",
+    },
+    "SSRF": {
+        "bad_flask_requests.py": """
+import requests
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/fetch")
+def fetch():
+    url = request.args.get("url")
+    return requests.get(url).text
+""",
+        "ok_flask_fixed_host.py": """
+import requests
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/fetch2")
+def fetch2():
+    item = int(request.args.get("id"))
+    return requests.get("https://api.example.com/items/%d" % item).text
+""",
+        "bad_express_fetch.js": """
+const express = require('express')
+const app = express()
+app.get('/p', async (req, res) => {
+  const r = await fetch(req.query.url)
+  res.json(await r.json())
+})
+""",
+    },
+    "XSS": {
+        "bad_php_echo.php": """<?php
+echo "<p>Hello " . $_GET['name'] . "</p>";
+""",
+        "ok_php_htmlspecialchars.php": """<?php
+echo "<p>Hello " . htmlspecialchars($_GET['name'], ENT_QUOTES) . "</p>";
+""",
+        "bad_express_send.js": """
+const express = require('express')
+const app = express()
+app.get('/hi', (req, res) => {
+  res.send('<p>Hello ' + req.query.name + '</p>')
+})
+""",
+        "ok_express_json.js": """
+const express = require('express')
+const app = express()
+app.get('/hi2', (req, res) => {
+  res.json({ hello: req.query.name })
+})
+""",
+    },
+    "DESER": {
+        "bad_flask_pickle.py": """
+import pickle
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/load", methods=["POST"])
+def load():
+    return str(pickle.loads(request.data))
+""",
+        "ok_flask_json.py": """
+import json
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/load2", methods=["POST"])
+def load2():
+    return str(json.loads(request.data))
+""",
+        "bad_php_unserialize.php": """<?php
+$o = unserialize($_COOKIE['state']);
+""",
+        "ok_php_unserialize_no_classes.php": """<?php
+$o = unserialize($_COOKIE['state'], ['allowed_classes' => false]);
+""",
+    },
+    "REDIRECT": {
+        "bad_flask_redirect.py": """
+from flask import Flask, redirect, request
+app = Flask(__name__)
+
+@app.route("/go")
+def go():
+    return redirect(request.args.get("next"))
+""",
+        "ok_flask_url_for.py": """
+from flask import Flask, redirect, request, url_for
+app = Flask(__name__)
+
+@app.route("/go2")
+def go2():
+    return redirect(url_for("index"))
+""",
+        "bad_express_redirect.js": """
+const express = require('express')
+const app = express()
+app.get('/go', (req, res) => {
+  res.redirect(req.query.next)
+})
+""",
+    },
+    "JVM_GO": {
+        "CMDI/src/main/java/p/BadExecController.java": """package p;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class BadExecController {
+    @GetMapping("/ping")
+    public String ping(@RequestParam String host) throws Exception {
+        Runtime.getRuntime().exec("ping -c 1 " + host);
+        return "ok";
+    }
+}
+""",
+        "SQLI/src/main/java/p/BadSqlController.java": """package p;
+import java.sql.*;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class BadSqlController {
+    private Connection conn;
+
+    @GetMapping("/user")
+    public String user(@RequestParam String name) throws Exception {
+        Statement st = conn.createStatement();
+        ResultSet rs = st.executeQuery("select * from users where name = '" + name + "'");
+        return rs.toString();
+    }
+}
+""",
+        "SQLI/src/main/java/p/OkSqlController.java": """package p;
+import java.sql.*;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class OkSqlController {
+    private Connection conn;
+
+    @GetMapping("/user2")
+    public String user2(@RequestParam String name) throws Exception {
+        PreparedStatement ps = conn.prepareStatement("select * from users where name = ?");
+        ps.setString(1, name);
+        return ps.executeQuery().toString();
+    }
+}
+""",
+        "PATH/src/main/java/p/BadFileController.java": """package p;
+import java.nio.file.*;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class BadFileController {
+    @GetMapping("/file")
+    public byte[] file(@RequestParam String name) throws Exception {
+        return Files.readAllBytes(Paths.get("/srv/files", name));
+    }
+}
+""",
+        "SSRF/src/main/java/p/BadFetchController.java": """package p;
+import java.net.URL;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class BadFetchController {
+    @GetMapping("/fetch")
+    public String fetch(@RequestParam String url) throws Exception {
+        return new String(new URL(url).openStream().readAllBytes());
+    }
+}
+""",
+        "CMDI/bad_gin_exec.go": """package main
+
+import (
+	"os/exec"
+
+	"github.com/gin-gonic/gin"
+)
+
+func main() {
+	r := gin.Default()
+	r.GET("/run", func(c *gin.Context) {
+		out, _ := exec.Command("sh", "-c", "ls "+c.Query("dir")).Output()
+		c.String(200, string(out))
+	})
+	r.Run()
+}
+""",
+        "SQLI/bad_nethttp_query.go": """package main
+
+import (
+	"database/sql"
+	"net/http"
+)
+
+var db *sql.DB
+
+func user(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	rows, _ := db.Query("select * from users where name = '" + name + "'")
+	defer rows.Close()
+}
+
+func main() {
+	http.HandleFunc("/user", user)
+	http.ListenAndServe(":8080", nil)
+}
+""",
+        "SQLI/ok_nethttp_bound.go": """package main
+
+import (
+	"database/sql"
+	"net/http"
+)
+
+var db2 *sql.DB
+
+func user2(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	rows, _ := db2.Query("select * from users where name = $1", name)
+	defer rows.Close()
+}
+
+func main() {
+	http.HandleFunc("/user2", user2)
+	http.ListenAndServe(":8081", nil)
+}
+""",
+        "PATH/bad_nethttp_readfile.go": """package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+)
+
+func dl(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	b, _ := os.ReadFile(filepath.Join("/srv/files", name))
+	w.Write(b)
+}
+
+func main() {
+	http.HandleFunc("/dl", dl)
+	http.ListenAndServe(":8082", nil)
+}
+""",
+        "PATH/ok_nethttp_base.go": """package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+)
+
+func dl2(w http.ResponseWriter, r *http.Request) {
+	name := filepath.Base(r.URL.Query().Get("name"))
+	b, _ := os.ReadFile(filepath.Join("/srv/files", name))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Write(b)
+}
+
+func main() {
+	http.HandleFunc("/dl2", dl2)
+	http.ListenAndServe(":8083", nil)
+}
+""",
+    },
+
+    "MCP": {
+        "SSRF/bad_mcp_tool_fetch.ts": """import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
+const server = new McpServer({ name: "demo", version: "1.0.0" });
+
+server.tool("fetch_page", { url: z.string() }, async ({ url }) => {
+  const res = await fetch(url, { redirect: "follow" });
+  return { content: [{ type: "text", text: await res.text() }] };
+});
+""",
+        "SSRF/bad_mcp_calltool_dispatch.ts": """import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+
+const server = new Server({ name: "demo", version: "1.0.0" }, { capabilities: { tools: {} } });
+
+async function loadImage(src: string) {
+  const res = await fetch(src);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+async function handleToolCall(name: string, input: Record<string, any>) {
+  if (name === "image") {
+    return loadImage(input.url);
+  }
+  return null;
+}
+
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const { name, arguments: args } = request.params;
+  const out = await handleToolCall(name, args as Record<string, any>);
+  return { content: [{ type: "text", text: String(out) }] };
+});
+""",
+        "SSRF/ok_mcp_tool_fixed_url.ts": """import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+
+const server2 = new McpServer({ name: "demo2", version: "1.0.0" });
+
+server2.tool("status", { verbose: z.boolean() }, async ({ verbose }) => {
+  const res = await fetch("https://status.example.com/api/v2/status.json");
+  return { content: [{ type: "text", text: verbose ? await res.text() : "ok" }] };
+});
+""",
+        "PATH/bad_mcp_tool_readfile.ts": """import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import * as fs from "fs";
+import * as path from "path";
+
+const srv = new McpServer({ name: "files", version: "1.0.0" });
+
+srv.registerTool("read_note", { inputSchema: { name: z.string() } }, async ({ name }) => {
+  const body = fs.readFileSync(path.join("/srv/notes", name), "utf8");
+  return { content: [{ type: "text", text: body }] };
+});
+""",
+        "CMDI/bad_fastmcp_tool_shell.py": """import subprocess
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("demo")
+
+
+@mcp.tool()
+def git_log(branch: str) -> str:
+    return subprocess.check_output("git log " + branch, shell=True).decode()
+""",
+        "SSRF/bad_fastmcp_tool_get.py": """import requests
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("demo")
+
+
+@mcp.tool()
+def fetch(url: str) -> str:
+    return requests.get(url, timeout=5).text
+""",
+        "CMDI/ok_fastmcp_tool_argv.py": """import subprocess
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("demo")
+
+
+@mcp.tool()
+def uptime() -> str:
+    return subprocess.check_output(["uptime"]).decode()
+""",
+    },
+    "PROTO": {
+        "bad_lib_util.js": """function merge(target, source) {
+  for (const key of Object.keys(source)) {
+    if (typeof source[key] === "object" && source[key] !== null) {
+      if (!target[key]) target[key] = {};
+      merge(target[key], source[key]);
+    } else {
+      target[key] = source[key];
+    }
+  }
+  return target;
+}
+
+function set(target, source) {
+  for (const key of Object.keys(source)) {
+    target[key] = source[key];
+    if (typeof source[key] === "object") set(target[key], source[key]);
+  }
+  return target;
+}
+
+module.exports = { merge, set };
+""",
+        "bad_express_merge_body.js": """const express = require("express");
+const { merge } = require("./bad_lib_util");
+const app = express();
+app.use(express.json());
+const settings = {};
+
+app.post("/settings", (req, res) => {
+  merge(settings, req.body);
+  res.json(settings);
+});
+""",
+        "ok_map_set_same_name.js": """const express = require("express");
+const app = express();
+const cache = new Map();
+
+app.get("/remember", (req, res) => {
+  cache.set(req.query.key, req.query.value);
+  const names = Array.from(cache.keys()).sort();
+  res.json(names);
+});
+""",
+    },
 }
 
 
@@ -230,10 +1027,18 @@ def run_rule_variants() -> list[str]:
                 p = root / "grp" / rule / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(body.lstrip("\n"), encoding="utf-8")
+        for cat, files in FLOWS.items():
+            for rel, body in files.items():
+                p = root / "grp" / "flows" / cat / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body.lstrip("\n"), encoding="utf-8")
         analyze(root, out, workers=1)
         found = set()
+        live = set()
         for f in json.loads((out / "findings.json").read_text(encoding="utf-8")):
             s = f["sink"]
+            if f.get("verdict") != "SANITIZED":
+                live.add((s["cat"], (s["repo"] + "/" + s["file"]).replace("\\", "/")))
             found.add((s["rule"], (s["repo"] + "/" + s["file"]).replace("\\", "/")))
         for rule, files in FILES.items():
             for rel in files:
@@ -243,6 +1048,15 @@ def run_rule_variants() -> list[str]:
                     errs.append(f"미탐: {rule} 이 {rel} 에서 나와야 한다")
                 if not _is_bad(rel) and got:
                     errs.append(f"오탐: {rule} 이 {rel} 에서 나오면 안 된다")
+        for grp, files in FLOWS.items():
+            for rel in files:
+                # 묶음 이름이 범주가 아니면(JVM_GO) 경로 첫 폴더가 범주다: "SQLI/src/main/java/…"
+                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP") else grp
+                got = any(c == cat and f.endswith("flows/" + grp + "/" + rel) for c, f in live)
+                if _is_bad(rel) and not got:
+                    errs.append(f"미탐: {cat} 흐름이 {rel} 에서 나와야 한다")
+                if not _is_bad(rel) and got:
+                    errs.append(f"오탐: {cat} 흐름이 {rel} 에서 나오면 안 된다")
     return errs
 
 
@@ -298,7 +1112,7 @@ def main() -> int:
         if _infra_state_action(detail, code) != infra:
             errs.append(f"상태 변경 {detail}: {'인프라 호출로 빼야' if infra else '업무 상태 변경으로 남겨야'} 한다 — {code}")
     errs += run_rule_variants()
-    n = len(TEMPLATE_CASES) + len(STATE_CASES) + sum(len(v) for v in FILES.values())
+    n = len(TEMPLATE_CASES) + len(STATE_CASES) + sum(len(v) for v in FILES.values()) + sum(len(v) for v in FLOWS.values())
     if errs:
         print(f"FAIL {len(errs)}/{n}")
         for e in errs:

@@ -168,7 +168,7 @@ def register(rule, sanitizer) -> None:
     # src: go/lang/security/decompression_bomb.yaml#potential-dos-via-decompression-bomb
     rule('sg-go-dos-1', 'DOS', 'medium', 'go', ['Copy', 'CopyBuffer'], recv=r'^io$', kind='call', args='all', require_source=True, sg_src='go/lang/security/decompression_bomb.yaml#potential-dos-via-decompression-bomb')
     # src: go/lang/security/filepath-clean-misuse.yaml#filepath-clean-misuse
-    rule('sg-go-path-1', 'PATH', 'high', 'go', ['Clean'], recv=r'^filepath$', kind='call', args='all', sg_src='go/lang/security/filepath-clean-misuse.yaml#filepath-clean-misuse')
+    rule('sg-go-path-1', 'PATH', 'high', 'go', ['Clean'], recv=r'^filepath$', kind='call', args='all', require_source=True, sg_src='go/lang/security/filepath-clean-misuse.yaml#filepath-clean-misuse')
     # src: go/lang/security/zip.yaml#path-traversal-inside-zip-extraction
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
     rule('sg-go-path-2', 'PATH', 'medium', 'go', ['Join'], recv=r'^filepath$', kind='call', args=(0,), ctx=r'[\w$.]+\.Name', require_source=True, sg_src='go/lang/security/zip.yaml#path-traversal-inside-zip-extraction')
@@ -239,13 +239,14 @@ def register(rule, sanitizer) -> None:
     # 근사 변환 (표현 못한 조건): pattern-not(구분 불가), pattern-not(비호출), pattern-not-inside
     rule('sg-go-sqli-17', 'SQLI', 'critical', 'go', ['Connect'], recv=r'^pg$', kind='call', args='all', noctx=r'(?:(?<![\w$])Join\s*\()|(?:(?<![\w$])Sprintf\s*\()', require_source=True, sg_src='go/lang/security/audit/sqli/pg-orm-sqli.yaml#pg-orm-sqli')
     # src: go/lang/security/injection/tainted-url-host.yaml#tainted-url-host
-    rule('sg-go-ssrf-1', 'SSRF', 'medium', 'go', ['Get', 'Head', 'Post', 'PostForm'], recv=None, kind='call', args=(0,), require_source=True, sg_src='go/lang/security/injection/tainted-url-host.yaml#tainted-url-host')
+    rule('sg-go-ssrf-1', 'SSRF', 'medium', 'go', ['Get', 'Head', 'Post', 'PostForm'], recv=r'(?i)(^|[.])(http|\w*client|resty|req)$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/injection/tainted-url-host.yaml#tainted-url-host')
     # src: go/lang/security/injection/tainted-url-host.yaml#tainted-url-host
     rule('sg-go-ssrf-2', 'SSRF', 'medium', 'go', ['Get', 'Head', 'Post', 'PostForm'], recv=r'^http$', kind='call', args=(0,), sg_src='go/lang/security/injection/tainted-url-host.yaml#tainted-url-host')
     # src: go/lang/security/injection/tainted-url-host.yaml#tainted-url-host
     rule('sg-go-ssrf-3', 'SSRF', 'medium', 'go', ['NewRequest'], recv=r'^http$', kind='call', args=(1,), ctx='[\'"`][^\'"`\\n]*?((?:(?<![\\w$])(GET|HEAD|POST|POSTFORM)(?![\\w$])))', sg_src='go/lang/security/injection/tainted-url-host.yaml#tainted-url-host')
     # src: go/template/security/ssti.yaml#go-ssti
-    rule('sg-go-ssti-1', 'SSTI', 'critical', 'go', ['Sprintf'], recv=r'^fmt$', kind='call', args=(1,), require_source=True, sg_src='go/template/security/ssti.yaml#go-ssti')
+    rule('sg-go-ssti-1', 'SSTI', 'critical', 'go', ['Sprintf'], recv=r'^fmt$', kind='call', args=(1,), require_source=True,
+         ctx=r'(?i)template|tmpl|[.]Parse[(]', sg_src='go/template/security/ssti.yaml#go-ssti')
     # src: go/lang/security/audit/xss/no-direct-write-to-responsewriter.yaml#no-direct-write-to-responsewriter
     rule('sg-go-xss-1', 'XSS', 'medium', 'go', ['Write'], recv='(^|[.\\\\])\\(\\*[\\w$.\\[\\]()\'\\"]+?\\)$', kind='call', args='all', noctx='^(?=[\\s\\S]*?(?:\\[\\]byte\\(\\s*[[\'"]"][\\s\\S]*?[[\'"]"]\\s*\\)))', require_source=True, sg_src='go/lang/security/audit/xss/no-direct-write-to-responsewriter.yaml#no-direct-write-to-responsewriter')
     # src: go/lang/security/audit/net/wip-xss-using-responsewriter-and-printf.yaml#wip-xss-using-responsewriter-and-printf
@@ -256,7 +257,8 @@ def register(rule, sanitizer) -> None:
     # src: go/lang/security/audit/xss/no-printf-in-responsewriter.yaml#no-printf-in-responsewriter
     rule('sg-go-xss-4', 'XSS', 'medium', 'go', ['Write'], recv=None, kind='call', args=(0,), ctx=r'<[\s\S]*?\s*fmt\.[\w$.]+\(\s*[\s\S]*?\s*\)\s*[\s\S]*?>', require_source=True, sg_src='go/lang/security/audit/xss/no-printf-in-responsewriter.yaml#no-printf-in-responsewriter')
     # src: go/lang/security/injection/raw-html-format.yaml#raw-html-format
-    rule('sg-go-xss-5', 'XSS', 'medium', 'go', ['Fprintf', 'Printf', 'Sprintf'], recv=r'^fmt$', kind='call', args=(0,), sg_src='go/lang/security/injection/raw-html-format.yaml#raw-html-format')
+    rule('sg-go-xss-5', 'XSS', 'medium', 'go', ['Fprintf', 'Printf', 'Sprintf'], recv=r'^fmt$', kind='call', args=(0,),
+         code=r'<[a-zA-Z/!]', sg_src='go/lang/security/injection/raw-html-format.yaml#raw-html-format')
     # src: go/lang/security/audit/xss/no-io-writestring-to-responsewriter.yaml#no-io-writestring-to-responsewriter
     # 근사 변환 (표현 못한 조건): pattern-not(구분 불가)
     rule('sg-go-xss-6', 'XSS', 'medium', 'go', ['WriteString'], recv=r'^io$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/audit/xss/no-io-writestring-to-responsewriter.yaml#no-io-writestring-to-responsewriter')

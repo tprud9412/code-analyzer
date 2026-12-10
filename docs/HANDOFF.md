@@ -695,3 +695,79 @@ A 인증우회 · B 프로토 오염 · D 경로 조작 · E SSRF · F XSS · G 
 | 보고 위치 불일치 | 75506 (sink 는 플랫폼별 래퍼 `executor_unix.go`, 정답은 호출 함수) |
 | 저장소 고유 로직 | 107841, 57176 |
 | dev58 에서 진행 | 45302 (`js-proto-lens-pair`) |
+
+---
+
+## 17. 규칙 고도화 10차 (2026-12-11, d58) — 52/61 → 54/61, 검증 세트(cve3) 기준선
+
+`reg_guard.py c2_d57.json c2_d58f.json` → **놓침 0건**, 새로 잡음 2건 (45302, 77318).
+
+| 지표 | d57 | d58 |
+|---|---|---|
+| strict (cve2) | 52/61 (85%) | **54/61 (89%)** |
+| 수정 후에도 남음 | 14 | 14 (54건 중 13) |
+| findings | 6,410 | 6,259 |
+| 검토 후보 | 8,283 | 8,222 |
+| 정답 파일 밖 후보 | 3,730 | 3,410 |
+| 정답 파일 적중(후보) | 8.6% | 9.5% |
+
+`c2_d58f` = d58 전체 실행 결과에 17.3 의 MCP 후보 필터(최종 후보 목록 단계의 필터)를 적용해 다시 채점한 것.
+필터 자체는 부분 실행 `s58b`(116684·77243·77318·107841·8657)로 같은 결과를 확인했다. 다음 전체 실행(d59)에 포함된다.
+
+### 17.1 검증 세트 cve3 기준선 — **cve2 수치를 그대로 믿지 말 것**
+규칙이 본 적 없는 권고 51건(16.4)에서 d57 은 **strict 9/51 (18%), 그 9건 중 8건은 수정 후에도 남는다.**
+cve2 의 85~89% 에는 61건에 맞춰 다듬은 몫이 섞여 있다. 미탐 42건을 유형별로 나눠 보면:
+
+| 원인 | 건수(대략) | 예 |
+|---|---|---|
+| 라이브러리 내부 로직 (살균기 우회·검증 집합 누락·샌드박스 탈출) | 20+ | DOMPurify, jackson 타입 검증기, cross-spawn 이스케이프, seroval, enclave |
+| 진입점/입력 지점을 몰라 버려짐 | 5 | MCP 서버 도구 핸들러 (137188, 95855 …) |
+| sink 는 알지만 호출자 없는 공개 함수라 버려짐 | 3 | Laravel `Http::get($url)` 을 받는 공개 메서드 |
+| sink 누락 | 5 | SSViewer::fromString, Symfony Filesystem::copy(URL), squirrel OrderBy, OGR SetAttributeFilter |
+| 범주가 틀리게 보고 | 2 | Go SQL 을 `fmt.Sprintf` → SSTI 로 보고 |
+| 인가 로직 (IDOR, 서브라우터 인가 누락) | 5 | django-cms, portainer |
+
+**첫 줄은 패턴 분석기로 잡을 수 없다.** 유형 단위로 메울 수 있는 둘째~다섯째 줄만 이번(d58)과 다음(d59) 묶음에서 다뤘다.
+'호출자 없는 공개 함수의 URL 파라미터' 는 되살리면 내부 API 클라이언트 호출 100건 안팎이 따라 나와 (정탐 1~2건) 하지 않았다.
+
+**cve2 의 일부 STRICT 는 우연이다.** axios 2건(101909, 67316)은 `getTunnelingAgent()` 를 '재귀 병합 함수' 로 잘못 본 finding 이
+정답 함수 안에 떨어져 채점된 것이고, 수정 후에도 그대로 나온다 (실제 수정은 옵션 처리 전반의 강화라 패턴이 없다).
+
+### 17.2 새로 잡는 것 (가산적)
+- **MCP 서버 진입점** (`frameworks.py`): TS `server.setRequestHandler(CallToolRequestSchema, …)`, `server.tool("name", schema, fn)`,
+  `registerTool/registerResource/registerPrompt`, FastMCP TS `addTool({ name, execute })`; Python `@mcp.tool()`, `@server.call_tool()` 등.
+  도구 인자는 클라이언트(모델·원격 호출자)가 정하므로 값 추적의 입력 지점이다. 2026 년 권고에서 MCP 서버 비중이 크다.
+- **`js-proto-lens-pair`**: 같은 동적 키로 읽기와 화살표 setter 를 함께 돌려주는 렌즈/접근자 (`get: o => o[k], set: (o, v) => (o[k] = v)`).
+  CVE-2026-45302. `__proto__`/constructor 가드가 있으면 넘어간다.
+- **`auth-fail-open-unset-secret` 변형**: `if self._token_verifier: app.add_middleware(AuthenticationMiddleware, …)` —
+  검증기가 설정됐을 때만 인증 미들웨어를 단다 (CVE-2026-77318). 블록 밖에서 같은 값을 받는 보안 미들웨어를 항상 달면 넘어간다
+  (수정본이 그 형태 → post 사라짐).
+- **`redirect-prefix-only-check`**: 리다이렉트 대상을 `startswith("/")` 로만 검증 (`//host` 통과, CWE-601). Python/JS/Java/PHP/Go.
+  같은 함수에 `//` 확인·호스트 파싱·정규식·허용 목록이 하나라도 있으면 넘어간다. cve3 77433 (Kiwi TCMS) 유형.
+- **`php-twig-dangerous-callable`**: `new TwigFilter('unserialize', 'unserialize')` — 위험 함수를 템플릿 필터로 노출. cve3 59192 유형.
+- sink 보강: `pickle5`/`cloudpickle`, `ClientSession()/AsyncClient()` 수신자, `yaml_parse`(PHP).
+- sanitizer `py-const-map-get`: `COLS.get(입력, "name")` — 모듈 수준 사전 리터럴로만 정의되고 다시 대입되지 않는 대문자 이름에만
+  (요청 객체 별칭 `QS = request.args` 는 해당 없음 — 변형 테스트에 반례 있음).
+
+### 17.3 노이즈 축소
+- **'재귀 병합 함수' 판정 바로잡음** (`js-proto-merge` 후보 −194): 동적 키 대입 + 아무 지역 변수만 있으면 병합 함수로 봐서
+  `handler()` · `load()` · `validate()` · `md5.update()` 호출까지 프로토타입 오염으로 보고했다. 이제 자기 재귀이거나
+  동적 키가 for-in/for-of/forEach/Object.keys 의 반복 변수일 때만. 이름만 같은 내장 메서드(`cache.set(k, v)`, `xs.sort()`)도 제외.
+- **이식 규칙 4개가 원 규칙보다 훨씬 넓었다** (Go 저장소에서만 드러남): `sg-go-ssti-1` 은 `fmt.Sprintf` 전부 → 템플릿 맥락일 때만,
+  `sg-go-xss-5` 는 포맷 문자열에 HTML 태그가 있을 때만, `sg-go-ssrf-1` 은 HTTP 클라이언트 수신자만 (`rec.Header().Get` 제외),
+  `sg-go-path-1` 은 외부 입력 확인 시에만.
+- `php-var-func` / `php-callback`: 호출 대상을 외부가 정할 때만 (`$next($query)` 미들웨어 파이프라인 420건/저장소).
+- **MCP 진입점의 목록성 후보 제외** (`candidates._mcp_inventory_noise`): MCP 는 경로별 인가 구조가 아니라서 진입점마다 만드는
+  '기본 인가 확인' 과 업무 흐름 휴리스틱(STATE_SKIP/RACE/MASS_ASSIGN) 후보를 내지 않는다. 빼지 않으면 후보가 +536 늘어난다.
+- `php-sql-raw-param`: 값 자리(비교 연산자·LIKE·괄호 뒤)에 끼워질 때만 — 예외 메시지의 "… where …" 문장 제외.
+
+### 17.4 버그·성능
+- **무한 루프**: `_lens_setter` 의 `while rest[:1] in "({"` — 빈 문자열은 어떤 문자열에도 `in` 이 참이라 줄 끝의 `=> {` 에서 멈췄다.
+  변형 테스트(MCP 사례)가 잡았다. 문자열 스캔 루프의 종료 조건에 `rest and …` 를 반드시 넣을 것.
+- **`resolve._own_methods`**: 호출마다 클래스의 메서드 전체를 훑어 구현체가 많은 PHP 저장소(janephp)에서 호출 엣지 단계만 10분 넘게 걸렸다.
+  클래스별 이름 → 메서드 색인으로 (결과·순서 동일).
+- 분석이 멈춘 것 같으면 `CA_WATCHDOG_SEC=40` 으로 돌려 `<out>/hang_trace.txt` 를 본다.
+
+### 17.5 테스트
+- `tests/sink_variants_test.py` (새로): 호출 단위 sink 변형 228건 (PATH/SSRF/DESER/CMDI/CODE/SSTI/XXE/REDIRECT/XSS/SQLI × 5개 언어).
+- `tests/variants_test.py`: 126건으로 확장 — 요청→sink 흐름 변형(`FLOWS`), Java/Go, MCP, 프로토 병합 이름 충돌.

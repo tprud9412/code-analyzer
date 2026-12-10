@@ -236,8 +236,13 @@ rule("php-orderby-input", "SQLI", "medium", "php", ["orderBy", "order_by", "orde
 rule("php-backtick", "CMDI", "critical", "php", ["`backtick`"], kind="shell", args="all")
 rule("php-eval", "CODE", "critical", "php", ["eval", "assert"], recv="")
 rule("php-create-function", "CODE", "critical", "php", ["create_function"], recv="", args="all")
-rule("php-var-func", "CODE", "high", "php", name_re=r"^\$\w+$", recv="", args="all")
-rule("php-callback", "CODE", "high", "php", ["call_user_func", "call_user_func_array"], recv="")
+rule("php-var-func", "CODE", "high", "php", name_re=r"^\$\w+$", recv="", args="all", require_source=True)
+rule("php-callback", "CODE", "high", "php", ["call_user_func", "call_user_func_array"], recv="", require_source=True)
+# 템플릿 엔진에 위험한 PHP 함수를 필터/함수로 그대로 노출: new TwigFilter('unserialize', 'unserialize')
+# 템플릿에 들어가는 값은 요청 데이터인 경우가 많아, 필터가 곧 역직렬화·명령 실행 통로가 된다 (CWE-502/94).
+rule("php-twig-dangerous-callable", "DESER", "high", "php", ["TwigFilter", "TwigFunction", "Twig_SimpleFilter", "Twig_SimpleFunction",
+                                                          "Twig_Filter", "Twig_Function"],
+     recv="new", kind="new", always=True, code=r"""['"](unserialize|system|exec|shell_exec|passthru|popen|proc_open|eval|assert|call_user_func|call_user_func_array|create_function|file_get_contents|file_put_contents|unlink|include|require)['"]\s*[,)]""")
 rule("php-preg-e", "CODE", "high", "php", ["preg_replace"], recv="", args=[1, 2], code=r"/[a-z]*e[a-z]*['\"]\s*,")
 rule("php-xxe", "XXE", "high", "php", ["simplexml_load_string", "loadXML", "load", "simplexml_load_file"],
      args=[0], code=r"LIBXML_NOENT|LIBXML_DTDLOAD")
@@ -279,6 +284,8 @@ rule("php-guzzle", "SSRF", "high", "php", ["get", "post", "put", "delete", "patc
                                             "postAsync", "requestAsync"], recv=r"(?i)(client|guzzle|http)",
      args=[0, 1])
 rule("php-unserialize", "DESER", "critical", "php", ["unserialize"], recv="", nocode=r"allowed_classes['\"]?\s*=>\s*false")
+# yaml 확장은 !php/object 태그로 객체를 되살린다 (yaml.decode_php=0 이 아니면)
+rule("php-yaml-parse", "DESER", "high", "php", ["yaml_parse", "yaml_parse_file", "yaml_parse_url"], recv="")
 rule("php-header-location", "REDIRECT", "medium", "php", ["header"], recv="", code=r"(?i)location")
 rule("php-redirect", "REDIRECT", "medium", "php", ["redirect", "away"], args="all")
 # Laravel redirect()->to($url) / Redirect::to($url) / redirect()->intended($url)
@@ -340,7 +347,7 @@ rule("py-eval", "CODE", "critical", "python", ["eval", "exec", "compile"], recv=
 rule("py-reflect", "REFLECT", "medium", "python", ["getattr", "__import__", "import_module"],
      recv=r"^(|importlib)$", args="all", require_source=True)
 rule("py-pickle", "DESER", "critical", "python", ["loads", "load", "Unpickler"],
-     recv=r"^(pickle|cPickle|_pickle|dill|marshal|shelve|jsonpickle)$")
+     recv=r"^(pickle|cPickle|_pickle|pickle5|dill|cloudpickle|marshal|shelve|jsonpickle)$")
 rule("py-jsonpickle", "DESER", "critical", "python", ["decode"], recv=r"^jsonpickle$")
 rule("py-yaml", "DESER", "high", "python", ["load", "load_all", "unsafe_load"], recv=r"^yaml$",
      nocode=r"SafeLoader|safe_load|CSafeLoader")
@@ -387,7 +394,8 @@ rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "
      # SQLAlchemy db.session.get(Model, id) / db.session.delete(obj) 는 HTTP 가 아니다
      unless_recv=r"(?i)(^|\.)(db|database|orm|sa)\.session$|^db_?session$",
      recv=r"(?i)(^|\.)_?(requests|httpx|sess|session|s|client|http|aiohttp|ac|aclient|async_client|http_client|"
-          r"urllib3|pool|pool_manager)$|^(Session|Client|AsyncClient|PoolManager|ClientSession)$", require_source=True)
+          r"urllib3|pool|pool_manager)$|^(Session|Client|AsyncClient|PoolManager|ClientSession)$|"
+          r"(ClientSession|AsyncClient|Client|Session)\([^()]*\)$", require_source=True)     # aiohttp.ClientSession().get(url)
 rule("py-requests-req", "SSRF", "high", "python", ["request"], recv=r"(?i)(requests|httpx|session|client|http)",
      args=[1])
 rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$", require_source=True)
@@ -1043,6 +1051,11 @@ sanitizer("php-basename", "php", ["basename"], {"PATH", "LFI"})
 sanitizer("py-num", "python", ["int", "float", "bool", "UUID", "Decimal"], NUMERIC, recv=r"^(|uuid|decimal)$")
 # len(x): 결과는 정수 — 주입 값이 될 수 없고, 요청 크기에 비례할 뿐이라 반복 횟수 증폭(DoS)도 아님
 sanitizer("py-len", "python", ["len"], NUMERIC | {"DOS"}, recv=r"^$")
+# 상수 사전으로 매핑한 값: COLS.get(입력, "name") 의 결과는 사전에 적힌 값(또는 기본값)이지 입력이 아니다.
+# 이름만으로는 요청 객체 별칭(QS = request.args)과 구분할 수 없으므로, 분석 대상에서 '모듈 수준에 사전 리터럴로만 정의되고
+# 함수 안에서 다시 대입되지 않는 대문자 이름'으로 확인된 것(CONST_MAP_NAMES, 역추적 시작 때 채움)에만 적용한다.
+CONST_MAP_NAMES: set = set()
+sanitizer("py-const-map-get", "python", ["get"], NUMERIC | {"HEADER", "DESER", "XXE"}, recv=r"^[A-Z][A-Z0-9_]+$")
 sanitizer("py-shell", "python", ["quote"], {"CMDI"}, recv=r"^(shlex|pipes)$")
 sanitizer("py-nosql-str", "python", ["str"], {"NOSQLI"}, recv=r"^$")       # str() 이면 연산자 객체가 될 수 없음
 sanitizer("py-sqla-builder", "python", ["select", "insert", "update", "delete", "where", "filter", "filter_by", "values",
@@ -1327,6 +1340,8 @@ def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
         if s["recv"] is not None and not _rx(s["recv"]).search(call.get("recv", "")):
             continue
         if s["text"] and not _rx(s["text"]).search(call.get("text", "")):
+            continue
+        if s["id"] == "py-const-map-get" and call.get("recv", "") not in CONST_MAP_NAMES:
             continue
         return s
     return custom_sanitizer(call, cat)

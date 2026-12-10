@@ -2124,6 +2124,7 @@ class Graph:
         self._optional_sig_sinks()
         self._optional_authz_sinks()
         self._fail_open_secret_sinks()
+        self._redirect_weak_prefix_sinks()
         self._deviant_guard_sinks()
         self._decl_sibling_authz_sinks()
         self._auth_cache_partial_key_sinks()
@@ -2840,6 +2841,77 @@ class Graph:
         if n:
             print(f"[graph] 상속 속성으로 내려가는 병합 함수 {n}개")
 
+    @staticmethod
+    def _lens_setter(line: str):
+        """'… => (X[K] = v)' / '=> { X[K] = v }' / '=> X[K] = v' 에서 (X, K). 아니면 None. (문자열 스캔)"""
+        a = line.find("=>")
+        while a >= 0:
+            rest = line[a + 2:].lstrip()
+            while rest and rest[0] in "({":            # 빈 문자열은 어떤 문자열에도 "in" 이 참이다 → 줄 끝의 "=> {" 에서 무한 루프
+                rest = rest[1:].lstrip()
+            i = 0
+            while i < len(rest) and (rest[i].isalnum() or rest[i] in "_$."):
+                i += 1
+            if i and rest[i:i + 1] == "[":
+                depth, j = 1, i + 1
+                while j < len(rest) and depth:
+                    depth += 1 if rest[j] == "[" else -1 if rest[j] == "]" else 0
+                    j += 1
+                tail = rest[j:].lstrip()
+                if depth == 0 and tail.startswith("=") and not tail.startswith(("==", "=>")):
+                    return rest[:i], rest[i + 1:j - 1].strip()
+            a = line.find("=>", a + 2)
+        return None
+
+    def _proto_lens_pair_sinks(self, seen_line: set) -> None:
+        n = 0
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
+                continue
+            if self._NONPROD_PATH.search(fn["file"]):
+                continue
+            src = self._fn_src(fn) or ""
+            if "=>" not in src or "return" not in src or "[" not in src:
+                continue
+            lines = src.split("\n")
+            for i, ln in enumerate(lines):
+                got = self._lens_setter(ln)
+                if not got:
+                    continue
+                obj, key = got
+                if not key or key[0] in "'\"`0123456789" or not obj:
+                    continue                               # 고정 키
+                read = obj + "[" + key + "]"
+                # 같은 반환 식(위로 4줄 이내)에 같은 키로 읽은 값이 함께 있어야 한다 (읽기 + 쓰기 쌍)
+                near = lines[max(0, i - 4):i] + [ln.split("=>", 1)[0]]
+                def _is_read(x: str) -> bool:
+                    k = x.find(read)
+                    if k < 0:
+                        return False
+                    t = x[k + len(read):].lstrip()
+                    return not (t.startswith("=") and not t.startswith("=="))
+                if not any(_is_read(x) for x in near):
+                    continue
+                if not any("return" in x for x in lines[max(0, i - 5):i + 1]):
+                    continue
+                ftext = "\n".join(self._file_lines(fn["repo"], fn["file"]) or [])
+                if self._pp_guards(src, ftext, fn["repo"]) or "hasOwn" in src or "Object.create(null)" in src:
+                    continue
+                line = (fn.get("line") or 1) + i
+                if (fid, line, "PROTO") in seen_line:
+                    break
+                seen_line.add((fid, line, "PROTO"))
+                self.sinks.append({"fid": fid, "rule": "js-proto-lens-pair", "cat": "PROTO", "sev": "high",
+                                   "file": fn["file"], "line": line, "repo": fn["repo"], "args": [],
+                                   "require_source": False, "lib_fallback": True, "code": ln.strip()[:200],
+                                   "detail": f"{fn['name']}() 가 {read} 로 읽은 값과 같은 키로 쓰는 설정자를 한 쌍으로 돌려준다 — "
+                                             f"호출자가 읽은 값으로 내려간 뒤 설정자로 쓰므로 키가 '__proto__' 면 Object.prototype 에 "
+                                             f"쓰게 된다. 위험 키(__proto__/constructor/prototype) 거부가 없다 (CWE-1321)"})
+                n += 1
+                break
+        if n:
+            print(f"[graph] 동적 키 읽기/쓰기 쌍(lens) {n}개")
+
     # 동적 키로 쓰는 상태 컨테이너 (CodeQL js/prototype-polluting-assignment — 키 출처만으로 보고)
     _PSK_WRITE = re.compile(r"^([\w$.]+)\[([\w$.]+)\]$")
     _PSK_PLAIN = re.compile(r"^\{\s*\}$|^new\s+[\w$.]+\s*\(")   # 객체를 담는 초기화 (배열·Map 은 _PSK_UNSAFE_OUT 에서 제외)
@@ -3285,7 +3357,8 @@ class Graph:
                  "quote(", "real_escape_string(", "addslashes(", "in_array(", "preg_match(", "absint(", "filter_var(",
                  "sanitize", "prepare(", "bindparam(", "bindvalue(", "(bool)", "array_key_exists(", "is_int(", "checkdate(",
                  "strtotime(", "date(", "datetime", "preg_replace(", "htmlspecialchars(", "md5(", "sha1(", "hash(")
-    _PSR_SQL = (("select ", " from"), ("update ", " set "), ("insert into", ""), ("delete from", ""), (" where ", ""))
+    # ' where ' 단독은 SQL 이 아닌 영어 문장(예외 메시지)에도 나온다 → 문장 틀이 갖춰진 것만
+    _PSR_SQL = (("select ", " from"), ("update ", " set "), ("insert into", ""), ("delete from", ""))
     _PSR_SAFE_TYPES = ("int", "float", "bool", "array", "datetime", "datetimeinterface", "?int", "?float", "?bool")
 
     def _php_sql_raw_param_sinks(self, seen_line: set) -> None:
@@ -3317,6 +3390,11 @@ class Graph:
                         continue
                     l2 = ln.lower()
                     if not any(a in l2 and b in l2 for a, b in self._PSR_SQL):
+                        continue
+                    # 값 자리에 들어가야 한다: 바로 앞이 비교 연산자·LIKE·괄호·쉼표 ("Select '$x' from the list" 같은 문장 제외)
+                    fm = next(f for f in forms if f in ln)
+                    prev = l2[:ln.find(fm)].rstrip(" '" + chr(34) + chr(92))      # 연결형은 SQL 따옴표(')가 앞에 온다
+                    if not prev.endswith(("=", ">", "<", "like", "(", ",")):
                         continue
                     hit = (i, ln)
                     break
@@ -3697,6 +3775,7 @@ class Graph:
         self._proto_lookup_target_sinks(seen_line)
         self._proto_nested_assign_sinks(seen_line)
         self._proto_inherited_descend_sinks(seen_line)
+        self._proto_lens_pair_sinks(seen_line)
         self._proto_inherited_walk_sinks(seen_line)
         self._proto_destructure_gadget_sinks(seen_line)
         self._proto_path_splitter_sinks(seen_line)
@@ -3730,19 +3809,29 @@ class Graph:
             calls = self._calls_by_caller.get(fid, [])
             recursive = any(c["name"] == fn["name"] for c in calls)
             guard = any(re.search(r"__proto__|constructor|prototype|hasOwnProperty|Object\.create\(null\)", a.get("text", ""))
-                        for v in asg.values() for a in v) or any("__proto__" in c["code"] for c in calls) or                 bool(re.search(r"__proto__|['\"]constructor['\"]|['\"]prototype['\"]", self._fn_src(fn)))      # if (key !== '__proto__') 조건 검사
+                        for v in asg.values() for a in v) or any("__proto__" in c["code"] for c in calls) or \
+                                bool(re.search(r"__proto__|['\"]constructor['\"]|['\"]prototype['\"]", self._fn_src(fn)))      # if (key !== '__proto__') 조건 검사
             if not guard:       # 모듈 상수 차단 집합: const FORBIDDEN = new Set(['__proto__', ...]); if (FORBIDDEN.has(key)) continue
                 guard = "__proto__" in self._pp_guards(self._fn_src(fn), "\n".join(self._file_lines(fn["repo"], fn["file"])), fn["repo"])
             looped = any(re.search(r"(for\s*\(|forEach|Object\.(keys|entries))", c["code"]) for c in calls) or \
                 any(v for v in asg if v not in keyed and not v.startswith("<"))
+            # 병합 성격: 자기 자신을 다시 부르거나, 동적 키가 '원본의 키를 도는 반복 변수' 여야 한다.
+            # (동적 키 대입 + 아무 지역 변수만으로 병합 함수로 보면 handler()/load()/validate() 호출까지 걸린다)
+            if looped and not recursive and not guard:
+                looped = self._key_is_loop_var(self._fn_src(fn) or "", keyed)
             if (recursive or looped) and not guard:
                 merge_fns[(fn["repo"], fn["name"])] = fid
         for call in self.calls:
             fn = self.funcs.get(call["caller"])
             if not fn:
                 continue
-            if fn["lang"] in ("typescript", "tsx", "javascript") and (fn["repo"], call["name"]) in merge_fns and                     merge_fns[(fn["repo"], call["name"])] != fn["id"]:
+            if fn["lang"] in ("typescript", "tsx", "javascript") and (fn["repo"], call["name"]) in merge_fns and \
+                    merge_fns[(fn["repo"], call["name"])] != fn["id"]:
                 hits = [i for i, a in enumerate(call["args"]) if not a["literal"]]
+                # 이름만 같은 내장 메서드 호출 (cache.set(k, v) · xs.sort() · re.exec(s)) 은 저장소의 병합 함수 set()/sort() 가 아니다
+                if call.get("recv") and call["name"] in self._BUILTIN_METHOD_NAMES and \
+                        not self.funcs[merge_fns[(fn["repo"], call["name"])]].get("cls"):
+                    hits = []
                 if hits and (fn["id"], call["line"], "PROTO") not in seen_line:
                     seen_line.add((fn["id"], call["line"], "PROTO"))
                     self.sinks.append({"fid": fn["id"], "rule": "js-proto-merge", "cat": "PROTO", "sev": "high", "file": fn["file"],
@@ -3938,7 +4027,8 @@ class Graph:
                                       r"getNodeName\(\)|getTagName\(\)|getLocalName\(\))\s*$", text) and \
                         self._java_body_handler(fn):
                     cat, rule, sev = "XSS", "java-return-param", "medium"
-                elif fn["lang"] == "python" and self._flask_like(fn) and not self._PY_NON_HTML_RET.match(text) and                         not self._from_db(fn, text):
+                elif fn["lang"] == "python" and self._flask_like(fn) and not self._PY_NON_HTML_RET.match(text) and \
+                        not self._from_db(fn, text):
                     # Flask/Django: 핸들러가 돌려준 문자열은 text/html 응답 본문 → 외부 값이 이스케이프 없이 들어가면 XSS
                     cat, rule, sev = "XSS", "py-return-body", "medium"
                 if not cat or (fid, a["line"], cat) in seen_line:
@@ -4070,7 +4160,8 @@ class Graph:
             tainted |= {v for v, lst in (fn.get("assigns") or {}).items() for a in lst if a.get("sources")}
             for c in self._calls_by_caller.get(fid, []):
                 recv = c.get("recv") or ""
-                if (recv and self._LS_RECV.search(recv) or (not recv and c.get("name") in ("error_log", "syslog"))) and                         any(a.get("sources") or set(a.get("idents") or []) & tainted for a in c.get("args") or []):
+                if (recv and self._LS_RECV.search(recv) or (not recv and c.get("name") in ("error_log", "syslog"))) and \
+                        any(a.get("sources") or set(a.get("idents") or []) & tainted for a in c.get("args") or []):
                     out[fn["repo"]].append({"fid": fid, "repo": fn["repo"], "file": fn["file"], "line": c["line"],
                                             "code": (c.get("code") or "")[:160]})
                     break
@@ -5068,6 +5159,102 @@ class Graph:
     _FOS_DENY = ("raise ", "abort(", ".close(", "return ", "HTTPException", "401", "403", "Unauthorized", "Forbidden")
     _FOS_ORIGIN = ("getenv", "environ", "config", "settings", "Config", "Settings", "= None", "os.env")
 
+    # 리다이렉트 대상 이름 (path 는 파일 경로에도 쓰여 제외)
+    _RWP_NAMES = ("next", "redirect", "redir", "return", "url", "uri", "target", "dest", "goto", "continue", "back", "callback",
+                  "location", "referer", "referrer", "forward")
+    # 같은 함수에 이 중 하나라도 있으면 '/' 접두사 외의 검증이 있다고 본다
+    _RWP_STRONG = ("QQ//", "'//", "`//", "url_has_allowed_host_and_scheme", "is_safe_url", "urlparse", "urlsplit", "netloc", "new url(", "parse_url",
+                   "url.parse", "uri.create", "gethost", "hostname", ".host", "re.match", "re.search", "re.fullmatch", "regexp",
+                   ".test(", "preg_match", "matchstring", ".matches(", "allowed", "whitelist", "allowlist", "[1]", "charat(1)",
+                   "QQ/BSBS", "is_safe", "issafe", "safe_redirect", "saferedirect", "is_relative", "isrelative")
+    _RWP_REQ = ("request.", ".get[", ".get.get", ".args", "query_params", "req.", "searchparams", "$_get", "$_request", "$request",
+                "getparameter", "@requestparam", ".query(", "formvalue", "r.url", "ctx.query", "params.")
+
+    def _redirect_weak_prefix_sinks(self) -> None:
+        """리다이렉트 대상을 '/' 로 시작하는지만 확인: `//evil.example` (프로토콜 상대 URL) 과 역슬래시 변형 이 통과한다 (CWE-601).
+        같은 함수에 호스트 파싱·`//` 확인·정규식·허용 목록 등 다른 검증이 하나라도 있으면 넘어간다."""
+        n = 0
+        strong = tuple(x.replace("QQ", chr(34)).replace("BSBS", chr(92) * 2) for x in self._RWP_STRONG)
+        for fid, fn in self.funcs.items():
+            lang = fn.get("lang")
+            if fn.get("kind") == "file" or lang not in ("python", "javascript", "typescript", "java", "kotlin", "php", "go") or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn) or ""
+            low = body.lower()
+            if "redirect" not in low and "location" not in low:
+                continue
+            if any(x in low.split(chr(10), 1)[-1] for x in strong):      # 선언 줄 제외 (함수 이름이 safe_redirect 인 경우)
+                continue
+            params = {str(x).lstrip("$*&").split(":")[0].split("=")[0].strip().lower() for x in fn.get("params", [])}
+            for i, ln in enumerate(body.split("\n")):
+                var = None
+                for tok in (".startswith(", ".startsWith("):
+                    k = ln.find(tok)
+                    if k > 0 and ln[k + len(tok):k + len(tok) + 3] in ('"/"', "'/'"):
+                        j = k
+                        while j > 0 and (ln[j - 1].isalnum() or ln[j - 1] in "_$.>-"):
+                            j -= 1
+                        var = ln[j:k]
+                for tok in ("str_starts_with(", "strings.HasPrefix("):
+                    k = ln.find(tok)
+                    if k >= 0:
+                        inner = ln[k + len(tok):].split(")")[0]
+                        parts = [x.strip() for x in inner.split(",")]
+                        if len(parts) == 2 and parts[1] in ('"/"', "'/'"):
+                            var = parts[0]
+                if not var:
+                    continue
+                leaf = var.replace("->", ".").rsplit(".", 1)[-1].lstrip("$").lower()
+                if not any(w in leaf for w in self._RWP_NAMES) or "path" in leaf:
+                    continue
+                if not (any(x in low for x in self._RWP_REQ) or leaf in params):
+                    continue
+                line = fn["line"] + i
+                self.sinks.append({"fid": fid, "rule": "redirect-prefix-only-check", "cat": "REDIRECT", "sev": "medium",
+                                   "file": fn["file"], "line": line, "repo": fn["repo"], "args": [], "lib_fallback": True,
+                                   "require_source": False, "code": ln.strip()[:200],
+                                   "detail": f"리다이렉트 대상 {var} 을 '/' 로 시작하는지만 확인 — '//host' (프로토콜 상대 URL) 와 "
+                                             f"'/' 뒤 역슬래시 변형이 통과해 외부 사이트로 보낼 수 있다. 두 번째 문자까지 확인하거나 "
+                                             f"호스트를 파싱해 허용 목록과 비교해야 한다 (CWE-601)"})
+                n += 1
+                break
+        if n:
+            print(f"[graph] '/' 접두사만 확인하는 리다이렉트 검증 {n}개")
+
+    _BUILTIN_METHOD_NAMES = frozenset((
+        "set", "get", "has", "delete", "add", "clear", "sort", "exec", "test", "push", "pop", "shift", "unshift", "map", "filter",
+        "forEach", "reduce", "find", "slice", "splice", "concat", "join", "keys", "values", "entries", "call", "apply", "bind",
+        "then", "catch", "finally", "replace", "split", "match", "includes", "indexOf", "append", "getAll", "toString"))
+
+    @staticmethod
+    def _key_is_loop_var(src: str, keyed: list) -> bool:
+        """keyed = ['target[key]', …] 의 키가 for-in/for-of/forEach/Object.keys·entries 반복 변수인가. (문자열 스캔)"""
+        flat = " ".join(src.split())
+        for k in keyed:
+            key = k[k.find("[") + 1:-1]
+            if not key.replace("_", "a").replace("$", "a").isalnum():
+                continue
+            for head in ("for (const ", "for (let ", "for (var ", "for(const ", "for(let ", "for(var ", "for await (const "):
+                pos = flat.find(head)
+                while pos >= 0:
+                    seg = flat[pos + len(head):pos + len(head) + 80]
+                    decl = seg.split(" in ")[0] if " in " in seg else seg.split(" of ")[0] if " of " in seg else ""
+                    names = decl.replace("[", " ").replace("]", " ").replace(",", " ").split()
+                    if key in names:
+                        return True
+                    pos = flat.find(head, pos + 1)
+            for head in (".forEach(", ".map(", ".reduce("):
+                pos = flat.find(head)
+                while pos >= 0:
+                    seg = flat[pos + len(head):pos + len(head) + 60].split("=>")[0].split("{")[0]
+                    names = seg.replace("(", " ").replace(")", " ").replace("[", " ").replace("]", " ").replace(",", " ").split()
+                    if key in names and "Object." in flat[max(0, pos - 60):pos] + flat[pos:pos + 10]:
+                        return True
+                    if key in names and head == ".forEach(":
+                        return True
+                    pos = flat.find(head, pos + 1)
+        return False
+
     def _fail_open_secret_sinks(self) -> None:
         """if SECRET: (요청 값과 SECRET 비교 → 거부) 형태에서 SECRET 미설정 시 거부 분기가 없는 Python 함수.
         같은 함수에 `if not SECRET:` 로 거부하는 분기가 있거나 else/elif 가 붙어 있으면 fail-closed 로 보고 넘어간다."""
@@ -5103,8 +5290,17 @@ class Graph:
                 btxt = "\n".join(blk)
                 cmp_ = any(f in btxt for f in ("!= " + name, "== " + name, name + " !=", name + " ==")) or \
                     ("compare_digest(" in btxt and name in btxt)
-                if not cmp_ or not any(d in btxt for d in self._FOS_DENY):
+                # 변형: 검증기/비밀값이 설정됐을 때만 인증 미들웨어를 단다 — if self._token_verifier: app.add_middleware(AuthenticationMiddleware, …)
+                reg = "add_middleware(" in btxt and "uth" in btxt
+                if not reg and (not cmp_ or not any(d in btxt for d in self._FOS_DENY)):
                     continue
+                if reg:
+                    # 블록 밖에서 같은 값을 받는 보안 미들웨어를 항상 다는 경우는 미설정 처리가 그 미들웨어에 있다
+                    rest = chr(10).join(lines[:i] + lines[j:]).replace(chr(10), " ")
+                    segs = rest.split("add_middleware(")[1:]
+                    if any(name in sg[:200] or any(w in sg[:60].lower() for w in ("secur", "guard", "protect", "requireauth"))
+                           for sg in segs):
+                        continue
                 if ("if not " + name) in body or (name + " is None") in body:
                     continue                               # 미설정이면 거부/별도 처리
                 if "." not in name:
@@ -5113,14 +5309,19 @@ class Graph:
                     if not org or not any(o in l for l in org for o in self._FOS_ORIGIN):
                         continue                           # 설정에서 오는 모듈 상수만 (지역 변수·파라미터 제외)
                 line = (fn.get("line") or 1) + i
-                if any(x.get("rule") == "auth-fail-open-unset-secret" and x.get("fid") == fid for x in self.sinks):
-                    break
+                if any(x.get("rule") == "auth-fail-open-unset-secret" and
+                       (x.get("fid") == fid or (x.get("file"), x.get("line"), x.get("repo")) == (fn["file"], line, fn["repo"]))
+                       for x in self.sinks):
+                    break                                  # 같은 줄을 감싸는 바깥/안쪽 함수가 둘 다 걸리는 중복 방지
                 self.sinks.append({"fid": fid, "rule": "auth-fail-open-unset-secret", "cat": "AUTH", "sev": "high",
                                    "file": fn["file"], "line": line, "repo": fn["repo"], "args": [],
                                    "lib_fallback": True, "code": st[:200],
-                                   "detail": f"{fn['name']}() 는 {name} 이 설정돼 있을 때만 요청의 토큰을 비교한다 — 설정하지 않으면 "
-                                             f"검사 블록이 통째로 건너뛰어져 누구나 통과한다 (fail-open · CWE-636/306). "
-                                             f"`if not {name}: 거부` 로 바꿔 미설정을 거부로 처리해야 한다"})
+                                   "detail": (f"{fn['name']}() 는 {name} 이 설정돼 있을 때만 인증 미들웨어를 등록한다 — 설정하지 않으면 "
+                                              f"앱 전체가 인증 없이 뜬다 (fail-open · CWE-306/1188). 미설정이면 기동을 거부하거나 "
+                                              f"로컬 전용으로 제한해야 한다") if reg else
+                                             (f"{fn['name']}() 는 {name} 이 설정돼 있을 때만 요청의 토큰을 비교한다 — 설정하지 않으면 "
+                                              f"검사 블록이 통째로 건너뛰어져 누구나 통과한다 (fail-open · CWE-636/306). "
+                                              f"`if not {name}: 거부` 로 바꿔 미설정을 거부로 처리해야 한다")})
                 n += 1
                 break
         if n:

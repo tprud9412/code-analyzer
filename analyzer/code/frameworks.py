@@ -174,6 +174,37 @@ class _Fw:
                     if h:
                         self.add(h["id"], "IPC", f"ipc:{ch}", "electron", file, c["line"], c["code"],
                                  self.mw([wrap.group(1)] if wrap and wrap.group(1) not in ("async", "function") else []))
+            # MCP 서버 (@modelcontextprotocol/sdk, FastMCP): 도구·리소스·프롬프트 핸들러의 인자는 클라이언트(모델/원격 호출자)가 정한다
+            #   server.setRequestHandler(CallToolRequestSchema, async (request) => …)
+            #   server.tool("name", schema, async (args) => …) / server.registerTool("name", cfg, handler) / server.addTool({ name, execute })
+            for c in calls:
+                nm, recv = c["name"], c["recv"] or ""
+                kind = None
+                if nm == "setRequestHandler" and c["args"] and re.match(r"^(CallTool|ReadResource|GetPrompt|Complete)RequestSchema$",
+                                                                        c["args"][0]["text"].strip()):
+                    kind = c["args"][0]["text"].strip()[:-len("RequestSchema")]
+                elif c["args"] and c["args"][0]["literal"] and (
+                        nm in ("registerTool", "registerResource", "registerPrompt") or
+                        (nm in ("tool", "resource", "prompt") and re.search(r"(?i)(^|[.])(mcp[a-z]*|[a-z]*server|srv)$", recv))):
+                    kind = "tool:" + _q(c["args"][0]["text"])
+                elif nm == "addTool" and re.search(r"(?i)(^|[.])(mcp[a-z]*|[a-z]*server|srv)$", recv) and c["args"] and \
+                        re.search(r"[^a-zA-Z_](execute|handler)[^a-zA-Z_]", c["args"][0]["text"]):
+                    tm = re.search(r"""\bname\s*:\s*['"`]([\w.-]+)""", c["args"][0]["text"])
+                    kind = "tool:" + (tm.group(1) if tm else str(c["line"]))
+                if not kind:
+                    continue
+                end = c["line"] + c["code"].count("\n") + 60
+                cands = [f for f in fns if f.get("kind") in ("anon", "method") and c["line"] <= f["line"] <= end]
+                if nm == "addTool":
+                    cands = [f for f in cands if f["name"] in ("execute", "handler") or f["name"].startswith("<")]
+                h = min(cands, key=lambda f: f["line"]) if cands else None
+                if h is None and len(c["args"]) > 1:
+                    ref = c["args"][-1]["text"].strip()
+                    if ref.isidentifier():
+                        h = next((f for f in fns if f["name"] == ref), None) or \
+                        next((g.funcs[x] for x in g.by_name.get((repo, ref), [])[:1]), None)
+                if h is not None:
+                    self.add(h["id"], "MCP", f"mcp:{kind}", "mcp", file, c["line"], c["code"])
             # Apollo/graphql-tools resolver 맵: { Query: { f: (parent, args, ctx) => … }, Mutation: { … } }
             if re.search(r"\b(Query|Mutation|Subscription)\s*:\s*\{", "\n".join(ls)):
                 for (op, s, e) in _blocks(ls, r"\b(Query|Mutation|Subscription)\s*:\s*\{"):
@@ -548,6 +579,10 @@ class _Fw:
                         guards = re.findall(r"\w+", str(kv.get("guards", "")) + " " + str(kv.get("dependencies", "")))
                         self.add(f["id"], meth, _q(args[0]), "bottle" if "bottle" in text else "litestar", file, a["line"],
                                  f"@{nm}({args[0]})", self.mw(guards))
+                    elif nm in ("tool", "resource", "prompt", "call_tool", "read_resource", "get_prompt") and recv and \
+                        re.search(r"(?i)mcp|server|^app$", recv) and re.search(r"(?i)\bmcp\b|fastmcp", text):
+                        # MCP 서버 (FastMCP @mcp.tool() / 저수준 @server.call_tool()): 인자는 클라이언트가 정한다
+                        self.add(f["id"], "MCP", f"mcp:{nm}:{f['name']}", "mcp", file, a["line"], f"@{recv}.{nm}")
                     elif nm == "custom_route" and recv and args and _q(args[0]).startswith("/"):
                         # FastMCP: @mcp.custom_route("/api/connect", ["PUT"]) / methods=["PUT"] — MCP 인증과 별개로 붙는 Starlette 경로
                         ms = re.findall(r"GET|POST|PUT|DELETE|PATCH", (str(kv.get("methods", "")) + " " + " ".join(args[1:2])).upper())

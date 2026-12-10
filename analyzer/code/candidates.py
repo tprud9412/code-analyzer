@@ -123,6 +123,17 @@ def _attach_requests(g, cands):
             pass
 
 
+def _mcp_inventory_noise(c: dict) -> bool:
+    """MCP 도구/리소스 핸들러는 값 추적의 입력 지점으로 쓴다 (인자를 클라이언트가 정한다).
+    HTTP 경로처럼 경로마다 인가를 붙이는 구조가 아니고 인증은 전송 계층에서 한 번 하므로, 진입점마다 만드는
+    '기본 인가 확인' 과 업무 흐름용 휴리스틱(상태 건너뜀·경쟁·대량 대입) 후보는 내지 않는다. 구체적 근거가 있는 인가 후보는 남긴다."""
+    if (c.get("entry") or {}).get("method") != "MCP":
+        return False
+    if c.get("type") in ("STATE_SKIP", "MASS_ASSIGN", "RACE"):
+        return True
+    return c.get("type") == "AUTHZ" and bool((c.get("facts") or {}).get("baseline"))
+
+
 def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     logic = analyze_logic(g, ckpt_dir)
     inj = _injection_candidates(g, findings)
@@ -132,6 +143,8 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     seen, out = set(), []
     for c in sorted(cands, key=lambda c: (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])):
         if c["key"] in seen:
+            continue
+        if _mcp_inventory_noise(c):
             continue
         seen.add(c["key"])
         out.append(c)

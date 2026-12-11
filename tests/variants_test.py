@@ -1304,6 +1304,28 @@ def grep():
     out = subprocess.run(cmd, shell=True, capture_output=True)
     return out.stdout
 """,
+        "CMDI/bad_list_augmented_sh.py": """import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@app.route("/a")
+def a():
+    cmd = []
+    cmd += ["sh", "-c", "ls " + request.args.get("d", "")]
+    return subprocess.run(cmd, capture_output=True).stdout
+""",
+        "CMDI/bad_list_extend_bash.py": """import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@app.route("/b")
+def b():
+    cmd = []
+    cmd.extend(["bash", "-c", request.args.get("d", "")])
+    return subprocess.run(cmd, capture_output=True).stdout
+""",
         "CMDI/bad_sh_c_list_variable.py": """import subprocess
 from flask import Flask, request
 app = Flask(__name__)

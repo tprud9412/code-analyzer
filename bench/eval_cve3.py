@@ -24,5 +24,32 @@ E.REL = {**E.REL,
          "I": {"SQLI", "NOSQLI"},
          "J": {"XXE", "REDIRECT", "SSRF", "PATH", "LFI"}}
 
+_base_items = E.ac_items
+
+
+def _items_with_templates(out_dir):
+    """템플릿 스캔 후보(type TEMPLATE: Blade {!! !!}, Twig |raw …)도 센다. eval_cve2 는 접근통제·인젝션 후보만 모으는데,
+    XSS 권고의 수정 지점이 템플릿 파일이면 그 줄의 템플릿 후보가 곧 탐지다 (cve4 77515). 중복 제거는 원 함수가 이미 했으므로
+    같은 위치(파일·줄·범주)가 이미 있으면 더하지 않는다."""
+    items = _base_items(out_dir)
+    seen = {(i["cve"], i["file"], tuple(i["lines"]), i["kcat"]) for i in items}
+    for c in E.load_json(Path(out_dir) / "candidates.json", []):
+        if c.get("type") != "TEMPLATE" or not c.get("cat"):
+            continue
+        cve = E.cve_of(c.get("repo", ""), c.get("file", ""))
+        if not cve:
+            continue
+        it = {"src": "candidate", "type": "TEMPLATE", "sub": "TEMPLATE:" + c["cat"], "kcat": c["cat"], "cve": cve,
+              "file": E.strip_repo_prefix(c.get("repo", ""), c.get("file", "")), "lines": [int(c.get("line") or 0)],
+              "fn": c.get("fn") or "", "priority": c.get("priority"), "baseline": False, "route": "", "flags": []}
+        k = (it["cve"], it["file"], tuple(it["lines"]), it["kcat"])
+        if k not in seen:
+            seen.add(k)
+            items.append(it)
+    return items
+
+
+E.ac_items = _items_with_templates
+
 if __name__ == "__main__":
     E.main()

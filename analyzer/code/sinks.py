@@ -1025,6 +1025,8 @@ sanitizer("js-json-stringify-code", "js", ["stringify"], {"CODE"}, recv=r"^JSON$
 sanitizer("js-serialize-js", "js", ["serializeJavascript"], {"XSS", "CODE"}, recv=r"^(|serialize)$")
 sanitizer("js-regex-escape", "js", ["escapeRegExp", "escapeStringRegexp", "escapeRegex", "quotemeta"], {"DOS"},
           recv=r"(?i)^(|_|lodash|escapeStringRegexp|RegExp)$")
+# 서버가 경로 이름으로 만든 같은 사이트 URL: redirect(url_for("home")) · redirect(reverse("detail", args=[pk]))
+sanitizer("py-url-for", "python", ["url_for", "reverse", "reverse_lazy", "resolve_url"], {"REDIRECT"}, recv=r"^(|flask|urls|shortcuts)$")
 sanitizer("js-regex-escape-named", "js", ["regExpQuote", "escapeRegExp", "escapeRegex", "escapeStringRegexp", "quoteRegExp", "regexEscape",
                                            "escapeForRegex", "escapeRegExpString"], {"DOS"})
 sanitizer("js-mongo-sanitize", "js", ["mongoSanitize"], {"NOSQLI"}, recv=r"(?i)^(|mongoSanitize|sanitize)$")
@@ -1271,6 +1273,28 @@ def _concat_via_assign(fn: dict | None, a: dict, cre) -> bool:
 _SHELL_WORDS = tuple(q + w + q for q in (chr(34), chr(39)) for w in ("sh", "bash", "cmd", "powershell", "-c", "/c"))
 
 
+def _php_expr_literal_only(text: str) -> bool:
+    """`$qb->expr()->fn('리터럴', ':자리표시자')` 꼴인가. 인자에 변수·호출이 하나라도 있으면 아니다 (expr()->in('a.id', $ids) 는 값이 그대로 끼워진다)."""
+    t = " ".join((text or "").split())
+    k = t.find("->expr()->")
+    if not t.startswith("$") or k < 0 or not t.endswith(")"):
+        return False
+    if not t[1:k].replace("->", "").replace("_", "").isalnum():
+        return False
+    rest = t[k + len("->expr()->"):]
+    o = rest.find("(")
+    if o <= 0 or not rest[:o].isidentifier():
+        return False
+    inner = rest[o + 1:-1].strip()
+    if not inner or "$" in inner or "(" in inner or ")" in inner:
+        return False
+    for part in inner.split(","):
+        q = part.strip()
+        if len(q) < 2 or q[0] not in (chr(39), chr(34)) or q[-1] != q[0] or q[0] in q[1:-1]:
+            return False
+    return True
+
+
 def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> list[int]:
     """룰이 검사하는 인자 중 외부 값이 들어갈 수 있는 인자의 인덱스. -2 = 수신자 자체 (Path(x).read_text())"""
     if r.get("always"):
@@ -1299,6 +1323,8 @@ def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> li
             continue       # 콜백 함수 인자
         if r["cat"] == "SQLI" and fam == "js" and re.match(r"^\s*\{[^}]*\b(values|replacements|bind|params)\s*:", a.get("text", "")):
             continue       # pg {text, values} / sequelize replacements
+        if r["cat"] == "SQLI" and fam == "php" and _php_expr_literal_only(a.get("text", "")):
+            continue       # Doctrine 식 빌더에 리터럴(열 이름·자리표시자)만: $qb->expr()->eq('t.project', ':project')
         if r["cat"] == "SQLI" and fam == "python" and _PY_SQLA.match(a.get("text", "").strip()):
             continue       # SQLAlchemy Core 표현식 / psycopg sql 조합
         if r.get("skip_types") and fn is not None:

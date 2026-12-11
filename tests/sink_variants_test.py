@@ -295,6 +295,10 @@ C = [
     ("python", 'setattr(obj, x, 1)', "REFLECT"),
     ("python", 'importlib.import_module(x)', "REFLECT"),
     ("python", 'importlib.import_module("json")', None),
+    # ---------------- d61
+    ("php", "$qb->andWhere($qb->expr()->eq('t.project', ':project'));", None),
+    ("php", "$qb->andWhere($qb->expr()->in('a.id', $ids));", "SQLI"),
+    ("php", "$qb->andWhere($qb->expr()->eq('t.name', " + repr("'") + " . $name . " + repr("'") + "));", "SQLI"),
 ]
 
 

@@ -904,3 +904,16 @@ cve3 는 d58~d59 의 sink 보강 근거로 썼으므로 일반화 측정은 cve4
 `eval_cve2.ac_items` 는 접근통제·인젝션 후보만 모아서, XSS 권고의 수정 지점이 템플릿 파일일 때 그 줄에 나온 `TEMPLATE` 후보
 (Blade `{!! $post->content !!}`)를 세지 않았다. `eval_cve3.py` 에서만 TEMPLATE 후보를 더한다 (cve2 점수의 연속성 때문에 eval_cve2 는 그대로).
 같은 기준으로 다시 채점: cve3 d57 9/51, d59 14/51 (변화 없음), cve4 d59 11 → 12/51 (77515, 수정 후에도 남음).
+
+## 21. d61 — 서버가 만든 리다이렉트·리터럴 식 빌더 제외, 재귀 버그 수정
+
+cve2 전체 실행 (d60 → d61): STRICT 54 → 54, 놓침 0, 새로 잡음 0, 수정 후에도 남음 14 → 14, 후보 7,462 → 7,390 (−1.0%).
+정답 파일 적중·정답 파일 밖 후보 수는 그대로다 — 줄어든 72건은 채점 대상 밖(접근통제·인젝션 외 후보)이다.
+
+- `redirect(url_for(...))` / `reverse` / `reverse_lazy` / `resolve_url`: 라우트 이름으로 서버가 만든 URL 은 REDIRECT 살균기로 본다
+  (`py-url-for`, 수신자가 없거나 `flask`/`urls`/`shortcuts` 일 때만).
+- PHP SQLI: 인자가 문자열 리터럴과 연결뿐인 식 빌더 호출(`$qb->where('a.id = :id')`)은 sink 인자로 세지 않는다 (`_php_expr_literal_only`).
+- 20.2 의 재귀 버그 수정 (`resolve.py`) 과 `tests/deep_chain_test.py`.
+
+cve4 에서의 사전 확인(what-if, d59 결과에 같은 조건 적용): 12 → 12, 잃는 정탐 없음. sulu(92692) 는 이제 분석이 끝난다 —
+cve4 재실행은 d62 뒤에 한 번에 한다.

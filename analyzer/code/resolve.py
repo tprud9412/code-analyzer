@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import sys
 from collections import defaultdict
 
 LOMBOK = {"Data", "Getter", "Setter", "Value", "Builder", "AllArgsConstructor", "Entity", "Getter_", "Setter_"}
@@ -32,6 +33,7 @@ class Resolver:
         self.memo: dict[int, tuple] = {}
         self.ret_memo: dict[int, list] = {}
         self.active: set[int] = set()
+        self.active_depth = 0
         self.cid_index: dict[tuple, int] = {}
         for i, c in enumerate(g.calls):
             if c.get("cid"):
@@ -359,9 +361,18 @@ class Resolver:
         if idx in self.active:
             return [], "", "", ""
         self.active.add(idx)
+        if not self.active_depth and sys.getrecursionlimit() < 12000:
+            sys.setrecursionlimit(12000)   # 메서드 체인 수백 단(PHP 설정 트리 빌더)은 링크마다 4프레임을 쓴다
+        self.active_depth += 1
         try:
             r = self._resolve(idx)
+        except RecursionError:
+            if self.active_depth > 1:
+                raise                      # 바깥(체인의 끝)까지 올라가서 한 번만 포기한다: 중간에서 삼키면 틀린 빈 결과가 메모된다
+            self.ret_memo = {k: v for k, v in self.ret_memo.items() if v}
+            r = ([], "", "", "")
         finally:
+            self.active_depth -= 1
             self.active.discard(idx)
         self.memo[idx] = r
         return r

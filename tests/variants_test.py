@@ -1367,6 +1367,31 @@ app.get("/match", (req, res) => {
 });
 """,
     },
+    "D61": {
+        "REDIRECT/ok_redirect_url_for.py": """from flask import Flask, request, redirect, url_for
+app = Flask(__name__)
+
+
+@app.route("/go")
+def go():
+    return redirect(url_for("item", item_id=request.args.get("id", "1")))
+""",
+        "REDIRECT/bad_redirect_next_param.py": """from flask import Flask, request, redirect, url_for
+app = Flask(__name__)
+
+
+@app.route("/login")
+def login():
+    return redirect(request.args.get("next") or url_for("home"))
+""",
+        "REDIRECT/ok_django_reverse.py": """from django.http import HttpResponseRedirect
+from django.urls import reverse
+
+
+def done(request):
+    return HttpResponseRedirect(reverse("detail", args=[request.GET.get("pk", "1")]))
+""",
+    },
 }
 
 
@@ -1407,7 +1432,7 @@ def run_rule_variants() -> list[str]:
         for grp, files in FLOWS.items():
             for rel in files:
                 # 묶음 이름이 범주가 아니면(JVM_GO) 경로 첫 폴더가 범주다: "SQLI/src/main/java/…"
-                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP", "DJANGO", "GO_SSRF", "SINKS59", "SQL_IDENT", "D60") else grp
+                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP", "DJANGO", "GO_SSRF", "SINKS59", "SQL_IDENT", "D60", "D61") else grp
                 got = any(c == cat and f.endswith("flows/" + grp + "/" + rel) for c, f in live)
                 if _is_bad(rel) and not got:
                     errs.append(f"미탐: {cat} 흐름이 {rel} 에서 나와야 한다")

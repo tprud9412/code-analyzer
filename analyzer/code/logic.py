@@ -36,7 +36,10 @@ ROLE_RE = re.compile(
     r"authorizeResource|->authorizeForUser|Gate::(allows|denies|authorize)|checkAnyPermission|checkAllPermissions|"
     r"assertCan\w*|ensureCan\w*|ensure_\w*(access|perm|owner)\w*|require_\w*(perm|role|admin|owner)\w*|"
     r"permissionService\.|PermissionUtils\.|permissionValidator|shouldHide\w*ToCurrentUser|checkUserAccess|"
-    r"IsSuperUser|IsAdmin\b|IsOwner\w*|HasPermission|DjangoModelPermissions|DjangoObjectPermissions)")
+    r"IsSuperUser|IsAdmin\b|IsOwner\w*|HasPermission|DjangoModelPermissions|DjangoObjectPermissions|"
+    # PHP CMS 의 권한 확인: WordPress · Joomla · Moodle · Drupal 7 · phpBB (PHP 권고의 큰 비중이 플러그인의 이 확인 누락이다)
+    r"current_user_can\(|\buser_can\(|is_super_admin\(|->authorise\(|require_capability\(|has_capability\(|"
+    r"\buser_access\(|->acl_get\(|require_admin\(|require_login\(|permission_callback)")
 PRINCIPAL_RE = re.compile(
     r"(?i)(@AuthenticationPrincipal|@CurrentUser|@LoginUser|@AuthUser|\bPrincipal\b|\bAuthentication\b|"
     # Go(gin/echo/net-http 컨텍스트), C#(ClaimsPrincipal), Ruby(Devise/세션)
@@ -2318,6 +2321,8 @@ class LogicAnalyzer:
             recv = str(e.get("code") or "").split(".on", 1)[0].strip().lower()
             if not re.search(r"socket|\bio$|\bws$|websocket|client|conn|peer|channel", recv):
                 return True
+        if (e.get("framework") or "") == "cli" and str(e.get("path") or "").startswith("(main)"):
+            return True           # C/C++ main(argc, argv): 명령행 프로그램에는 경로별 인가가 없다 (주입 sink 는 그대로)
         return (e.get("framework") or "") in ("android", "ios") or (e.get("method") or "") in ("INTENT", "PROVIDER", "DEEPLINK") or \
             str(e.get("path") or "").startswith(("(android)", "(ios)"))
 

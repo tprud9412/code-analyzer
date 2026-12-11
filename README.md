@@ -221,6 +221,10 @@ DAST 연동용으로 **경로**(외부 입력 → … → 위험 지점, 단계�
 `dast` 블록(메서드·경로·파라미터 위치·페이로드 종류·확인 기준(oracle)·인증 필요 여부·도달 핵심 조건)이 들어간다.
 분석할 때마다 전체 목록이 `output/runs/<id>/candidates.json`, `candidates.csv`, **`results.sarif`** 로도 저장된다.
 
+`candidates.json` 은 먼저 볼 것만 담는다 (`review_rank` 순서, 같은 함수의 같은 유형은 `also` 로 합침). 근거가 약한 것은 지우지 않고 옆 파일에 둔다:
+`candidates_low.json` (동시성 추정·설정 위생·영향 낮은 유형 등, `tier_reason` 에 이유) 과 `authz_inventory.json` (특이 근거 없는 진입점 — 인가 전수 점검용).
+C/C++·셸 스크립트·ELF/PE 바이너리도 분석한다 (바이너리는 보호 기법·위험 함수 가져오기 수준).
+
 **SARIF 2.1.0** (OASIS 표준, GitHub code scanning 호환): 규칙별 CWE 태그·`security-severity`·`precision`,
 결과마다 경로(`codeFlows`, 외부 입력 → 위험 지점 순서), 진입점·라우트(`relatedLocations`), `partialFingerprints`(중복 제거/기준선),
 sanitizer·합의 오탐은 `suppressions`, 사용자 정의 속성 `x-exposure` / `x-auth` / `x-llm`(합의 결과) / `x-dast`(요청 템플릿).

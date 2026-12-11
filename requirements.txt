@@ -12,3 +12,5 @@ tree-sitter-go>=0.23
 tree-sitter-c-sharp>=0.23
 tree-sitter-ruby>=0.23
 orjson>=3.9
+tree-sitter-c>=0.24
+tree-sitter-cpp>=0.23

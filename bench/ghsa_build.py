@@ -1,6 +1,6 @@
 """GitHub Security Advisory 에서 유형별 최신 권고를 골라 벤치 세트(meta/fetch_plan/annot)를 만든다. 조회만 한다.
 
-usage: python ghsa_build.py <세트 폴더> [--per 6] [--since 2025-06-01] [--exclude <truth.json> ...]
+usage: python ghsa_build.py <세트 폴더> [--per 6] [--since 2025-06-01] [--eco maven,composer,go] [--exclude <truth.json> ...]
 
 cve2 는 인증 우회·프로토타입 오염·2차 인젝션만 다룬다. 규칙을 그 61건에 맞춰 다듬다 보면 과적합이 생기므로,
 규칙이 한 번도 본 적 없는 권고(다른 유형 포함)로 정탐·노이즈를 따로 재기 위한 세트다.
@@ -55,6 +55,7 @@ def main() -> int:
     ap.add_argument("--per", type=int, default=6)
     ap.add_argument("--since", default="2025-06-01")
     ap.add_argument("--exclude", nargs="*", default=[])
+    ap.add_argument("--eco", default="", help="이 생태계만 (쉼표 구분: maven,composer,go,npm,pip) — 언어별 세트를 만들 때")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,8 @@ def main() -> int:
     used_repo = set(skip_repo)
     for cat, (pat, cwes, ecos) in CATS.items():
         rows = {}
-        for eco in ecos:
+        only = {x.strip() for x in a.eco.split(",") if x.strip()}
+        for eco in (e for e in ecos if not only or e in only):
             arr = gh(f"/advisories?type=reviewed&ecosystem={eco}&cwes={cwes}&per_page=100&published=>{a.since}") or []
             for adv in arr:
                 cm = []

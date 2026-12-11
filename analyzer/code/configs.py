@@ -318,9 +318,10 @@ def _load_jsonc(text: str):
     text = re.sub(r"(?m)^\s*//.*$|(?<=[,{\[\s])//[^\n\"]*$", "", text)
     text = re.sub(r",\s*([}\]])", r"\1", text)
     try:
-        return json.loads(text)
+        d = json.loads(text)
     except ValueError:
         return None
+    return d if isinstance(d, dict) else None      # 픽스처에는 배열·문자열뿐인 package.json/tsconfig 도 있다
 
 
 def _servlet_pat(p: str) -> list[str]:
@@ -437,6 +438,8 @@ def scan_configs(repo_dir: Path) -> dict:
         if (low.startswith("tsconfig") or low.startswith("jsconfig")) and low.endswith(".json"):
             cfg = _load_jsonc(read_text(f) or "")
             co = (cfg or {}).get("compilerOptions") or {}
+            if not isinstance(co, dict) or not isinstance(co.get("paths") or {}, dict) or not isinstance(co.get("baseUrl") or "", str):
+                continue
             if co.get("paths") or co.get("baseUrl"):
                 d = Path(rel).parent.as_posix()
                 res["tsconfig"].append({"dir": "" if d == "." else d,
@@ -444,7 +447,7 @@ def scan_configs(repo_dir: Path) -> dict:
             continue
         if low == "package.json":
             cfg = _load_jsonc(read_text(f) or "") or {}
-            if cfg.get("name"):
+            if cfg.get("name") and isinstance(cfg["name"], str):
                 d = Path(rel).parent.as_posix()
                 res["npm"].append({"name": cfg["name"], "dir": "" if d == "." else d,
                                    "main": cfg.get("main") or cfg.get("module") or cfg.get("types") or ""})

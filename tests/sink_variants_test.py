@@ -21,6 +21,23 @@ RT.WRAP["go"] = "package p" + chr(10) + "func f(x string, y string) {{ {code} }}
 
 # (언어, 코드, 기대 범주 또는 None)
 C = [
+    # ---------------- Go: 바인딩된 쿼리 빌더 / 안전한 표준 라이브러리는 안 잡고, 이어 붙인 조각·헤더 리다이렉트·LDAP 필터는 잡는다
+    ("go", 'db.Where("name = ?", x).Find(&u)', None),
+    ("go", 'db.Where("name = " + x).Find(&u)', "SQLI"),
+    ("go", 'db.Where(fmt.Sprintf("id = %s", x)).First(&u)', "SQLI"),
+    ("go", 'json.Unmarshal([]byte(x), &v)', None),
+    ("go", 'xml.Unmarshal([]byte(x), &v)', None),
+    ("go", 'filepath.Clean(x)', None),
+    ("go", 'w.Header().Set("Location", x)', "REDIRECT"),
+    ("go", 'w.Header().Set("Content-Type", x)', None),
+    ("go", 'ldap.NewSearchRequest(base, 2, 0, 0, 0, false, "(uid=" + x + ")", nil, nil)', "LDAP"),
+    ("go", 'ldap.NewSearchRequest(base, 2, 0, 0, 0, false, "(objectClass=person)", nil, nil)', None),
+    ("go", 'net.Dial("tcp", x)', "SSRF"),
+    ("go", 'net.Dial("tcp", "127.0.0.1:6379")', None),
+    ("java", 'socket.connect(new InetSocketAddress(x, 80))', "SSRF"),
+    ("java", 'new Socket(x, 6379)', "SSRF"),
+    ("java", 'new InetSocketAddress("127.0.0.1", 80)', None),
+    ("java", 'new TranscoderInput(x)', "XXE"),
     # ---------------- PATH
     ("python", 'open(os.path.join(base, x))', "PATH"),
     ("python", 'open(x, "rb").read()', "PATH"),
@@ -33,6 +50,11 @@ C = [
     ("python", 'tarfile.open(x).extractall(dst)', "PATH"),
     ("python", 'FileResponse(os.path.join(base, x))', "PATH"),
     ("python", 'open("config.yml")', None),
+    # ---------------- 로그에 자격증명: 문구가 아니라 찍히는 값이 자격증명일 때만
+    ("python", 'logger.info("Refreshed access token for user %s", x)', None),
+    ("python", 'logger.error("Token exchange failed (id=%s): %s", x, y)', None),
+    ("python", 'logger.debug("Using token %s", access_token)', "CONFIG"),
+    ("python", 'logger.info("password for %s is %s", x, user.password)', "CONFIG"),
     ("java", 'new File(base, x)', "PATH"),
     ("java", 'new FileInputStream(base + x)', "PATH"),
     ("java", 'Files.readAllBytes(Paths.get(base, x))', "PATH"),
@@ -299,6 +321,9 @@ C = [
     ("php", "$qb->andWhere($qb->expr()->eq('t.project', ':project'));", None),
     ("php", "$qb->andWhere($qb->expr()->in('a.id', $ids));", "SQLI"),
     ("php", "$qb->andWhere($qb->expr()->eq('t.name', " + repr("'") + " . $name . " + repr("'") + "));", "SQLI"),
+    # ---------------- d62
+    ("python", "msg = sock.recv_pyobj()", "DESER"),
+    ("python", "msg = sock.recv_json()", None),
 ]
 
 

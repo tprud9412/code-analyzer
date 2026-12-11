@@ -241,7 +241,7 @@ _CONST_NAME = re.compile(r"^[A-Z][A-Z0-9_]+$")
 class FileExtractor:
     def __init__(self, repo: str, rel: str, lang: str, src: bytes):
         self.repo, self.rel, self.lang, self.src = repo, rel, lang, src
-        self.family = "js" if lang in ("typescript", "tsx", "javascript") else lang
+        self.family = "js" if lang in ("typescript", "tsx", "javascript") else "c" if lang == "cpp" else lang
         self.lines = src.decode("utf-8", errors="replace").splitlines()
         self.functions: list[dict] = []
         self.calls: list[dict] = []
@@ -333,7 +333,7 @@ class FileExtractor:
         if self.family in ("kotlin", "swift"):
             r = self._call_name_mobile(n)
             return r if r is not None else ("", [])
-        if self.family in ("go", "csharp", "ruby"):
+        if self.family in ("go", "csharp", "ruby", "c"):
             return self._call_name_more(n)
         if ty == "method_invocation":
             return _t(f("name"), self.src), [(f("object"), "recv"), (f("arguments"), "args")]
@@ -379,7 +379,7 @@ class FileExtractor:
             if n is None:
                 continue
             ty = n.type
-            if self.family in ("go", "csharp", "ruby") and self._expr_more(n, add, owner, stack):
+            if self.family in ("go", "csharp", "ruby", "c") and self._expr_more(n, add, owner, stack):
                 continue
             if ty in ("navigation_suffix", "value_argument_label", "user_type", "type_arguments", "type_annotation",
                       "nullable_type", "optional_type") and self.family in ("kotlin", "swift"):
@@ -2331,6 +2331,9 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
         if b"<%" not in src:
             return None                    # 스크립틀릿 없는 JSP 는 템플릿 규칙만
         src = jsp_to_java(src)
+    if lang == "c" and path.suffix.lower() == ".h":
+        from .extract_native import header_lang
+        lang = header_lang(src)            # C++ 헤더(.h)는 C++ 문법으로
     ex = FileExtractor(repo, rel, lang, src)
     try:
         return ex.run()
@@ -2344,5 +2347,10 @@ from . import extract_mobile  # noqa: E402,F401  (visit_kotlin / visit_swift 등
 try:                                    # Go / C# / Ruby (문법 휠이 없으면 건너뜀)
     from .extract_more import register as _register_more  # noqa: E402
     _register_more()
+except ImportError:  # pragma: no cover
+    pass
+try:                                    # C / C++ (문법 휠이 없으면 건너뜀)
+    from .extract_native import register as _register_native  # noqa: E402
+    _register_native()
 except ImportError:  # pragma: no cover
     pass

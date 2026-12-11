@@ -37,6 +37,10 @@ def _injection_candidates(g, findings) -> list[dict]:
             continue        # 영향이 낮은 유형인데 도달하는 진입점도 없다 — 검토 후보가 아니다 (findings.json 에는 남는다)
         if s.get("cat") == "LOG":
             prio = "P3"     # 로그 위조 단독은 영향이 낮음(정보성). Log4Shell 은 JNDI 규칙으로 따로 잡는다
+        if s.get("local_proof"):
+            prio = "P2"     # 함수 안에서 확정된 결함(해제 후 사용·이중 해제): 값 추적은 없지만 설정 점검(P3)보다 위
+        if prio == "P3" and s.get("lib_fallback") and s.get("sev") in ("high", "critical") and f["verdict"] in ("CONFIG", "NO_CALLER"):
+            prio = "P2"     # 값 추적이 아니라 구조(형제 메서드와 다른 권한 검사 누락 등)를 근거로 한 탐지 — 진입점 도달 여부로 깎지 않는다
         steps = []
         for st in (f["paths"][0]["steps"] if f.get("paths") else []):
             steps.append({k: st.get(k) for k in ("kind", "label", "repo", "file", "line", "reason", "flow", "confidence", "code")
@@ -56,6 +60,7 @@ def _injection_candidates(g, findings) -> list[dict]:
             ([f"인증 {f['auth']}"] if f.get("auth") else []) + ([f"검증 거친 경로 {f['sanitized_paths']}개"] if f.get("sanitized_paths") else []),
             "evidence": ev, "facts": {"verdict": f["verdict"], "confidence": f["confidence"], "rule": s.get("rule"),
                                       "sev": s.get("sev"), "source_confirmed": f.get("source_confirmed"), "auth": f.get("auth"),
+                                      "structural": bool(s.get("lib_fallback")),
                                       "path_count": f.get("path_count"), "path": steps},
             "questions": QUESTIONS["INJECTION"], "request_template": "",
         })
@@ -73,6 +78,8 @@ def _template_candidates(g) -> list[dict]:
         prio = "P1" if "request" in t["rule"] or "param" in t["rule"] or t["cat"] == "SSTI" else "P2"
         if t["rule"] == "jsp-scriptlet":
             prio = "P3"
+        if t.get("prio"):
+            prio = t["prio"]              # 규칙이 정한 우선순위 (바이너리 요약 등)
         extra = []
         if t["cat"] in ("MASS_ASSIGN", "AUTHZ") and prio != "P3":
             # 역할(관리자) 검사가 있는 진입점 안의 권한 필드 지정은 의도된 관리 기능 (POST /admin/users/:id/role + requireAdmin)
@@ -123,14 +130,138 @@ def _attach_requests(g, cands):
             pass
 
 
+# 값도 동작도 클라이언트가 고르지 않는 수명주기·DOM 이벤트 (stream.on('data'), process.on('SIGINT'), el.on('click'))
+_LIFECYCLE_EVENTS = frozenset((
+    "error", "close", "end", "finish", "exit", "ready", "open", "connect", "disconnect", "drain", "timeout", "listening",
+    "SIGINT", "SIGTERM", "SIGHUP", "unhandledRejection", "uncaughtException", "data", "response",
+    "load", "click", "change", "submit", "keydown", "keyup", "resize", "scroll"))
+
+
 def _mcp_inventory_noise(c: dict) -> bool:
-    """MCP 도구/리소스 핸들러는 값 추적의 입력 지점으로 쓴다 (인자를 클라이언트가 정한다).
-    HTTP 경로처럼 경로마다 인가를 붙이는 구조가 아니고 인증은 전송 계층에서 한 번 하므로, 진입점마다 만드는
-    '기본 인가 확인' 과 업무 흐름용 휴리스틱(상태 건너뜀·경쟁·대량 대입) 후보는 내지 않는다. 구체적 근거가 있는 인가 후보는 남긴다."""
-    if (c.get("entry") or {}).get("method") != "MCP":
+    """인가 경계가 아닌 진입점에 HTTP 기준으로 붙는 업무 로직 후보를 뺀다. 값 추적(INJECTION) 후보는 건드리지 않는다.
+    - MCP 도구/리소스 핸들러: 인증은 전송 계층에서 한 번 하고 경로마다 인가를 붙이는 구조가 아니다. '인증 미확인'·'webhook 서명 없음'
+      같은 HTTP 문구는 근거가 못 된다 → 같은 서버의 다른 도구에는 권한 검사가 있는데 여기만 없다는 사실(siblings)이 있을 때만 남긴다.
+    - 수명주기·DOM 이벤트 리스너: 프로세스 안에서 불리는 콜백이라 호출자를 가릴 대상이 없다."""
+    e = c.get("entry") or {}
+    if e.get("method") == "EVENT" and c.get("type") in ("AUTHZ", "RACE", "STATE_SKIP"):
+        p = e.get("path") or ""
+        return p.startswith("emit:") and p[5:] in _LIFECYCLE_EVENTS
+    if e.get("method") != "MCP":
         return False
     if c.get("type") in ("STATE_SKIP", "MASS_ASSIGN", "RACE"):
         return True
+    return c.get("type") == "AUTHZ" and not (c.get("facts") or {}).get("siblings")
+
+
+# 매개변수 이름이 그 sink 에 '당연한' 이름이면 (run(cmd) → exec(cmd)) 취약점이 아니라 그 함수의 용도다. 경로 sink 에는 쓰지 않는다
+# (Fluffy 측정에서 경로는 이름 일치의 정밀도가 0.22 로 낮았다). 호출자가 있어 외부 입력이 닿는 경우는 해당하지 않는다.
+_EXPECTED_PARAM = {
+    "CMDI": re.compile(r"(?i)^(cmd|command|commands|args|argv|exec|execute|script|shell)$|(cmd|command)$"),
+    "CODE": re.compile(r"(?i)^(code|eval|execute|compile|render|callback|function|fn|func|script|expr|expression|source|src)$"),
+    "SSTI": re.compile(r"(?i)^(template|tpl|tmpl|source|src|render)$"),
+}
+_FLOW_PARAMS = re.compile(r"파라미터 ([^/]+)")
+_PARAM_IDX = re.compile(r"\(#\d+\)")
+
+
+def _expected_param(c: dict) -> bool:
+    rx = _EXPECTED_PARAM.get(c.get("cat"))
+    if rx is None:
+        return False
+    fl = (((c.get("facts") or {}).get("path") or [{}])[0].get("flow") or "")
+    m = _FLOW_PARAMS.match(fl)
+    if not m:
+        return False
+    names = [_PARAM_IDX.sub("", n).strip() for n in m.group(1).split(",")]
+    return bool(names) and all(rx.search(n) for n in names)
+
+
+_WEAK_AUTHZ_FLAGS = ("같은 클래스의 다른 진입점", "관리 기능으로 보이는", "같은 내부 함수(", "같은 라우터의 다른 라우트")
+
+
+def _low_tier(c: dict) -> str:
+    """검토 대기열에서 빼 candidates_low.json 으로 보낼 이유(없으면 빈 문자열). 지우는 게 아니라 뒤로 미룬다.
+    세 검증 세트(163개 저장소)에서 후보만으로 채점했을 때 이 분류를 빼도 잃는 정답이 없었고, 후보는 30~40% 줄었다.
+    RACE·설정 위생은 정답표에 해당 유형이 없어 측정되지 않은 판단이다 (표본을 읽어 보고 정함)."""
+    t, f = c.get("type"), c.get("facts") or {}
+    if t == "RACE":
+        return "동시성 추정 (잠금이 안 보인다는 것 외에 근거 없음)"
+    if t == "INJECTION":
+        if f.get("sev") == "low":
+            return "영향이 낮은 유형 (존재 확인·반복 횟수 등)"
+        if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG"):
+            return "설정 위생 점검 (약한 해시·쿠키 속성·로그 등, 값 추적 없음)"
+        if f.get("verdict") == "NO_CALLER" and not f.get("structural") and _expected_param(c):
+            return "호출자 없는 함수가 이름부터 명령·코드·템플릿인 매개변수를 실행 — 그렇게 쓰라고 만든 API (CodeQL 라이브러리 입력 예외, Fluffy)"
+    if t == "AUTHZ" and not f.get("baseline"):
+        fl = c.get("flags") or []
+        if fl and all(x.startswith(_WEAK_AUTHZ_FLAGS) for x in fl):
+            return "이웃과의 비교만으로 든 인가 의심 (데이터 접근·식별자 근거 없음)"
+    return ""
+
+
+def _merge_same_function(cands: list[dict]) -> list[dict]:
+    """한 함수 안에서 같은 유형·같은 판정으로 여러 줄이 잡히면 검토는 함수 단위로 한 번이면 된다 — 맨 앞(우선순위·점수 순) 하나만 남기고
+    나머지 위치는 그 후보의 also 에 적는다. 위치 정보는 버리지 않는다. (세 검증 세트에서 잃는 정답 없이 후보 7~11% 감소)"""
+    head, out = {}, []
+    for c in cands:
+        if c.get("type") != "INJECTION" or not c.get("fn"):
+            out.append(c)
+            continue
+        k = (c["repo"], c["file"], c["fn"], c.get("cat"), (c.get("facts") or {}).get("verdict"))
+        h = head.get(k)
+        if h is None:
+            head[k] = c
+            out.append(c)
+            continue
+        ev = (c.get("evidence") or [{}])[0]
+        h.setdefault("also", []).append({"line": c["line"], "rule": (c.get("facts") or {}).get("rule"),
+                                         "code": (ev.get("code") or "")[:200], "detail": (ev.get("detail") or "")[:200]})
+    for h in head.values():
+        if h.get("also"):
+            h["flags"] = list(h.get("flags") or []) + [f"같은 함수에 같은 유형 {len(h['also'])}곳 더 (also 참고)"]
+    return out
+
+
+_SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+def _review_order(cands: list[dict]) -> list[dict]:
+    """검토 순서. 진입점 도달 여부(P1~P3)만으로 줄을 세우면 정답이 뒤에 묻힌다 — 세 검증 세트에서 정답의 대부분이 P3 였다.
+    통계 순위(z-ranking: Kremenek & Engler)의 생각을 쓴다: 한 저장소에서 같은 규칙이 수십 번 걸리면 그 코드베이스의 관용 패턴일
+    가능성이 높고, 한두 번만 걸리는 규칙이 일탈이다. 순서 = 구조 근거 탐지 → 저장소 안 드묾(≤3, ≤10, 그 밖) → 심각도 → 기존 우선순위·점수.
+    (정답이 상위 5건 안에 드는 CVE: cve2 22→42/53, cve3 6→10/14, cve4 6→8/11. 지우는 것은 없다 — 순서만 바꾼다.)"""
+    n = {}
+    for c in cands:
+        if c.get("type") == "INJECTION":
+            k = (c["repo"], (c.get("facts") or {}).get("rule"))
+            n[k] = n.get(k, 0) + 1 + len(c.get("also") or [])
+    rank = {"P1": 0, "P2": 1, "P3": 2}
+
+    def key(c):
+        f = c.get("facts") or {}
+        tail = (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])
+        if c.get("type") == "INJECTION":
+            if f.get("structural"):
+                return (0, 0, 0, 0) + tail
+            m = n.get((c["repo"], f.get("rule")), 1)
+            c["rule_hits_in_repo"] = m
+            # 값의 출처: 매개변수·외부 입력에서 온 값이 필드·출처 미확인 값보다 먼저 (호출자가 값을 정할 수 있다)
+            fl = ((f.get("path") or [{}])[0].get("flow") or "")
+            weak_src = 0 if (not fl or fl.startswith(("파라미터", "외부입력"))) else 1
+            if f.get("verdict") == "NO_CALLER" and fl.startswith("파라미터") and not c.get("_lib_flag"):
+                c["_lib_flag"] = True
+                c["flags"] = list(c.get("flags") or []) + ["호출자 없는 함수의 매개변수가 입력원 — 라이브러리 공개 API 라면 호출하는 쪽 입력"]
+            return (1, 0 if m <= 3 else 1 if m <= 10 else 2, _SEV_RANK.get(f.get("sev"), 2), weak_src) + tail
+        return (1, 2, 2, 0) + tail
+    out = sorted(cands, key=key)
+    for i, c in enumerate(out, 1):
+        c["review_rank"] = i
+        c.pop("_lib_flag", None)
+    return out
+
+
+def _is_inventory(c: dict) -> bool:
     return c.get("type") == "AUTHZ" and bool((c.get("facts") or {}).get("baseline"))
 
 
@@ -148,6 +279,20 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
             continue
         seen.add(c["key"])
         out.append(c)
+    # 근거 없는 '기본 인가 확인' (진입점마다 하나씩 생기는 전수 점검 목록) 은 검토 대기열이 아니라 목록이다 — 따로 둔다.
+    # 검토 후보의 약 20% 였고, 세 검증 세트에서 정답에 닿은 것이 하나도 없었다. DAST 전수 점검(dast_targets_all.json)에는 계속 쓴다.
+    g.authz_inventory = [c for c in out if _is_inventory(c)]
+    out = [c for c in out if not _is_inventory(c)]
+    out = _merge_same_function(out)
+    low = []
+    for c in out:
+        why = _low_tier(c)
+        if why:
+            c["tier"], c["tier_reason"] = "low", why
+            low.append(c)
+    g.candidates_low = low
+    out = [c for c in out if c.get("tier") != "low"]
+    out = _review_order(out)
     g.candidates = out
     return out
 

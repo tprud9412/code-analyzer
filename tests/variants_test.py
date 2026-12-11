@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analyzer.code.logic import _infra_state_action  # noqa: E402
 from analyzer.code.run import analyze  # noqa: E402
 from analyzer.code.templates import _benign_template_hit  # noqa: E402
+from analyzer.code.templates import _not_secret_value  # noqa: E402
 
 # 규칙 → {파일: 내용}
 FILES: dict[str, dict[str, str]] = {
@@ -845,6 +846,95 @@ func main() {
 	r.Run()
 }
 """,
+        "PATH/bad_go_clean_only.go": """package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+)
+
+func main() { http.HandleFunc("/f", get); http.ListenAndServe(":8080", nil) }
+
+func get(w http.ResponseWriter, r *http.Request) {
+	name := filepath.Clean(r.URL.Query().Get("name"))
+	b, _ := os.ReadFile(filepath.Join("/srv/files", name))
+	w.Write(b)
+}
+""",
+        "PATH/ok_go_clean_rooted.go": """package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+)
+
+func main() { http.HandleFunc("/f", get); http.ListenAndServe(":8080", nil) }
+
+func get(w http.ResponseWriter, r *http.Request) {
+	name := filepath.Clean("/" + r.URL.Query().Get("name"))
+	b, _ := os.ReadFile(filepath.Join("/srv/files", name))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Write(b)
+}
+""",
+        "PATH/ok_go_base.go": """package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+)
+
+func main() { http.HandleFunc("/f", get); http.ListenAndServe(":8080", nil) }
+
+func get(w http.ResponseWriter, r *http.Request) {
+	name := filepath.Base(r.URL.Query().Get("name"))
+	b, _ := os.ReadFile(filepath.Join("/srv/files", name))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Write(b)
+}
+""",
+        "SQLI/ok_gorm_bound.go": """package main
+
+import (
+	"net/http"
+
+	"gorm.io/gorm"
+)
+
+type User struct{ Name string }
+
+var db *gorm.DB
+
+func main() { http.HandleFunc("/f", get); http.ListenAndServe(":8080", nil) }
+
+func get(w http.ResponseWriter, r *http.Request) {
+	var u []User
+	db.Where("name = ?", r.URL.Query().Get("name")).Find(&u)
+}
+""",
+        "SQLI/bad_gorm_sprintf.go": """package main
+
+import (
+	"fmt"
+	"net/http"
+
+	"gorm.io/gorm"
+)
+
+type User struct{ Name string }
+
+var db *gorm.DB
+
+func main() { http.HandleFunc("/f", get); http.ListenAndServe(":8080", nil) }
+
+func get(w http.ResponseWriter, r *http.Request) {
+	var u []User
+	db.Where(fmt.Sprintf("name = '%s'", r.URL.Query().Get("name"))).Find(&u)
+}
+""",
         "SQLI/bad_nethttp_query.go": """package main
 
 import (
@@ -980,6 +1070,52 @@ const srv = new McpServer({ name: "files", version: "1.0.0" });
 srv.registerTool("read_note", { inputSchema: { name: z.string() } }, async ({ name }) => {
   const body = fs.readFileSync(path.join("/srv/notes", name), "utf8");
   return { content: [{ type: "text", text: body }] };
+});
+""",
+        "PATH/bad_fastmcp_call_registered_tool.py": """from pathlib import Path
+from mcp.server.fastmcp import FastMCP
+
+OUT = Path("/srv/out")
+
+
+def export_bom(variant: str, fmt: str = "csv") -> str:
+    out_file = OUT / f"{variant}_bom.{fmt}"
+    out_file.write_text("rows", encoding="utf-8")
+    return str(out_file)
+
+
+def read_note(name: str) -> str:
+    return (OUT / name).read_text(encoding="utf-8")
+
+
+def register(mcp: FastMCP) -> None:
+    mcp.tool()(export_bom)
+    mcp.add_tool(read_note)
+""",
+        "SQLI/ok_mcp_quoted_identifier.ts": """import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import sql from "mssql";
+
+const server = new McpServer({ name: "db", version: "1.0.0" });
+
+function quoteName(raw: string): string {
+  if (!/^[A-Za-z0-9_]+$/.test(raw)) throw new Error("bad identifier");
+  return "[" + raw + "]";
+}
+
+server.tool("drop_table", { tableName: String }, async ({ tableName }) => {
+  const table = quoteName(tableName);
+  await new sql.Request().query(`DROP TABLE ${table}`);
+  return { content: [] };
+});
+""",
+        "SQLI/bad_mcp_raw_identifier.ts": """import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import sql from "mssql";
+
+const server = new McpServer({ name: "db", version: "1.0.0" });
+
+server.tool("drop_table", { tableName: String }, async ({ tableName }) => {
+  await new sql.Request().query(`DROP TABLE [${tableName}]`);
+  return { content: [] };
 });
 """,
         "CMDI/bad_fastmcp_tool_shell.py": """import subprocess
@@ -1392,6 +1528,127 @@ def done(request):
     return HttpResponseRedirect(reverse("detail", args=[request.GET.get("pk", "1")]))
 """,
     },
+    "D63": {
+        "XPATH/ok_php_db_query_concat.php": """<?php
+class StopWords {
+    private $configuration;
+    public function add() {
+        $sql = "INSERT INTO stopwords (word) VALUES ('" . $_POST['word'] . "')";
+        return (bool) $this->configuration->getDb()->query($sql);
+    }
+}
+(new StopWords())->add();
+""",
+        "XPATH/bad_php_domxpath_query.php": """<?php
+$doc = new DOMDocument();
+$doc->load('users.xml');
+$xpath = new DOMXPath($doc);
+$nodes = $xpath->query("//user[name='" . $_GET['name'] . "']");
+echo $nodes->length;
+""",
+        "XPATH/bad_php_getxpath_call.php": """<?php
+class Finder {
+    private $xp;
+    public function getXPath() { return $this->xp; }
+    public function find() {
+        return $this->getXPath()->query("//item[@id='" . $_GET['id'] . "']");
+    }
+}
+(new Finder())->find();
+""",
+        "CMDI/bad_mcp_register_wrapper.js": """import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { getConnection } from './conn.js';
+const server = new McpServer({ name: 'ssh', version: '1.0.0' });
+
+function registerToolConditional(toolName, schema, handler) {
+  if (process.env.DISABLED !== toolName) {
+    server.registerTool(toolName, schema, /** @type {any} */ (handler));
+  }
+}
+
+registerToolConditional(
+  'ssh_tail',
+  { description: 'tail a file' },
+  async ({ file, lines }) => {
+    const ssh = await getConnection('main');
+    const result = await ssh.execCommand(`tail -n ${lines} "${file}"`);
+    return { content: [{ type: 'text', text: result.stdout }] };
+  }
+);
+""",
+        "CMDI/ok_local_registry_wrapper.js": """import { getConnection } from './conn.js';
+const jobs = {};
+
+function registerJob(jobName, schema, handler) {
+  jobs[jobName] = { schema, handler };
+}
+
+registerJob(
+  'rotate',
+  { description: 'rotate logs' },
+  async ({ file, lines }) => {
+    const ssh = await getConnection('main');
+    const result = await ssh.execCommand(`tail -n ${lines} "${file}"`);
+    return result.stdout;
+  }
+);
+""",
+        "PROTO/bad_recursive_merge_direct_call.js": """const express = require("express");
+const app = express();
+app.use(express.json());
+
+function stringify(target, src) {
+  for (const key in src) {
+    if (typeof src[key] === "object" && src[key] !== null) {
+      if (!target[key]) target[key] = {};
+      stringify(target[key], src[key]);
+    } else {
+      target[key] = src[key];
+    }
+  }
+  return target;
+}
+
+app.post("/settings", (req, res) => {
+  const settings = stringify({}, req.body);
+  res.json(settings);
+});
+""",
+        "PROTO/ok_json_stringify_same_name.js": """const express = require("express");
+const app = express();
+app.use(express.json());
+
+app.post("/echo", (req, res) => {
+  const text = JSON.stringify(req.body);
+  res.type("text/plain").send(String(text.length));
+});
+""",
+        "XXE/bad_java_default_builder.java": """package x;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
+import java.io.InputStream;
+
+public class FormReader {
+    public Document read(InputStream in) throws Exception {
+        DocumentBuilder builder = DocumentBuilderFactory.newInstance().newDocumentBuilder();
+        return builder.parse(in);
+    }
+}
+""",
+        "XXE/ok_java_project_secure_factory.java": """package x;
+import javax.xml.parsers.DocumentBuilder;
+import org.w3c.dom.Document;
+import java.io.InputStream;
+
+public class SafeFormReader {
+    public Document read(InputStream in) throws Exception {
+        DocumentBuilder builder = SecureXML.newSafeDocumentBuilder();
+        return builder.parse(in);
+    }
+}
+""",
+    },
 }
 
 
@@ -1432,7 +1689,7 @@ def run_rule_variants() -> list[str]:
         for grp, files in FLOWS.items():
             for rel in files:
                 # 묶음 이름이 범주가 아니면(JVM_GO) 경로 첫 폴더가 범주다: "SQLI/src/main/java/…"
-                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP", "DJANGO", "GO_SSRF", "SINKS59", "SQL_IDENT", "D60", "D61") else grp
+                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP", "DJANGO", "GO_SSRF", "SINKS59", "SQL_IDENT", "D60", "D61", "D63") else grp
                 got = any(c == cat and f.endswith("flows/" + grp + "/" + rel) for c, f in live)
                 if _is_bad(rel) and not got:
                     errs.append(f"미탐: {cat} 흐름이 {rel} 에서 나와야 한다")
@@ -1499,16 +1756,48 @@ STATE_CASES = [
 ]
 
 
+# (줄, 파일 경로, 비밀값이 아닌가) — 하드코딩 비밀값 리터럴 규칙 공통
+SECRET_VALUE_CASES = [
+    ("'description_key': 'modules.utility.hash.md5.output.status.description'},", "src/mod/hash.py", True),
+    ("label_key='modules.aws.s3.upload.label',", "src/mod/s3.py", True),
+    ("    'password' => 'Jelszó',", "lng/hu.lng.php", True),
+    ("'PASSWORD_UPDATED' => 'Wachtwoord',", "lang/app_nl.php", True),
+    ("'apikey_reallyadd' => 'really add a new api-key?',", "inc/texts.php", True),
+    ('self.api_key_var = "OPENAI_API_KEY"', "app/models.py", True),
+    ('signing_secret="YOUR_WEBHOOK_SECRET",', "app/bot.py", True),
+    ('password="praison123"', "tools/pg.py", False),
+    ("project_api_key='phc_skZpl3eFLQJ4iYjsERNMbCO6jfeSJi2vyZlPahKgxZ7',", "app/telemetry.py", False),
+    ("'db_password' => 'S3cr3t!pass',", "config/app.php", False),
+    ('API_KEY = "sk-' + 'live-9f8a7b6c5d4e3f2a1b0c"', "app/settings.py", False),
+    ('token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcDEF123"', "app/settings.py", False),
+    ("'secret' => 'hunter2hunter2',", "lib/auth.php", False),
+    ('JWT_SECRET = "AKIA_REAL_1234"', "app/settings.py", False),
+    ('client_secret="finance-agent-secret",', "app/idp.py", False),
+]
+
+
 def main() -> int:
     errs = []
+    for line, rel, benign in SECRET_VALUE_CASES:
+        if _not_secret_value(line, rel) != benign:
+            errs.append(f"비밀값 리터럴: {'비밀값이 아니라고 봐야' if benign else '보고해야'} 한다 — {rel}: {line}")
     for rid, line, benign in TEMPLATE_CASES:
         if _benign_template_hit(rid, line) != benign:
             errs.append(f"템플릿 {rid}: {'무해로 봐야' if benign else '보고해야'} 한다 — {line}")
     for detail, code, infra in STATE_CASES:
         if _infra_state_action(detail, code) != infra:
             errs.append(f"상태 변경 {detail}: {'인프라 호출로 빼야' if infra else '업무 상태 변경으로 남겨야'} 한다 — {code}")
+    from analyzer.code.templates import TEMPLATE_RULES
+    url_attr = next(r[3] for r in TEMPLATE_RULES if r[2] == "php-url-attr-escaped")
+    for line, want in (("""<a href="<?= htmlspecialchars($_GET['next']) ?>">back</a>""", True),
+                       ("""<form action='<?php echo esc_attr($_REQUEST["u"]); ?>'>""", True),
+                       ("""<a href="<?= htmlspecialchars($row['url']) ?>">""", False),          # 요청 값이 아님 (저장 값은 값 추적이 본다)
+                       ("""<td><?= htmlspecialchars($_GET['q']) ?></td>""", False),              # 본문 자리: HTML 이스케이프로 충분
+                       ("""<a href="/list?q=<?= urlencode($_GET['q']) ?>">""", False)):
+        if bool(url_attr.search(line)) != want:
+            errs.append(f"php-url-attr-escaped: {'보고해야' if want else '보고하지 말아야'} 한다 — {line}")
     errs += run_rule_variants()
-    n = len(TEMPLATE_CASES) + len(STATE_CASES) + sum(len(v) for v in FILES.values()) + sum(len(v) for v in FLOWS.values())
+    n = len(TEMPLATE_CASES) + len(SECRET_VALUE_CASES) + len(STATE_CASES) + sum(len(v) for v in FILES.values()) + sum(len(v) for v in FLOWS.values())
     if errs:
         print(f"FAIL {len(errs)}/{n}")
         for e in errs:

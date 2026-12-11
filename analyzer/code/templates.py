@@ -37,6 +37,9 @@ TEMPLATE_EXT = {".component.ts", ".jsp", ".jspx", ".jspf", ".tag", ".html", ".ht
                 ".jinja2", ".njk", ".erb", ".tpl", ".pug", ".jade", ".cshtml", ".xhtml", ".thtml"}
 # 빌드/설정/모바일 파일: 아래 전용 규칙만 적용 (템플릿 공통 규칙 제외)
 CONFIG_EXT = {"makefile", ".mk", ".gradle", ".kts", ".sh", ".bash", ".properties", ".plist", ".xml", ".swift", ".kt", ".java"}
+# 셸/스크립트 (shscan.py 가 외부 입력 흐름을 본다). .sh/.bash 는 원래부터 빌드 스크립트 규칙 대상
+NEW_SHELL_EXT = {".zsh", ".ps1", ".psm1", ".bat", ".cmd"}
+CONFIG_EXT |= NEW_SHELL_EXT
 TEMPLATE_EXT |= CONFIG_EXT
 # 일반 소스/설정 파일: SRC_RULE_IDS 에 든 설정 점검 규칙만 적용 (코드 sink 는 추출기가 따로 본다)
 SRC_SCAN_EXT = {".js", ".mjs", ".cjs", ".ts", ".py", ".json", ".yml", ".yaml", ".rb", ".go", ".cs"}
@@ -234,6 +237,10 @@ TEMPLATE_RULES = [
      re.compile(r"(?i)['\"]\w*(secret|password|passwd|pwd|api_?key|private_?key|access_?key|auth_?key|salt)\w*['\"]\s*=>\s*['\"]"
                 r"(?!(password|secret|changeme|your\w*|xxx+)['\"])[^'\"\s$]{6,}['\"]|define\(\s*['\"]\w*(SECRET|PASSWORD|PASS|KEY|SALT)\w*['\"]\s*,\s*['\"][^'\"\s]{6,}['\"]"),
      "설정 배열/상수에 하드코딩된 비밀값"),
+    # URL 을 받는 속성(href/src/action)에 요청 값을 HTML 이스케이프만 해서 넣음: 엔티티 인코딩은 javascript: 스킴을 막지 못한다 (RIPS 의 문맥 모델)
+    ({".php", ".phtml"}, "XSS", "php-url-attr-escaped",
+     re.compile(r"""(?i)\b(?:href|src|action|formaction)\s*=\s*["']\s*<\?(?:php\s+echo|=)\s*(?:htmlspecialchars|htmlentities|esc_html|esc_attr|e)\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE)\b"""),
+     "URL 속성(href/src/action)에 요청 값을 HTML 이스케이프만 해서 출력 (javascript: 스킴은 그대로 통과 → XSS)"),
     ({".php"}, "XXE", "php-xxe-enabled",
      re.compile(r"libxml_disable_entity_loader\(\s*false\s*\)|LIBXML_NOENT|LIBXML_DTDLOAD|->substituteEntities\s*=\s*true"),
      "XML 외부 엔티티 해석을 켬 (XXE)"),
@@ -450,6 +457,55 @@ def _blade_benign(expr: str) -> bool:
     return False
 
 
+# 값 모양만으로 비밀값이 아님을 알 수 있는 경우를 거르는 규칙 (하드코딩 비밀값 리터럴 규칙 공통)
+_SECRET_LITERAL_RULES = frozenset((
+    "php-config-secret", "py-secret-literal", "py-secret-literal-lower", "json-secret", "dict-literal-password",
+    "secret-literal-go-cs-rb", "hardcoded-secret-const", "hardcoded-cred-map", "rb-hardcoded-secret", "js-secret-default"))
+_I18N_DIRS = frozenset(("lang", "lng", "langs", "language", "languages", "locale", "locales", "i18n", "l10n", "translations", "translation"))
+_ENVNAME_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASS", "PWD", "CREDENTIAL", "CREDENTIALS")
+
+
+def _last_quoted(line: str) -> str:
+    """줄에서 마지막 따옴표 문자열 (대입의 값 쪽). 없으면 ''. 문자열 스캔."""
+    best, i, n = "", 0, len(line)
+    while i < n:
+        q = line[i]
+        if q in "'\"`":
+            j = i + 1
+            while j < n and line[j] != q:
+                j += 2 if line[j] == chr(92) else 1
+            if j < n:
+                best = line[i + 1:j]
+                i = j + 1
+                continue
+        i += 1
+    return best
+
+
+def _not_secret_value(line: str, rel: str = "") -> bool:
+    """비밀값 리터럴 규칙에 걸렸지만 값이 비밀일 수 없는 모양:
+    - 번역 파일(lang/, locale/, *.lng.php) 의 문구, 공백이나 비ASCII 문자가 든 값 (사람이 읽는 문장)
+    - 점으로 이어진 소문자 낱말 경로 = 번역/설정 키 이름 ('modules.hash.sha256.params.text.description')
+    - 환경변수 '이름' ("OPENAI_API_KEY") 이나 자리표시자 ("YOUR_WEBHOOK_SECRET")"""
+    parts = rel.replace(chr(92), "/").lower().split("/")
+    if any(p in _I18N_DIRS for p in parts[:-1]) or (parts and (".lng." in parts[-1] or parts[-1].startswith("messages_"))):
+        return True
+    v = _last_quoted(line)
+    if not v:
+        return False
+    if any(ch.isspace() for ch in v) or any(ord(ch) > 127 for ch in v):
+        return True
+    segs = v.split(".")
+    if len(segs) >= 3 and all(s and s[0].isalpha() and s.islower() and s.replace("_", "").replace("-", "").isalnum() and
+                              not any(ch.isdigit() for ch in s[:1]) for s in segs) and sum(ch.isdigit() for ch in v) <= 4:
+        return True
+    if v.isupper() and "_" in v and v.replace("_", "").isalnum() and v[0].isalpha():
+        ws = v.split("_")
+        if ws[0] in ("YOUR", "MY", "CHANGE", "REPLACE", "INSERT", "EXAMPLE", "DUMMY", "FAKE", "TEST") or (ws[-1] in _ENVNAME_WORDS and not any(ch.isdigit() for ch in v)):
+            return True
+    return False
+
+
 def _benign_template_hit(rid: str, line: str) -> bool:
     """줄 정규식이 걸렸지만 보고할 이유가 없는 경우.
 
@@ -660,9 +716,14 @@ def _struts_actions(repo: str, rel: str, path: Path, text: str) -> list[dict]:
     return out
 
 
-def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
-    ext = template_ext(path)
+def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> list[dict]:
+    """ext: 확장자를 대신할 값 (#! 로 판별한 확장자 없는 셸 스크립트 → ".sh")"""
+    ext = ext or template_ext(path)
     out = []
+    if ext in _SHELL_SCAN_EXT:
+        from .shscan import scan_shell
+        if not _TEST_PATH.search(rel):
+            out += scan_shell(repo, rel, text, ext)
     if ext == ".json" and not _JSON_CFG.search(rel):
         return out
     if ext in (".yml", ".yaml") and not _YML_CFG.search(rel):
@@ -705,6 +766,10 @@ def scan_template(repo: str, rel: str, path: Path, text: str) -> list[dict]:
                 if rid in ("jinja-safe", "inline-dom-sink", "blade-raw", "yml-secret", "hardcoded-secret") and \
                         _benign_template_hit(rid, line):
                     continue
+                if (rid in _SECRET_LITERAL_RULES or rid.startswith("sg-secret-")) and _not_secret_value(line, rel):
+                    continue
+                if rid == "hardcoded-secret" and ext in NEW_SHELL_EXT and _not_secret_value(line, rel):
+                    continue
                 out.append({"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,
                             "code": line.strip()[:300]})
                 break
@@ -716,4 +781,10 @@ from .templates_semgrep import SRC_RULES_EXTRA, TEMPLATE_RULES_EXTRA  # noqa: E4
 
 SRC_RULES = SRC_RULES + SRC_RULES_EXTRA
 TEMPLATE_RULES = TEMPLATE_RULES + TEMPLATE_RULES_EXTRA
+_SHELL_SCAN_EXT = {".sh", ".bash"} | NEW_SHELL_EXT
+for _tr in TEMPLATE_RULES:                 # 새로 지원하는 스크립트 확장자를 기존 빌드 스크립트 규칙에 추가 (기존 확장자 동작은 그대로)
+    if _tr[2] in ("build-curl-pipe-sh", "build-insecure-tls"):
+        _tr[0].add(".zsh")
+    elif _tr[2] == "hardcoded-secret":
+        _tr[0].update(NEW_SHELL_EXT)
 SRC_RULE_IDS = {r[2] for r in SRC_RULES}

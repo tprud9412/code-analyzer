@@ -25,6 +25,8 @@ for side in pre post; do
     while [ "$(awk '/MemFree/{print $2}' /proc/meminfo)" -lt "${MINFREE_KB:-2000000}" ]; do sleep 30; done
     PYTHONPATH="$SITE" timeout -s KILL 900 "$PYBASE" cli.py analyze "$S/$SET/$side" --only "grp/$c\$" --out "$o" --workers 1 \
       > "$o.log" 2>&1 || echo "FAIL $side $c"
+    # 저장소 추출이 예외로 끝나면 0건으로 '정상 종료' 한다 — 진행 표시("[analyze]   3/10")가 아닌 줄이 실패 알림이다
+    grep -a -q -E '^\[analyze\]   [^0-9]' "$o.log" && echo "FAIL(extract) $side $c"
     rm -rf "$o/graph.snapshot.pkl" "$o/graph.snapshot.sig" "$o/cache" "$o/ai" "$o/report_data" "$o/report.html" "$o/trace_ckpt.sqlite" "$o/logic_ckpt.sqlite" "$o/analyzer.db" "$o/analyzer.db-wal" "$o/analyzer.db-shm" "$o/results.sarif" "$o/dast_targets_all.json" "$o/dashboard_state.pkl"
     echo "done $side $c"
   done

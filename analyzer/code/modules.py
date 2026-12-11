@@ -47,7 +47,8 @@ def detect_modules(repo_dir: Path) -> list[dict]:
             nm = None
             if f.name == "package.json":
                 try:
-                    nm = json.loads(txt).get("name")
+                    doc = json.loads(txt)
+                    nm = doc.get("name") if isinstance(doc, dict) and isinstance(doc.get("name"), str) else None
                 except ValueError:
                     pass
             elif f.name == "pom.xml":
@@ -55,7 +56,8 @@ def detect_modules(repo_dir: Path) -> list[dict]:
                 nm = mm.group(1) if mm else None
             elif f.name == "composer.json":
                 try:
-                    nm = json.loads(txt).get("name")
+                    doc = json.loads(txt)
+                    nm = doc.get("name") if isinstance(doc, dict) and isinstance(doc.get("name"), str) else None
                 except ValueError:
                     pass
             elif f.name in ("pyproject.toml", "setup.py"):

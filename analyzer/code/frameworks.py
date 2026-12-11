@@ -22,12 +22,52 @@ def _q(s: str) -> str:
 
 def apply(g) -> None:
     F = _Fw(g)
-    for step in (F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.ruby, F.prefix_guards, F.prefix_middlewares):
+    for step in (F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.ruby, F.native, F.prefix_guards, F.prefix_middlewares):
         try:
             step()
         except Exception as ex:  # noqa: BLE001  (한 프레임워크 규칙 실패가 전체 분석을 막지 않게)
             print(f"[frameworks] {step.__name__} 건너뜀: {ex}")
 
+
+
+def _last_ident(text: str) -> str:
+    """인자 글에서 주석·괄호·형변환을 걷어낸 마지막 식별자: `/** @type {any} */ (handler)` → handler, `handler as any` → handler."""
+    s = text
+    while "/*" in s and "*/" in s[s.index("/*"):]:
+        a = s.index("/*")
+        s = s[:a] + s[s.index("*/", a) + 2:]
+    s = s.split(" as ")[0].strip().strip("()").strip()
+    return s if s.isidentifier() else ""
+
+
+def _mcp_call_registration(line: str) -> str:
+    """`mcp.tool()(fn)` / `mcp.resource("uri")(fn)` / `mcp.add_tool(fn, name=...)` 의 fn 이름. 아니면 ''. (문자열 스캔)"""
+    t = line.strip()
+    if not t or t.startswith(("#", "@", "def ", "async def ")):
+        return ""
+    k = t.find(".add_tool(")
+    if k > 0:
+        arg = t[k + len(".add_tool("):].split(",")[0].split(")")[0].strip()
+    else:
+        arg = ""
+        for key in (".tool(", ".resource(", ".prompt("):
+            k = t.find(key)
+            if k <= 0:
+                continue
+            depth, j = 0, k + len(key) - 1
+            while j < len(t):
+                if t[j] == "(":
+                    depth += 1
+                elif t[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if j < len(t) - 1 and t[j + 1] == "(":
+                arg = t[j + 2:].split(",")[0].split(")")[0].strip()
+            break
+    leaf = arg.split(".")[-1]
+    return leaf if arg and leaf.isidentifier() and arg.replace(".", "").replace("_", "").isalnum() else ""
 
 class _Fw:
     def __init__(self, g):
@@ -177,10 +217,27 @@ class _Fw:
             # MCP 서버 (@modelcontextprotocol/sdk, FastMCP): 도구·리소스·프롬프트 핸들러의 인자는 클라이언트(모델/원격 호출자)가 정한다
             #   server.setRequestHandler(CallToolRequestSchema, async (request) => …)
             #   server.tool("name", schema, async (args) => …) / server.registerTool("name", cfg, handler) / server.addTool({ name, execute })
+            # 등록 래퍼: function register(name, schema, handler) { server.registerTool(name, schema, handler) } — 래퍼 호출이 곧 등록이다
+            mcp_wrap = set()
+            for c in calls:
+                if c["name"] in ("registerTool", "registerResource", "registerPrompt", "tool", "resource", "prompt") and \
+                        len(c["args"]) >= 2 and not c["args"][0]["literal"] and c["args"][0]["text"].strip().isidentifier() and \
+                        (c["name"].startswith("register") or re.search(r"(?i)(^|[.])(mcp[a-z]*|[a-z]*server|srv)$", c["recv"] or "")):
+                    own = [f for f in fns if f.get("end_line") and f["line"] <= c["line"] <= f["end_line"] and f.get("params")
+                           and not f["name"].startswith("<")]
+                    if not own:
+                        continue
+                    w = min(own, key=lambda f: f["end_line"] - f["line"])
+                    ps = [re.sub(r"[^\w].*", "", x) for x in w["params"]]
+                    hn = _last_ident(c["args"][-1]["text"])
+                    if c["args"][0]["text"].strip() in ps and hn and hn in ps:
+                        mcp_wrap.add(w["name"])
             for c in calls:
                 nm, recv = c["name"], c["recv"] or ""
                 kind = None
-                if nm == "setRequestHandler" and c["args"] and re.match(r"^(CallTool|ReadResource|GetPrompt|Complete)RequestSchema$",
+                if nm in mcp_wrap and not recv and c["args"] and c["args"][0]["literal"]:
+                    kind = "tool:" + _q(c["args"][0]["text"])
+                elif nm == "setRequestHandler" and c["args"] and re.match(r"^(CallTool|ReadResource|GetPrompt|Complete)RequestSchema$",
                                                                         c["args"][0]["text"].strip()):
                     kind = c["args"][0]["text"].strip()[:-len("RequestSchema")]
                 elif c["args"] and c["args"][0]["literal"] and (
@@ -556,6 +613,13 @@ class _Fw:
                     for a in f.get("annotations", []):
                         if a["name"] in _VERBS and a.get("recv") in bp_guard and f["id"] in g.entries:
                             self.note(g.entries[f["id"]], f"auth_hook({a['recv']}.{bp_guard[a['recv']]})")
+            # MCP 도구를 데코레이터가 아니라 호출로 등록: mcp.tool()(fn) · mcp.add_tool(fn) · server.resource("uri")(fn)
+            if "mcp" in text.lower():
+                for ln, raw in enumerate(text.splitlines(), 1):
+                    h = _mcp_call_registration(raw)
+                    if h:
+                        for f in fn_named(h)[:1]:
+                            self.add(f["id"], "MCP", f"mcp:tool:{f['name']}", "mcp", file, ln, raw.strip()[:120])
             # 데코레이터 기반
             for f in fns:
                 for a in f.get("annotations", []):
@@ -892,6 +956,37 @@ class _Fw:
                 for e in g.entries_in_file(repo, file):
                     if re.match(rf"^\s*{inner}\.Handle(Func)?\(", e.get("code") or ""):
                         self.note(e, f"auth_wrapper({wrap} → {inner})")
+
+    # ------------------------------------------------------------------ C / C++
+    _C_MAIN = ("main", "wmain", "_tmain", "WinMain", "wWinMain")
+
+    def native(self):
+        """main(argc, argv) = 명령행 진입점. 임베디드 웹 서버 콜백(mongoose / libevent / microhttpd / Apache·nginx 모듈)은
+        그 프레임워크의 핸들러 모양이고 코드에서 직접 호출되지 않을 때만 (콜백으로 등록되는 함수)."""
+        g = self.g
+        for f in list(g.funcs.values()):
+            if f.get("lang") not in ("c", "cpp") or f.get("kind") != "function":
+                continue
+            nm, ps = f["name"], f.get("params") or []
+            pt = [str((f.get("param_types") or {}).get(p, "")) for p in ps]
+            if nm in self._C_MAIN and not f.get("cls"):
+                self.add(f["id"], "CLI", f"(main) {f['file']}", "cli", f["file"], f["line"], f"{nm}({', '.join(ps)})",
+                         "명령행 프로그램 진입점 (argv·환경변수·표준입력이 외부 입력)")
+                continue
+            fw = ""
+            if len(ps) >= 3 and pt[0] == "mg_connection*" and pt[1] == "int":
+                fw = "mongoose"
+            elif len(ps) == 2 and pt[0] == "evhttp_request*":
+                fw = "libevent"
+            elif len(ps) >= 6 and "MHD_Connection*" in pt[:2]:
+                fw = "microhttpd"
+            elif len(ps) == 1 and pt[0] == "request_rec*":
+                fw = "apache-module"
+            elif len(ps) == 1 and pt[0] == "ngx_http_request_t*":
+                fw = "nginx-module"
+            if fw and not any(e.get("type") == "call" for e in g.rev.get(f["id"], [])):
+                self.add(f["id"], "ANY", f"(handler) {nm}", fw, f["file"], f["line"], f"{nm}({', '.join(ps)})",
+                         "서버 콜백 (등록 경로·인증은 서버 설정 확인 필요)")
 
     # ------------------------------------------------------------------ Ruby
     def ruby(self):

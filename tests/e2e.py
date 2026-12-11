@@ -156,6 +156,10 @@ def main() -> int:
         print(f"{'OK  ' if ok else 'FAIL'} 래퍼 후보 CommonDao.runSql (결과 {wr})")
         # ---------------- 로직 후보 (인가 / 필드 추가 / 상태)
         cands = json.loads((out / "candidates.json").read_text(encoding="utf-8"))
+        # 근거 없는 진입점별 기본 인가 확인은 검토 후보가 아니라 목록으로 따로 나온다
+        inv = json.loads((out / "authz_inventory.json").read_text(encoding="utf-8"))
+        # 근거가 약해 뒤로 미룬 후보 (동시성 추정·설정 위생·이웃 비교뿐인 인가 의심·영향 낮은 유형)
+        low = json.loads((out / "candidates_low.json").read_text(encoding="utf-8"))
 
         def cand(t, path=None, file=None):
             return [c for c in cands if c["type"] == t and (path is None or (c.get("entry") or {}).get("path") == path)
@@ -177,9 +181,9 @@ def main() -> int:
         chk(bool(cand("MASS_ASSIGN", "/products/:id")), "필드 추가: Express req.body 를 그대로 update 에 전달")
         ido = cand("AUTHZ", "/members/{id}/orders")
         chk(ido and any("IDOR" in f for f in ido[0]["flags"]), "인가: /members/{id}/orders 식별자 → 조회, 사용자 비교 없음 (IDOR 후보)")
-        det = cand("AUTHZ", "/members/{id}/detail")
-        chk(det and not any("IDOR" in f for f in det[0]["flags"]) and det[0]["facts"]["owner_compares"] >= 1,
-            "인가: /members/{id}/detail 은 소유자 비교가 있어 IDOR 표시 안 함")
+        det = [c for c in inv if (c.get("entry") or {}).get("path") == "/members/{id}/detail"]
+        chk(det and det[0]["facts"]["owner_compares"] >= 1 and not cand("AUTHZ", "/members/{id}/detail"),
+            "인가: /members/{id}/detail 은 소유자 비교가 있어 검토 후보가 아니라 목록에만 남음")
         adm = cand("AUTHZ", "/admin/members/{id}")
         chk(adm and any("관리 기능" in f for f in adm[0]["flags"]) and any("MemberService.remove" in f for f in adm[0]["flags"])
             and adm[0]["priority"] == "P1", "인가: 관리자 경로 역할 검사 없음 + 같은 내부 함수를 부르는 @PreAuthorize 진입점과 비교")
@@ -194,9 +198,18 @@ def main() -> int:
         from analyzer.code.logic import AUTH_FLOW_RE
         ents = [r for r in csv.DictReader(open(out / "entries.csv", encoding="utf-8-sig"))
                 if r["method"] not in ("INTENT", "PROVIDER", "DEEPLINK") and not AUTH_FLOW_RE.search(r["path"] or "")]
-        have = {((c.get("entry") or {}).get("method"), (c.get("entry") or {}).get("path")) for c in cand("AUTHZ")}
+        have = {((c.get("entry") or {}).get("method"), (c.get("entry") or {}).get("path")) for c in cand("AUTHZ") + inv + [c for c in low if c["type"] == "AUTHZ"]}
         chk(bool(cand("AUTHZ")) and all((r["method"], r["path"]) in have for r in ents),
-            "인가 검토 패킷이 모든 HTTP 진입점에 하나씩 생성됨 (공개 인증 흐름·모바일 제외)")
+            "모든 HTTP 진입점이 인가 검토 후보 또는 기본 확인 목록에 있음 (공개 인증 흐름·모바일 제외)")
+        chk(bool(inv) and all(c["type"] == "AUTHZ" and c["facts"]["baseline"] for c in inv) and
+            not any((c.get("facts") or {}).get("baseline") for c in cand("AUTHZ")),
+            "근거 없는 기본 인가 확인은 authz_inventory.json 에만 있고 검토 후보에는 없음")
+        chk(all(c.get("tier") == "low" and c.get("tier_reason") for c in low) and not any(c.get("tier") == "low" for c in cands)
+            and not any(c["type"] == "RACE" for c in cands) and not ({c["key"] for c in low} & {c["key"] for c in cands}),
+            f"뒤로 미룬 후보는 candidates_low.json 에만 있고 사유가 붙음 ({len(low)}건)")
+        dall = json.loads((out / "dast_targets_all.json").read_text(encoding="utf-8"))
+        chk(len(dall.get("targets") or []) >= len(json.loads((out / "dast_targets.json").read_text(encoding="utf-8")).get("targets") or []),
+            "DAST 전수 점검 목록은 기본 확인 목록을 계속 포함")
         chk((out / "ai" / "candidates.jsonl").exists() and (out / "blindspots.json").exists(), "AI 내보내기 / 사각지대 파일")
         fails += nonlocal_fails[0]
         print("\n통과" if not fails else f"\n실패 {fails}건")

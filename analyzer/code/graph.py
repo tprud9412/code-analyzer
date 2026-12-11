@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "159"
+CACHE_VERSION = "160"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -102,8 +102,9 @@ def repo_aliases(repo_dir: Path, rel: str, config: dict) -> set[str]:
         low = f.name.lower()
         if low == "package.json":
             try:
-                n = json.loads(read_text(f) or "{}").get("name")
-                if n:
+                doc = json.loads(read_text(f) or "{}")      # 픽스처의 package.json 은 배열·문자열일 수 있다
+                n = doc.get("name") if isinstance(doc, dict) else None
+                if n and isinstance(n, str):
                     names.add(n.split("/")[-1])
             except ValueError:
                 pass
@@ -176,8 +177,8 @@ def find_mybatis(repo_dir: Path, rel_repo: str) -> list[dict]:
 
 
 # 파서가 없는 소스 확장자: 사각지대 리포트에 개수로 남긴다
-UNSUPPORTED_SRC = {".kt", ".kts", ".groovy", ".gradle", ".scala", ".go", ".cs", ".vb", ".rb", ".rs", ".c", ".cc",
-                   ".cpp", ".h", ".hpp", ".swift", ".m", ".dart", ".lua", ".pl", ".pm", ".sh", ".bash", ".ps1",
+UNSUPPORTED_SRC = {".kt", ".kts", ".groovy", ".gradle", ".scala", ".go", ".cs", ".vb", ".rb", ".rs",
+                   ".swift", ".m", ".dart", ".lua", ".pl", ".pm",
                    ".asp", ".aspx", ".cfm", ".erl", ".ex", ".exs", ".clj", ".fs", ".r"}
 
 
@@ -196,6 +197,8 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
                 return str(cache)
         except (ValueError, KeyError):
             pass
+    from . import binscan
+    from .shscan import is_shell_shebang
     from .templates import SFC_EXT, is_template, scan_template
     facts = {"functions": [], "calls": [], "classes": [], "routes": [], "mounts": []}
     skipped: dict[str, list[str]] = {}
@@ -210,6 +213,19 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
             except OSError:
                 txt = ""
             templates.extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt))
+        elif not ext:
+            # 확장자 없는 #! 셸 스크립트 → 셸 규칙
+            try:
+                with open(f, "rb") as _fh:
+                    head = _fh.read(160)
+            except OSError:
+                head = b""
+            if head[:2] == b"#!" and is_shell_shebang(head.decode("utf-8", errors="replace")):
+                try:
+                    txt = f.read_text(encoding="utf-8", errors="replace") if f.stat().st_size < 3_000_000 else ""
+                except OSError:
+                    txt = ""
+                templates.extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt, ext=".sh"))
         if lang_of(f) is None and ext not in SFC_EXT:
             if ext in UNSUPPORTED_SRC:
                 unsupported[ext] = unsupported.get(ext, 0) + 1
@@ -222,6 +238,12 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     facts["blind"] = {"skipped": {k: v[:200] for k, v in skipped.items()},
                       "skipped_count": {k: len(v) for k, v in skipped.items()},
                       "unsupported": unsupported, "parsed_files": parsed}
+    # 바이너리(ELF/PE/Mach-O): 빌드 산출물 폴더(bin/, build/ …)까지 보고, 바이너리마다 요약 한 건 (레포당 상한)
+    bins, bins_over = binscan.scan_repo(rel, repo_dir_p)
+    if bins:
+        templates = bins + templates
+    if bins_over:
+        facts["blind"]["binaries_over_limit"] = bins_over
     facts["templates"] = templates[:5000]
     config = load_repo_config(repo_dir_p)
     facts["meta"] = {"repo": rel, "commit": commit, "v": CACHE_VERSION}
@@ -2071,6 +2093,8 @@ class Graph:
                 sev = r["sev"]
                 detail = f"{call['recv'] + '.' if call['recv'] and call['recv'] != 'new' else ''}{call['name']}() 인자 " \
                          f"#{','.join('수신자' if i == -2 else str(i) for i in hits)}"
+                if r.get("detail"):                 # 규칙이 정한 설명 (C/C++ 가상 호출 '!이름' 은 호출 이름이 설명이 못 된다)
+                    detail = r["detail"] + (f" · {call['note']}" if call.get("note") else "")
                 if r.get("engine"):
                     detail += f" · {r['engine']} ({ {'source': '템플릿 문자열', 'name': '템플릿 이름', 'options': '렌더 옵션'}.get(r.get('pattern'), '') })" \
                               f" · 확인: {r.get('probe', '')}"
@@ -2107,6 +2131,7 @@ class Graph:
                                    "file": fn["file"], "line": sline, "code": scode,
                                    "repo": fn["repo"], "args": args, "require_source": bool(r.get("require_source")),
                                    "detail": detail, "ctl": call.get("ctl"),
+                                   **({"local_proof": True} if r.get("local_proof") else {}),
                                    **({"probe": r["probe"], "engine": r["engine"]} if r.get("engine") else {})})
                 # 같은 호출이 다른 유형에도 해당하면 계속 (예: move_uploaded_file → PATH + UPLOAD)
         self.sinks = [s for s in self.sinks if s is not None]
@@ -2126,6 +2151,7 @@ class Graph:
         self._optional_sig_sinks()
         self._optional_authz_sinks()
         self._fail_open_secret_sinks()
+        self._wp_missing_capability_sinks()
         self._redirect_weak_prefix_sinks()
         self._deviant_guard_sinks()
         self._decl_sibling_authz_sinks()
@@ -3823,13 +3849,25 @@ class Graph:
                 looped = self._key_is_loop_var(self._fn_src(fn) or "", keyed)
             if (recursive or looped) and not guard:
                 merge_fns[(fn["repo"], fn["name"])] = fid
-        for call in self.calls:
+        resolved = defaultdict(set)              # 호출 번호 → 해석된 대상 함수
+        if merge_fns:
+            for e in self.edges:
+                if e.get("type") == "call" and e.get("call_idx") is not None:
+                    resolved[e["call_idx"]].add(e["dst"])
+        for cidx, call in enumerate(self.calls):
             fn = self.funcs.get(call["caller"])
             if not fn:
                 continue
             if fn["lang"] in ("typescript", "tsx", "javascript") and (fn["repo"], call["name"]) in merge_fns and \
                     merge_fns[(fn["repo"], call["name"])] != fn["id"]:
                 hits = [i for i, a in enumerate(call["args"]) if not a["literal"]]
+                # 이름이 같다고 그 병합 함수를 부르는 것이 아니다: JSON.stringify(x) · stmt.run(id) · asn1.create(...) 가
+                # 저장소 어딘가의 stringify()/run()/create() 로 묶였다. 호출이 다른 함수로 해석됐거나,
+                # 해석되지 않았는데 수신자가 있으면 (어느 객체의 메서드인지 모름) 병합 함수 호출로 보지 않는다.
+                tg = resolved.get(cidx)
+                if (tg and merge_fns[(fn["repo"], call["name"])] not in tg) or (not tg and call.get("recv")) or \
+                        (call.get("recv") or "") in self._JS_GLOBAL_NS:
+                    hits = []
                 # 이름만 같은 내장 메서드 호출 (cache.set(k, v) · xs.sort() · re.exec(s)) 은 저장소의 병합 함수 set()/sort() 가 아니다
                 if call.get("recv") and call["name"] in self._BUILTIN_METHOD_NAMES and \
                         not self.funcs[merge_fns[(fn["repo"], call["name"])]].get("cls"):
@@ -5236,6 +5274,10 @@ class Graph:
         if n:
             print(f"[graph] '/' 접두사만 확인하는 리다이렉트 검증 {n}개")
 
+    # 언어 내장 이름공간: JSON.stringify(x) 는 저장소의 stringify() 가 아니다
+    _JS_GLOBAL_NS = frozenset((
+        "JSON", "Object", "Math", "Array", "Number", "String", "Boolean", "Reflect", "Promise", "console", "Buffer", "process",
+        "Date", "RegExp", "Symbol", "Intl", "BigInt", "window", "document", "globalThis", "localStorage", "sessionStorage"))
     _BUILTIN_METHOD_NAMES = frozenset((
         "set", "get", "has", "delete", "add", "clear", "sort", "exec", "test", "push", "pop", "shift", "unshift", "map", "filter",
         "forEach", "reduce", "find", "slice", "splice", "concat", "join", "keys", "values", "entries", "call", "apply", "bind",
@@ -5269,6 +5311,74 @@ class Graph:
                         return True
                     pos = flat.find(head, pos + 1)
         return False
+
+    # WordPress: admin-ajax / admin-post 처리기가 권한 확인 없이 사이트 상태를 바꿈 (CWE-862).
+    # wp_ajax_x 는 '로그인한 아무 사용자'(구독자 포함)가 부를 수 있고 wp_ajax_nopriv_x 는 비로그인도 부른다 — 설정·사용자·글·DB 를 바꾸려면
+    # current_user_can() 이 있어야 한다. WordPress 플러그인 권고에서 XSS 다음으로 많은 유형 (Wordfence 2024: 13%).
+    _WP_CAP = re.compile(r"current_user_can\s*\(|\buser_can\s*\(|is_super_admin\s*\(|current_user_can_for_blog\s*\(")
+    _WP_NONCE = re.compile(r"check_ajax_referer\s*\(|check_admin_referer\s*\(|wp_verify_nonce\s*\(")
+    _WP_WRITE_FNS = frozenset((
+        "update_option", "delete_option", "add_option", "update_site_option", "delete_site_option", "wp_update_user", "wp_delete_user",
+        "wp_insert_user", "wp_create_user", "wp_set_password", "update_user_meta", "delete_user_meta", "add_user_meta", "wp_delete_post",
+        "wp_update_post", "wp_insert_post", "wp_trash_post", "update_post_meta", "delete_post_meta", "wp_delete_attachment",
+        "activate_plugin", "deactivate_plugins", "delete_plugins", "switch_theme", "wp_delete_comment", "wp_set_comment_status",
+        "set_transient", "delete_transient", "file_put_contents", "unlink", "move_uploaded_file", "wp_handle_upload"))
+    _WP_WPDB_WRITE = re.compile(r"\$wpdb\s*->\s*(?:query|insert|update|delete|replace)\s*\(")
+    # 권한 확인을 대신 해 주는 것으로 보이는 자체 헬퍼 호출 (이름으로만 판단 — 있으면 보고하지 않는다)
+    _WP_HELPER_WORDS = ("permission", "capab", "can_", "authoriz", "authoris", "is_allowed", "verify_user", "verify_request", "verify_access",
+                        "check_user", "check_access", "check_admin", "check_role", "security_check", "validate_request")
+
+    def _wp_first_write(self, body: str):
+        """(위치, 이름) — 사이트 상태를 바꾸는 첫 호출. 권한 헬퍼로 보이는 호출이 있으면 (None, None)."""
+        first = None
+        p = body.find("(")
+        while p != -1:                                 # 정규식 없이 '이름(' 을 찾는다 (긴 식별자에서도 선형 시간)
+            e = p
+            while e > 0 and body[e - 1] in " \t":
+                e -= 1
+            b = e
+            while b > 0 and (body[b - 1].isalnum() or body[b - 1] == "_") and body[b - 1].isascii():
+                b -= 1
+            nm = body[b:e]
+            if nm and not nm[0].isdigit():
+                low = nm.lower()
+                if low.endswith("_can") or any(w in low for w in self._WP_HELPER_WORDS):
+                    return None, None
+                if first is None and nm in self._WP_WRITE_FNS and body[max(0, b - 2):b] not in ("->", "::"):
+                    first = (b, nm)
+            p = body.find("(", p + 1)
+        m = self._WP_WPDB_WRITE.search(body)
+        if m and (first is None or m.start() < first[0]):
+            first = (m.start(), "$wpdb->" + m.group(0).split("->")[1].strip(" ("))
+        return first if first else (None, None)
+
+    def _wp_missing_capability_sinks(self) -> None:
+        n = 0
+        for fid, e in list(self.entries.items()):
+            fn = self.funcs.get(fid)
+            path = e.get("path") or ""
+            if not fn or fn.get("lang") != "php" or "admin-ajax.php?action=" not in path or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn) or ""
+            if self._WP_CAP.search(body):
+                continue
+            pos, what = self._wp_first_write(body)
+            if pos is None:
+                continue
+            if any(x.get("rule") == "wp-ajax-missing-capability" and x.get("fid") == fid for x in self.sinks):
+                continue
+            nonce = bool(self._WP_NONCE.search(body))
+            line = fn["line"] + body[:pos].count("\n")
+            self.sinks.append({"fid": fid, "rule": "wp-ajax-missing-capability", "cat": "AUTH", "sev": "medium" if nonce else "high",
+                               "file": fn["file"], "line": line, "repo": fn["repo"], "args": [], "lib_fallback": True,
+                               "code": (body.split("\n")[line - fn["line"]] if body else "").strip()[:200],
+                               "detail": f"WordPress AJAX 처리기 {fn['name']}() 가 current_user_can() 없이 {what} 로 상태를 바꿈 — "
+                                         + ("nonce 확인은 있으나 권한 확인이 아니다 (nonce 가 낮은 권한 사용자 화면에 노출되면 누구나 호출)"
+                                            if nonce else "nonce·권한 확인이 모두 없음 (로그인한 아무 사용자 또는 CSRF 로 호출 가능)")
+                                         + " (CWE-862)"})
+            n += 1
+        if n:
+            print(f"[graph] WordPress AJAX 처리기의 권한 확인 누락 후보 {n}개")
 
     def _fail_open_secret_sinks(self) -> None:
         """if SECRET: (요청 값과 SECRET 비교 → 거부) 형태에서 SECRET 미설정 시 거부 분기가 없는 Python 함수.
@@ -6200,7 +6310,7 @@ class Graph:
     def _html_build_sinks(self, seen_line: set) -> None:
         """Java/JS/Python/Kotlin: StringBuilder/문자열에 '<tag' + 외부 값을 쌓아 응답으로 내보냄 → XSS"""
         for fid, fn in self.funcs.items():
-            if fn["lang"] == "php":
+            if fn["lang"] in ("php", "c", "cpp"):       # C++ 의 템플릿 인자 <T> 는 HTML 태그가 아니다
                 continue
             asg = fn.get("assigns") or {}
             built = {}

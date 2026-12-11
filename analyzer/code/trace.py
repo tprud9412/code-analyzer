@@ -195,7 +195,7 @@ def _is_module(fn: dict, name: str) -> bool:
 
 
 def _safe_param(fn: dict, name: str, cat: str = "") -> bool:
-    if cat in ("DOS", "RACE"):
+    if cat in ("DOS", "RACE", "MEMORY"):
         return False                      # 숫자여도 크기/반복 횟수를 정할 수 있음
     try:
         i = fn["params"].index(name)
@@ -712,6 +712,8 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                     res["unknown"].add(v)
             elif _config_field(fn, base):
                 continue        # @Value("${...}") / @ConfigurationProperties 로 주입된 설정값: 요청 입력이 아님
+            elif fn["lang"] in ("c", "cpp"):
+                continue        # C/C++: 파라미터도 지역 대입도 아닌 이름(전역·매크로·정적 설정)은 근거가 없다 → 따라가지 않음
             else:
                 res["unknown"].add(v)
     if res["sources"] and any(_static_route_src(fn, x) for x in res["sources"]):
@@ -1025,7 +1027,7 @@ class Tracer:
                     "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
                     "paths": [{"verdict": verdict, "confidence": "medium", "source": bool(ent), "steps": steps}], "path_count": 1,
                     "pruned": [], "pruned_count": 0, "states": 0, "fn_label": self._fn_label(sink["fid"]), "lang": fn["lang"]}
-        if (sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" and not sink.get("require_source") or sink.get("rule") == "client-token-check" or sink.get("rule") in ("redos-pattern", "proto-gadget", "js-proto-destructure-gadget", "js-proto-inherited-descend", "java-jackson-typeinfo", "java-yaml-new", "java-ois-external",
+        if (sink.get("local_proof") or sink["cat"] in ("CONFIG", "AUTH") and sink.get("rule") != "java-trust-boundary" and not sink.get("require_source") or sink.get("rule") == "client-token-check" or sink.get("rule") in ("redos-pattern", "proto-gadget", "js-proto-destructure-gadget", "js-proto-inherited-descend", "java-jackson-typeinfo", "java-yaml-new", "java-ois-external",
                                                                         "java-rmi-invoker", "java-jackson-typing")) and \
                 S.CATEGORIES.get(sink["cat"]):
             step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],

@@ -158,17 +158,20 @@ def register(rule, sanitizer) -> None:
     rule('sg-go-config-15', 'CONFIG', 'medium', 'go', ['Listen'], recv=r'^tls$', kind='call', args=(0,), ctx='[\'"`][^\'"`\\n]*?(?::.*)', always=True, sg_src='go/lang/security/audit/net/bind_all.yaml#avoid-bind-to-all-interfaces')
     # src: go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
-    rule('sg-go-deser-1', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^json$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
+    # 뺌: Go encoding/json 은 메모리 안전·코드 실행 없음 — 역직렬화 sink 가 아니다 (세 검증 세트 121건 중 정답 0)
+    # rule('sg-go-deser-1', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^json$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
     # src: go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
-    rule('sg-go-deser-2', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^xml$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
+    # 뺌: Go encoding/xml 은 외부 엔티티를 풀지 않는다 — 역직렬화/XXE sink 가 아니다
+    # rule('sg-go-deser-2', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^xml$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
     # src: go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
     rule('sg-go-deser-3', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^yaml$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
     # src: go/lang/security/decompression_bomb.yaml#potential-dos-via-decompression-bomb
     rule('sg-go-dos-1', 'DOS', 'medium', 'go', ['Copy', 'CopyBuffer'], recv=r'^io$', kind='call', args='all', require_source=True, sg_src='go/lang/security/decompression_bomb.yaml#potential-dos-via-decompression-bomb')
     # src: go/lang/security/filepath-clean-misuse.yaml#filepath-clean-misuse
-    rule('sg-go-path-1', 'PATH', 'high', 'go', ['Clean'], recv=r'^filepath$', kind='call', args='all', require_source=True, sg_src='go/lang/security/filepath-clean-misuse.yaml#filepath-clean-misuse')
+    # 뺌: filepath.Clean 은 sink 가 아니다 (검증으로 믿으면 안 된다는 뜻의 규칙) — 실제 파일 접근은 go-file 이 잡는다
+    # rule('sg-go-path-1', 'PATH', 'high', 'go', ['Clean'], recv=r'^filepath$', kind='call', args='all', require_source=True, sg_src='go/lang/security/filepath-clean-misuse.yaml#filepath-clean-misuse')
     # src: go/lang/security/zip.yaml#path-traversal-inside-zip-extraction
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
     rule('sg-go-path-2', 'PATH', 'medium', 'go', ['Join'], recv=r'^filepath$', kind='call', args=(0,), ctx=r'[\w$.]+\.Name', require_source=True, sg_src='go/lang/security/zip.yaml#path-traversal-inside-zip-extraction')
@@ -212,7 +215,7 @@ def register(rule, sanitizer) -> None:
     rule('sg-go-sqli-10', 'SQLI', 'medium', 'go', ['QueryRowContext'], recv=r'(?i:^(?:.*(db|database)))', kind='call', args=(0,), noctx=r'(?:(?<![\w$])ExecContext\s*\()|(?:(?<![\w$])QueryContext\s*\()|(?:(?<![\w$])QueryRow\s*\()', concat=True, require_source=True, sg_src='go/lang/security/audit/database/string-formatted-query.yaml#string-formatted-query')
     # src: go/lang/security/audit/sqli/pg-orm-sqli.yaml#pg-orm-sqli
     # 근사 변환 (표현 못한 조건): pattern-not(구분 불가), pattern-not(비호출), pattern-not-inside
-    rule('sg-go-sqli-11', 'SQLI', 'critical', 'go', ['ColumnExpr', 'GroupExpr', 'Join', 'OrderExpr', 'Where', 'WhereOr'], recv=None, kind='call', args='all', noctx=r'(?:(?<![\w$])Join\s*\()|(?:(?<![\w$])Sprintf\s*\()', require_source=True, sg_src='go/lang/security/audit/sqli/pg-orm-sqli.yaml#pg-orm-sqli')
+    rule('sg-go-sqli-11', 'SQLI', 'critical', 'go', ['ColumnExpr', 'GroupExpr', 'Join', 'OrderExpr', 'Where', 'WhereOr'], recv=None, kind='call', args=(0,), noctx=r'(?<![\w$])strings\.Join\s*\(', require_source=True, sg_src='go/lang/security/audit/sqli/pg-orm-sqli.yaml#pg-orm-sqli')
     # src: go/lang/security/audit/sqli/pg-orm-sqli.yaml#pg-orm-sqli
     # 근사 변환 (표현 못한 조건): pattern-not(구분 불가), pattern-not(비호출), pattern-not-inside
     rule('sg-go-sqli-12', 'SQLI', 'critical', 'go', ['ColumnExpr', 'GroupExpr', 'Join', 'OrderExpr', 'Where', 'WhereOr'], recv=None, kind='call', args='all', noctx=r'(?:(?<![\w$])Join\s*\()|(?:(?<![\w$])Sprintf\s*\()', concat=True, require_source=True, sg_src='go/lang/security/audit/sqli/pg-orm-sqli.yaml#pg-orm-sqli')
@@ -557,7 +560,8 @@ def register(rule, sanitizer) -> None:
     rule('sg-js-xxe-1', 'XXE', 'medium', 'js', ['on'], recv=None, kind='call', args=(1,), if_file='(require\\(\\s*|from\\s+|import\\s+)[\'"](xml2json)[\'"]', require_source=True, sg_src='javascript/express/security/audit/express-xml2json-xxe-event.yaml#express-xml2json-xxe-event')
     # ====================================================================== php
     # src: php/wordpress-plugins/security/audit/wp-authorisation-checks-audit.yaml#wp-authorisation-checks-audit
-    rule('sg-php-auth-1', 'AUTH', 'medium', 'php', ['current_user_can', 'is_admin', 'is_user_admin', 'is_user_logged_in'], recv=r'', kind='call', args='all', always=True, sg_src='php/wordpress-plugins/security/audit/wp-authorisation-checks-audit.yaml#wp-authorisation-checks-audit')
+    # 뺌: current_user_can()/is_admin() 을 쓴 줄마다 '점검' 후보를 냈다 — 권한 확인을 한 올바른 코드에 붙는 노이즈. 빠진 경우는 wp-ajax-missing-capability 가 잡는다
+    # rule('sg-php-auth-1', 'AUTH', 'medium', 'php', ['current_user_can', 'is_admin', 'is_user_admin', 'is_user_logged_in'], recv=r'', kind='call', args='all', always=True, sg_src='php/wordpress-plugins/security/audit/wp-authorisation-checks-audit.yaml#wp-authorisation-checks-audit')
     # src: php/lang/security/exec-use.yaml#exec-use
     rule('sg-php-cmdi-1', 'CMDI', 'critical', 'php', [], recv=r'', kind='call', args='all', name_re=r'(?i:^(?:exec|passthru|proc_open|popen|shell_exec|system|pcntl_exec))', require_source=True, sg_src='php/lang/security/exec-use.yaml#exec-use')
     # src: php/lang/security/injection/tainted-exec.yaml#tainted-exec

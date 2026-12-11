@@ -244,6 +244,10 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     blind = blind_spots(g, findings)
     g.blind_info = blind
     write_json(out_dir / "candidates.json", cands)
+    authz_inv = getattr(g, "authz_inventory", None) or []
+    write_json(out_dir / "authz_inventory.json", authz_inv)       # 근거 없는 진입점별 기본 인가 확인 목록 (검토 후보 아님)
+    cands_low = getattr(g, "candidates_low", None) or []
+    write_json(out_dir / "candidates_low.json", cands_low)        # 근거가 약해 뒤로 미룬 후보 (사유는 tier_reason)
     try:
         from .sarif import write_sarif
         n_sarif = write_sarif(out_dir / "results.sarif", findings, cands, root=str(root))
@@ -253,7 +257,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     try:
         from .dast import write_dast
         ds = write_dast(out_dir, g, findings, cands)
-        write_dast(out_dir, g, findings, cands, ("P1", "P2", "P3"), "dast_targets_all.json")
+        write_dast(out_dir, g, findings, cands + cands_low + authz_inv, ("P1", "P2", "P3"), "dast_targets_all.json")
         print(f"[dast] DAST 입력 → {out_dir / 'dast_targets.json'} (대상 {ds['targets']}건, 전수 점검용 dast_targets_all.json)")
     except Exception as e:  # noqa: BLE001
         print(f"[dast] 생성 실패: {e}")

@@ -46,6 +46,9 @@ CATEGORIES = {
     "UPLOAD": "무제한 파일 업로드 (사용자가 정한 파일 이름/확장자로 저장)",
     "DOS": "서비스 거부 (ReDoS / 무제한 할당·반복·대기)",
     "CONFIG": "보안 설정 점검 (CSRF/CORS/TLS/암호화/디버그)",
+    "MEMORY": "메모리 안전성 (버퍼 오버플로 / 해제 후 사용 / 이중 해제 / 할당 크기)",
+    "FORMAT": "형식 문자열 (외부 값이 printf 계열의 형식 인자로)",
+    "BINARY": "바이너리 점검 (보호 기법 누락 / 위험 함수 import / 내장 비밀값)",
     "CUSTOM": "수동 지정 위치",
 }
 
@@ -94,6 +97,9 @@ rule("java-resttemplate", "SSRF", "high", "java",
       "patchForObject", "headForHeaders", "postForLocation"], recv=r"(?i)rest|template")
 rule("java-webclient", "SSRF", "high", "java", ["uri"], recv=r"(?i)webclient|client|\.(get|post|put|delete|patch)\(\)")
 rule("java-httpclient", "SSRF", "high", "java", ["HttpGet", "HttpPost", "HttpPut", "HttpDelete"], recv="new", kind="new")
+# 주소를 받아 직접 소켓 연결 (HTTP 클라이언트 규칙이 못 보는 SSRF) / Batik 변환 입력(외부 엔티티·원격 참조) — Team Atlanta sink 목록 대조에서 빠져 있던 것
+rule("java-socket-addr", "SSRF", "high", "java", ["InetSocketAddress", "Socket"], recv="new", kind="new", args=[0], require_source=True)
+rule("java-batik-input", "XXE", "medium", "java", ["TranscoderInput"], recv="new", kind="new", args=[0], require_source=True)
 rule("java-uri-create", "SSRF", "medium", "java", ["create"], recv=r"^URI$", nocode=r"\.location\(|Location")
 rule("java-okhttp", "SSRF", "high", "java", ["url"], recv=r"(?i)builder|Request\.Builder|new Request")
 rule("java-jsoup", "SSRF", "high", "java", ["connect"], recv=r"^Jsoup$")
@@ -118,7 +124,9 @@ rule("java-jackson-typing", "DESER", "high", "java", ["enableDefaultTyping", "ac
 rule("java-xxe-dom", "XXE", "high", "java", ["parse"], recv=r"(?i)documentbuilder|builder|^db$|docbuilder|saxparser|parser|"
                                                           r"^sp$|xmlreader|reader",
      unless_file=r"disallow-doctype-decl|FEATURE_SECURE_PROCESSING|ACCESS_EXTERNAL_DTD|external-general-entities|"
-                 r"setExpandEntityReferences\(false\)|SUPPORT_DTD|XMLConstants")
+                 r"setExpandEntityReferences\(false\)|SUPPORT_DTD|XMLConstants|"
+                 # 프로젝트가 만든 강화 팩토리: SecureXML.newSafeDocumentBuilder(), createSecureSaxParser()
+                 r"(?:new|create|get)(?:Safe|Secure|Hardened)(?:Document|Sax|SAX|Xml|XML|Dom|DOM)")
 rule("java-xxe-stax", "XXE", "high", "java", ["createXMLStreamReader", "createXMLEventReader"],
      unless_file=r"SUPPORT_DTD|IS_SUPPORTING_EXTERNAL_ENTITIES|ACCESS_EXTERNAL")
 rule("java-xxe-jaxb", "XXE", "medium", "java", ["unmarshal"], recv=r"(?i)unmarshaller|^u$|um$",
@@ -253,7 +261,8 @@ rule("php-preg-e", "CODE", "high", "php", ["preg_replace"], recv="", args=[1, 2]
 rule("php-xxe", "XXE", "high", "php", ["simplexml_load_string", "loadXML", "load", "simplexml_load_file"],
      args=[0], code=r"LIBXML_NOENT|LIBXML_DTDLOAD")
 rule("php-ldap", "LDAP", "high", "php", ["ldap_search", "ldap_list", "ldap_read"], recv="", args=[2])
-rule("php-xpath", "XPATH", "high", "php", ["query", "evaluate", "xpath"], recv=r"(?i)xpath|dom|xml|\)$", concat=True)
+# 수신자가 임의의 호출 결과(`getDb()->query($sql)`)이면 XPath 가 아니라 DB 질의다 — 이름에 xpath/dom/xml 이 있을 때만 본다
+rule("php-xpath", "XPATH", "high", "php", ["query", "evaluate", "xpath"], recv=r"(?i)xpath|dom|xml", concat=True)
 rule("php-laravel-download", "PATH", "high", "php", ["download", "file", "streamDownload"], recv=r"response\(\)|Response")
 rule("php-storage", "PATH", "medium", "php", ["get", "download", "delete", "put", "readStream", "path"],
      recv=r"^Storage$|Storage::disk")
@@ -356,6 +365,8 @@ rule("py-reflect", "REFLECT", "medium", "python", ["__import__", "import_module"
 rule("py-reflect", "REFLECT", "medium", "python", ["getattr", "setattr"], recv="", args=[1], require_source=True)
 rule("py-pickle", "DESER", "critical", "python", ["loads", "load", "Unpickler"],
      recv=r"^(pickle|cPickle|_pickle|pickle5|dill|cloudpickle|marshal|shelve|jsonpickle)$")
+# pyzmq: recv_pyobj() 는 받은 바이트를 pickle.loads 한다 — 소켓에 닿을 수 있는 누구나 코드 실행 (send_json/recv_json 으로 바꾸는 것이 수정)
+rule("py-zmq-recv-pyobj", "DESER", "critical", "python", ["recv_pyobj"], always=True)
 rule("py-jsonpickle", "DESER", "critical", "python", ["decode"], recv=r"^jsonpickle$")
 rule("py-yaml", "DESER", "high", "python", ["load", "load_all", "unsafe_load"], recv=r"^yaml$",
      nocode=r"SafeLoader|safe_load|CSafeLoader")
@@ -1167,6 +1178,8 @@ def load_custom_rules(rules_dir: Path) -> None:
 def family(lang: str) -> str:
     if lang == "kotlin":
         return "java"      # Kotlin 은 같은 JVM API → Java 규칙/sanitizer 공유
+    if lang == "cpp":
+        return "c"         # C++ 는 C 규칙 공유
     return "js" if lang in ("typescript", "tsx", "javascript") else lang
 
 
@@ -1295,8 +1308,18 @@ def _php_expr_literal_only(text: str) -> bool:
     return True
 
 
+_LOG_CRED_RULES = frozenset(("sg-py-config-4",))
+_CRED_WORDS = ("token", "secret", "passw", "credential", "api_key", "apikey", "private_key", "authorization", "cookie", "session_id")
+
+
 def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> list[int]:
     """룰이 검사하는 인자 중 외부 값이 들어갈 수 있는 인자의 인덱스. -2 = 수신자 자체 (Path(x).read_text())"""
+    if r["id"] in _LOG_CRED_RULES:
+        # logger.info("Token refresh failed: %s", status) — 문구에 token 이 있을 뿐 찍히는 값은 자격증명이 아니다.
+        # %s 에 묶이는 인자 중 자격증명 이름(token/secret/password…)이 있을 때만 본다. 묶이는 인자가 없으면(f-string 등) 그대로 둔다.
+        bound = [a.get("text", "").lower() for a in call["args"][1:] if not a.get("literal")]
+        if bound and not any(w in b for b in bound for w in _CRED_WORDS):
+            return []
     if r.get("always"):
         return [0] if call["args"] else [-1]
     fam = family(lang)
@@ -1355,6 +1378,8 @@ CUSTOM_SANITIZER_NAMES = [
                 r"^(html|xml|xss)_?(escape|encode|sanitiz\w*|clean)$|^(escape|encode)(For)?(Html|Xml|JavaScript|Js|HtmlAttribute)\w*$", re.I),
      {"XSS", "HEADER"}),
     (re.compile(r"(escape|quote)_?sql|sql_?(escape|quote)|real_escape|escapeSql|quoteIdentifier|sanitiz\w*sql", re.I), {"SQLI"}),
+    # 식별자 인용 함수: quoteName(table) · quote_ident(col) · quoteQualified(schema.table) · escape_identifier(x)
+    (re.compile(r"quote_?(name|ident|qualified)|escape_?ident", re.I), {"SQLI"}),
     (re.compile(r"secure_?filename|safe_?(path|join|filename|file_?name)|sanitiz\w*(path|file)|normaliz\w*_?path|validate_?path|"
                 r"is_?safe_?path|clean_?(path|filename)", re.I), {"PATH", "LFI"}),
     (re.compile(r"(escape|quote)_?(shell|cmd|command|arg)\w*|sanitiz\w*(cmd|command|shell)", re.I), {"CMDI"}),
@@ -1463,11 +1488,19 @@ rule("go-gin-file", "PATH", "high", "go", ["File", "FileAttachment", "Attachment
 # 쿼리 빌더(squirrel/goqu/gorm)의 원문 조각: ORDER BY · GROUP BY · HAVING · JOIN 절은 바인딩되지 않는다 (CWE-89)
 rule("go-qb-raw-fragment", "SQLI", "high", "go", ["OrderBy", "GroupBy", "Having", "Joins"], args=[0], require_source=True)
 rule("go-goqu-literal", "SQLI", "high", "go", ["L", "Lit"], recv=r"^goqu$", args=[0], require_source=True)
+# GORM/xorm/bun 조건 조각: 첫 인자가 이어 붙였거나 Sprintf 로 만든 문자열일 때만 (Where("a = ?", x) 는 바인딩, Where(&User{}) 는 구조체 조건)
+rule("go-orm-fragment", "SQLI", "high", "go", ["Where", "Or", "Not", "Having", "Order", "Group", "Select", "Joins", "Pluck"],
+     args=[0], concat=True, require_source=True)
 rule("go-http-get", "SSRF", "high", "go", ["Get", "Post", "Head", "PostForm"], recv=r"^http$|(?i:client)$", args=[0], require_source=True)
 rule("go-http-newreq", "SSRF", "high", "go", ["NewRequest"], recv=r"^http$", args=[1])
 rule("go-http-newreq-ctx", "SSRF", "high", "go", ["NewRequestWithContext"], recv=r"^http$", args=[2])
 rule("go-redirect", "REDIRECT", "medium", "go", ["Redirect"], recv=r"^http$", args=[2])
 rule("go-ctx-redirect", "REDIRECT", "medium", "go", ["Redirect"], recv=r"^(c|ctx|context)$", args=[1])
+# Location 헤더를 직접 쓰는 리다이렉트 / LDAP 필터 이어 붙이기 / 주소를 받아 직접 연결 (GitHub 권고에 자주 나오는 Go 변형)
+rule("go-header-location", "REDIRECT", "medium", "go", ["Set", "Add"], recv=r"Header\(\)$", args=[1],
+     code=r"""(?i)\(\s*["`]location["`]\s*,""")
+rule("go-ldap-filter", "LDAP", "high", "go", ["NewSearchRequest"], recv=r"^ldap$", args=[6], concat=True)
+rule("go-net-dial", "SSRF", "high", "go", ["Dial", "DialTimeout", "DialContext"], recv=r"^net$", args=[1, 2], require_source=True)
 rule("go-fprintf-w", "XSS", "high", "go", ["Fprintf", "Fprint", "Fprintln"], recv=r"^fmt$", args="all",
      code=r"Fprint\w*\(\s*(w|rw|writer|resp|res|response)\s*,")
 rule("go-write-w", "XSS", "high", "go", ["Write", "WriteString"], recv=r"^(w|rw|writer|resp|res|response|c\.Writer)$", args=[0])
@@ -1572,11 +1605,68 @@ sanitizer("cs-htmlencode", "csharp", ["HtmlEncode", "Encode", "JavaScriptStringE
           recv=r"(?i)HttpUtility|WebUtility|HtmlEncoder|Encoder|AntiXss")
 sanitizer("cs-getfilename", "csharp", ["GetFileName"], {"PATH", "LFI"}, recv=r"^(System\.IO\.)?Path$")
 sanitizer("cs-islocalurl", "csharp", ["IsLocalUrl"], {"REDIRECT"})
-sanitizer("go-base", "go", ["Base", "Clean"], {"PATH", "LFI"}, recv=r"^(filepath|path)$")
+sanitizer("go-base", "go", ["Base"], {"PATH", "LFI"}, recv=r"^(filepath|path)$")
+# filepath.Clean(x) 는 앞쪽 ../ 를 그대로 둔다 (Clean("../../etc") == "../../etc") — 검증이 아니다. 루트를 붙여 정리하는 관용구만 안전:
+# Clean("/" + x) · Clean(filepath.Join("/", x)). 그 밖에는 securejoin.SecureJoin.
+sanitizer("go-clean-rooted", "go", ["Clean"], {"PATH", "LFI"}, recv=r"^(filepath|path)$",
+          text=r"""Clean\(\s*(?:["`]/["`]\s*\+|(?:filepath|path)\.Join\(\s*["`]/["`]\s*,)""")
+sanitizer("go-securejoin", "go", ["SecureJoin"], {"PATH", "LFI"})
 sanitizer("go-html-escape", "go", ["EscapeString", "HTMLEscapeString", "HTMLEscaper", "QueryEscape", "PathEscape"], {"XSS"},
           recv=r"^(html|template|url)$")
 sanitizer("go-atoi", "go", ["Atoi", "ParseInt", "ParseUint", "ParseFloat", "ParseBool"], NUMERIC, recv=r"^strconv$")
 sanitizer("cs-parse", "csharp", ["Parse", "TryParse"], NUMERIC, recv=r"^(int|long|Int32|Int64|Guid|decimal|double)$")
+
+# ======================================================================== C / C++ (extract_native.py)
+# 정밀도 우선: 명령 실행·형식 문자열·경로는 값이 파라미터/외부 입력에서 올 때만 남는다 (전역·출처 모를 값은 역추적에서 버린다).
+# '!이름' 은 추출기가 구문 문맥(고정 크기 지역 배열, sizeof, 앞선 길이 검사)을 확인한 뒤 남긴 가상 호출이다.
+rule("c-system", "CMDI", "critical", "c", ["system", "popen", "_popen", "_wsystem", "_wpopen", "wordexp"], recv="", args=[0])
+rule("c-exec-path", "CMDI", "critical", "c", ["execl", "execlp", "execle", "execv", "execvp", "execve", "execvpe", "_execl",
+                                              "_execlp", "_execv", "_execvp", "_spawnl", "_spawnlp", "_spawnv", "_spawnvp"],
+     recv="", args=[0])
+# 셸을 거치는 exec: execl("/bin/sh", "sh", "-c", cmd, NULL) → 모든 인자가 명령문
+rule("c-exec-shell", "CMDI", "critical", "c", ["execl", "execlp", "execle", "execv", "execvp", "execve", "execvpe"], recv="",
+     args="all", code=r"exec[a-z]{1,3}\(\s*\"(?:/bin/|/usr/bin/)?(?:ba|da|z|k)?sh\"")
+rule("c-posix-spawn", "CMDI", "critical", "c", ["posix_spawn", "posix_spawnp"], recv="", args=[1])
+rule("c-win-exec", "CMDI", "critical", "c", ["WinExec"], recv="", args=[0])
+rule("c-win-createprocess", "CMDI", "critical", "c", ["CreateProcess", "CreateProcessA", "CreateProcessW", "CreateProcessAsUser",
+                                                      "CreateProcessAsUserA", "CreateProcessAsUserW"], recv="", args=[0, 1])
+rule("c-win-shellexecute", "CMDI", "critical", "c", ["ShellExecute", "ShellExecuteA", "ShellExecuteW"], recv="", args=[2, 3])
+rule("c-format", "FORMAT", "high", "c", ["!format"], recv="", args=[0],
+     detail="printf 계열의 형식 인자가 리터럴이 아님 (%n/%s 로 메모리 읽기·쓰기)")
+rule("c-gets", "MEMORY", "critical", "c", ["!gets"], recv="", args=[0], detail="gets(): 길이 제한 없는 입력 (항상 오버플로 가능)")
+rule("c-scanf-unbounded", "MEMORY", "high", "c", ["!scanf-unbounded"], recv="", args=[0],
+     detail="scanf 계열 %s / %[ 에 폭 지정 없음 (길이 제한 없는 입력)")
+rule("c-strcpy-fixed", "MEMORY", "high", "c", ["!strcpy-fixed"], recv="", args=[0],
+     detail="길이 검사 없이 고정 크기 지역 배열로 strcpy/strcat")
+rule("c-sprintf-fixed", "MEMORY", "high", "c", ["!sprintf-fixed"], recv="", args="all",
+     detail="고정 크기 지역 배열로 sprintf: 길이 제한 없는 %s")
+rule("c-memcpy-size", "MEMORY", "high", "c", ["!memcpy-fixed"], recv="", args="all",
+     detail="고정 크기 지역 배열에 쓰는 크기가 sizeof/상수가 아니고 상한 검사가 없음")
+rule("c-alloca", "MEMORY", "medium", "c", ["alloca", "_alloca", "__builtin_alloca"], recv="", args=[0], require_source=True)
+rule("c-vla", "MEMORY", "medium", "c", ["!vla"], recv="", args=[0], require_source=True,
+     detail="가변 길이 배열(VLA)의 크기가 외부 입력에서 옴 (스택 소진/오버플로)")
+rule("c-alloc-mul", "MEMORY", "medium", "c", ["!alloc-mul"], recv="", args=[0], require_source=True,
+     detail="할당 크기 곱셈(a*b)에 넘침 검사가 없음 (정수 오버플로 → 작은 버퍼)")
+rule("c-priv-drop-unchecked", "AUTH", "high", "c", ["!priv-unchecked"], recv="", args=[], always=True, local_proof=True,
+     detail="권한을 내리는 호출(setuid/setgid/chroot 등)의 반환값을 확인하지 않음 — 실패해도 높은 권한으로 계속 실행 (CWE-273)")
+rule("c-loop-le-sizeof", "MEMORY", "high", "c", ["!loop-le-sizeof"], recv="", args=[], always=True, local_proof=True,
+     detail="for 반복 조건이 i <= sizeof(지역 배열) — 마지막 반복에서 배열 끝을 한 칸 넘어 읽거나 씀 (off-by-one)")
+rule("c-use-after-free", "MEMORY", "high", "c", ["!use-after-free"], recv="", args=[], always=True, local_proof=True,
+     detail="해제한 포인터를 재대입 없이 역참조 (use-after-free)")
+rule("c-double-free", "MEMORY", "high", "c", ["!double-free"], recv="", args=[], always=True, local_proof=True,
+     detail="같은 포인터를 재대입 없이 두 번 해제 (double free)")
+rule("c-file", "PATH", "high", "c", ["fopen", "fopen64", "freopen", "open", "open64", "creat", "unlink", "remove", "opendir",
+                                     "mkdir", "rmdir", "chmod", "chown", "truncate", "_wfopen", "_open", "_unlink",
+                                     "CreateFile", "CreateFileA", "CreateFileW", "DeleteFile", "DeleteFileA", "DeleteFileW"],
+     recv="", args=[0], require_source=True)
+rule("c-file2", "PATH", "high", "c", ["rename", "symlink", "link", "MoveFile", "MoveFileA", "MoveFileW", "CopyFile", "CopyFileA",
+                                      "CopyFileW"], recv="", args=[0, 1], require_source=True)
+rule("c-file-at", "PATH", "high", "c", ["openat", "unlinkat", "mkdirat", "fopen_s", "_wfopen_s"], recv="", args=[1],
+     require_source=True)
+rule("c-fstream", "PATH", "high", "c", ["ifstream", "ofstream", "fstream"], recv="new", kind="new", args=[0], require_source=True)
+sanitizer("c-basename", "c", ["basename"], {"PATH", "LFI"})
+sanitizer("c-num", "c", ["atoi", "atol", "atoll", "strtol", "strtoul", "strtoll", "strtoull", "strtod", "strtof", "atof", "stoi",
+                         "stol", "stoul", "stoll", "stoull", "stod", "stof", "cast:int"], NUMERIC | {"FORMAT"})
 
 # ======================================================================== 공개 룰셋 일괄 변환 규칙 (생성 파일)
 # CodeQL models-as-data / .qll sink 모델 → sinks_codeql.py, Semgrep security 규칙 → sinks_semgrep.py (기존 규칙 뒤에 등록: 같은 줄은 기존 규칙 우선)

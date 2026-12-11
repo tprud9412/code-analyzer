@@ -1281,6 +1281,70 @@ def dump():
     return str(cur.fetchall())
 """,
     },
+    "D60": {
+        "CMDI/ok_argv_list_variable.py": """import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@app.route("/clone")
+def clone():
+    cmd = ["git", "clone", "--depth", "1", request.args.get("repo", "")]
+    subprocess.run(cmd, check=True)
+    return "ok"
+""",
+        "CMDI/bad_shell_string_variable.py": """import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@app.route("/grep")
+def grep():
+    cmd = "grep -r " + request.args.get("q", "") + " /srv/data"
+    out = subprocess.run(cmd, shell=True, capture_output=True)
+    return out.stdout
+""",
+        "CMDI/bad_sh_c_list_variable.py": """import subprocess
+from flask import Flask, request
+app = Flask(__name__)
+
+
+@app.route("/ls")
+def ls():
+    cmd = ["sh", "-c", "ls " + request.args.get("dir", "")]
+    out = subprocess.run(cmd, capture_output=True)
+    return out.stdout
+""",
+        "REFLECT/bad_getattr_dynamic_name.py": """from flask import Flask, request
+import handlers
+app = Flask(__name__)
+
+
+@app.route("/act")
+def act():
+    fn = getattr(handlers, request.args.get("action", "noop"))
+    return str(fn())
+""",
+        "REFLECT/ok_getattr_literal_name.py": """from flask import Flask, request
+app = Flask(__name__)
+
+
+@app.route("/who")
+def who():
+    user = request.environ.get("user")
+    name = getattr(user, "name", "anonymous")
+    return {"name": name}
+""",
+        "DOS/ok_regexp_quoted.js": """const express = require("express");
+const app = express();
+const util = { regExpQuote: (s) => s.replace(/[.*+?^$()|]/g, "_") };
+
+app.get("/match", (req, res) => {
+  const re = new RegExp("^" + util.regExpQuote(req.query.prefix) + "/");
+  res.json({ ok: re.test(req.path) });
+});
+""",
+    },
 }
 
 
@@ -1321,7 +1385,7 @@ def run_rule_variants() -> list[str]:
         for grp, files in FLOWS.items():
             for rel in files:
                 # 묶음 이름이 범주가 아니면(JVM_GO) 경로 첫 폴더가 범주다: "SQLI/src/main/java/…"
-                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP", "DJANGO", "GO_SSRF", "SINKS59", "SQL_IDENT") else grp
+                cat = rel.split("/", 1)[0] if grp in ("JVM_GO", "MCP", "DJANGO", "GO_SSRF", "SINKS59", "SQL_IDENT", "D60") else grp
                 got = any(c == cat and f.endswith("flows/" + grp + "/" + rel) for c, f in live)
                 if _is_bad(rel) and not got:
                     errs.append(f"미탐: {cat} 흐름이 {rel} 에서 나와야 한다")

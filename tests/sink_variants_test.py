@@ -289,6 +289,12 @@ C = [
     ("typescript", '$(button).data("name")', None),
     ("typescript", '$(e.currentTarget).find("#a")', None),
     ("typescript", '$(this).hide()', None),
+    # ---------------- d60: 반사·argv 리스트
+    ("python", 'getattr(obj, x)', "REFLECT"),
+    ("python", 'getattr(obj, "name", None)', None),
+    ("python", 'setattr(obj, x, 1)', "REFLECT"),
+    ("python", 'importlib.import_module(x)', "REFLECT"),
+    ("python", 'importlib.import_module("json")', None),
 ]
 
 

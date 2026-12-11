@@ -834,3 +834,25 @@ cve2 의 85~89% 에는 61건에 맞춰 다듬은 몫이 섞여 있다. 미탐 42
 - 수정 후에도 남는 10건은 대부분 '같은 sink 가 수정 뒤에도 있고 검증만 추가된' 형태다. 검증을 인식하지 못하는 한계다.
 - cve3 실행 중 portainer(63415) 수정 후 쪽이 저장소당 15분 제한에 걸렸다 (d57 에서는 12분 30초). 제한을 늘려 그 건만
   다시 돌려 병합했다. 큰 저장소는 부하에 따라 제한을 넘을 수 있으니 `FAIL` 줄이 있으면 그 건만 다시 돌릴 것.
+
+---
+
+## 19. 규칙 고도화 12차 (2026-12-11, d60) — 54/61 유지, 후보 −3.7%, 검증 세트 cve4 추가
+
+`reg_guard.py c2_d59.json c2_d60.json` → **놓침 0건**, 새로 잡음 0건. findings 5,747 → 5,414, 검토 후보 7,751 → **7,462**.
+감산 항목은 `whatif_pred.py` 로 cve2·cve3 정탐 손실 0 을 먼저 확인했다.
+
+- **`py-reflect`** (−202): `getattr(obj, "name", 기본값)` 은 반사가 아니다. 이제 getattr/setattr 은 속성 이름(둘째 인자),
+  `__import__`/`import_module` 은 모듈 이름(첫 인자)이 외부 값일 때만. 전에는 모든 인자를 봐서 대상 객체가 요청에서 오면 보고했다.
+- **`py-subprocess`** (−61): `cmd = ["git", "clone", url]; subprocess.run(cmd)` — 리스트로만 대입된 변수 + `shell=True` 없음은
+  인라인 리스트와 같이 셸 해석이 없다. 대입문에 `"sh"`/`"bash"`/`"-c"`/`"cmd"`/`"powershell"` 이 보이면 그대로 보고 (변형 테스트에 반례).
+  **남는 위험**: 리스트를 다른 함수에서 만들어 넘기거나 `cmd += [...]` 로 셸을 덧붙이는 경우는 대입문만 보므로 판단하지 못한다
+  — 그 경우 `assigns` 에 리스트가 아닌 대입이 있어 필터가 걸리지 않고 그대로 보고된다 (안전한 쪽).
+- **`js-regexp`** (−26): `regExpQuote` · `escapeRegExp` · `escapeStringRegexp` 등 이름의 이스케이프 함수를 DOS(정규식 주입) 살균기로.
+
+### 19.1 검증 세트 cve4
+`H:/ca-bench/cve4` + `bench/cve4/truth.json` — cve3 와 같은 방식(16.4)으로 뽑은 51건, cve2·cve3 권고 제외.
+cve3 는 d58~d59 의 sink 보강 근거로 썼으므로 일반화 측정은 cve4 로 한다. **cve4 미탐을 보고 규칙을 고치면 cve4 도 같은 처지가 된다**
+— 고친 뒤에는 다시 새 세트를 뽑아 잴 것 (`ghsa_build.py <폴더> --exclude cve2/truth.json cve3/truth.json cve4/truth.json`).
+
+    SET=cve4 PFX=c4 TRUTH=<repo>/bench/cve4/truth.json EVAL=eval_cve3.py CA=<분석기> sh run_cve2.sh <tag>

@@ -350,8 +350,10 @@ rule("py-asyncio-shell", "CMDI", "critical", "python", ["create_subprocess_shell
 rule("py-asyncio-exec", "CMDI", "high", "python", ["create_subprocess_exec"], recv=r"^(asyncio|)$", args="all",
      py_shell=True)
 rule("py-eval", "CODE", "critical", "python", ["eval", "exec", "compile"], recv="")
-rule("py-reflect", "REFLECT", "medium", "python", ["getattr", "__import__", "import_module"],
-     recv=r"^(|importlib)$", args="all", require_source=True)
+# getattr/setattr 은 속성 이름(둘째 인자)이, import 류는 모듈 이름(첫 인자)이 외부 값일 때만. getattr(obj, "name", 기본값) 은 반사가 아니다.
+rule("py-reflect", "REFLECT", "medium", "python", ["__import__", "import_module"],
+     recv=r"^(|importlib)$", args=[0], require_source=True)
+rule("py-reflect", "REFLECT", "medium", "python", ["getattr", "setattr"], recv="", args=[1], require_source=True)
 rule("py-pickle", "DESER", "critical", "python", ["loads", "load", "Unpickler"],
      recv=r"^(pickle|cPickle|_pickle|pickle5|dill|cloudpickle|marshal|shelve|jsonpickle)$")
 rule("py-jsonpickle", "DESER", "critical", "python", ["decode"], recv=r"^jsonpickle$")
@@ -1023,6 +1025,8 @@ sanitizer("js-json-stringify-code", "js", ["stringify"], {"CODE"}, recv=r"^JSON$
 sanitizer("js-serialize-js", "js", ["serializeJavascript"], {"XSS", "CODE"}, recv=r"^(|serialize)$")
 sanitizer("js-regex-escape", "js", ["escapeRegExp", "escapeStringRegexp", "escapeRegex", "quotemeta"], {"DOS"},
           recv=r"(?i)^(|_|lodash|escapeStringRegexp|RegExp)$")
+sanitizer("js-regex-escape-named", "js", ["regExpQuote", "escapeRegExp", "escapeRegex", "escapeStringRegexp", "quoteRegExp", "regexEscape",
+                                           "escapeForRegex", "escapeRegExpString"], {"DOS"})
 sanitizer("js-mongo-sanitize", "js", ["mongoSanitize"], {"NOSQLI"}, recv=r"(?i)^(|mongoSanitize|sanitize)$")
 sanitizer("js-xss-filters", "js", ["inHTMLData", "inHTMLComment", "inSingleQuotedAttr", "inDoubleQuotedAttr", "htmlEncode", "escapeHTML"],
           {"XSS"})
@@ -1264,6 +1268,9 @@ def _concat_via_assign(fn: dict | None, a: dict, cre) -> bool:
     return False
 
 
+_SHELL_WORDS = tuple(q + w + q for q in (chr(34), chr(39)) for w in ("sh", "bash", "cmd", "powershell", "-c", "/c"))
+
+
 def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> list[int]:
     """룰이 검사하는 인자 중 외부 값이 들어갈 수 있는 인자의 인덱스. -2 = 수신자 자체 (Path(x).read_text())"""
     if r.get("always"):
@@ -1275,6 +1282,12 @@ def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> li
         first = args[0]["text"].lstrip() if args else ""
         if not shell and first.startswith(("[", "(")) and not re.search(r"['\"](sh|bash|cmd|powershell|-c)['\"]", first):
             return []      # 리스트 인자 + shell=False: 셸 해석 없음
+        if not shell and fn is not None and first.strip().isidentifier():
+            asg = (fn.get("assigns") or {}).get(first.strip()) or []
+            texts = [(x.get("text") or "").lstrip() for x in asg]
+            if texts and all(t.startswith("[") for t in texts) and \
+                    not any(w in t for t in texts for w in _SHELL_WORDS):
+                return []      # 리스트로만 대입된 변수 + shell=False
     idxs = range(len(args)) if r["args"] == "all" else [i for i in r["args"] if i < len(args)]
     hits = []
     cre = _CONCAT.get(fam)

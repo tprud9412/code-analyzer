@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "161"
+CACHE_VERSION = "163"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1999,7 +1999,58 @@ class Graph:
         return {"stage": stage, "reason": reason, "repo": s.get("repo"), "file": s.get("file"), "line": s.get("line"),
                 "rule": s.get("rule"), "cat": s.get("cat"), "sev": s.get("sev"), "code": (s.get("code") or "")[:200], **extra}
 
+    # C/C++: 저장소가 스스로 정의한 printf 식 래퍼 f(.., const char *fmt, ...) 에 리터럴이 아닌 형식을 넘김 (-Wformat-security).
+    # 래퍼 이름을 적어 두지 않고 선언에서 형식 인자 위치를 얻는다. 같은 이름이 형식 위치가 다르게 여러 번 선언되면 쓰지 않는다.
+    _FMT_TR = ("_(", "N_(", "gettext(", "dgettext(", "ngettext(", "tr(", "QT_TR", "NLS(", "T_(", "catgets(")
+    _FMT_STD = frozenset(("printf", "fprintf", "sprintf", "snprintf", "vprintf", "vfprintf", "vsprintf", "vsnprintf", "syslog",
+                          "dprintf", "asprintf", "wprintf", "fwprintf", "swprintf", "err", "errx", "warn", "warnx", "printk",
+                          "scanf", "fscanf", "sscanf", "execl", "execlp", "execle", "open", "fcntl", "ioctl"))
+
+    def _c_format_wrapper_calls(self) -> None:
+        idx: dict = {}
+        for fn in self.funcs.values():
+            if fn.get("lang") in ("c", "cpp") and fn.get("fmt_idx") is not None and fn.get("name") not in self._FMT_STD:
+                idx.setdefault((fn["repo"], fn["name"].split("::")[-1]), set()).add(fn["fmt_idx"])
+            if fn.get("lang") in ("c", "cpp"):
+                for nm, i in (fn.get("c_protos") or {}).items():
+                    if nm not in self._FMT_STD:
+                        idx.setdefault((fn["repo"], nm), set()).add(i)
+        for fn in self.funcs.values():                 # 같은 이름의 가변 인자 아닌 함수가 저장소에 있으면 이름만으로 구분할 수 없다
+            if fn.get("lang") in ("c", "cpp") and fn.get("fmt_idx") is None and fn.get("kind") != "file":
+                idx.pop((fn["repo"], (fn.get("name") or "").split("::")[-1]), None)
+        idx = {k: next(iter(v)) for k, v in idx.items() if len(v) == 1}
+        if not idx:
+            return
+        new = []
+        for c in self.calls:
+            fn = self.funcs.get(c.get("caller"))
+            if not fn or fn.get("lang") not in ("c", "cpp") or c.get("recv"):
+                continue
+            i = idx.get((fn["repo"], c["name"]))
+            args = c.get("args") or []
+            if i is None or i >= len(args) or len(args) != i + 1:
+                continue                               # 뒤에 인자가 더 있으면 형식으로 쓰려는 의도 (표에서 고른 형식 등) — 제외
+            a = args[i]
+            tx = (a.get("text") or "").strip()
+            if a.get("literal") or not tx or tx.startswith(self._FMT_TR) or tx[0] in "\"L" or tx.isupper():
+                continue
+            if tx.endswith("]"):
+                continue                               # 형식 문자열 표에서 고른 값: msgs[code]
+            if any((x.get("text") or "").lstrip()[:1] == '"' for x in args[:i]):
+                continue                               # 앞 인자가 문자열 리터럴: 선언과 인자 배치가 다른 호출 (다른 판의 같은 이름)
+            if "?" in tx and ":" in tx:
+                br = [b.strip() for b in tx.split("?", 1)[1].split(":")]
+                if all(b[:1] == '"' or b[:1].isupper() for b in br if b):
+                    continue                           # 상수끼리의 삼항: ok ? "a" : "b" / COLOR_A : COLOR_B
+            if fn.get("variadic") and tx in (fn.get("params") or []):
+                continue                               # 래퍼가 받은 형식을 그대로 넘김: 호출부에서 본다
+            new.append({**c, "name": "!format", "args": [a], "note": f"{c['name']}() 의 형식 인자"})
+        self.calls.extend(new)
+        if new:
+            print(f"[graph] 저장소 정의 printf 식 래퍼에 리터럴 아닌 형식 {len(new)}곳")
+
     def find_sinks(self) -> None:
+        self._c_format_wrapper_calls()
         self.dropped = []      # 후보에서 빠진 sink (단계·사유와 함께 dropped.jsonl 로 보관)
         seen_line: set = set()
         file_code: dict = {}
@@ -2153,6 +2204,7 @@ class Graph:
         self._fail_open_secret_sinks()
         self._wp_missing_capability_sinks()
         self._deviant_unchecked_sinks()
+        self._c_archive_extract_sinks()
         self._php_owner_check_sinks()
         self._clone_known_vuln_sinks()
         self._redirect_weak_prefix_sinks()
@@ -5474,6 +5526,46 @@ class Graph:
                 n += 1
         if n:
             print(f"[graph] 반환값 확인의 다수결 일탈 후보 {n}개")
+
+    # C/C++: 압축 파일 항목 이름을 읽는 함수가 같은 함수에서 파일을 만들면서 ".." 검사가 없다 (Zip Slip, CWE-22).
+    _ARC_NAME = frozenset(("mz_zip_reader_file_stat", "mz_zip_reader_get_filename", "zip_get_name", "zip_stat_index",
+                           "unzGetCurrentFileInfo", "unzGetCurrentFileInfo64", "archive_entry_pathname",
+                           "archive_entry_pathname_w", "archive_entry_pathname_utf8", "th_get_pathname"))
+    _ARC_WRITE = frozenset(("mz_zip_reader_extract_to_file", "mz_zip_reader_extract_file_to_file", "fopen", "fopen64", "_wfopen",
+                            "open", "creat", "ofstream", "create_directories", "create_directory", "mkdir", "_mkdir",
+                            "CreateFileA", "CreateFileW", "CreateFile", "CreateDirectoryA", "CreateDirectoryW"))
+    _ARC_GUARD = ('".."', "'.'", "lexically_", "realpath", "canonical", "NODOTDOT", "raversal", "anitiz", "is_safe", "safe_path",
+                  "basename", "PathIsRelative", "_fullpath", "GetFullPathName", "is_subpath", "is_relative", "escape")
+
+    def _c_archive_extract_sinks(self) -> None:
+        by: dict = {}
+        for c in self.calls:
+            if c["name"] in self._ARC_NAME or c["name"] in self._ARC_WRITE:
+                by.setdefault(c.get("caller"), []).append(c)
+        n = 0
+        for fid, cs in by.items():
+            fn = self.funcs.get(fid)
+            if not fn or fn.get("lang") not in ("c", "cpp") or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            names = [c for c in cs if c["name"] in self._ARC_NAME]
+            if not names:
+                continue
+            first = min(c["line"] for c in names)
+            writes = [c for c in cs if c["name"] in self._ARC_WRITE and c["line"] > first]
+            if not writes:
+                continue
+            body = self._fn_src(fn) or ""
+            if not body or any(g in body for g in self._ARC_GUARD):
+                continue
+            w = min(writes, key=lambda c: c["line"])
+            self.sinks.append({"fid": fid, "rule": "c-archive-entry-path", "cat": "PATH", "sev": "high", "file": fn["file"],
+                               "line": w["line"], "repo": fn["repo"], "args": [], "local_proof": True,
+                               "code": (w.get("code") or "")[:200],
+                               "detail": f"압축 항목 이름({names[0]['name']})을 읽은 뒤 {w['name']}() 로 파일을 만드는데 "
+                                         "이 함수에 '..'·절대 경로 검사가 없다 — 풀 폴더 밖에 쓸 수 있다 (Zip Slip, CWE-22)"})
+            n += 1
+        if n:
+            print(f"[graph] 압축 항목 이름 검사 없는 풀기 {n}개")
 
     def _wp_missing_capability_sinks(self) -> None:
         n = 0

@@ -204,6 +204,41 @@ void show_c1(const char *msg) {
     printf(msg);
 }
 ''',
+        "bad_own_wrapper.c": r'''
+#include <sys/socket.h>
+void emit_w1(int lvl, const char *fmt, ...);
+void serve_w1(int fd) {
+    char line[128];
+    recv(fd, line, sizeof(line) - 1, 0);
+    emit_w1(1, line);
+}
+''',
+        "ok_own_wrapper.c": r'''
+#include <sys/socket.h>
+void emit_w2(int lvl, const char *fmt, ...);
+static const char *fmts_w2[] = {"a %d", "b %d"};
+void serve_w2(int fd, int k) {
+    char line[128];
+    recv(fd, line, sizeof(line) - 1, 0);
+    emit_w2(1, "%s", line);
+    emit_w2(1, fmts_w2[k], 3);
+    emit_w2(1, "done");
+    emit_w2(1, k ? "yes
+" : "no
+");
+    emit_w2(1, fmts_w2[k]);
+}
+char *expand_w2(int *err, const char *string, ...);
+char *use_expand_w2(int fd) {
+    char spec[64];
+    int e;
+    recv(fd, spec, sizeof(spec) - 1, 0);
+    return expand_w2(&e, spec);
+}
+void relay_w2(const char *fmt, ...) {
+    emit_w2(2, fmt);
+}
+''',
         "bad_syslog.c": r'''
 #include <syslog.h>
 void audit_c2(const char *user_msg) {
@@ -500,6 +535,74 @@ int main(int argc, char **argv) {
     int *row = malloc(w * sizeof(int));
     char *z = calloc(w, h);
     return img == 0 || row == 0 || z == 0;
+}
+''',
+    },
+    "c-alloc-len-mul": {
+        "bad_macro_alloc.c": r'''
+#include <stdlib.h>
+#include <wchar.h>
+#define MALLOC_Q1(ctx, n) (ctx->alloc_fn((n)))
+struct ctx_q1 { void *(*alloc_fn)(size_t); };
+wchar_t *copy_q1(struct ctx_q1 *ctx, const wchar_t *s) {
+    size_t need = wcslen(s) + 1;
+    wchar_t *r = MALLOC_Q1(ctx, need * sizeof(wchar_t));
+    return r;
+}
+''',
+        "ok_checked_alloc.c": r'''
+#include <stdlib.h>
+#include <stdint.h>
+#include <wchar.h>
+wchar_t *copy_q2(const wchar_t *s) {
+    size_t need = wcslen(s) + 1;
+    if (need > SIZE_MAX / sizeof(wchar_t))
+        return NULL;
+    return malloc(need * sizeof(wchar_t));
+}
+char *copy_q3(const char *s) {
+    return malloc((strlen(s) + 1) * sizeof(char));
+}
+int main(int argc, char **argv) {
+    wchar_t *w = malloc((wcslen(L"x") + argc) * sizeof(wchar_t));
+    return w == 0;
+}
+''',
+    },
+    "c-archive-entry-path": {
+        "bad_extract.cpp": r'''
+#include <string>
+#include "miniz.h"
+bool unpack_r1(mz_zip_archive *zip, const std::string &out) {
+    mz_uint n = mz_zip_reader_get_num_files(zip);
+    for (mz_uint i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(zip, i, &st)) continue;
+        std::string dst = out + "/" + st.m_filename;
+        mz_zip_reader_extract_to_file(zip, i, dst.c_str(), 0);
+    }
+    return true;
+}
+''',
+        "ok_extract_checked.cpp": r'''
+#include <string>
+#include <cstring>
+#include "miniz.h"
+bool unpack_r2(mz_zip_archive *zip, const std::string &out) {
+    mz_uint n = mz_zip_reader_get_num_files(zip);
+    for (mz_uint i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(zip, i, &st)) continue;
+        if (strstr(st.m_filename, "..") || st.m_filename[0] == '/') continue;
+        std::string dst = out + "/" + st.m_filename;
+        mz_zip_reader_extract_to_file(zip, i, dst.c_str(), 0);
+    }
+    return true;
+}
+size_t list_r3(mz_zip_archive *zip) {
+    mz_zip_archive_file_stat st;
+    mz_zip_reader_file_stat(zip, 0, &st);
+    return strlen(st.m_filename);
 }
 ''',
     },

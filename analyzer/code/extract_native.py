@@ -630,6 +630,30 @@ def _call_effects(self, node: Node, name: str, recv: Node | None, args: list, sc
                         break
                 if not checked:
                     _pseudo(self, node, "!alloc-mul", [a0])
+    # ---- 문자열 길이 × sizeof(넓은 문자) 를 넘침 검사 없이 할당 크기로 (할당 래퍼·매크로 포함, CWE-190)
+    low = name.lower()
+    if "alloc" in low and "free" not in low and "calloc" not in low and             (self._fn_stack[-1].get("name") if self._fn_stack else "") not in ("main", "wmain", "_tmain", "tmain"):
+        fn = self._fn_stack[-1] if self._fn_stack else {}
+        assigns = fn.get("assigns") or {}
+        for a in args:
+            a0 = _strip(a)
+            if a0 is None or a0.type != "binary_expression" or _t(a0.child_by_field_name("operator"), self.src) != "*":
+                continue
+            tx = _t(a0, self.src)
+            if "sizeof" not in tx or "sizeof(char)" in tx.replace(" ", ""):
+                continue
+            names = _idents_of(self, a0)
+            lenv = "len(" in tx or any("len(" in (x.get("text") or "") for nm in names for x in assigns.get(nm, []))
+            if not lenv:
+                continue
+            checked = False
+            for sb, ct in _conds(self, ctx):
+                if sb < node.start_byte and set(_IDENT.findall(ct)) & names and                         ("/" in ct or "MAX" in ct or "overflow" in ct or "<" in ct or ">" in ct):
+                    checked = True
+                    break
+            if not checked:
+                _pseudo(self, node, "!alloc-len-mul", [a0])
+            break
     # ---- 형식 문자열
     fi = _FMT_IDX.get(name)
     if fi is not None and fi < len(args) and not _literalish(self, args[fi]):
@@ -780,6 +804,17 @@ def _c_guard(self, node: Node) -> None:
 
 
 # ----------------------------------------------------------------------------- 방문
+_VPRINTF = ("vprintf", "vfprintf", "vsprintf", "vsnprintf", "vasprintf", "vsyslog", "vdprintf", "vwprintf", "vswprintf",
+            "_vsnprintf", "vfwprintf", "g_strdup_vprintf", "g_vsnprintf", "FormatMessage")
+
+
+def _fmt_like(fname: str, pname: str) -> bool:
+    """가변 인자 함수의 마지막 고정 인자가 printf 식 형식인가: 인자 이름이 fmt/format 이거나 함수 이름에 printf 가 든다.
+    (키·값 쌍을 받는 가변 인자 함수 expand(str, "k", v, NULL) 와 구분한다)"""
+    p = pname.lower()
+    return "fmt" in p or "format" in p or "printf" in fname.lower()
+
+
 def _c_function(self, node: Node, name: str, plist: Node | None, kind: str, cls: dict | None):
     params, ptypes, variadic, valist = _c_params(self, plist)
     if cls is not None:
@@ -787,6 +822,11 @@ def _c_function(self, node: Node, name: str, plist: Node | None, kind: str, cls:
     fn = self.new_function(name, node, params, kind=kind, param_types=ptypes)
     body = node.child_by_field_name("body")
     fn["has_body"] = body is not None
+    if variadic and params and ptypes.get(params[-1]) in ("char*", "wchar_t*", "gchar*", "TCHAR*", "WCHAR*") and             (_fmt_like(name, params[-1]) or
+             (body is not None and any(v in _t(body, self.src) for v in _VPRINTF))):    # 본문이 v*printf 로 넘김
+        fn["fmt_idx"] = len(params) - 1               # f(.., const char *fmt, ...): 형식 인자 위치
+    if variadic or valist:
+        fn["variadic"] = True
     if body is not None:
         self._fn_stack.append(fn)
         st = self.__dict__.setdefault("_c_ctx", [])
@@ -826,6 +866,10 @@ def _c_declaration(self, node: Node) -> None:
         inner = d.child_by_field_name("declarator") if d.type == "init_declarator" else d
         val = d.child_by_field_name("value") if d.type == "init_declarator" else None
         nm, indirect, arr, func = _unwrap_decl(inner)
+        if nm is not None and nm.type == "identifier" and func is not None and val is None and not in_fn and self._fn_stack:
+            ps, pt, variadic, _vl = _c_params(self, func.child_by_field_name("parameters"))
+            if variadic and ps and pt.get(ps[-1]) in ("char*", "wchar_t*", "gchar*", "TCHAR*", "WCHAR*") and                     _fmt_like(_t(nm, self.src), ps[-1]):
+                self._fn_stack[0].setdefault("c_protos", {})[_t(nm, self.src)] = len(ps) - 1    # 원형의 형식 인자 위치
         if nm is None or nm.type != "identifier" or (func is not None and val is None):
             continue                                  # 함수 원형
         if not in_fn:

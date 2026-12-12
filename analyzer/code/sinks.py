@@ -1647,6 +1647,8 @@ rule("c-vla", "MEMORY", "medium", "c", ["!vla"], recv="", args=[0], require_sour
      detail="가변 길이 배열(VLA)의 크기가 외부 입력에서 옴 (스택 소진/오버플로)")
 rule("c-alloc-mul", "MEMORY", "medium", "c", ["!alloc-mul"], recv="", args=[0], require_source=True,
      detail="할당 크기 곱셈(a*b)에 넘침 검사가 없음 (정수 오버플로 → 작은 버퍼)")
+rule("c-alloc-len-mul", "MEMORY", "medium", "c", ["!alloc-len-mul"], recv="", args=[], always=True, local_proof=True,
+     detail="문자열 길이 × sizeof 를 넘침 검사 없이 할당 크기로 — 곱이 넘치면 작은 버퍼에 원래 길이만큼 쓴다 (CWE-190)")
 rule("c-priv-drop-unchecked", "AUTH", "high", "c", ["!priv-unchecked"], recv="", args=[], always=True, local_proof=True,
      detail="권한을 내리는 호출(setuid/setgid/chroot 등)의 반환값을 확인하지 않음 — 실패해도 높은 권한으로 계속 실행 (CWE-273)")
 rule("c-loop-le-sizeof", "MEMORY", "high", "c", ["!loop-le-sizeof"], recv="", args=[], always=True, local_proof=True,

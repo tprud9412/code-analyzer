@@ -298,7 +298,7 @@ rule("php-fsock", "SSRF", "high", "php", ["fsockopen", "pfsockopen", "get_header
 rule("php-guzzle", "SSRF", "high", "php", ["get", "post", "put", "delete", "patch", "request", "getAsync",
                                             "postAsync", "requestAsync"], recv=r"(?i)(client|guzzle|http)",
      args=[0, 1])
-rule("php-unserialize", "DESER", "critical", "php", ["unserialize"], recv="", nocode=r"allowed_classes['\"]?\s*=>\s*false")
+rule("php-unserialize", "DESER", "critical", "php", ["unserialize"], recv="", nocode=r"allowed_classes['\"]?\s*=>\s*(?:false|\[|array\()")
 # yaml 확장은 !php/object 태그로 객체를 되살린다 (yaml.decode_php=0 이 아니면)
 rule("php-yaml-parse", "DESER", "high", "php", ["yaml_parse", "yaml_parse_file", "yaml_parse_url"], recv="")
 rule("php-header-location", "REDIRECT", "medium", "php", ["header"], recv="", code=r"(?i)location")
@@ -1247,7 +1247,8 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
             continue
         if r.get("code") and not _rx(r["code"]).search(call["code"]):
             continue
-        if r.get("nocode") and _rx(r["nocode"]).search(call["code"]):
+        if r.get("nocode") and (_rx(r["nocode"]).search(call["code"]) or any(     # 여러 줄에 걸친 호출: 인자 텍스트도 본다
+                _rx(r["nocode"]).search((x.get("text") or "")[:600]) for x in (call.get("args") or [])[:6])):
             continue
         ctx = call["code"] + " " + (call.get("_ctx") or "")
         if r.get("ctx") and not _rx(r["ctx"]).search(ctx):

@@ -145,6 +145,8 @@ C = [
     ("java", 'SerializationUtils.deserialize(x)', "DESER"),
     ("php", 'unserialize($x)', "DESER"),
     ("php", 'unserialize($x, ["allowed_classes" => false])', None),
+    ("php", 'unserialize($x, ["allowed_classes" => [Token::class]])', None),
+    ("php", 'unserialize($x, ["allowed_classes" => true])', "DESER"),
     ("php", 'yaml_parse($x)', "DESER"),
     ("typescript", 'serialize.unserialize(x)', "DESER"),
     ("typescript", 'yaml.load(x)', "DESER"),

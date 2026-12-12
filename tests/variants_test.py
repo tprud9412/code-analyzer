@@ -846,6 +846,68 @@ func main() {
 	r.Run()
 }
 """,
+        # 조건문 안에서만 살균: 빈 값일 때만 basename 을 거친다 — 값이 있으면 요청 값이 그대로 간다 (Kubeshark CVE-2026-129235)
+        "PATH/bad_go_cond_base.go": """package main
+
+import (
+	"net/http"
+	"os"
+	"path"
+)
+
+func main() { http.HandleFunc("/g", put); http.ListenAndServe(":8080", nil) }
+
+func put(w http.ResponseWriter, r *http.Request) {
+	dest := r.URL.Query().Get("dest")
+	if dest == "" {
+		dest = path.Base(r.URL.Path)
+	}
+	f, _ := os.Create(dest)
+	f.Close()
+}
+""",
+        "PATH/ok_go_always_base.go": """package main
+
+import (
+	"net/http"
+	"os"
+	"path"
+)
+
+func main() { http.HandleFunc("/h", put2); http.ListenAndServe(":8080", nil) }
+
+func put2(w http.ResponseWriter, r *http.Request) {
+	dest := r.URL.Query().Get("dest")
+	dest = path.Base(dest)
+	f, _ := os.Create(dest)
+	f.Close()
+}
+""",
+        "PATH/bad_py_cond_basename.py": """import os
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/cb")
+def cond_base():
+    dest = request.args.get("dest")
+    if dest == "":
+        dest = os.path.basename(request.path)
+    return open(dest).read()
+""",
+        "PATH/bad_js_cond_basename.js": """const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const app = express();
+app.get('/cb', (req, res) => {
+  let dest = req.query.dest;
+  if (dest === '') {
+    dest = path.basename(req.path);
+  }
+  res.send(fs.readFileSync(dest));
+});
+""",
         "PATH/bad_go_clean_only.go": """package main
 
 import (

@@ -1,0 +1,4626 @@
+[
+ {
+  "cve": "CVE-2026-146594",
+  "ghsa": "GHSA-q8pm-gjwc-c246",
+  "cwe": [
+   "CWE-122"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "FreeRDP/FreeRDP",
+  "repo_url": "https://github.com/FreeRDP/FreeRDP",
+  "pre_sha": "1257be704ed0aa5e29800f2b00ace1e68e8203bd",
+  "post_sha": "006802a670c789cebcb9b7c0dd8421974f5c425e",
+  "fix_commit_url": "https://github.com/FreeRDP/FreeRDP/commit/006802a670c789cebcb9b7c0dd8421974f5c425e",
+  "advisory_url": "https://github.com/advisories/GHSA-q8pm-gjwc-c246",
+  "files": [
+   {
+    "path": "libfreerdp/codec/dsp.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      618,
+      619
+     ],
+     [
+      621,
+      622
+     ],
+     [
+      624,
+      627
+     ],
+     [
+      637,
+      638
+     ]
+    ],
+    "post_ranges": [
+     [
+      619,
+      619
+     ],
+     [
+      622,
+      622
+     ],
+     [
+      625,
+      625
+     ],
+     [
+      627,
+      640
+     ],
+     [
+      652,
+      665
+     ]
+    ],
+    "functions": [
+     "freerdp_dsp_decode_mp3"
+    ],
+    "function_spans": [
+     {
+      "name": "freerdp_dsp_decode_mp3",
+      "start": 599,
+      "end": 639,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "freerdp_dsp_decode_mp3",
+      "start": 599,
+      "end": 667,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static BOOL freerdp_dsp_decode_mp3(FREERDP_DSP_CONTEXT* WINPR_RESTRICT context,",
+     "static BOOL freerdp_dsp_decode_mp3(FREERDP_DSP_CONTEXT* WINPR_RESTRICT context,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "FreeRDP 2.0.0 before 3.34.0 contains a heap-based buffer overflow in freerdp_dsp_decode_mp3 that...",
+  "advisory_summary": "FreeRDP 2.0.0 before 3.34.0 contains a heap-based buffer overflow in freerdp_dsp_decode_mp3 that..."
+ },
+ {
+  "cve": "CVE-2026-133274",
+  "ghsa": "GHSA-x58g-mffg-rf6g",
+  "cwe": [
+   "CWE-121"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "vanhauser-thc/thc-hydra",
+  "repo_url": "https://github.com/vanhauser-thc/thc-hydra",
+  "pre_sha": "0084ce0dad7c6b65f803530564416f2ab8323899",
+  "post_sha": "6ab9ad860ff92a18196566172a197070b3977f6e",
+  "fix_commit_url": "https://github.com/vanhauser-thc/thc-hydra/commit/6ab9ad860ff92a18196566172a197070b3977f6e",
+  "advisory_url": "https://github.com/advisories/GHSA-x58g-mffg-rf6g",
+  "files": [
+   {
+    "path": "hydra-http-form.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      826,
+      827
+     ],
+     [
+      834,
+      836
+     ]
+    ],
+    "post_ranges": [
+     [
+      826,
+      826
+     ],
+     [
+      834,
+      840
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "int32_t analyze_server_response(int32_t s) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "THC-Hydra through 9.7 contains a stack buffer overflow vulnerability in analyze_server_response()...",
+  "advisory_summary": "THC-Hydra through 9.7 contains a stack buffer overflow vulnerability in analyze_server_response()..."
+ },
+ {
+  "cve": "CVE-2026-136404",
+  "ghsa": "GHSA-6m96-96jm-r9r3",
+  "cwe": [
+   "CWE-121"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "ntop/n2n",
+  "repo_url": "https://github.com/ntop/n2n",
+  "pre_sha": "dc7324af16b2ff3e2b22961e7d8dffcb14f3f6ff",
+  "post_sha": "854fbbe01bbf131bf4cb88f8450d7084267668e1",
+  "fix_commit_url": "https://github.com/ntop/n2n/commit/854fbbe01bbf131bf4cb88f8450d7084267668e1",
+  "advisory_url": "https://github.com/advisories/GHSA-6m96-96jm-r9r3",
+  "files": [
+   {
+    "path": "src/wire.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      465,
+      466
+     ],
+     [
+      500,
+      501
+     ],
+     [
+      605,
+      606
+     ],
+     [
+      609,
+      610
+     ],
+     [
+      650,
+      651
+     ]
+    ],
+    "post_ranges": [
+     [
+      466,
+      470
+     ],
+     [
+      506,
+      510
+     ],
+     [
+      616,
+      620
+     ],
+     [
+      625,
+      629
+     ],
+     [
+      671,
+      675
+     ]
+    ],
+    "functions": [
+     "decode_REGISTER_SUPER",
+     "decode_UNREGISTER_SUPER",
+     "decode_REGISTER_SUPER_ACK",
+     "decode_REGISTER_SUPER_NAK"
+    ],
+    "function_spans": [
+     {
+      "name": "decode_REGISTER_SUPER",
+      "start": 447,
+      "end": 470,
+      "kind": "function"
+     },
+     {
+      "name": "decode_UNREGISTER_SUPER",
+      "start": 490,
+      "end": 505,
+      "kind": "function"
+     },
+     {
+      "name": "decode_REGISTER_SUPER_ACK",
+      "start": 585,
+      "end": 615,
+      "kind": "function"
+     },
+     {
+      "name": "decode_REGISTER_SUPER_NAK",
+      "start": 637,
+      "end": 654,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "decode_REGISTER_SUPER",
+      "start": 447,
+      "end": 475,
+      "kind": "function"
+     },
+     {
+      "name": "decode_UNREGISTER_SUPER",
+      "start": 495,
+      "end": 515,
+      "kind": "function"
+     },
+     {
+      "name": "decode_REGISTER_SUPER_ACK",
+      "start": 595,
+      "end": 635,
+      "kind": "function"
+     },
+     {
+      "name": "decode_REGISTER_SUPER_NAK",
+      "start": 657,
+      "end": 679,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "int decode_REGISTER_SUPER (n2n_REGISTER_SUPER_t *reg,",
+     "int decode_UNREGISTER_SUPER (n2n_UNREGISTER_SUPER_t *unreg,",
+     "int decode_REGISTER_SUPER_ACK (n2n_REGISTER_SUPER_ACK_t *reg,",
+     "int decode_REGISTER_SUPER_NAK (n2n_REGISTER_SUPER_NAK_t *nak,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "ntop n2n supernode 3.0 through 3.1.1 contains a stack-based buffer overflow vulnerability that...",
+  "advisory_summary": "ntop n2n supernode 3.0 through 3.1.1 contains a stack-based buffer overflow vulnerability that..."
+ },
+ {
+  "cve": "CVE-2026-137063",
+  "ghsa": "GHSA-4g5v-hgh8-49r5",
+  "cwe": [
+   "CWE-122"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "DanBloomberg/leptonica",
+  "repo_url": "https://github.com/DanBloomberg/leptonica",
+  "pre_sha": "cb202f40671e9c5a5a8358f8e6d4c13a92ed46e6",
+  "post_sha": "c493a776e6bc6cfb1d8d15152a0b74f3d15b33fd",
+  "fix_commit_url": "https://github.com/DanBloomberg/leptonica/commit/c493a776e6bc6cfb1d8d15152a0b74f3d15b33fd",
+  "advisory_url": "https://github.com/advisories/GHSA-4g5v-hgh8-49r5",
+  "files": [
+   {
+    "path": "src/bytearray.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      189,
+      190
+     ]
+    ],
+    "post_ranges": [
+     [
+      190,
+      193
+     ]
+    ],
+    "functions": [
+     "l_byteaInitFromStream"
+    ],
+    "function_spans": [
+     {
+      "name": "l_byteaInitFromStream",
+      "start": 178,
+      "end": 198,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "l_byteaInitFromStream",
+      "start": 178,
+      "end": 202,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "L_BYTEA  *ba;"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "Leptonica 1.79.0 through 1.87.0 contains a heap-based buffer overflow vulnerability in...",
+  "advisory_summary": "Leptonica 1.79.0 through 1.87.0 contains a heap-based buffer overflow vulnerability in..."
+ },
+ {
+  "cve": "CVE-2026-138158",
+  "ghsa": "GHSA-57qr-c6wx-f722",
+  "cwe": [
+   "CWE-121"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "gphoto/libgphoto2",
+  "repo_url": "https://github.com/gphoto/libgphoto2",
+  "pre_sha": "ccf5f7ba261ecd79193eb53d890cf21046775ce2",
+  "post_sha": "c4cd525d7461c26b89b4705dc74fc4b84d57ff3a",
+  "fix_commit_url": "https://github.com/gphoto/libgphoto2/commit/c4cd525d7461c26b89b4705dc74fc4b84d57ff3a",
+  "advisory_url": "https://github.com/advisories/GHSA-57qr-c6wx-f722",
+  "files": [
+   {
+    "path": "camlibs/sierra/library.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      160,
+      161
+     ],
+     [
+      175,
+      176
+     ],
+     [
+      208,
+      209
+     ],
+     [
+      1207,
+      1208
+     ],
+     [
+      1288,
+      1290
+     ],
+     [
+      1345,
+      1346
+     ],
+     [
+      1419,
+      1420
+     ],
+     [
+      1467,
+      1468
+     ],
+     [
+      1495,
+      1496
+     ]
+    ],
+    "post_ranges": [
+     [
+      160,
+      160
+     ],
+     [
+      175,
+      175
+     ],
+     [
+      208,
+      208
+     ],
+     [
+      1207,
+      1208
+     ],
+     [
+      1289,
+      1296
+     ],
+     [
+      1298,
+      1298
+     ],
+     [
+      1354,
+      1354
+     ],
+     [
+      1428,
+      1428
+     ],
+     [
+      1476,
+      1476
+     ],
+     [
+      1504,
+      1504
+     ]
+    ],
+    "functions": [
+     "sierra_list_files",
+     "sierra_list_folders",
+     "sierra_get_string_register",
+     "sierra_capture_preview",
+     "sierra_capture",
+     "sierra_get_pic_info"
+    ],
+    "function_spans": [
+     {
+      "name": "sierra_list_files",
+      "start": 118,
+      "end": 184,
+      "kind": "function"
+     },
+     {
+      "name": "sierra_list_folders",
+      "start": 186,
+      "end": 217,
+      "kind": "function"
+     },
+     {
+      "name": "sierra_get_string_register",
+      "start": 1205,
+      "end": 1306,
+      "kind": "function"
+     },
+     {
+      "name": "sierra_capture_preview",
+      "start": 1334,
+      "end": 1350,
+      "kind": "function"
+     },
+     {
+      "name": "sierra_capture",
+      "start": 1352,
+      "end": 1432,
+      "kind": "function"
+     },
+     {
+      "name": "sierra_get_pic_info",
+      "start": 1459,
+      "end": 1538,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [],
+    "hunk_context": [
+     "int sierra_list_files (Camera *camera, const char *folder, CameraList *list, GPC",
+     "int sierra_list_files (Camera *camera, const char *folder, CameraList *list, GPC",
+     "int sierra_list_folders (Camera *camera, const char *folder, CameraList *list,",
+     "sierra_set_string_register (Camera *camera, int reg, const char *s,",
+     "int sierra_get_string_register (Camera *camera, int reg, int fnumber,",
+     "sierra_capture_preview (Camera *camera, CameraFile *file, GPContext *context)",
+     "sierra_capture (Camera *camera, CameraCaptureType type,",
+     "int sierra_get_pic_info (Camera *camera, unsigned int n,",
+     "int sierra_get_pic_info (Camera *camera, unsigned int n,"
+    ],
+    "pre_exists": true,
+    "post_exists": false
+   },
+   {
+    "path": "camlibs/sierra/library.h",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      125,
+      127
+     ]
+    ],
+    "post_ranges": [
+     [
+      125,
+      126
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "int sierra_set_string_register\t  (Camera *camera, int reg, const char *s,"
+    ],
+    "pre_exists": true,
+    "post_exists": false
+   },
+   {
+    "path": "camlibs/sierra/sierra-desc.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      129,
+      130
+     ]
+    ],
+    "post_ranges": [
+     [
+      129,
+      129
+     ]
+    ],
+    "functions": [
+     "camera_cam_desc_get_widget"
+    ],
+    "function_spans": [
+     {
+      "name": "camera_cam_desc_get_widget",
+      "start": 96,
+      "end": 181,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [],
+    "hunk_context": [
+     "camera_cam_desc_get_widget (Camera *camera, CameraRegisterType *reg_p,"
+    ],
+    "pre_exists": true,
+    "post_exists": false
+   },
+   {
+    "path": "camlibs/sierra/sierra.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      578,
+      579
+     ],
+     [
+      590,
+      591
+     ],
+     [
+      1958,
+      1959
+     ],
+     [
+      1961,
+      1962
+     ],
+     [
+      1964,
+      1965
+     ],
+     [
+      1967,
+      1968
+     ],
+     [
+      1970,
+      1971
+     ],
+     [
+      2028,
+      2029
+     ]
+    ],
+    "post_ranges": [
+     [
+      578,
+      579
+     ],
+     [
+      591,
+      591
+     ],
+     [
+      1959,
+      1959
+     ],
+     [
+      1962,
+      1962
+     ],
+     [
+      1965,
+      1965
+     ],
+     [
+      1968,
+      1968
+     ],
+     [
+      1971,
+      1971
+     ],
+     [
+      2029,
+      2029
+     ]
+    ],
+    "functions": [
+     "get_file_func",
+     "camera_summary",
+     "storage_info_func"
+    ],
+    "function_spans": [
+     {
+      "name": "get_file_func",
+      "start": 517,
+      "end": 646,
+      "kind": "function"
+     },
+     {
+      "name": "camera_summary",
+      "start": 1927,
+      "end": 1995,
+      "kind": "function"
+     },
+     {
+      "name": "storage_info_func",
+      "start": 1997,
+      "end": 2042,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [],
+    "hunk_context": [
+     "get_file_func (CameraFilesystem *fs, const char *folder, const char *filename,",
+     "get_file_func (CameraFilesystem *fs, const char *folder, const char *filename,",
+     "camera_summary (Camera *camera, CameraText *summary, GPContext *c)",
+     "storage_info_func (CameraFilesystem *fs,"
+    ],
+    "pre_exists": true,
+    "post_exists": false
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "libgphoto2 through 2.5.34 contains a stack buffer overflow in sierra_get_string_register() that...",
+  "advisory_summary": "libgphoto2 through 2.5.34 contains a stack buffer overflow in sierra_get_string_register() that..."
+ },
+ {
+  "cve": "CVE-2026-16663",
+  "ghsa": "GHSA-r62q-q5vc-23h5",
+  "cwe": [
+   "CWE-787"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "mcu-tools/mcuboot",
+  "repo_url": "https://github.com/mcu-tools/mcuboot",
+  "pre_sha": "099379647ada83b31cc094e4c0c94a7d0e895639",
+  "post_sha": "6e1465c38e3dba4849caed650ad83d0ba5c277b6",
+  "fix_commit_url": "https://github.com/mcu-tools/mcuboot/commit/6e1465c38e3dba4849caed650ad83d0ba5c277b6",
+  "advisory_url": "https://github.com/advisories/GHSA-r62q-q5vc-23h5",
+  "files": [
+   {
+    "path": "boot/boot_serial/src/boot_serial_encryption.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      129,
+      131
+     ],
+     [
+      148,
+      149
+     ],
+     [
+      151,
+      154
+     ],
+     [
+      158,
+      159
+     ],
+     [
+      162,
+      162
+     ],
+     [
+      164,
+      165
+     ],
+     [
+      167,
+      170
+     ],
+     [
+      172,
+      177
+     ]
+    ],
+    "post_ranges": [
+     [
+      129,
+      129
+     ],
+     [
+      131,
+      131
+     ],
+     [
+      150,
+      150
+     ],
+     [
+      153,
+      153
+     ],
+     [
+      155,
+      155
+     ],
+     [
+      160,
+      161
+     ],
+     [
+      166,
+      166
+     ],
+     [
+      169,
+      169
+     ],
+     [
+      171,
+      171
+     ],
+     [
+      174,
+      174
+     ],
+     [
+      177,
+      180
+     ],
+     [
+      182,
+      182
+     ]
+    ],
+    "functions": [
+     "decrypt_region_inplace"
+    ],
+    "function_spans": [
+     {
+      "name": "decrypt_region_inplace",
+      "start": 118,
+      "end": 204,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "decrypt_region_inplace",
+      "start": 118,
+      "end": 210,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "decrypt_region_inplace(struct enc_key_data *enc_data,",
+     "decrypt_region_inplace(struct enc_key_data *enc_data,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "MCUboot's encrypted serial-recovery path contains an attacker-controlled out-of-bounds stack...",
+  "advisory_summary": "MCUboot's encrypted serial-recovery path contains an attacker-controlled out-of-bounds stack..."
+ },
+ {
+  "cve": "CVE-2026-135167",
+  "ghsa": "GHSA-898r-59mp-8c4h",
+  "cwe": [
+   "CWE-125"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "LibRaw/LibRaw",
+  "repo_url": "https://github.com/LibRaw/LibRaw",
+  "pre_sha": "3d749a03cde377de0d6d7c1bc56a85ea30cfb32d",
+  "post_sha": "d270dbf557ff1f68757e1b93a84b91c3c1a13ce7",
+  "fix_commit_url": "https://github.com/LibRaw/LibRaw/commit/d270dbf557ff1f68757e1b93a84b91c3c1a13ce7",
+  "advisory_url": "https://github.com/advisories/GHSA-898r-59mp-8c4h",
+  "files": [
+   {
+    "path": "internal/losslessjpeg.h",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      146,
+      147
+     ],
+     [
+      192,
+      193
+     ]
+    ],
+    "post_ranges": [
+     [
+      147,
+      147
+     ],
+     [
+      193,
+      193
+     ]
+    ],
+    "functions": [
+     "HuffTable.len",
+     "class:HuffTable"
+    ],
+    "function_spans": [
+     {
+      "name": "HuffTable.len",
+      "start": 189,
+      "end": 196,
+      "kind": "function"
+     },
+     {
+      "name": "HuffTable",
+      "start": 139,
+      "end": 219,
+      "kind": "class"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "HuffTable",
+      "start": 139,
+      "end": 220,
+      "kind": "class"
+     },
+     {
+      "name": "HuffTable.len",
+      "start": 190,
+      "end": 197,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "struct HuffTable",
+     "struct HuffTable"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/decompressors/losslessjpeg.cpp",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      362,
+      363
+     ]
+    ],
+    "post_ranges": [
+     [
+      363,
+      363
+     ]
+    ],
+    "functions": [
+     "HuffTable.initval"
+    ],
+    "function_spans": [
+     {
+      "name": "HuffTable.initval",
+      "start": 350,
+      "end": 399,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "HuffTable.initval",
+      "start": 350,
+      "end": 400,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "void HuffTable::initval(uint32_t _bits[17], uint32_t _huffval[256], bool _dng_bu"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "LibRaw 0.22.0 through 0.22.3 contains a heap out-of-bounds read vulnerability in HuffTable::len()...",
+  "advisory_summary": "LibRaw 0.22.0 through 0.22.3 contains a heap out-of-bounds read vulnerability in HuffTable::len()..."
+ },
+ {
+  "cve": "CVE-2026-133168",
+  "ghsa": "GHSA-vhjh-fq99-4gmr",
+  "cwe": [
+   "CWE-787"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "DCMTK/dcmtk",
+  "repo_url": "https://github.com/DCMTK/dcmtk",
+  "pre_sha": "92e4aae8d84f11c7d08984690ed3aa77250ffd28",
+  "post_sha": "c22836c449bb81834fee5d883e9ebd9d7dab90b9",
+  "fix_commit_url": "https://github.com/DCMTK/dcmtk/commit/c22836c449bb81834fee5d883e9ebd9d7dab90b9",
+  "advisory_url": "https://github.com/advisories/GHSA-vhjh-fq99-4gmr",
+  "files": [
+   {
+    "path": "dcmjpeg/libsrc/djcodece.cc",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      1500,
+      1501
+     ],
+     [
+      1503,
+      1504
+     ],
+     [
+      1506,
+      1507
+     ],
+     [
+      1510,
+      1511
+     ],
+     [
+      1517,
+      1527
+     ],
+     [
+      1534,
+      1542
+     ],
+     [
+      1549,
+      1550
+     ],
+     [
+      1564,
+      1565
+     ],
+     [
+      1567,
+      1568
+     ],
+     [
+      1570,
+      1572
+     ],
+     [
+      1575,
+      1576
+     ],
+     [
+      1582,
+      1592
+     ],
+     [
+      1599,
+      1607
+     ],
+     [
+      1614,
+      1615
+     ]
+    ],
+    "post_ranges": [
+     [
+      1500,
+      1503
+     ],
+     [
+      1506,
+      1506
+     ],
+     [
+      1516,
+      1516
+     ],
+     [
+      1518,
+      1518
+     ],
+     [
+      1520,
+      1520
+     ],
+     [
+      1528,
+      1528
+     ],
+     [
+      1530,
+      1530
+     ],
+     [
+      1538,
+      1538
+     ],
+     [
+      1553,
+      1556
+     ],
+     [
+      1559,
+      1559
+     ],
+     [
+      1569,
+      1569
+     ],
+     [
+      1571,
+      1571
+     ],
+     [
+      1573,
+      1573
+     ],
+     [
+      1581,
+      1581
+     ],
+     [
+      1583,
+      1583
+     ],
+     [
+      1591,
+      1591
+     ]
+    ],
+    "functions": [
+     "DJCodecEncoder.togglePlanarConfiguration8",
+     "DJCodecEncoder.togglePlanarConfiguration16"
+    ],
+    "function_spans": [
+     {
+      "name": "DJCodecEncoder.togglePlanarConfiguration8",
+      "start": 1491,
+      "end": 1552,
+      "kind": "function"
+     },
+     {
+      "name": "DJCodecEncoder.togglePlanarConfiguration16",
+      "start": 1555,
+      "end": 1617,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "DJCodecEncoder.togglePlanarConfiguration8",
+      "start": 1491,
+      "end": 1541,
+      "kind": "function"
+     },
+     {
+      "name": "DJCodecEncoder.togglePlanarConfiguration16",
+      "start": 1544,
+      "end": 1594,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "OFCondition DJCodecEncoder::togglePlanarConfiguration8(",
+     "OFCondition DJCodecEncoder::togglePlanarConfiguration16("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "OFFIS DCMTK 3.7.1 contains a heap buffer overflow vulnerability in togglePlanarConfiguration8 and...",
+  "advisory_summary": "OFFIS DCMTK 3.7.1 contains a heap buffer overflow vulnerability in togglePlanarConfiguration8 and..."
+ },
+ {
+  "cve": "CVE-2026-43954",
+  "ghsa": "GHSA-26p9-wvmx-m3wx",
+  "cwe": [
+   "CWE-121"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "cracklib/cracklib",
+  "repo_url": "https://github.com/cracklib/cracklib",
+  "pre_sha": "34a5d20b5aae3b8cd54d79459866e5739e509a30",
+  "post_sha": "f369d8eb7c39eee3fec79d3ce0469c291e629182",
+  "fix_commit_url": "https://github.com/cracklib/cracklib/commit/f369d8eb7c39eee3fec79d3ce0469c291e629182",
+  "advisory_url": "https://github.com/advisories/GHSA-26p9-wvmx-m3wx",
+  "files": [
+   {
+    "path": "src/lib/rules.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      395,
+      396
+     ],
+     [
+      418,
+      421
+     ],
+     [
+      423,
+      424
+     ],
+     [
+      471,
+      472
+     ],
+     [
+      484,
+      485
+     ],
+     [
+      556,
+      557
+     ]
+    ],
+    "post_ranges": [
+     [
+      395,
+      405
+     ],
+     [
+      428,
+      435
+     ],
+     [
+      438,
+      441
+     ],
+     [
+      445,
+      448
+     ],
+     [
+      497,
+      500
+     ],
+     [
+      514,
+      517
+     ],
+     [
+      590,
+      593
+     ]
+    ],
+    "functions": [
+     "Mangle"
+    ],
+    "function_spans": [
+     {
+      "name": "Mangle",
+      "start": 390,
+      "end": 774,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "Mangle",
+      "start": 390,
+      "end": 811,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "Mangle(char *input, char *control, char *area)\t\t/* returns a pointer to a contro",
+     "Mangle(char *input, char *control, char *area)\t\t/* returns a pointer to a contro",
+     "Mangle(char *input, char *control, char *area)\t\t/* returns a pointer to a contro",
+     "Mangle(char *input, char *control, char *area)\t\t/* returns a pointer to a contro",
+     "Mangle(char *input, char *control, char *area)\t\t/* returns a pointer to a contro"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "MEMORY_OOB",
+  "cat": "K",
+  "fix_patterns": [
+   "MEMORY_OOB"
+  ],
+  "summary": "A flaw was found in cracklib's Mangle() function. When a password-quality check processes a user...",
+  "advisory_summary": "A flaw was found in cracklib's Mangle() function. When a password-quality check processes a user..."
+ },
+ {
+  "cve": "CVE-2026-123007",
+  "ghsa": "GHSA-m4q8-cf44-f42r",
+  "cwe": [
+   "CWE-191"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "nginx/nginx",
+  "repo_url": "https://github.com/nginx/nginx",
+  "pre_sha": "7426c29f140c330dd6c6cdfeb2943be1978c69e0",
+  "post_sha": "b89c4100bf6762a45e4a6463eaf4b70368277c94",
+  "fix_commit_url": "https://github.com/nginx/nginx/commit/b89c4100bf6762a45e4a6463eaf4b70368277c94",
+  "advisory_url": "https://github.com/advisories/GHSA-m4q8-cf44-f42r",
+  "files": [
+   {
+    "path": "src/http/v2/ngx_http_v2.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      2487,
+      2488
+     ],
+     [
+      2493,
+      2494
+     ]
+    ],
+    "post_ranges": [
+     [
+      2487,
+      2487
+     ],
+     [
+      2493,
+      2493
+     ]
+    ],
+    "functions": [
+     "ngx_http_v2_state_window_update"
+    ],
+    "function_spans": [
+     {
+      "name": "ngx_http_v2_state_window_update",
+      "start": 2398,
+      "end": 2524,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "ngx_http_v2_state_window_update",
+      "start": 2398,
+      "end": 2524,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "ngx_http_v2_state_window_update(ngx_http_v2_connection_t *h2c, u_char *pos,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/http/v2/ngx_http_v2.h",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      139,
+      140
+     ]
+    ],
+    "post_ranges": [
+     [
+      140,
+      140
+     ]
+    ],
+    "functions": [
+     "class:ngx_http_v2_connection_s"
+    ],
+    "function_spans": [
+     {
+      "name": "ngx_http_v2_connection_s",
+      "start": 125,
+      "end": 172,
+      "kind": "class"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "ngx_http_v2_connection_s",
+      "start": 125,
+      "end": 173,
+      "kind": "class"
+     }
+    ],
+    "hunk_context": [
+     "struct ngx_http_v2_connection_s {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/http/v2/ngx_http_v2_filter_module.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      1226,
+      1227
+     ],
+     [
+      1621,
+      1622
+     ],
+     [
+      1755,
+      1756
+     ]
+    ],
+    "post_ranges": [
+     [
+      1227,
+      1227
+     ],
+     [
+      1623,
+      1623
+     ],
+     [
+      1758,
+      1758
+     ]
+    ],
+    "functions": [
+     "ngx_http_v2_send_chain",
+     "ngx_http_v2_data_frame_handler",
+     "ngx_http_v2_filter_cleanup"
+    ],
+    "function_spans": [
+     {
+      "name": "ngx_http_v2_send_chain",
+      "start": 1047,
+      "end": 1269,
+      "kind": "function"
+     },
+     {
+      "name": "ngx_http_v2_data_frame_handler",
+      "start": 1536,
+      "end": 1628,
+      "kind": "function"
+     },
+     {
+      "name": "ngx_http_v2_filter_cleanup",
+      "start": 1687,
+      "end": 1756,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "ngx_http_v2_send_chain",
+      "start": 1047,
+      "end": 1270,
+      "kind": "function"
+     },
+     {
+      "name": "ngx_http_v2_data_frame_handler",
+      "start": 1537,
+      "end": 1630,
+      "kind": "function"
+     },
+     {
+      "name": "ngx_http_v2_filter_cleanup",
+      "start": 1689,
+      "end": 1759,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "ngx_http_v2_send_chain(ngx_connection_t *fc, ngx_chain_t *in, off_t limit)",
+     "ngx_http_v2_data_frame_handler(ngx_http_v2_connection_t *h2c,",
+     "ngx_http_v2_filter_cleanup(void *data)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "INT_OVERFLOW",
+  "cat": "L",
+  "fix_patterns": [
+   "INT_OVERFLOW"
+  ],
+  "summary": "This issue affects NGINX Plus or NGINX Open Source configurations that use HTTP/2. When NGINX...",
+  "advisory_summary": "This issue affects NGINX Plus or NGINX Open Source configurations that use HTTP/2. When NGINX..."
+ },
+ {
+  "cve": "CVE-2026-18022",
+  "ghsa": "GHSA-87hg-xjfg-qh5r",
+  "cwe": [
+   "CWE-190"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "pgvector/pgvector",
+  "repo_url": "https://github.com/pgvector/pgvector",
+  "pre_sha": "9ba3db7efe9d4a83b58afd76bfeb2f0d5a986c6c",
+  "post_sha": "636a92a3395d2e036ffd40d07aeb400a708ae104",
+  "fix_commit_url": "https://github.com/pgvector/pgvector/commit/636a92a3395d2e036ffd40d07aeb400a708ae104",
+  "advisory_url": "https://github.com/advisories/GHSA-87hg-xjfg-qh5r",
+  "files": [
+   {
+    "path": "src/ivfkmeans.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      267,
+      275
+     ],
+     [
+      277,
+      278
+     ]
+    ],
+    "post_ranges": [
+     [
+      267,
+      274
+     ],
+     [
+      277,
+      287
+     ]
+    ],
+    "functions": [
+     "ElkanKmeans"
+    ],
+    "function_spans": [
+     {
+      "name": "ElkanKmeans",
+      "start": 246,
+      "end": 475,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "ElkanKmeans",
+      "start": 246,
+      "end": 485,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "ElkanKmeans(Relation index, VectorArray samples, VectorArray centers, const Ivff"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "INT_OVERFLOW",
+  "cat": "L",
+  "fix_patterns": [
+   "INT_OVERFLOW"
+  ],
+  "summary": "Integer wraparound in IVFFlat index build in pgvector before 0.8.6 allows a database user to...",
+  "advisory_summary": "Integer wraparound in IVFFlat index build in pgvector before 0.8.6 allows a database user to..."
+ },
+ {
+  "cve": "CVE-2026-56408",
+  "ghsa": "GHSA-9jq5-63hm-6q5g",
+  "cwe": [
+   "CWE-190"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "libexpat/libexpat",
+  "repo_url": "https://github.com/libexpat/libexpat",
+  "pre_sha": "879e474a950d75fad5069111a89223bdba8d45c6",
+  "post_sha": "16e2efd867ea8567ffa012210b52ef5918e20817",
+  "fix_commit_url": "https://github.com/libexpat/libexpat/commit/16e2efd867ea8567ffa012210b52ef5918e20817",
+  "advisory_url": "https://github.com/advisories/GHSA-9jq5-63hm-6q5g",
+  "files": [
+   {
+    "path": "expat/lib/xmlparse.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      8408,
+      8409
+     ]
+    ],
+    "post_ranges": [
+     [
+      8409,
+      8412
+     ]
+    ],
+    "functions": [
+     "copyString"
+    ],
+    "function_spans": [
+     {
+      "name": "copyString",
+      "start": 8401,
+      "end": 8416,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "copyString",
+      "start": 8401,
+      "end": 8420,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "copyString(const XML_Char *s, XML_Parser parser) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "INT_OVERFLOW",
+  "cat": "L",
+  "fix_patterns": [
+   "INT_OVERFLOW"
+  ],
+  "summary": "libexpat before 2.8.2 has an integer overflow in copyString.",
+  "advisory_summary": "libexpat before 2.8.2 has an integer overflow in copyString."
+ },
+ {
+  "cve": "CVE-2026-86138",
+  "ghsa": "GHSA-v4gg-2cxp-fc23",
+  "cwe": [
+   "CWE-190"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "GNOME/libxml2",
+  "repo_url": "https://github.com/GNOME/libxml2",
+  "pre_sha": "76fe08d97de88bfaef2f7d5cd27f11954cc5bee2",
+  "post_sha": "a4cba4b5b5a8c42e155ed42d2d2a44955465a2e4",
+  "fix_commit_url": "https://github.com/GNOME/libxml2/commit/a4cba4b5b5a8c42e155ed42d2d2a44955465a2e4",
+  "advisory_url": "https://github.com/advisories/GHSA-v4gg-2cxp-fc23",
+  "files": [
+   {
+    "path": "dict.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      221,
+      225
+     ]
+    ],
+    "post_ranges": [
+     [
+      221,
+      235
+     ]
+    ],
+    "functions": [
+     "xmlDictAddQString"
+    ],
+    "function_spans": [
+     {
+      "name": "xmlDictAddQString",
+      "start": 196,
+      "end": 245,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "xmlDictAddQString",
+      "start": 196,
+      "end": 256,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "xmlDictAddQString(xmlDictPtr dict, const xmlChar *prefix, unsigned int plen,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "INT_OVERFLOW",
+  "cat": "L",
+  "fix_patterns": [
+   "INT_OVERFLOW"
+  ],
+  "summary": "In libxml2 before 2.15.4, xmlDictAddQString in dict.c has an integer overflow and resultant heap...",
+  "advisory_summary": "In libxml2 before 2.15.4, xmlDictAddQString in dict.c has an integer overflow and resultant heap..."
+ },
+ {
+  "cve": "CVE-2026-116014",
+  "ghsa": "GHSA-78c3-xxg6-2pf3",
+  "cwe": [
+   "CWE-190"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "open62541/open62541",
+  "repo_url": "https://github.com/open62541/open62541",
+  "pre_sha": "11d6927af6378610f043327733a5b0fbcddc46ee",
+  "post_sha": "0cf4806768c493bc6ccffcd4419da24153b970ec",
+  "fix_commit_url": "https://github.com/open62541/open62541/commit/0cf4806768c493bc6ccffcd4419da24153b970ec",
+  "advisory_url": "https://github.com/advisories/GHSA-78c3-xxg6-2pf3",
+  "files": [
+   {
+    "path": "src/ua_types_definition.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      178,
+      179
+     ],
+     [
+      196,
+      197
+     ],
+     [
+      225,
+      226
+     ],
+     [
+      237,
+      238
+     ],
+     [
+      254,
+      255
+     ],
+     [
+      270,
+      272
+     ],
+     [
+      274,
+      275
+     ],
+     [
+      286,
+      288
+     ],
+     [
+      386,
+      387
+     ]
+    ],
+    "post_ranges": [
+     [
+      179,
+      185
+     ],
+     [
+      204,
+      209
+     ],
+     [
+      238,
+      238
+     ],
+     [
+      250,
+      250
+     ],
+     [
+      267,
+      267
+     ],
+     [
+      283,
+      284
+     ],
+     [
+      287,
+      294
+     ],
+     [
+      306,
+      312
+     ],
+     [
+      412,
+      418
+     ]
+    ],
+    "functions": [
+     "UA_DataType_fromStructureDescription",
+     "UA_DataType_fromEnumDescription"
+    ],
+    "function_spans": [
+     {
+      "name": "UA_DataType_fromStructureDescription",
+      "start": 151,
+      "end": 295,
+      "kind": "function"
+     },
+     {
+      "name": "UA_DataType_fromEnumDescription",
+      "start": 367,
+      "end": 409,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "UA_DataType_fromStructureDescription",
+      "start": 151,
+      "end": 320,
+      "kind": "function"
+     },
+     {
+      "name": "UA_DataType_fromEnumDescription",
+      "start": 392,
+      "end": 441,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "UA_DataType_fromStructureDescription(UA_DataType *type,",
+     "UA_DataType_fromStructureDescription(UA_DataType *type,",
+     "UA_DataType_fromStructureDescription(UA_DataType *type,",
+     "UA_DataType_fromStructureDescription(UA_DataType *type,",
+     "UA_DataType_fromStructureDescription(UA_DataType *type,",
+     "UA_DataType_fromStructureDescription(UA_DataType *type,",
+     "UA_DataType_fromStructureDescription(UA_DataType *type,",
+     "UA_DataType_fromEnumDescription(UA_DataType *type,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "INT_OVERFLOW",
+  "cat": "L",
+  "fix_patterns": [
+   "INT_OVERFLOW"
+  ],
+  "summary": "open62541 1.5.0 before 1.5.7 contains an integer overflow in UA_DataType_fromStructureDescription...",
+  "advisory_summary": "open62541 1.5.0 before 1.5.7 contains an integer overflow in UA_DataType_fromStructureDescription..."
+ },
+ {
+  "cve": "CVE-2026-116724",
+  "ghsa": "GHSA-vc45-5x28-58gf",
+  "cwe": [
+   "CWE-190"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "fltk/fltk",
+  "repo_url": "https://github.com/fltk/fltk",
+  "pre_sha": "00ddc6ff9d0ef7181b42c48580dd5d76efe508e6",
+  "post_sha": "3a049d8262dc759cf9737339420e8457e24c0cb1",
+  "fix_commit_url": "https://github.com/fltk/fltk/commit/3a049d8262dc759cf9737339420e8457e24c0cb1",
+  "advisory_url": "https://github.com/advisories/GHSA-vc45-5x28-58gf",
+  "files": [
+   {
+    "path": "src/Fl_BMP_Image.cxx",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      286,
+      287
+     ],
+     [
+      321,
+      322
+     ]
+    ],
+    "post_ranges": [
+     [
+      287,
+      290
+     ],
+     [
+      325,
+      325
+     ]
+    ],
+    "functions": [
+     "Fl_BMP_Image.load_bmp_"
+    ],
+    "function_spans": [
+     {
+      "name": "Fl_BMP_Image.load_bmp_",
+      "start": 132,
+      "end": 552,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "Fl_BMP_Image.load_bmp_",
+      "start": 132,
+      "end": 556,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "void Fl_BMP_Image::load_bmp_(Fl_Image_Reader &rdr, int ico_height, int ico_width",
+     "void Fl_BMP_Image::load_bmp_(Fl_Image_Reader &rdr, int ico_height, int ico_width"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "INT_OVERFLOW",
+  "cat": "L",
+  "fix_patterns": [
+   "INT_OVERFLOW"
+  ],
+  "summary": "FLTK through 1.4.5 contains an integer overflow vulnerability in Fl_BMP_Image::load_bmp_() that...",
+  "advisory_summary": "FLTK through 1.4.5 contains an integer overflow vulnerability in Fl_BMP_Image::load_bmp_() that..."
+ },
+ {
+  "cve": "CVE-2026-123633",
+  "ghsa": "GHSA-7xxj-p8w5-434q",
+  "cwe": [
+   "CWE-416"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "nginx/nginx",
+  "repo_url": "https://github.com/nginx/nginx",
+  "pre_sha": "3bc4833dda2bbc6be8bf799b0551b477181061d4",
+  "post_sha": "0c87dd1db413e440a4e3ef7ee8acc518509e8809",
+  "fix_commit_url": "https://github.com/nginx/nginx/commit/0c87dd1db413e440a4e3ef7ee8acc518509e8809",
+  "advisory_url": "https://github.com/advisories/GHSA-7xxj-p8w5-434q",
+  "files": [
+   {
+    "path": "src/http/v2/ngx_http_v2.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      3111,
+      3112
+     ]
+    ],
+    "post_ranges": [
+     [
+      3112,
+      3113
+     ]
+    ],
+    "functions": [
+     "ngx_http_v2_create_stream"
+    ],
+    "function_spans": [
+     {
+      "name": "ngx_http_v2_create_stream",
+      "start": 2982,
+      "end": 3119,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "ngx_http_v2_create_stream",
+      "start": 2982,
+      "end": 3121,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "ngx_http_v2_create_stream(ngx_http_v2_connection_t *h2c)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "USE_AFTER_FREE",
+  "cat": "M",
+  "fix_patterns": [
+   "USE_AFTER_FREE"
+  ],
+  "summary": "When NGINX Plus or NGINX Open Source is configured to use HTTP/2 for client connections and proxy...",
+  "advisory_summary": "When NGINX Plus or NGINX Open Source is configured to use HTTP/2 for client connections and proxy..."
+ },
+ {
+  "cve": "CVE-2026-146839",
+  "ghsa": "GHSA-j6h4-gfw4-pq4j",
+  "cwe": [
+   "CWE-416"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "coturn/coturn",
+  "repo_url": "https://github.com/coturn/coturn",
+  "pre_sha": "e971d8775b572c6e6f471a58bcc116da4937089b",
+  "post_sha": "59d62de44f8e5af738d6006a8ce664f7c51f39bb",
+  "fix_commit_url": "https://github.com/coturn/coturn/commit/59d62de44f8e5af738d6006a8ce664f7c51f39bb",
+  "advisory_url": "https://github.com/advisories/GHSA-j6h4-gfw4-pq4j",
+  "files": [
+   {
+    "path": "src/apps/relay/turn_admin_server.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      129,
+      130
+     ],
+     [
+      980,
+      981
+     ],
+     [
+      1010,
+      1011
+     ],
+     [
+      1024,
+      1025
+     ],
+     [
+      1030,
+      1031
+     ],
+     [
+      1036,
+      1037
+     ],
+     [
+      1158,
+      1159
+     ]
+    ],
+    "post_ranges": [
+     [
+      130,
+      130
+     ],
+     [
+      982,
+      989
+     ],
+     [
+      1019,
+      1019
+     ],
+     [
+      1033,
+      1033
+     ],
+     [
+      1039,
+      1039
+     ],
+     [
+      1045,
+      1045
+     ],
+     [
+      1168,
+      1175
+     ]
+    ],
+    "functions": [
+     "run_cli_input",
+     "class:cli_session",
+     "cli_socket_input_handler_bev"
+    ],
+    "function_spans": [
+     {
+      "name": "run_cli_input",
+      "start": 976,
+      "end": 1127,
+      "kind": "function"
+     },
+     {
+      "name": "cli_session",
+      "start": 127,
+      "end": 137,
+      "kind": "class"
+     },
+     {
+      "name": "cli_socket_input_handler_bev",
+      "start": 1129,
+      "end": 1161,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "cli_session",
+      "start": 127,
+      "end": 138,
+      "kind": "class"
+     },
+     {
+      "name": "run_cli_input",
+      "start": 977,
+      "end": 1136,
+      "kind": "function"
+     },
+     {
+      "name": "cli_socket_input_handler_bev",
+      "start": 1138,
+      "end": 1178,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "int web_admin_port = WEB_ADMIN_DEFAULT_PORT;",
+     "static int run_cli_input(struct cli_session *cs, const char *buf0, unsigned int",
+     "static int run_cli_input(struct cli_session *cs, const char *buf0, unsigned int",
+     "static int run_cli_input(struct cli_session *cs, const char *buf0, unsigned int",
+     "static void cli_socket_input_handler_bev(struct bufferevent *bev, void *arg) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "USE_AFTER_FREE",
+  "cat": "M",
+  "fix_patterns": [
+   "USE_AFTER_FREE"
+  ],
+  "summary": "coturn before 4.19.0 contains a use-after-free in the admin telnet CLI. run_cli_input() in src...",
+  "advisory_summary": "coturn before 4.19.0 contains a use-after-free in the admin telnet CLI. run_cli_input() in src..."
+ },
+ {
+  "cve": "CVE-2026-134763",
+  "ghsa": "GHSA-7r47-5xhg-h2m3",
+  "cwe": [
+   "CWE-416"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "FreeRDP/FreeRDP",
+  "repo_url": "https://github.com/FreeRDP/FreeRDP",
+  "pre_sha": "923ba439c01a5428a9efaf7b822e06ad611eea05",
+  "post_sha": "247c0379a17f9a8a2e742c929517397dd1989dbf",
+  "fix_commit_url": "https://github.com/FreeRDP/FreeRDP/commit/247c0379a17f9a8a2e742c929517397dd1989dbf",
+  "advisory_url": "https://github.com/advisories/GHSA-7r47-5xhg-h2m3",
+  "files": [
+   {
+    "path": "winpr/libwinpr/utils/collections/LinkedList.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      143,
+      144
+     ],
+     [
+      312,
+      313
+     ],
+     [
+      338,
+      340
+     ]
+    ],
+    "post_ranges": [
+     [
+      144,
+      152
+     ],
+     [
+      321,
+      321
+     ],
+     [
+      348,
+      348
+     ],
+     [
+      350,
+      351
+     ]
+    ],
+    "functions": [
+     "LinkedList_Enumerator_Reset",
+     "LinkedList_FreeNode",
+     "LinkedList_Enumerator_MoveNext"
+    ],
+    "function_spans": [
+     {
+      "name": "LinkedList_Enumerator_Reset",
+      "start": 308,
+      "end": 313,
+      "kind": "function"
+     },
+     {
+      "name": "LinkedList_FreeNode",
+      "start": 122,
+      "end": 153,
+      "kind": "function"
+     },
+     {
+      "name": "LinkedList_Enumerator_MoveNext",
+      "start": 335,
+      "end": 347,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "LinkedList_FreeNode",
+      "start": 122,
+      "end": 162,
+      "kind": "function"
+     },
+     {
+      "name": "LinkedList_Enumerator_Reset",
+      "start": 317,
+      "end": 322,
+      "kind": "function"
+     },
+     {
+      "name": "LinkedList_Enumerator_MoveNext",
+      "start": 344,
+      "end": 359,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static wLinkedListNode* LinkedList_FreeNode(wLinkedList* list, wLinkedListNode*",
+     "void LinkedList_Enumerator_Reset(wLinkedList* list)",
+     "BOOL LinkedList_Enumerator_MoveNext(wLinkedList* list)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "USE_AFTER_FREE",
+  "cat": "M",
+  "fix_patterns": [
+   "USE_AFTER_FREE"
+  ],
+  "summary": "FreeRDP before 3.33.1 contains a heap use-after-free vulnerability in the WinPR wLinkedList...",
+  "advisory_summary": "FreeRDP before 3.33.1 contains a heap use-after-free vulnerability in the WinPR wLinkedList..."
+ },
+ {
+  "cve": "CVE-2026-134761",
+  "ghsa": "GHSA-p95w-9p65-m226",
+  "cwe": [
+   "CWE-415"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "libical/libical",
+  "repo_url": "https://github.com/libical/libical",
+  "pre_sha": "35ec667d5529c169cce354a9f54fbd2b2d56b08d",
+  "post_sha": "6c48980adfda60abba4827ed76c8cfb8e943cb72",
+  "fix_commit_url": "https://github.com/libical/libical/commit/6c48980adfda60abba4827ed76c8cfb8e943cb72",
+  "advisory_url": "https://github.com/advisories/GHSA-p95w-9p65-m226",
+  "files": [
+   {
+    "path": "src/libical/icalparser.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      1194,
+      1195
+     ],
+     [
+      1202,
+      1203
+     ]
+    ],
+    "post_ranges": [
+     [
+      1195,
+      1196
+     ],
+     [
+      1204,
+      1204
+     ]
+    ],
+    "functions": [
+     "icalparser_clean"
+    ],
+    "function_spans": [
+     {
+      "name": "icalparser_clean",
+      "start": 1169,
+      "end": 1203,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "icalparser_clean",
+      "start": 1169,
+      "end": 1205,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "icalcomponent *icalparser_clean(icalparser *parser)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "USE_AFTER_FREE",
+  "cat": "M",
+  "fix_patterns": [
+   "USE_AFTER_FREE"
+  ],
+  "summary": "libical before 4.0.7 contains a use-after-free and double free vulnerability in icalparser_clean(...",
+  "advisory_summary": "libical before 4.0.7 contains a use-after-free and double free vulnerability in icalparser_clean(..."
+ },
+ {
+  "cve": "CVE-2026-145487",
+  "ghsa": "GHSA-g5xm-4rqj-2mq6",
+  "cwe": [
+   "CWE-416"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "gpac/gpac",
+  "repo_url": "https://github.com/gpac/gpac",
+  "pre_sha": "02fa8532b844873b8644a1442af66db6910b95e8",
+  "post_sha": "fb67716eaf9e013e5180acbaa1c9801893cbe13b",
+  "fix_commit_url": "https://github.com/gpac/gpac/commit/fb67716eaf9e013e5180acbaa1c9801893cbe13b",
+  "advisory_url": "https://github.com/advisories/GHSA-g5xm-4rqj-2mq6",
+  "files": [
+   {
+    "path": "src/scene_manager/loader_xmt.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      3412,
+      3413
+     ],
+     [
+      3428,
+      3429
+     ],
+     [
+      3477,
+      3478
+     ],
+     [
+      3542,
+      3543
+     ]
+    ],
+    "post_ranges": [
+     [
+      3413,
+      3413
+     ],
+     [
+      3430,
+      3430
+     ],
+     [
+      3480,
+      3480
+     ],
+     [
+      3546,
+      3546
+     ]
+    ],
+    "functions": [
+     "xmt_node_end"
+    ],
+    "function_spans": [
+     {
+      "name": "xmt_node_end",
+      "start": 3000,
+      "end": 3554,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "xmt_node_end",
+      "start": 3000,
+      "end": 3558,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static void xmt_node_end(void *sax_cbck, const char *name, const char *name_spac",
+     "static void xmt_node_end(void *sax_cbck, const char *name, const char *name_spac",
+     "static void xmt_node_end(void *sax_cbck, const char *name, const char *name_spac",
+     "static void xmt_node_end(void *sax_cbck, const char *name, const char *name_spac"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "USE_AFTER_FREE",
+  "cat": "M",
+  "fix_patterns": [
+   "USE_AFTER_FREE"
+  ],
+  "summary": "GPAC through 26.07.0 contains a heap use-after-free vulnerability in xmt_find_node() in...",
+  "advisory_summary": "GPAC through 26.07.0 contains a heap use-after-free vulnerability in xmt_find_node() in..."
+ },
+ {
+  "cve": "CVE-2026-131852",
+  "ghsa": "GHSA-4ghv-x7hp-87pc",
+  "cwe": [
+   "CWE-134"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "owntracks/recorder",
+  "repo_url": "https://github.com/owntracks/recorder",
+  "pre_sha": "d88a92cd9f1b825d2a50a731ac9d5c08d3eed7ca",
+  "post_sha": "64a86050a1ac6cb5f704e296ec9182f750d143c8",
+  "fix_commit_url": "https://github.com/owntracks/recorder/commit/64a86050a1ac6cb5f704e296ec9182f750d143c8",
+  "advisory_url": "https://github.com/advisories/GHSA-4ghv-x7hp-87pc",
+  "files": [
+   {
+    "path": "http.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      399,
+      400
+     ],
+     [
+      411,
+      412
+     ],
+     [
+      419,
+      420
+     ],
+     [
+      461,
+      462
+     ]
+    ],
+    "post_ranges": [
+     [
+      399,
+      399
+     ],
+     [
+      411,
+      411
+     ],
+     [
+      419,
+      419
+     ],
+     [
+      461,
+      461
+     ]
+    ],
+    "functions": [
+     "json_response",
+     "emit_xml_line",
+     "emit_csv_line",
+     "send_status"
+    ],
+    "function_spans": [
+     {
+      "name": "json_response",
+      "start": 382,
+      "end": 405,
+      "kind": "function"
+     },
+     {
+      "name": "emit_xml_line",
+      "start": 407,
+      "end": 413,
+      "kind": "function"
+     },
+     {
+      "name": "emit_csv_line",
+      "start": 415,
+      "end": 420,
+      "kind": "function"
+     },
+     {
+      "name": "send_status",
+      "start": 458,
+      "end": 463,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "json_response",
+      "start": 382,
+      "end": 405,
+      "kind": "function"
+     },
+     {
+      "name": "emit_xml_line",
+      "start": 407,
+      "end": 413,
+      "kind": "function"
+     },
+     {
+      "name": "emit_csv_line",
+      "start": 415,
+      "end": 420,
+      "kind": "function"
+     },
+     {
+      "name": "send_status",
+      "start": 458,
+      "end": 463,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static int json_response(struct mg_connection *conn, JsonNode *json)",
+     "static void emit_xml_line(char *line, void *param)",
+     "static int csv_response(struct mg_connection *conn, JsonNode *obj)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "mongoose.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      482,
+      483
+     ]
+    ],
+    "post_ranges": [
+     [
+      482,
+      482
+     ]
+    ],
+    "functions": [
+     "ns_avprintf"
+    ],
+    "function_spans": [
+     {
+      "name": "ns_avprintf",
+      "start": 461,
+      "end": 494,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "ns_avprintf",
+      "start": 461,
+      "end": 494,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "int ns_avprintf(char **buf, size_t size, const char *fmt, va_list ap) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "FORMAT_STRING",
+  "cat": "N",
+  "fix_patterns": [
+   "FORMAT_STRING"
+  ],
+  "summary": "OwnTracks Recorder before 1.0.5 contains a format string vulnerability in json_response() and...",
+  "advisory_summary": "OwnTracks Recorder before 1.0.5 contains a format string vulnerability in json_response() and..."
+ },
+ {
+  "cve": "CVE-2022-4639",
+  "ghsa": "GHSA-f594-pvw5-8f79",
+  "cwe": [
+   "CWE-119",
+   "CWE-134"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "yrutschle/sslh",
+  "repo_url": "https://github.com/yrutschle/sslh",
+  "pre_sha": "f418ae6128b9aaf090df622634d2fbab503b720c",
+  "post_sha": "b19f8a6046b080e4c2e28354a58556bb26040c6f",
+  "fix_commit_url": "https://github.com/yrutschle/sslh/commit/b19f8a6046b080e4c2e28354a58556bb26040c6f",
+  "advisory_url": "https://github.com/advisories/GHSA-f594-pvw5-8f79",
+  "files": [
+   {
+    "path": "probe.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      119,
+      120
+     ]
+    ],
+    "post_ranges": [
+     [
+      119,
+      119
+     ]
+    ],
+    "functions": [
+     "hexdump"
+    ],
+    "function_spans": [
+     {
+      "name": "hexdump",
+      "start": 89,
+      "end": 123,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "hexdump",
+      "start": 89,
+      "end": 123,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "void hexdump(msg_info msg_info, const char *mem, unsigned int len)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "FORMAT_STRING",
+  "cat": "N",
+  "fix_patterns": [
+   "FORMAT_STRING"
+  ],
+  "summary": "A vulnerability, which was classified as critical, has been found in sslh. This issue affects the...",
+  "advisory_summary": "A vulnerability, which was classified as critical, has been found in sslh. This issue affects the..."
+ },
+ {
+  "cve": "CVE-2021-30145",
+  "ghsa": "GHSA-mf25-jq7f-vx34",
+  "cwe": [
+   "CWE-134"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "mpv-player/mpv",
+  "repo_url": "https://github.com/mpv-player/mpv",
+  "pre_sha": "ef9596f78ede35dd6aef999d774c76e0e447243d",
+  "post_sha": "d0c530919d8cd4d7a774e38ab064e0fabdae34e6",
+  "fix_commit_url": "https://github.com/mpv-player/mpv/commit/d0c530919d8cd4d7a774e38ab064e0fabdae34e6",
+  "advisory_url": "https://github.com/advisories/GHSA-mf25-jq7f-vx34",
+  "files": [
+   {
+    "path": "demux/demux_mf.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      124,
+      125
+     ],
+     [
+      150,
+      151
+     ],
+     [
+      154,
+      155
+     ]
+    ],
+    "post_ranges": [
+     [
+      124,
+      125
+     ],
+     [
+      152,
+      182
+     ],
+     [
+      186,
+      189
+     ]
+    ],
+    "functions": [
+     "open_mf_pattern"
+    ],
+    "function_spans": [
+     {
+      "name": "open_mf_pattern",
+      "start": 59,
+      "end": 167,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "open_mf_pattern",
+      "start": 59,
+      "end": 202,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static mf_t *open_mf_pattern(void *talloc_ctx, struct demuxer *d, char *filename",
+     "static mf_t *open_mf_pattern(void *talloc_ctx, struct demuxer *d, char *filename"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "FORMAT_STRING",
+  "cat": "N",
+  "fix_patterns": [
+   "FORMAT_STRING"
+  ],
+  "summary": "A format string vulnerability in mpv through 0.33.0 allows user-assisted remote attackers to...",
+  "advisory_summary": "A format string vulnerability in mpv through 0.33.0 allows user-assisted remote attackers to..."
+ },
+ {
+  "cve": "CVE-2026-123784",
+  "ghsa": "GHSA-c5cr-c2wq-j45j",
+  "cwe": [
+   "CWE-78"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "fluxbox/fluxbox",
+  "repo_url": "https://github.com/fluxbox/fluxbox",
+  "pre_sha": "5ba8c92163b9ece224dd16d23ca590091c16e4af",
+  "post_sha": "270bfbc28573037c9b8458488d193b219e33889f",
+  "fix_commit_url": "https://github.com/fluxbox/fluxbox/commit/270bfbc28573037c9b8458488d193b219e33889f",
+  "advisory_url": "https://github.com/advisories/GHSA-c5cr-c2wq-j45j",
+  "files": [
+   {
+    "path": "src/FbCommands.cc",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      93,
+      94
+     ],
+     [
+      129,
+      130
+     ],
+     [
+      133,
+      156
+     ],
+     [
+      163,
+      163
+     ],
+     [
+      170,
+      171
+     ]
+    ],
+    "post_ranges": [
+     [
+      94,
+      129
+     ],
+     [
+      165,
+      165
+     ],
+     [
+      182,
+      204
+     ]
+    ],
+    "functions": [
+     "ExecuteCmd.run"
+    ],
+    "function_spans": [
+     {
+      "name": "ExecuteCmd.run",
+      "start": 112,
+      "end": 169,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "forkForScreen",
+      "start": 97,
+      "end": 127,
+      "kind": "function"
+     },
+     {
+      "name": "ExecuteCmd.run",
+      "start": 148,
+      "end": 180,
+      "kind": "function"
+     },
+     {
+      "name": "spawn",
+      "start": 182,
+      "end": 203,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "void showMenu(BScreen &screen, FbTk::Menu &menu) {",
+     "int ExecuteCmd::run() {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/FbCommands.hh",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      29,
+      30
+     ],
+     [
+      50,
+      51
+     ]
+    ],
+    "post_ranges": [
+     [
+      30,
+      30
+     ],
+     [
+      52,
+      54
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "private:"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/RootTheme.cc",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      40,
+      41
+     ],
+     [
+      54,
+      55
+     ],
+     [
+      204,
+      205
+     ],
+     [
+      217,
+      226
+     ],
+     [
+      228,
+      229
+     ],
+     [
+      236,
+      239
+     ],
+     [
+      247,
+      264
+     ],
+     [
+      267,
+      268
+     ],
+     [
+      270,
+      271
+     ]
+    ],
+    "post_ranges": [
+     [
+      41,
+      41
+     ],
+     [
+      56,
+      97
+     ],
+     [
+      247,
+      250
+     ],
+     [
+      263,
+      263
+     ],
+     [
+      265,
+      265
+     ],
+     [
+      267,
+      267
+     ],
+     [
+      269,
+      269
+     ],
+     [
+      271,
+      271
+     ],
+     [
+      274,
+      275
+     ],
+     [
+      283,
+      283
+     ],
+     [
+      292,
+      310
+     ],
+     [
+      315,
+      315
+     ]
+    ],
+    "functions": [
+     "RootTheme.reconfigTheme"
+    ],
+    "function_spans": [
+     {
+      "name": "RootTheme.reconfigTheme",
+      "start": 181,
+      "end": 271,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "gradientSpec",
+      "start": 60,
+      "end": 94,
+      "kind": "function"
+     },
+     {
+      "name": "RootTheme.reconfigTheme",
+      "start": 224,
+      "end": 316,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "void RootTheme::reconfigTheme() {",
+     "void RootTheme::reconfigTheme() {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "Fluxbox through 1.3.7 contains an OS command injection vulnerability in RootTheme::reconfigTheme(...",
+  "advisory_summary": "Fluxbox through 1.3.7 contains an OS command injection vulnerability in RootTheme::reconfigTheme(..."
+ },
+ {
+  "cve": "CVE-2023-51385",
+  "ghsa": "GHSA-5mq4-x9g5-4vc4",
+  "cwe": [
+   "CWE-78"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "openssh/openssh-portable",
+  "repo_url": "https://github.com/openssh/openssh-portable",
+  "pre_sha": "0cb50eefdd29f0fec31d0e71cc4b004a5f704e67",
+  "post_sha": "7ef3787c84b6b524501211b11a26c742f829af1a",
+  "fix_commit_url": "https://github.com/openssh/openssh-portable/commit/7ef3787c84b6b524501211b11a26c742f829af1a",
+  "advisory_url": "https://github.com/advisories/GHSA-5mq4-x9g5-4vc4",
+  "files": [
+   {
+    "path": "ssh.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      1,
+      2
+     ],
+     [
+      628,
+      629
+     ],
+     [
+      1120,
+      1121
+     ]
+    ],
+    "post_ranges": [
+     [
+      1,
+      1
+     ],
+     [
+      629,
+      663
+     ],
+     [
+      1156,
+      1159
+     ]
+    ],
+    "functions": [
+     "main"
+    ],
+    "function_spans": [
+     {
+      "name": "main",
+      "start": 632,
+      "end": 1759,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "valid_hostname",
+      "start": 629,
+      "end": 642,
+      "kind": "function"
+     },
+     {
+      "name": "valid_ruser",
+      "start": 644,
+      "end": 662,
+      "kind": "function"
+     },
+     {
+      "name": "main",
+      "start": 667,
+      "end": 1798,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "ssh_conn_info_free(struct ssh_conn_info *cinfo)",
+     "main(int ac, char **av)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "In ssh in OpenSSH before 9.6, OS command injection might occur if a user name or host name has...",
+  "advisory_summary": "In ssh in OpenSSH before 9.6, OS command injection might occur if a user name or host name has..."
+ },
+ {
+  "cve": "CVE-2022-48624",
+  "ghsa": "GHSA-p647-4jrw-p827",
+  "cwe": [
+   "CWE-78"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "gwsw/less",
+  "repo_url": "https://github.com/gwsw/less",
+  "pre_sha": "29c2596b462c4db301db3102aaaba7b9cbcdec1d",
+  "post_sha": "c6ac6de49698be84d264a0c4c0c40bb870b10144",
+  "fix_commit_url": "https://github.com/gwsw/less/commit/c6ac6de49698be84d264a0c4c0c40bb870b10144",
+  "advisory_url": "https://github.com/advisories/GHSA-p647-4jrw-p827",
+  "files": [
+   {
+    "path": "filename.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      974,
+      975
+     ],
+     [
+      989,
+      992
+     ]
+    ],
+    "post_ranges": [
+     [
+      975,
+      976
+     ],
+     [
+      991,
+      993
+     ],
+     [
+      995,
+      997
+     ]
+    ],
+    "functions": [
+     "close_altfile"
+    ],
+    "function_spans": [
+     {
+      "name": "close_altfile",
+      "start": 968,
+      "end": 997,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "close_altfile",
+      "start": 968,
+      "end": 1003,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "close_altfile(altfilename, filename)",
+     "close_altfile(altfilename, filename)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "close_altfile in filename.c in less before 606 omits shell_quote calls for LESSCLOSE.",
+  "advisory_summary": "close_altfile in filename.c in less before 606 omits shell_quote calls for LESSCLOSE."
+ },
+ {
+  "cve": "CVE-2026-40527",
+  "ghsa": "GHSA-4pc8-6qgf-fgv2",
+  "cwe": [
+   "CWE-78"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "radareorg/radare2",
+  "repo_url": "https://github.com/radareorg/radare2",
+  "pre_sha": "d86371f808ed5f48cfc61ccf1befa09d8c80adca",
+  "post_sha": "bc5a89033db3ecb5b1f7bf681fc6ba4dcfc14683",
+  "fix_commit_url": "https://github.com/radareorg/radare2/commit/bc5a89033db3ecb5b1f7bf681fc6ba4dcfc14683",
+  "advisory_url": "https://github.com/advisories/GHSA-4pc8-6qgf-fgv2",
+  "files": [
+   {
+    "path": "libr/anal/dwarf_process.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      1591,
+      1592
+     ]
+    ],
+    "post_ranges": [
+     [
+      1591,
+      1592
+     ]
+    ],
+    "functions": [
+     "import_dwarf_function_fallback"
+    ],
+    "function_spans": [
+     {
+      "name": "import_dwarf_function_fallback",
+      "start": 1578,
+      "end": 1630,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "import_dwarf_function_fallback",
+      "start": 1578,
+      "end": 1631,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static bool import_dwarf_function_fallback(RAnal *anal, const char *typed_name,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "libr/core/cmd_anal.inc.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      5070,
+      5072
+     ]
+    ],
+    "post_ranges": [
+     [
+      5070,
+      5075
+     ]
+    ],
+    "functions": [
+     "print_fcn_arg"
+    ],
+    "function_spans": [
+     {
+      "name": "print_fcn_arg",
+      "start": 5064,
+      "end": 5087,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "print_fcn_arg",
+      "start": 5064,
+      "end": 5091,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static char *print_fcn_arg(RCore *core, const char *type, const char *name, cons"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "radare2 prior to commit bc5a890 contains a command injection vulnerability in the afsv/afsvj...",
+  "advisory_summary": "radare2 prior to commit bc5a890 contains a command injection vulnerability in the afsv/afsvj..."
+ },
+ {
+  "cve": "CVE-2026-41113",
+  "ghsa": "GHSA-j23v-33r7-63rx",
+  "cwe": [
+   "CWE-78"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "sagredo-dev/qmail",
+  "repo_url": "https://github.com/sagredo-dev/qmail",
+  "pre_sha": "06b79b3860c92b58d2e2b677138f0ffa03dd213b",
+  "post_sha": "749f607f6885e3d01b36f2647d7a1db88f1ef741",
+  "fix_commit_url": "https://github.com/sagredo-dev/qmail/commit/749f607f6885e3d01b36f2647d7a1db88f1ef741",
+  "advisory_url": "https://github.com/advisories/GHSA-j23v-33r7-63rx",
+  "files": [
+   {
+    "path": "qmail-remote.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      1,
+      2
+     ],
+     [
+      397,
+      398
+     ],
+     [
+      402,
+      420
+     ]
+    ],
+    "post_ranges": [
+     [
+      1,
+      7
+     ],
+     [
+      9,
+      9
+     ],
+     [
+      406,
+      487
+     ],
+     [
+      492,
+      496
+     ],
+     [
+      498,
+      500
+     ]
+    ],
+    "functions": [
+     "tls_quit"
+    ],
+    "function_spans": [
+     {
+      "name": "tls_quit",
+      "start": 399,
+      "end": 422,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "is_valid_fqdn",
+      "start": 416,
+      "end": 452,
+      "kind": "function"
+     },
+     {
+      "name": "create_notlshost_file",
+      "start": 457,
+      "end": 486,
+      "kind": "function"
+     },
+     {
+      "name": "tls_quit",
+      "start": 489,
+      "end": 503,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "void blast()"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "sagredo qmail before 2026.04.07 allows tls_quit remote code execution because of popen in...",
+  "advisory_summary": "sagredo qmail before 2026.04.07 allows tls_quit remote code execution because of popen in..."
+ },
+ {
+  "cve": "CVE-2026-112049",
+  "ghsa": "GHSA-hxj8-qwr3-jc5p",
+  "cwe": [
+   "CWE-22"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "Vita3K/Vita3K",
+  "repo_url": "https://github.com/Vita3K/Vita3K",
+  "pre_sha": "f0273e4cd9b860ea77c44c73d9f5c5b1ed5fa8ab",
+  "post_sha": "55f88cd17a78ce8af7d753c7c4eb2f709f7d6dbc",
+  "fix_commit_url": "https://github.com/Vita3K/Vita3K/commit/55f88cd17a78ce8af7d753c7c4eb2f709f7d6dbc",
+  "advisory_url": "https://github.com/advisories/GHSA-hxj8-qwr3-jc5p",
+  "files": [
+   {
+    "path": "vita3k/interface.cpp",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      225,
+      226
+     ]
+    ],
+    "post_ranges": [
+     [
+      226,
+      234
+     ]
+    ],
+    "functions": [
+     "install_archive_content"
+    ],
+    "function_spans": [
+     {
+      "name": "install_archive_content",
+      "start": 173,
+      "end": 251,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "install_archive_content",
+      "start": 173,
+      "end": 260,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static bool install_archive_content(EmuEnvState &emuenv, const ZipPtr &zip, cons"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "Vita3K before build 4187 contains a path traversal (zip slip) vulnerability in...",
+  "advisory_summary": "Vita3K before build 4187 contains a path traversal (zip slip) vulnerability in..."
+ },
+ {
+  "cve": "CVE-2026-49128",
+  "ghsa": "GHSA-r679-wq5x-vg3g",
+  "cwe": [
+   "CWE-22"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "MusicPlayerDaemon/MPD",
+  "repo_url": "https://github.com/MusicPlayerDaemon/MPD",
+  "pre_sha": "bfa757fac18c597e9587f0c935ebb265aad920a1",
+  "post_sha": "0b5315b9e5a42cb0e88bf46a7579bb5641543f60",
+  "fix_commit_url": "https://github.com/MusicPlayerDaemon/MPD/commit/0b5315b9e5a42cb0e88bf46a7579bb5641543f60",
+  "advisory_url": "https://github.com/advisories/GHSA-r679-wq5x-vg3g",
+  "files": [
+   {
+    "path": "src/LocateUri.cxx",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      11,
+      12
+     ],
+     [
+      118,
+      120
+     ]
+    ],
+    "post_ranges": [
+     [
+      12,
+      12
+     ],
+     [
+      119,
+      122
+     ],
+     [
+      124,
+      124
+     ]
+    ],
+    "functions": [
+     "LocateUri"
+    ],
+    "function_spans": [
+     {
+      "name": "LocateUri",
+      "start": 87,
+      "end": 120,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "LocateUri",
+      "start": 88,
+      "end": 125,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "LocateUri(UriPluginKind kind,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "Music Player Daemon (MPD) before version 0.24.11 contains a path traversal vulnerability in...",
+  "advisory_summary": "Music Player Daemon (MPD) before version 0.24.11 contains a path traversal vulnerability in..."
+ },
+ {
+  "cve": "CVE-2026-40024",
+  "ghsa": "GHSA-995r-jc2c-558w",
+  "cwe": [
+   "CWE-22"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "sleuthkit/sleuthkit",
+  "repo_url": "https://github.com/sleuthkit/sleuthkit",
+  "pre_sha": "b4d18bc39a1b7d52cb0dfcb1566e1a7875131008",
+  "post_sha": "a3f96b3bc36a8bb1a00c297f77110d4a6e7dd31b",
+  "fix_commit_url": "https://github.com/sleuthkit/sleuthkit/commit/a3f96b3bc36a8bb1a00c297f77110d4a6e7dd31b",
+  "advisory_url": "https://github.com/advisories/GHSA-995r-jc2c-558w",
+  "files": [
+   {
+    "path": "tools/autotools/tsk_recover.cpp",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      48,
+      49
+     ],
+     [
+      139,
+      141
+     ],
+     [
+      171,
+      172
+     ],
+     [
+      201,
+      203
+     ],
+     [
+      259,
+      260
+     ],
+     [
+      262,
+      263
+     ],
+     [
+      266,
+      267
+     ],
+     [
+      292,
+      293
+     ],
+     [
+      296,
+      298
+     ],
+     [
+      301,
+      301
+     ]
+    ],
+    "post_ranges": [
+     [
+      49,
+      59
+     ],
+     [
+      150,
+      150
+     ],
+     [
+      152,
+      163
+     ],
+     [
+      195,
+      196
+     ],
+     [
+      226,
+      227
+     ],
+     [
+      229,
+      229
+     ],
+     [
+      287,
+      294
+     ],
+     [
+      298,
+      298
+     ],
+     [
+      303,
+      303
+     ],
+     [
+      330,
+      330
+     ],
+     [
+      334,
+      337
+     ]
+    ],
+    "functions": [
+     "TskRecover.writeFile"
+    ],
+    "function_spans": [
+     {
+      "name": "TskRecover.writeFile",
+      "start": 124,
+      "end": 326,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "TskRecover.writeFile",
+      "start": 135,
+      "end": 365,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "usage()",
+     "uint8_t TskRecover::writeFile(TSK_FS_FILE * a_fs_file, const char *a_path)",
+     "uint8_t TskRecover::writeFile(TSK_FS_FILE * a_fs_file, const char *a_path)",
+     "uint8_t TskRecover::writeFile(TSK_FS_FILE * a_fs_file, const char *a_path)",
+     "uint8_t TskRecover::writeFile(TSK_FS_FILE * a_fs_file, const char *a_path)",
+     "uint8_t TskRecover::writeFile(TSK_FS_FILE * a_fs_file, const char *a_path)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "The Sleuth Kit through 4.14.0 contains a path traversal vulnerability in tsk_recover that allows...",
+  "advisory_summary": "The Sleuth Kit through 4.14.0 contains a path traversal vulnerability in tsk_recover that allows..."
+ },
+ {
+  "cve": "CVE-2026-8274",
+  "ghsa": "GHSA-2x6r-r8j5-prxm",
+  "cwe": [
+   "CWE-22"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "npitre/cramfs-tools",
+  "repo_url": "https://github.com/npitre/cramfs-tools",
+  "pre_sha": "13ad7ee1df5ce42cf9758053186554d7cb15e2cc",
+  "post_sha": "2fc492747115b24d8a07eddd27a2d45229cb273c",
+  "fix_commit_url": "https://github.com/npitre/cramfs-tools/commit/2fc492747115b24d8a07eddd27a2d45229cb273c",
+  "advisory_url": "https://github.com/advisories/GHSA-2x6r-r8j5-prxm",
+  "files": [
+   {
+    "path": "cramfsck.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      569,
+      570
+     ]
+    ],
+    "post_ranges": [
+     [
+      570,
+      576
+     ]
+    ],
+    "functions": [
+     "do_directory"
+    ],
+    "function_spans": [
+     {
+      "name": "do_directory",
+      "start": 521,
+      "end": 583,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "do_directory",
+      "start": 521,
+      "end": 590,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "static void do_directory(char *path, struct cramfs_inode *i)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "A security vulnerability has been detected in npitre cramfs-tools up to 2.1. Affected is the...",
+  "advisory_summary": "A security vulnerability has been detected in npitre cramfs-tools up to 2.1. Affected is the..."
+ },
+ {
+  "cve": "CVE-2026-129121",
+  "ghsa": "GHSA-99v6-7w9f-g2vx",
+  "cwe": [
+   "CWE-22"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "OpenKermit/ckermit",
+  "repo_url": "https://github.com/OpenKermit/ckermit",
+  "pre_sha": "49e04a5ccfa08706b1d7e51dce4059f4adce50f3",
+  "post_sha": "9b1809b2ce2bcec08b7285deb1b7f0bcbef6a052",
+  "fix_commit_url": "https://github.com/OpenKermit/ckermit/commit/9b1809b2ce2bcec08b7285deb1b7f0bcbef6a052",
+  "advisory_url": "https://github.com/advisories/GHSA-99v6-7w9f-g2vx",
+  "files": [
+   {
+    "path": "ckcftp.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      6642,
+      6643
+     ],
+     [
+      7677,
+      7678
+     ]
+    ],
+    "post_ranges": [
+     [
+      6643,
+      6671
+     ],
+     [
+      7707,
+      7712
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "cmdlinget(stay) int stay;",
+     "doftpget(cx,who) int cx, who;"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "C-Kermit 8.0.200 before 11.1.515 contains a path traversal vulnerability in doftpget() in ckcftp...",
+  "advisory_summary": "C-Kermit 8.0.200 before 11.1.515 contains a path traversal vulnerability in doftpget() in ckcftp..."
+ },
+ {
+  "cve": "CVE-2026-143862",
+  "ghsa": "GHSA-32j3-7xv9-mj78",
+  "cwe": [
+   "CWE-287"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "proftpd/proftpd",
+  "repo_url": "https://github.com/proftpd/proftpd",
+  "pre_sha": "33d194aceccd9ffd961ed87ab688b718379d60ca",
+  "post_sha": "04f1ac85bef8ee0cae4cdbe915c7278b451f11c8",
+  "fix_commit_url": "https://github.com/proftpd/proftpd/commit/04f1ac85bef8ee0cae4cdbe915c7278b451f11c8",
+  "advisory_url": "https://github.com/advisories/GHSA-32j3-7xv9-mj78",
+  "files": [
+   {
+    "path": "modules/mod_auth.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      2545,
+      2546
+     ],
+     [
+      2551,
+      2552
+     ],
+     [
+      2561,
+      2566
+     ],
+     [
+      2568,
+      2569
+     ]
+    ],
+    "post_ranges": [
+     [
+      2546,
+      2547
+     ],
+     [
+      2553,
+      2553
+     ],
+     [
+      2563,
+      2566
+     ],
+     [
+      2569,
+      2580
+     ]
+    ],
+    "functions": [
+     "auth_user"
+    ],
+    "function_spans": [
+     {
+      "name": "auth_user",
+      "start": 2486,
+      "end": 2576,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "auth_user",
+      "start": 2486,
+      "end": 2588,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "MODRET auth_user(cmd_rec *cmd) {",
+     "MODRET auth_user(cmd_rec *cmd) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "A vulnerability was found in ProFTPD up to 1.3.10rc5. Affected by this issue is the function...",
+  "advisory_summary": "A vulnerability was found in ProFTPD up to 1.3.10rc5. Affected by this issue is the function..."
+ },
+ {
+  "cve": "CVE-2026-145349",
+  "ghsa": "GHSA-fmvh-24wj-33fr",
+  "cwe": [
+   "CWE-862"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "EnterpriseDB/pldebugger",
+  "repo_url": "https://github.com/EnterpriseDB/pldebugger",
+  "pre_sha": "1dd9a9abfc65e6e905f61ff2731f871500f9b82a",
+  "post_sha": "03e01d79e2e96972f543a3209f75ee5aca66957e",
+  "fix_commit_url": "https://github.com/EnterpriseDB/pldebugger/commit/03e01d79e2e96972f543a3209f75ee5aca66957e",
+  "advisory_url": "https://github.com/advisories/GHSA-fmvh-24wj-33fr",
+  "files": [
+   {
+    "path": "dbgcomm.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      27,
+      28
+     ],
+     [
+      79,
+      80
+     ],
+     [
+      134,
+      135
+     ],
+     [
+      328,
+      329
+     ],
+     [
+      431,
+      432
+     ],
+     [
+      434,
+      435
+     ]
+    ],
+    "post_ranges": [
+     [
+      28,
+      28
+     ],
+     [
+      81,
+      81
+     ],
+     [
+      137,
+      137
+     ],
+     [
+      332,
+      332
+     ],
+     [
+      436,
+      436
+     ],
+     [
+      440,
+      453
+     ]
+    ],
+    "functions": [
+     "class:<anon>",
+     "dbgcomm_init",
+     "dbgcomm_listen_for_proxy",
+     "dbgcomm_connect_to_target"
+    ],
+    "function_spans": [
+     {
+      "name": "<anon>",
+      "start": 74,
+      "end": 80,
+      "kind": "class"
+     },
+     {
+      "name": "dbgcomm_init",
+      "start": 115,
+      "end": 138,
+      "kind": "function"
+     },
+     {
+      "name": "dbgcomm_listen_for_proxy",
+      "start": 258,
+      "end": 363,
+      "kind": "function"
+     },
+     {
+      "name": "dbgcomm_connect_to_target",
+      "start": 375,
+      "end": 453,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "<anon>",
+      "start": 75,
+      "end": 82,
+      "kind": "class"
+     },
+     {
+      "name": "dbgcomm_init",
+      "start": 117,
+      "end": 141,
+      "kind": "function"
+     },
+     {
+      "name": "dbgcomm_listen_for_proxy",
+      "start": 261,
+      "end": 367,
+      "kind": "function"
+     },
+     {
+      "name": "dbgcomm_connect_to_target",
+      "start": 379,
+      "end": 472,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "typedef struct",
+     "dbgcomm_init(void)",
+     "dbgcomm_listen_for_proxy(void)",
+     "dbgcomm_connect_to_target(BackendId targetBackend)"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "pldebugger before 1.11 is affected by a missing authorization vulnerability (CWE-862) in the path...",
+  "advisory_summary": "pldebugger before 1.11 is affected by a missing authorization vulnerability (CWE-862) in the path..."
+ },
+ {
+  "cve": "CVE-2026-96512",
+  "ghsa": "GHSA-jj2h-hcrf-9gfx",
+  "cwe": [
+   "CWE-863"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "sudo-project/sudo",
+  "repo_url": "https://github.com/sudo-project/sudo",
+  "pre_sha": "170f0bacd1d07529e9ab32f87d1b19b328eca789",
+  "post_sha": "1820a349687522f51023d1ae5925125f59679a8c",
+  "fix_commit_url": "https://github.com/sudo-project/sudo/commit/1820a349687522f51023d1ae5925125f59679a8c",
+  "advisory_url": "https://github.com/advisories/GHSA-jj2h-hcrf-9gfx",
+  "files": [
+   {
+    "path": "src/sudo.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      342,
+      343
+     ],
+     [
+      349,
+      352
+     ],
+     [
+      354,
+      356
+     ],
+     [
+      361,
+      362
+     ],
+     [
+      365,
+      366
+     ]
+    ],
+    "post_ranges": [
+     [
+      342,
+      342
+     ],
+     [
+      350,
+      350
+     ],
+     [
+      357,
+      358
+     ],
+     [
+      363,
+      382
+     ]
+    ],
+    "functions": [
+     "set_time_zone",
+     "os_init_common"
+    ],
+    "function_spans": [
+     {
+      "name": "set_time_zone",
+      "start": 346,
+      "end": 357,
+      "kind": "function"
+     },
+     {
+      "name": "os_init_common",
+      "start": 359,
+      "end": 367,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "set_time_zone",
+      "start": 346,
+      "end": 352,
+      "kind": "function"
+     },
+     {
+      "name": "os_init_common",
+      "start": 354,
+      "end": 384,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "main(int argc, char *argv[], char *envp[])"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "A flaw was found in sudo. When sudoers rules use NOTBEFORE or NOTAFTER time-based access...",
+  "advisory_summary": "A flaw was found in sudo. When sudoers rules use NOTBEFORE or NOTAFTER time-based access..."
+ },
+ {
+  "cve": "CVE-2026-129116",
+  "ghsa": "GHSA-mqc5-8mg9-qrvq",
+  "cwe": [
+   "CWE-287"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "OpenKermit/ckermit",
+  "repo_url": "https://github.com/OpenKermit/ckermit",
+  "pre_sha": "37e54720779237897bc6887efac42fe138817897",
+  "post_sha": "fdfe8f13159f9276d87e02bedba15946b0edda97",
+  "fix_commit_url": "https://github.com/OpenKermit/ckermit/commit/fdfe8f13159f9276d87e02bedba15946b0edda97",
+  "advisory_url": "https://github.com/advisories/GHSA-mqc5-8mg9-qrvq",
+  "files": [
+   {
+    "path": "ckcmai.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      2166,
+      2168
+     ]
+    ],
+    "post_ranges": [
+     [
+      2166,
+      2170
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "VOID ikslogin (  )"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "ckufio.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      8286,
+      8287
+     ],
+     [
+      8304,
+      8304
+     ],
+     [
+      8306,
+      8309
+     ]
+    ],
+    "post_ranges": [
+     [
+      8287,
+      8287
+     ],
+     [
+      8306,
+      8311
+     ],
+     [
+      8313,
+      8313
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "_PROTOTYP(int initgroups, (const char *, gid_t) );",
+     "_PROTOTYP(int initgroups, (const char *, gid_t) );"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "tests/fakeshadow.c",
+    "status": "added",
+    "primary": false,
+    "lang": "c",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      173
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "conf_path",
+      "start": 36,
+      "end": 44,
+      "kind": "function"
+     },
+     {
+      "name": "fopen",
+      "start": 46,
+      "end": 55,
+      "kind": "function"
+     },
+     {
+      "name": "fopen64",
+      "start": 57,
+      "end": 66,
+      "kind": "function"
+     },
+     {
+      "name": "getpwnam",
+      "start": 68,
+      "end": 97,
+      "kind": "function"
+     },
+     {
+      "name": "getspnam",
+      "start": 99,
+      "end": 125,
+      "kind": "function"
+     },
+     {
+      "name": "pam_user_ok",
+      "start": 128,
+      "end": 138,
+      "kind": "function"
+     },
+     {
+      "name": "pam_authenticate",
+      "start": 140,
+      "end": 166,
+      "kind": "function"
+     },
+     {
+      "name": "pam_acct_mgmt",
+      "start": 168,
+      "end": 173,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "C-Kermit from 7.0.197 before 11.1.515 contains an authentication bypass vulnerability in the IKSD...",
+  "advisory_summary": "C-Kermit from 7.0.197 before 11.1.515 contains an authentication bypass vulnerability in the IKSD..."
+ },
+ {
+  "cve": "CVE-2026-150135",
+  "ghsa": "GHSA-q3pp-hv27-5x52",
+  "cwe": [
+   "CWE-476"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "sudo-project/sudo",
+  "repo_url": "https://github.com/sudo-project/sudo",
+  "pre_sha": "a7380df3fe05e5a556900cb9e140937600988aec",
+  "post_sha": "7d1eeddb41c0fea2ecd9500f35965fa09e8defa3",
+  "fix_commit_url": "https://github.com/sudo-project/sudo/commit/7d1eeddb41c0fea2ecd9500f35965fa09e8defa3",
+  "advisory_url": "https://github.com/advisories/GHSA-q3pp-hv27-5x52",
+  "files": [
+   {
+    "path": "logsrvd/logsrvd_local.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      651,
+      652
+     ],
+     [
+      665,
+      667
+     ]
+    ],
+    "post_ranges": [
+     [
+      663,
+      663
+     ]
+    ],
+    "functions": [
+     "store_alert_local"
+    ],
+    "function_spans": [
+     {
+      "name": "store_alert_local",
+      "start": 636,
+      "end": 669,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "store_alert_local",
+      "start": 636,
+      "end": 666,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "store_alert_local(const AlertMessage *msg, const uint8_t *buf, size_t len,",
+     "store_alert_local(const AlertMessage *msg, const uint8_t *buf, size_t len,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "NULL_DEREF",
+  "cat": "O",
+  "fix_patterns": [
+   "NULL_DEREF"
+  ],
+  "summary": "Sudo 1.9.8 through 1.9.17p2 contains a NULL pointer dereference vulnerability in sudo_logsrvd...",
+  "advisory_summary": "Sudo 1.9.8 through 1.9.17p2 contains a NULL pointer dereference vulnerability in sudo_logsrvd..."
+ },
+ {
+  "cve": "CVE-2026-113680",
+  "ghsa": "GHSA-2fqx-2h7j-c7gq",
+  "cwe": [
+   "CWE-476"
+  ],
+  "ecosystem": "c",
+  "lang": "cpp",
+  "lang_group": "cpp",
+  "package": "harfbuzz/harfbuzz",
+  "repo_url": "https://github.com/harfbuzz/harfbuzz",
+  "pre_sha": "5e821de8256d01780566b5c8ab7886fae4c93da8",
+  "post_sha": "a71aa86c2bac114fafb6b47f8da02024ecb44fa6",
+  "fix_commit_url": "https://github.com/harfbuzz/harfbuzz/commit/a71aa86c2bac114fafb6b47f8da02024ecb44fa6",
+  "advisory_url": "https://github.com/advisories/GHSA-2fqx-2h7j-c7gq",
+  "files": [
+   {
+    "path": "src/hb-wasm-api-buffer.hh",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      167,
+      169
+     ],
+     [
+      171,
+      172
+     ]
+    ],
+    "post_ranges": [
+     [
+      169,
+      173
+     ]
+    ],
+    "functions": [
+     "HB_WASM_API"
+    ],
+    "function_spans": [
+     {
+      "name": "HB_WASM_API",
+      "start": 153,
+      "end": 181,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "HB_WASM_API",
+      "start": 153,
+      "end": 183,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "HB_WASM_API (bool_t, buffer_set_contents) (HB_WASM_EXEC_ENV"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/hb-wasm-api-face.hh",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      38,
+      41
+     ]
+    ],
+    "post_ranges": [
+     [
+      39,
+      45
+     ],
+     [
+      47,
+      47
+     ]
+    ],
+    "functions": [
+     "HB_WASM_API"
+    ],
+    "function_spans": [
+     {
+      "name": "HB_WASM_API",
+      "start": 34,
+      "end": 50,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "HB_WASM_API",
+      "start": 34,
+      "end": 57,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "HB_WASM_API (ptr_t(face_t), face_create) (HB_WASM_EXEC_ENV"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/hb-wasm-api-font.hh",
+    "status": "modified",
+    "primary": true,
+    "lang": "cpp",
+    "pre_ranges": [
+     [
+      258,
+      259
+     ]
+    ],
+    "post_ranges": [
+     [
+      259,
+      261
+     ]
+    ],
+    "functions": [
+     "HB_WASM_API"
+    ],
+    "function_spans": [
+     {
+      "name": "HB_WASM_API",
+      "start": 244,
+      "end": 261,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "HB_WASM_API",
+      "start": 244,
+      "end": 264,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "HB_WASM_API (bool_t, font_set_coords) (HB_WASM_EXEC_ENV"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "NULL_DEREF",
+  "cat": "O",
+  "fix_patterns": [
+   "NULL_DEREF"
+  ],
+  "summary": "HarfBuzz from 8.0.0 through 14.6.0 contains a NULL pointer dereference vulnerability in the...",
+  "advisory_summary": "HarfBuzz from 8.0.0 through 14.6.0 contains a NULL pointer dereference vulnerability in the..."
+ },
+ {
+  "cve": "CVE-2026-117610",
+  "ghsa": "GHSA-v4h5-6r69-76p3",
+  "cwe": [
+   "CWE-476"
+  ],
+  "ecosystem": "c",
+  "lang": "c",
+  "lang_group": "c",
+  "package": "libexpat/libexpat",
+  "repo_url": "https://github.com/libexpat/libexpat",
+  "pre_sha": "512af15da9dfdf7675a11af595f773c139daa7cc",
+  "post_sha": "7b0d50e4b1d16fafd55876260701e04279a7489d",
+  "fix_commit_url": "https://github.com/libexpat/libexpat/commit/7b0d50e4b1d16fafd55876260701e04279a7489d",
+  "advisory_url": "https://github.com/advisories/GHSA-v4h5-6r69-76p3",
+  "files": [
+   {
+    "path": "expat/lib/xmlparse.c",
+    "status": "modified",
+    "primary": true,
+    "lang": "c",
+    "pre_ranges": [
+     [
+      3539,
+      3540
+     ]
+    ],
+    "post_ranges": [
+     [
+      3540,
+      3544
+     ]
+    ],
+    "functions": [
+     "externalEntityInitProcessor2"
+    ],
+    "function_spans": [
+     {
+      "name": "externalEntityInitProcessor2",
+      "start": 3500,
+      "end": 3543,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "externalEntityInitProcessor2",
+      "start": 3500,
+      "end": 3548,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "externalEntityInitProcessor2(XML_Parser parser, const char *start,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "NULL_DEREF",
+  "cat": "O",
+  "fix_patterns": [
+   "NULL_DEREF"
+  ],
+  "summary": "libexpat through 2.9.0 contains a NULL pointer dereference vulnerability in...",
+  "advisory_summary": "libexpat through 2.9.0 contains a NULL pointer dereference vulnerability in..."
+ }
+]

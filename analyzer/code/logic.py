@@ -44,6 +44,45 @@ _DQ_VERBS = ("find", "get", "delete", "exists", "count", "read", "query", "remov
 _DQ_OWNER = ("Owner", "User", "CreatedBy", "Creator", "Author", "Account", "Tenant", "Member", "Customer", "Principal")
 
 
+_SQL_OWNER_COLS = ("user_id", "owner_id", "author_id", "created_by", "account_id", "customer_id", "member_id", "tenant_id", "org_id",
+                   "userid", "ownerid")
+
+
+def _sql_owner_scope(st: str, pvars: set) -> bool:
+    """문자열 안의 '소유자열 = ?' 조건 + 같은 문장에 로그인 사용자 값(또는 그 지역 변수). 정규식 없이 본다."""
+    low = st.lower()
+    if '"' not in st and "'" not in st and "`" not in st:
+        return False
+    hit = False
+    for col in _SQL_OWNER_COLS:
+        i = low.find(col)
+        while i != -1 and not hit:
+            rest = low[i + len(col):].lstrip(" `\"'")
+            before = low[i - 1] if i else " "
+            if rest[:1] == "=" and rest[1:2] != "=" and not (before.isalnum() or before == "_"):
+                hit = True
+            i = low.find(col, i + 1)
+        if hit:
+            break
+    if not hit:
+        return False
+    if PRINCIPAL_RE.search(st):
+        return True
+    if not pvars:
+        return False
+    word, words = "", set()
+    for ch in st:
+        if ch.isalnum() or ch == "_":
+            word += ch
+        else:
+            if word:
+                words.add(word)
+            word = ""
+    if word:
+        words.add(word)
+    return bool(words & pvars)
+
+
 def _derived_owner_query(st: str) -> bool:
     """findByIdAndOwner(…) 처럼 이름의 By 뒤에 소유자 열이 있고 인자가 둘 이상인 호출 (정규식 없이 — 긴 이름에서도 선형)"""
     p = st.find("(")
@@ -524,7 +563,11 @@ class LogicAnalyzer:
                 # 로그인 사용자에서 꺼낸 지역 변수와 객체 소유자 필드 비교 ($profile = Auth::user()->profile; …
                 # abort_if($profile->id !== $status->profile_id, 404)) — 조건이 다음 줄로 넘어간 경우 포함
                 r["owner_cmp"].append(_ev("code", "로그인 사용자(지역 변수)와 소유자 비교", fn["repo"], fn["file"], no, st))
-            am = re.match(r"^\$?(\w+)\s*=(?!=)", st)
+            if _sql_owner_scope(st, pvars):
+                # SQL 조건 문자열에 소유자 열이 있고 값으로 로그인 사용자(또는 거기서 꺼낸 지역 변수)를 넘김:
+                # db.Where("id = ? AND owner_id = ?", c.Param("id"), uid)
+                r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (SQL 조건)", fn["repo"], fn["file"], no, st))
+            am = re.match(r"^\$?(\w+)\s*:?=(?!=)", st)                    # Go 의 짧은 선언(uid := …) 포함
             if am and PRINCIPAL_RE.search(st.split("=", 1)[1]):
                 pvars.add(am.group(1))
             prev = st

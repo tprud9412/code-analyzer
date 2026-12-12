@@ -186,6 +186,13 @@ _LOCAL_SRC = ("process.argv", "sys.argv", "os.Args", "process.env", "os.environ"
 _NATIVE_EXT = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".sh", ".bash", ".zsh", ".ksh")
 
 
+def _flow_sources(c: dict) -> list:
+    s = (((c.get("facts") or {}).get("path") or [{}])[0] or {}).get("flow") or ""
+    if not s.startswith("외부입력"):
+        return []
+    return [t.strip() for t in s[len("외부입력"):].split(" / ")[0].split(",") if t.strip()]
+
+
 def _local_source_only(c: dict) -> bool:
     f = c.get("facts") or {}
     s = ((f.get("path") or [{}])[0] or {}).get("flow") or ""
@@ -207,6 +214,9 @@ def _low_tier(c: dict) -> str:
             return "영향이 낮은 유형 (존재 확인·반복 횟수 등)"
         if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG"):
             return "설정 위생 점검 (약한 해시·쿠키 속성·로그 등, 값 추적 없음)"
+        if c.get("cat") == "NOSQLI" and _flow_sources(c) and all(t.startswith(("req.params", "request.params", "ctx.params"))
+                                                                 for t in _flow_sources(c)):
+            return "입력원이 경로 매개변수뿐 — 라우터가 항상 문자열로 주므로 연산자 객체({$ne: …})를 넣을 수 없다"
         if not f.get("structural") and _local_source_only(c):
             return "입력원이 명령행 인자·환경변수뿐 — 실행한 사람이 주는 값이라 원격에서 정할 수 없다 (CodeQL 위협 모델 기본값)"
         if f.get("verdict") == "NO_CALLER" and not f.get("structural") and _expected_param(c):

@@ -634,7 +634,9 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
             last = max(asg, key=lambda a: a["line"])
             ids_l, srcs_l, san_l = S.effective(last, fn["lang"], cat)
             lc = list(last.get("ctl") or [])
-            dominates = uctl is None or list(uctl)[:len(lc)] == lc      # 그 재대입이 사용 위치로 가는 모든 경로에 있음
+            # 그 재대입이 사용 위치로 가는 모든 경로에 있음. 사용 위치의 ctl 이 없다는 것은 '함수 최상위'라는 뜻이다 (조건 안이 아님) —
+            # 전에는 None 을 '모름 → 지배한다' 로 읽어, if 안에서만 basename 을 거친 값도 살균된 것으로 처리했다 (Kubeshark CVE-2026-129235)
+            dominates = list(uctl or [])[:len(lc)] == lc
             only_last = bool(san_l) and len(asg) > 1 and dominates
             for a in ([last] if only_last else asg):
                 cg = _collection_get(fn, a)
@@ -1193,6 +1195,25 @@ def _proto_gadgets(g, findings):
 
 
 
+_LIB_PARSER_RULES = frozenset(("java-xxe-dom", "java-xxe-stax", "java-xxe-dom4j", "java-xxe-jdom", "java-xxe-dom4j-text"))
+
+
+def _lib_parser_param(g, sink: dict) -> bool:
+    """XML 파서 sink 의 인자가 그 함수의 매개변수이고, 함수가 공개(public/protected) 메서드인가. 파일에 보호 설정이 있으면
+    규칙 단계(unless_file)에서 이미 빠지므로 여기 오는 것은 기본 설정 파서다."""
+    if sink.get("rule") not in _LIB_PARSER_RULES:
+        return False
+    fn = g.funcs.get(sink.get("fid"))
+    if not fn or fn.get("kind") == "file" or g._NONPROD_PATH.search(fn["file"]):
+        return False
+    params = set(fn.get("params") or [])
+    ids = {i for a in (sink.get("args") or []) for i in (a.get("idents") or [])}
+    if not params or not (ids & params):
+        return False
+    head = (g._fn_src(fn) or "").split("{", 1)[0]
+    return "public" in head or "protected" in head
+
+
 def _no_caller_result(t, sink: dict) -> dict:
     fn = t.g.funcs[sink["fid"]]
     step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
@@ -1262,6 +1283,12 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
             r = t.trace_sink(s)
             if r is None and s.get("lib_fallback"):
                 r = _no_caller_result(t, s)          # 라이브러리 내부 함수: 호출자가 없어도 위치를 남김 (공개 함수가 곧 입력 지점)
+            if r is None and _lib_parser_param(g, s):
+                # 라이브러리 공개 메서드가 자기 매개변수(스트림·리더)를 보호 설정 없는 XML 파서로 파싱: 그 매개변수가 곧 입력이다.
+                # (XDocReport CVE-2025-65482 — 문서 서식 안의 XML. 호출자 쪽은 내부 값뿐이라 경로가 없어 버려졌다)
+                s["lib_fallback"] = True
+                s["detail"] = s["detail"] + " · 공개 메서드가 매개변수를 보호 설정 없는 파서로 파싱"
+                r = _no_caller_result(t, s)
             if r is None:
                 drop = {"reason": "외부 입력이 닿는 경로를 찾지 못함 (상수·내부 값만 도달하거나 호출자 없음)"}
             if r and s.get("require_source") and not r.get("source_confirmed") and \

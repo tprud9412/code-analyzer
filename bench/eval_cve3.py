@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))      # -I 로 실행해
 
 import eval_cve2 as E  # noqa: E402
 
-E.AC_INJ_CATS = set(E.AC_INJ_CATS) | {"PATH", "LFI", "DESER", "XXE", "REDIRECT", "REFLECT", "DOS"}
+E.AC_INJ_CATS = set(E.AC_INJ_CATS) | {"PATH", "LFI", "DESER", "XXE", "REDIRECT", "REFLECT", "DOS", "MEMORY", "FORMAT"}
 E.REL = {**E.REL,
          "D": {"PATH", "LFI", "REQ_PATH"},
          "E": {"SSRF"},
@@ -22,7 +22,9 @@ E.REL = {**E.REL,
          "G": {"DESER", "CODE"},
          "H": {"CMDI", "CODE", "SSTI", "REFLECT", "DESER"},
          "I": {"SQLI", "NOSQLI"},
-         "J": {"XXE", "REDIRECT", "SSRF", "PATH", "LFI"}}
+         "J": {"XXE", "REDIRECT", "SSRF", "PATH", "LFI"},
+         # cve7 (C/C++): K 버퍼 넘침 · L 정수 넘침 · M 해제 후 사용/이중 해제 · N 형식 문자열 · O NULL 역참조
+         "K": {"MEMORY"}, "L": {"MEMORY", "DOS"}, "M": {"MEMORY"}, "N": {"FORMAT"}, "O": {"MEMORY"}}
 
 _base_items = E.ac_items
 

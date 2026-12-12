@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "160"
+CACHE_VERSION = "161"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2152,6 +2152,9 @@ class Graph:
         self._optional_authz_sinks()
         self._fail_open_secret_sinks()
         self._wp_missing_capability_sinks()
+        self._deviant_unchecked_sinks()
+        self._php_owner_check_sinks()
+        self._clone_known_vuln_sinks()
         self._redirect_weak_prefix_sinks()
         self._deviant_guard_sinks()
         self._decl_sibling_authz_sinks()
@@ -5312,6 +5315,97 @@ class Graph:
                     pos = flat.find(head, pos + 1)
         return False
 
+    # PHP: 사용자 소유 테이블을 요청의 id 만으로 읽거나 고침 — 소유자 조건이 없다 (IDOR, CWE-639. BolaRay CCS'24 의 축소판).
+    # '소유 테이블' 은 저장소 자신에서 배운다: 같은 테이블을 다른 곳에서 user_id = … 로 거르거나 INSERT/CREATE 에 소유자 열이 있을 때만.
+    # 그런 근거가 없는 테이블(상품·공지 등 공용 데이터)은 보고하지 않는다.
+    _OWN_COLS = frozenset(("user_id", "userid", "uid", "owner_id", "ownerid", "owner", "author_id", "authorid", "created_by", "creator_id",
+                           "account_id", "customer_id", "member_id", "client_id", "id_user", "user_uuid"))
+    _OWN_TBL = re.compile(r"(?i)\b(from|update|into|table)\s+[`\"']?([A-Za-z_][A-Za-z0-9_]*)")
+    _OWN_REQ = ("$_GET", "$_POST", "$_REQUEST", "$request", "$this->request", "$_COOKIE")
+
+    @staticmethod
+    def _sql_cmp_cols(tail: str) -> list:
+        """WHERE 뒤에서 '열 = 값' 의 열 이름들 (정규식 없이: '=' 왼쪽의 마지막 식별자)."""
+        out = []
+        parts = tail.split("=")
+        for left in parts[:-1]:
+            e = len(left.rstrip(" \t`\"'<>!"))
+            b = e
+            while b > 0 and (left[b - 1].isalnum() or left[b - 1] == "_") and left[b - 1].isascii():
+                b -= 1
+            if b < e:
+                out.append(left[b:e].lower())
+        return out
+
+    def _sql_chunks(self, body: str):
+        """(종류, 테이블, where 열들, 전체 열 단어들, 위치) — 문장(;) 단위로 본 SQL 조각"""
+        pos = 0
+        for chunk in body.split(";"):
+            start, pos = pos, pos + len(chunk) + 1
+            low = chunk.lower()
+            if "where" not in low and "insert" not in low and "create table" not in low:
+                continue
+            m = self._OWN_TBL.search(chunk)
+            if not m:
+                continue
+            kw, table = m.group(1).lower(), m.group(2).lower()
+            if table in ("select", "set", "where", "if", "not", "exists"):
+                continue
+            w = low.find("where")
+            if kw in ("into", "table") or w == -1:
+                words = set(low.replace("`", " ").replace("(", " ").replace(")", " ").replace(",", " ").split())
+                yield ("define", table, [], words, start + m.start())
+                continue
+            kind = "delete" if "delete" in low[:w] else "update" if kw == "update" else "select"
+            head = low[:w].replace("`", " ").replace("(", " ").replace(")", " ").replace(",", " ").replace(".", " ")
+            yield (kind, table, self._sql_cmp_cols(chunk[w + 5:]), set(head.split()), start + m.start())
+
+    def _php_owner_check_sinks(self) -> None:
+        owned: dict = defaultdict(set)                    # (repo, table) → 소유자 열
+        per_fn = []
+        for fid, fn in self.funcs.items():
+            if fn.get("lang") != "php" or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            body = self._fn_src(fn) or ""
+            if "where" not in body.lower() and "insert" not in body.lower() and "create table" not in body.lower():
+                continue
+            chunks = list(self._sql_chunks(body))
+            for kind, table, cols, words, _ in chunks:
+                own = (set(cols) | words) & self._OWN_COLS
+                if own:
+                    owned[(fn["repo"], table)] |= own
+            if fid in self.entries:
+                per_fn.append((fid, fn, body, chunks))
+        n = 0
+        for fid, fn, body, chunks in per_fn:
+            low = body.lower()
+            path = ((self.entries[fid].get("path") or "") + " " + fn["file"]).lower()
+            if "admin" in path or not any(r in body for r in self._OWN_REQ):
+                continue
+            if any(col in low for col in self._OWN_COLS if col not in ("uid", "owner")):
+                continue                                   # 소유자 열을 어디선가 쓴다 — 조건이나 비교가 있을 수 있어 넘어감
+            from .logic import ROLE_RE
+            if ROLE_RE.search(body):
+                continue
+            for kind, table, cols, _, pos in chunks:
+                oc = owned.get((fn["repo"], table))
+                if kind == "define" or not oc or set(cols) & self._OWN_COLS:
+                    continue
+                idc = [c for c in cols if c == "id" or c.endswith("_id") or c == table.rstrip("s") + "id"]
+                if not idc:
+                    continue
+                line = fn["line"] + body[:pos].count("\n")
+                self.sinks.append({"fid": fid, "rule": "php-missing-owner-check", "cat": "AUTH", "sev": "high",
+                                   "file": fn["file"], "line": line, "repo": fn["repo"], "args": [], "lib_fallback": True,
+                                   "code": (body.split("\n")[line - fn["line"]]).strip()[:200],
+                                   "detail": f"{table} 은(는) 다른 곳에서 {', '.join(sorted(oc))} 로 소유자를 가리는 테이블인데, 여기서는 요청의 "
+                                             f"{idc[0]} 만으로 {'지움' if kind == 'delete' else '고침' if kind == 'update' else '읽음'} — "
+                                             "소유자 조건·비교가 보이지 않음 (IDOR, CWE-639)"})
+                n += 1
+                break
+        if n:
+            print(f"[graph] PHP 소유자 확인 누락 후보 {n}개")
+
     # WordPress: admin-ajax / admin-post 처리기가 권한 확인 없이 사이트 상태를 바꿈 (CWE-862).
     # wp_ajax_x 는 '로그인한 아무 사용자'(구독자 포함)가 부를 수 있고 wp_ajax_nopriv_x 는 비로그인도 부른다 — 설정·사용자·글·DB 를 바꾸려면
     # current_user_can() 이 있어야 한다. WordPress 플러그인 권고에서 XSS 다음으로 많은 유형 (Wordfence 2024: 13%).
@@ -5352,6 +5446,35 @@ class Graph:
             first = (m.start(), "$wpdb->" + m.group(0).split("->")[1].strip(" ("))
         return first if first else (None, None)
 
+    # C/C++: 거의 모든 호출이 반환값을 쓰는 함수인데 여기서만 버림 (Engler SOSP'01 "버그는 일탈 동작", APISan · CWE-252).
+    # 함수 목록을 손으로 적지 않고 저장소 자신의 다수결에서 규칙을 얻는다 — 쓰는 곳 10곳 이상, 버리는 곳 10% 이하·2곳 이하일 때만.
+    _DEV_MIN_USE = 10
+
+    def _deviant_unchecked_sinks(self) -> None:
+        by: dict = {}
+        for c in self.calls:
+            ru = c.get("ruse")
+            if not ru:
+                continue
+            fn = self.funcs.get(c.get("caller"))
+            if not fn or fn.get("lang") not in ("c", "cpp") or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            u, d = by.setdefault((fn["repo"], c["name"]), ([], []))
+            (d if ru == "drop" else u).append((c, fn))
+        n = 0
+        for (repo, name), (used, dropped) in by.items():
+            if not dropped or len(used) < self._DEV_MIN_USE or len(dropped) > 2 or len(dropped) * 10 > len(used) + len(dropped):
+                continue
+            for c, fn in dropped:
+                self.sinks.append({"fid": fn["id"], "rule": "c-deviant-unchecked-return", "cat": "MEMORY", "sev": "medium",
+                                   "file": fn["file"], "line": c["line"], "repo": repo, "args": [], "local_proof": True,
+                                   "code": (c.get("code") or "")[:200],
+                                   "detail": f"{name}() 의 반환값을 이 저장소의 다른 {len(used)}곳은 모두 쓰는데 여기서만 버림 — "
+                                             "실패·오류를 놓칠 수 있다 (CWE-252)"})
+                n += 1
+        if n:
+            print(f"[graph] 반환값 확인의 다수결 일탈 후보 {n}개")
+
     def _wp_missing_capability_sinks(self) -> None:
         n = 0
         for fid, e in list(self.entries.items()):
@@ -5379,6 +5502,61 @@ class Graph:
             n += 1
         if n:
             print(f"[graph] WordPress AJAX 처리기의 권한 확인 누락 후보 {n}개")
+
+    def _clone_known_vuln_sinks(self) -> None:
+        """알려진 취약 함수(패치 전)의 복제본: 패치가 지운 줄은 다 있고, 패치가 넣은 줄은 없고, 패치 전 함수와 줄 단위로 닮은 함수.
+        복사·벤더링·포크로 들어온 코드에 패치가 빠진 경우를 잡는다. 판정은 analyzer/code/clones.py, 서명은 data/clone_signatures.json."""
+        from . import clones
+        db = clones.load_db()
+        if not db or not len(db):
+            return
+        by_file: dict = defaultdict(list)
+        for fid, fn in self.funcs.items():
+            if fn.get("kind") == "file" or not fn.get("end_line") or fn["end_line"] - fn["line"] + 1 < clones.MIN_LINES:
+                continue
+            if clones.family(fn.get("lang"), fn["file"]) not in db.langs or self._NONPROD_PATH.search(fn["file"]):
+                continue
+            by_file[(fn["repo"], fn["file"])].append(fid)
+        hits = []                                          # (repo, file, 시작 줄, 끝 줄, fid, 일치 결과)
+        for (repo, file), fids in by_file.items():
+            lines = self._file_lines(repo, file)
+            fam = clones.family(self.funcs[fids[0]].get("lang"), file)
+            among = db.candidates(fam, "\n".join(lines)) if lines else []
+            if not among:
+                continue                                   # 어떤 서명의 대표 낱말도 없는 파일 — 함수별 정규화를 하지 않는다
+            for fid in fids:
+                fn = self.funcs[fid]
+                for m in db.match(self._fn_src(fn) or "", fam, file, among):
+                    hits.append((repo, file, fn["line"], fn["end_line"], fid, m))
+        n = 0
+        best: dict = {}                                    # 함수 하나에 서명이 여럿 맞으면 (같은 결함의 포크별 CVE 등) 가장 닮은 것 하나만
+        for h in hits:
+            if h[4] not in best or h[5]["sim"] > best[h[4]][5]["sim"]:
+                best[h[4]] = h
+        for repo, file, a, b, fid, m in hits:
+            sig = m["sig"]
+            if best[fid][5] is not m:
+                continue
+            # 같은 서명이 안쪽 함수와 그것을 감싼 바깥 함수에 함께 맞으면 더 닮은 쪽만 남긴다
+            if any(o[0] == repo and o[1] == file and o[5]["sig"] is sig and o[4] != fid and
+                   (o[2] <= a and b <= o[3] or a <= o[2] and o[3] <= b) and
+                   (o[5]["sim"], -(o[3] - o[2])) > (m["sim"], -(b - a)) for o in hits):
+                continue
+            fn = self.funcs[fid]
+            also = sorted(set(str(o[5]["sig"].get("id")) for o in hits if o[4] == fid and o[5] is not m) - {str(sig.get("id"))})
+            line = a + m["line_off"]
+            src = self._file_lines(repo, file)
+            self.sinks.append({"fid": fid, "rule": "clone-known-vuln", "cat": sig.get("cat") or "CUSTOM", "sev": "high",
+                               "file": file, "line": line, "repo": repo, "args": [], "lib_fallback": True,
+                               "code": (src[line - 1] if 0 < line <= len(src) else "").strip()[:200],
+                               "detail": f"알려진 취약점 {sig.get('id')} 의 패치 전 함수 {sig.get('name')}() 와 같은 코드 — "
+                                         f"{fn['name']}() 에 패치가 지운 줄 {m['matched']}개가 모두 있고 패치가 넣은 줄은 없다 "
+                                         f"(줄 유사도 {m['sim']:.2f}). 복사·벤더링·포크한 코드에 패치가 빠졌는지 확인"
+                                         + (f" ({sig['url']})" if sig.get("url") else "")
+                                         + (f" — 같은 함수에 맞는 다른 서명: {', '.join(also[:5])}" if also else "")})
+            n += 1
+        if n:
+            print(f"[graph] 알려진 취약 함수의 복제본 후보 {n}개")
 
     def _fail_open_secret_sinks(self) -> None:
         """if SECRET: (요청 값과 SECRET 비교 → 거부) 형태에서 SECRET 미설정 시 거부 분기가 없는 Python 함수.

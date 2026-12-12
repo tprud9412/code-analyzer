@@ -40,6 +40,25 @@ ROLE_RE = re.compile(
     # PHP CMS 의 권한 확인: WordPress · Joomla · Moodle · Drupal 7 · phpBB (PHP 권고의 큰 비중이 플러그인의 이 확인 누락이다)
     r"current_user_can\(|\buser_can\(|is_super_admin\(|->authorise\(|require_capability\(|has_capability\(|"
     r"\buser_access\(|->acl_get\(|require_admin\(|require_login\(|permission_callback)")
+_DQ_VERBS = ("find", "get", "delete", "exists", "count", "read", "query", "remove", "stream")
+_DQ_OWNER = ("Owner", "User", "CreatedBy", "Creator", "Author", "Account", "Tenant", "Member", "Customer", "Principal")
+
+
+def _derived_owner_query(st: str) -> bool:
+    """findByIdAndOwner(…) 처럼 이름의 By 뒤에 소유자 열이 있고 인자가 둘 이상인 호출 (정규식 없이 — 긴 이름에서도 선형)"""
+    p = st.find("(")
+    while p != -1:
+        b = p
+        while b > 0 and (st[b - 1].isalnum() or st[b - 1] == "_") and st[b - 1].isascii():
+            b -= 1
+        name = st[b:p]
+        by = name.find("By")
+        if by > 0 and name.startswith(_DQ_VERBS) and any(w in name[by + 2:] for w in _DQ_OWNER) and "," in st[p:]:
+            return True
+        p = st.find("(", p + 1)
+    return False
+
+
 PRINCIPAL_RE = re.compile(
     r"(?i)(@AuthenticationPrincipal|@CurrentUser|@LoginUser|@AuthUser|\bPrincipal\b|\bAuthentication\b|"
     # Go(gin/echo/net-http 컨텍스트), C#(ClaimsPrincipal), Ruby(Devise/세션)
@@ -473,6 +492,9 @@ class LogicAnalyzer:
                                r"\$this->getUser\(\)|Auth::id\(\)|auth\(\)->id\(\))(\.\w+)?\s*[,)]", st, re.I):
                     # 식별자와 로그인 사용자를 함께 넘기는 조회 도우미: repository.get_owned(doc_id, g.user.id)
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (도우미 인자)", fn["repo"], fn["file"], no, st))
+                elif _derived_owner_query(st):
+                    # Spring Data 파생 질의: repo.findByIdAndOwner(id, principal.getName()) — 소유자 열이 질의 조건에 들어 있다
+                    r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (파생 질의)", fn["repo"], fn["file"], no, st))
                 elif re.search(r"(@?current_(user|account|member|org\w*)|request\.user|req\.user|auth\(\)->user\(\)|"
                                r"\$request->user\(\)|Auth::user\(\))(\.|->)\w+(\(\))?(\.|->)(find|find_by!?|where|first|get|filter|all|"
                                r"exists\?|findOrFail|firstOrFail|find_or_create_by)\b", st):

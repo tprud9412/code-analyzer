@@ -964,7 +964,10 @@ def visit_c(self: FileExtractor, node: Node):
         name, recv, args, scope = _c_call_parts(self, node)
         if name:
             rtxt = _t(recv, self.src) if recv is not None else scope
-            self.add_call(node, name, rtxt, args)
+            c = self.add_call(node, name, rtxt, args)
+            if c is not None and recv is None and not scope and node.parent is not None:
+                # 반환값을 쓰는지 버리는지 (다수결 일탈 검사용). (void)f() 는 일부러 버린 것이라 '씀'으로 센다
+                c["ruse"] = "drop" if node.parent.type == "expression_statement" else "use"
             if self._fn_stack and self._fn_stack[-1].get("kind") != "file":
                 _call_effects(self, node, name, recv, args, scope)
         self.visit_children(node, self.visit_c)

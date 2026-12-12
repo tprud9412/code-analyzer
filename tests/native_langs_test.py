@@ -152,6 +152,35 @@ void drop_p2(int uid) {
 }
 ''',
     },
+    "c-deviant-unchecked-return": {
+        "bad_deviant.c": r'''
+int read_blk(int fd, char *b, int n);
+int dv0(int fd, char *b) { if (read_blk(fd, b, 16) < 0) return -1; return 0; }
+int dv1(int fd, char *b) { if (read_blk(fd, b, 16) < 0) return -1; return 0; }
+int dv2(int fd, char *b) { if (read_blk(fd, b, 16) < 0) return -1; return 0; }
+int dv3(int fd, char *b) { if (read_blk(fd, b, 16) < 0) return -1; return 0; }
+int dv4(int fd, char *b) { if (read_blk(fd, b, 16) < 0) return -1; return 0; }
+int dv5(int fd, char *b) { int r = read_blk(fd, b, 16); return r; }
+int dv6(int fd, char *b) { int r = read_blk(fd, b, 16); return r; }
+int dv7(int fd, char *b) { int r = read_blk(fd, b, 16); return r; }
+int dv8(int fd, char *b) { return read_blk(fd, b, 16); }
+int dv9(int fd, char *b) { return read_blk(fd, b, 16); }
+int dv10(int fd, char *b) { return read_blk(fd, b, 16); }
+int dv_careless(int fd, char *b) {
+    read_blk(fd, b, 16);
+    return b[0];
+}
+''',
+        "ok_deviant.c": r'''
+int read_blk(int fd, char *b, int n);
+void trace_msg(const char *m);
+int dv_explicit(int fd, char *b) {
+    (void)read_blk(fd, b, 16);
+    trace_msg("always dropped everywhere");
+    return 0;
+}
+''',
+    },
     "c-loop-le-sizeof": {
         "bad_loop.c": r'''
 void fill_l1(void) {

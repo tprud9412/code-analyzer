@@ -179,6 +179,22 @@ def _expected_param(c: dict) -> bool:
 _WEAK_AUTHZ_FLAGS = ("같은 클래스의 다른 진입점", "관리 기능으로 보이는", "같은 내부 함수(", "같은 라우터의 다른 라우트")
 
 
+# 실행한 사람이 주는 입력 (명령행 인자·환경변수). 원격 공격자가 정할 수 없다 — CodeQL 위협 모델의 기본값(remote 만)과 같은 구분.
+# C/C++·셸은 예외: setuid 프로그램·CI 스크립트에서는 바로 이 입력이 공격면이다.
+_LOCAL_SRC = ("process.argv", "sys.argv", "os.Args", "process.env", "os.environ", "os.getenv", "getenv", "argv", "flag.", "$argv", "$_ENV",
+              "System.getenv", "System.getProperty", "os.Getenv", "ENV[", "ARGV")
+_NATIVE_EXT = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".sh", ".bash", ".zsh", ".ksh")
+
+
+def _local_source_only(c: dict) -> bool:
+    f = c.get("facts") or {}
+    s = ((f.get("path") or [{}])[0] or {}).get("flow") or ""
+    if not s.startswith("외부입력") or (c.get("file") or "").lower().endswith(_NATIVE_EXT):
+        return False
+    srcs = [t.strip() for t in s[len("외부입력"):].split(" / ")[0].split(",") if t.strip()]
+    return bool(srcs) and all(t.startswith(_LOCAL_SRC) for t in srcs)
+
+
 def _low_tier(c: dict) -> str:
     """검토 대기열에서 빼 candidates_low.json 으로 보낼 이유(없으면 빈 문자열). 지우는 게 아니라 뒤로 미룬다.
     세 검증 세트(163개 저장소)에서 후보만으로 채점했을 때 이 분류를 빼도 잃는 정답이 없었고, 후보는 30~40% 줄었다.
@@ -191,6 +207,8 @@ def _low_tier(c: dict) -> str:
             return "영향이 낮은 유형 (존재 확인·반복 횟수 등)"
         if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG"):
             return "설정 위생 점검 (약한 해시·쿠키 속성·로그 등, 값 추적 없음)"
+        if not f.get("structural") and _local_source_only(c):
+            return "입력원이 명령행 인자·환경변수뿐 — 실행한 사람이 주는 값이라 원격에서 정할 수 없다 (CodeQL 위협 모델 기본값)"
         if f.get("verdict") == "NO_CALLER" and not f.get("structural") and _expected_param(c):
             return "호출자 없는 함수가 이름부터 명령·코드·템플릿인 매개변수를 실행 — 그렇게 쓰라고 만든 API (CodeQL 라이브러리 입력 예외, Fluffy)"
     if t == "AUTHZ" and not f.get("baseline"):

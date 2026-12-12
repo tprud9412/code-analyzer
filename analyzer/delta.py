@@ -54,12 +54,36 @@ def fingerprint(c: dict) -> dict:
     return {"k1": base + (c.get("file"), fn, route, h), "k2": base + (fn, route, h), "k3": base + (c.get("file"), fn, route)}
 
 
+_UNEXPOSED = ("NO_CALLER", "INTERNAL_ENTRY", "INTERNAL", "NOT_ROUTED")
+_EXPOSED = ("EXTERNAL", "DIRECT_FILE")
+
+
+def _exposure(c: dict) -> str:
+    return (c.get("facts") or {}).get("verdict") or (c.get("entry") or {}).get("exposure") or ""
+
+
+def _auth(c: dict) -> str:
+    return (c.get("entry") or {}).get("auth") or (c.get("facts") or {}).get("auth") or ""
+
+
+def boundary_change(b: dict, c: dict) -> str:
+    """코드는 그대로인데 경계가 바뀐 경우의 이유 (없으면 빈 문자열). 위험 지점은 안 건드리고 라우트를 새로 달거나 인증을 떼는 변경이
+    '동일'로 묻히지 않게 한다 (Shellphish DiffGuy 의 경계 diff: 변경으로 새로 도달 가능해진 지점)."""
+    eb, ec = _exposure(b), _exposure(c)
+    if eb in _UNEXPOSED and ec in _EXPOSED:
+        return f"코드는 같지만 외부에서 도달 가능해짐 ({eb} → {ec})"
+    ab, ac = _auth(b), _auth(c)
+    if ab in ("REQUIRED", "LIKELY") and ac == "PUBLIC":
+        return f"코드는 같지만 인증이 없어짐 ({ab} → {ac})"
+    return ""
+
+
 def compare(base: list[dict], cur: list[dict]) -> dict:
     """반환: {"status": {현재 key: same|changed|new}, "matched": {현재 key: 이전 key}, "gone": [이전 항목], "stats": {...}}"""
     fps_b = [fingerprint(c) for c in base]
     fps_c = [fingerprint(c) for c in cur]
     used = [False] * len(base)
-    status, matched = {}, {}
+    status, matched, reason = {}, {}, {}
     for tier, label in (("k1", "same"), ("k2", "same"), ("k3", "changed")):
         idx = defaultdict(list)
         for i, f in enumerate(fps_b):
@@ -76,12 +100,18 @@ def compare(base: list[dict], cur: list[dict]) -> dict:
                 used[i] = True
                 status[c["key"]] = label
                 matched[c["key"]] = base[i].get("key")
+                if label == "same":
+                    why = boundary_change(base[i], c)
+                    if why:
+                        status[c["key"]] = "changed"
+                        reason[c["key"]] = why
     for c in cur:
         status.setdefault(c["key"], "new")
     gone = [b for i, b in enumerate(base) if not used[i]]
     stats = {"new": sum(1 for v in status.values() if v == "new"), "changed": sum(1 for v in status.values() if v == "changed"),
-             "same": sum(1 for v in status.values() if v == "same"), "gone": len(gone), "base_total": len(base), "total": len(cur)}
-    return {"status": status, "matched": matched, "gone": gone, "stats": stats}
+             "same": sum(1 for v in status.values() if v == "same"), "gone": len(gone), "base_total": len(base), "total": len(cur),
+             "boundary": len(reason)}
+    return {"status": status, "matched": matched, "gone": gone, "stats": stats, "reason": reason}
 
 
 def wanted(st: str, mode: str) -> bool:
@@ -109,7 +139,8 @@ def write_delta(base_dir: Path, new_dir: Path, out: Path, mode: str = "new") -> 
     res = compare(base, cur)
     sel = [c for c in cur if wanted(res["status"][c["key"]], mode)]
     out.mkdir(parents=True, exist_ok=True)
-    rows = [{**c, "delta": res["status"][c["key"]], "matched_base_key": res["matched"].get(c["key"])} for c in sel]
+    rows = [{**c, "delta": res["status"][c["key"]], "matched_base_key": res["matched"].get(c["key"]),
+             **({"delta_reason": res["reason"][c["key"]]} if c["key"] in res["reason"] else {})} for c in sel]
     (out / "new_candidates.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "gone_candidates.json").write_text(json.dumps(res["gone"], ensure_ascii=False, indent=1), encoding="utf-8")
     cols = ["delta", "key", "type", "category", "priority", "title", "repo", "file", "line", "function", "method", "path",

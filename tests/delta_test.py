@@ -36,7 +36,23 @@ check("파일 이동은 동일", s["c2"] == "same")
 check("같은 함수에서 코드가 바뀌면 변경", s["c3"] == "changed")
 check("인가 후보는 진입점이 같으면 문구가 바뀌어도 동일", s["c4"] == "same")
 check("새 함수의 취약점은 신규", s["c5"] == "new")
-check("통계", r["stats"] == {"new": 1, "changed": 1, "same": 3, "gone": 0, "base_total": 4, "total": 5})
+check("통계", r["stats"] == {"new": 1, "changed": 1, "same": 3, "gone": 0, "base_total": 4, "total": 5, "boundary": 0})
+
+
+# 코드는 그대로인데 경계가 바뀜: 라우트가 새로 달려 외부에서 닿게 됐거나 인증이 빠짐 → 변경으로 올린다 (이유 포함)
+def with_facts(c, verdict="", auth=""):
+    c = {**c, "facts": {**c["facts"], "verdict": verdict}, "entry": {**c["entry"], "auth": auth}}
+    return c
+
+
+rb = compare([with_facts(cand("b1", 10, "run(q)"), "NO_CALLER")], [with_facts(cand("c1", 10, "run(q)"), "EXTERNAL")])
+check("도달 불가 → 외부 도달은 변경", rb["status"]["c1"] == "changed" and "도달" in rb["reason"]["c1"] and rb["stats"]["boundary"] == 1)
+rb = compare([with_facts(cand("b1", 10, "run(q)"), "EXTERNAL", "REQUIRED")], [with_facts(cand("c1", 10, "run(q)"), "EXTERNAL", "PUBLIC")])
+check("인증 필요 → 공개는 변경", rb["status"]["c1"] == "changed" and "인증" in rb["reason"]["c1"])
+rb = compare([with_facts(cand("b1", 10, "run(q)"), "EXTERNAL", "PUBLIC")], [with_facts(cand("c1", 10, "run(q)"), "EXTERNAL", "REQUIRED")])
+check("인증이 생긴 쪽은 동일", rb["status"]["c1"] == "same" and not rb["reason"])
+rb = compare([with_facts(cand("b1", 10, "run(q)"), "EXTERNAL")], [with_facts(cand("c1", 10, "run(q)"), "NO_CALLER")])
+check("도달이 줄어든 쪽은 동일", rb["status"]["c1"] == "same")
 # 같은 함수에 같은 코드의 취약점이 하나 더 생기면 하나만 동일, 나머지는 신규 (한 번씩만 짝지음)
 r2 = compare([cand("b1", 10, "x(q)")], [cand("c1", 10, "x(q)"), cand("c2", 12, "x(q)")])
 check("중복은 한 번만 짝지음", sorted(r2["status"].values()) == ["new", "same"])

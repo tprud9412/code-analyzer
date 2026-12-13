@@ -9,7 +9,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 최신 커밋 | 이 문서를 포함한 커밋 (`git log -1`) |
+| 최신 커밋 | `git log -1` |
 | 검증 완료 버전 | `f39f6ec` (dev34) — cve2 61건 엄격 일치 **22/61**, 회귀 12종 전부 동일 |
 | 검증 중이던 버전 | 이 커밋의 `graph.py` (dev35, Jenkins Stapler 규칙 확장) — **cve2 전체·회귀 미완료** |
 | cve2 점수 추이 | c0 9 → d30 15 → d31 18 → d32 20 → d34 22 (/61) |
@@ -49,26 +49,33 @@ sh install.sh            # Windows: install.ps1
 - 키는 **절대 git 에 올리지 않는다.** `~/.code-analyzer/settings.env` 에만 둔다 (새 PC 에서 직접 다시 입력).
 - pre-commit 훅이 키 패턴을 막는다. `--no-verify` 금지.
 
-### 3.3 벤치 작업 폴더 (`ca-bench`)
-벤치 데이터는 저장소 밖 별도 폴더에 둔다 (예전 경로: `C:\Users\B-USER\ca-bench`). `%TEMP%` 아래는 자동 정리로 망가지니 쓰지 않는다.
+### 3.3 벤치 (`bench/` — 전부 저장소에 포함)
+저장소의 `bench/` 에 벤치 데이터·채점기·실행 스크립트가 모두 들어 있다 (약 140MB, private 저장소).
 
-**저장소에 넣은 것** (`bench/`, 공개 CVE 기반이라 커밋 가능):
-- `run_cve2.sh` — cve2 61건 pre/post 분석 + 채점 (중단 후 재실행하면 이어서 함)
-- `eval_cve2.py` — 엄격 채점 (후보 줄이 정답 함수 범위 안 / 함수 이름 일치 / hunk 근처)
-- `t1.sh`, `t1_sum.py` — CVE 몇 건만 빠르게 pre/post 분석해서 특정 규칙 결과만 출력
-- `cve2_collect*.py`, `cve2_size.py`, `cve2_meta.py`, `cve2_fetch.py`, `cve2_truth_build.py`, `mk_cve2_truth.py` — cve2 데이터 수집·정답 생성 (gh CLI 필요)
-- `cve2/truth.json`, `cve2/sized.json` — 정답표
-- `score_cmp2.sh` — 회귀 12종 비교 실행기
-- `eval_strict.py`, `owasp_score.py` — 공개 벤치(Juliet r10, vulnerable-node seeds, OWASP Benchmark) 채점
+| 경로 | 내용 |
+|---|---|
+| `bench/real`, `real2` … `real8` | 회귀 벤치 소스 (취약 실습 앱 묶음) + 채점기 `eval_real.py`, `eval_r2.py` … `eval_r8.py` |
+| `bench/r10`, `bench/vnseed` | Juliet 부분집합, vulnerable-node seeds (`eval_strict.py`) |
+| `bench/owasp/{java,py}`, `bench/ext/Benchmark{Java,Python}` | OWASP Benchmark 소스와 정답 CSV (`owasp_score.py`) |
+| `bench/cve2/` | cve2 정답표(`truth.json`), 메타데이터 |
+| `run_cve2.sh`, `eval_cve2.py` | cve2 61건 pre/post 분석 + 엄격 채점 (중단 후 재실행하면 이어서 함) |
+| `score_cmp2.sh` | 회귀 12종 비교 |
+| `t1.sh`, `t1_sum.py` | CVE 몇 건만 빠르게 pre/post 분석해서 특정 규칙 결과만 출력 |
+| `cve2_*.py`, `mk_cve2_truth.py` | cve2 데이터 수집·정답 생성 (gh CLI 필요) |
 
-**저장소에 넣지 않은 것 (직접 복사 필요)**:
-- `real`, `real2` … `real8` 벤치 소스와 채점기 `eval_real.py`, `eval_r2.py` … `eval_r8.py` — 내부 코드/경로가 들어 있을 수 있어 git 에 올리지 않음
-- `r10`, `vnseed`, `owasp/`, `ext/` (공개 벤치 데이터), `cve2/pre`, `cve2/post` (CVE 소스 체크아웃 — `cve2_fetch.py` 로 다시 받을 수 있음)
-- `ca_push` (회귀 기준본 = 비교 기준 분석기 사본), `venv`
+**새 PC 에서 할 일**
+1. 벤치용 파이썬 가상환경: `cd bench && python -m venv venv && venv/Scripts/pip install -r ../requirements.txt`
+   (스크립트는 `$CA_BENCH/venv` 의 파이썬과 site-packages 를 쓴다)
+2. 회귀 기준 분석기 `ca_push` = 커밋 `b5f3c50` (graph.py 기준 일치):
+   `git worktree add bench/ca_push b5f3c50`
+3. cve2 CVE 소스(pre/post, 약 2.2GB)는 저장소에 없음 → `cd bench && python cve2_fetch.py` 로 다시 받는다 (`cve2/pre/grp/<CVE>`, `cve2/post/grp/<CVE>`).
+4. 환경 변수: `CA_BENCH=<저장소>/bench`, `PYBASE=<파이썬 경로>` (없으면 예전 PC 경로가 기본값). `CA=` 를 안 주면 저장소 루트의 분석기를 쓴다.
+5. 개발 사본은 `bench/ca_devNN` 에 만든다 (`.gitignore` 로 제외됨). 결과물 `bench/bench_out/`, `tmp_t1/`, `*.log`, `c2_*`, `reg*.txt` 도 제외됨.
 
-복사하지 말 것: `bench_out/` (결과물, 수백 GB 까지 쌓임), `ca_dev*` (개발 사본), `tmp_t1/`.
-
-스크립트 맨 위의 경로 변수(`S=`, `PYBASE=`, `V=`)를 새 PC 경로로 바꾼다.
+**참고**
+- 원래 PC 의 `real*` 안에 있던 중첩 `.git` 은 빼고 올렸다.
+- 취약 앱 안의 `.env` 등 일부 파일은 기존 `.gitignore` 규칙(`*.env`, `.vscode/` 등) 때문에 빠졌다. 채점에 영향이 보이면 확인할 것.
+- pre-commit 훅의 키 패턴 검사는 `bench/` 만 제외한다 (취약 앱의 가짜 키·JWT 때문). 분석기 코드는 그대로 검사한다.
 
 ---
 

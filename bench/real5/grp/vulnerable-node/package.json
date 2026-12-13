@@ -1,0 +1,29 @@
+{
+  "name": "vulnerable-nodejs",
+  "version": "2.1.0",
+  "private": true,
+  "description": "vulnerable-nodejs — Damn Vulnerable Node.js Application. A real shop (NodeBazaar) intentionally full of security bugs. 14 labs, OWASP Top 10:2025, SAST benchmark. Node.js port of DVWA.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "mocks": "node mocks/serve.js",
+    "test": "node --test tests/*.test.js",
+    "verify:fixes": "node scripts/verify-fix.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "express-session": "^1.18.1",
+    "jsonwebtoken": "^9.0.2",
+    "mongodb": "^6.12.0",
+    "morgan": "^1.10.0",
+    "pg": "^8.13.1"
+  },
+  "overrides": {
+    "qs": "^6.16.0"
+  }
+}

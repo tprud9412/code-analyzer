@@ -1,0 +1,4971 @@
+[
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-3h6w-xcw3-9xjj",
+  "cve": "CVE-2026-104885",
+  "published": "2026-11-20",
+  "eco": "maven",
+  "package": "io.openremote:openremote-manager",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "OpenRemote: Cross-realm MQTT session disconnect without authorization",
+  "commits": [
+   [
+    "openremote/core",
+    "51dce18d9e00d671a5e032d942ece186bdada560"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-w3w6-9m25-g88p",
+  "cve": "CVE-2026-109549",
+  "published": "2026-11-19",
+  "eco": "maven",
+  "package": "org.omnifaces:omnifaces",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "OmniFaces: SSE push channels are not bound to their owning HTTP session ",
+  "commits": [
+   [
+    "omnifaces/omnifaces",
+    "78fe2b6989387f93718bdb932fb4497e338dd638"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-92r3-p8c2-3fpx",
+  "cve": "CVE-2026-16454",
+  "published": "2026-11-06",
+  "eco": "maven",
+  "package": "org.eclipse.hawkbit:hawkbit-ddi-resource",
+  "cwe": [
+   "CWE-284",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Eclipse hawkBit DDI has Privilege Escalation that allows Tenant-Isolated Firmware Exfiltration",
+  "commits": [
+   [
+    "eclipse-hawkbit/hawkbit",
+    "6cb34fd77f6a60cfb0ee5b379093593cbe56591a"
+   ],
+   [
+    "eclipse-hawkbit/hawkbit",
+    "914b8b406bd77838cffbef80c1ea4cff5a15c710"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-qw47-mcm5-934w",
+  "cve": "CVE-2026-111764",
+  "published": "2026-10-20",
+  "eco": "maven",
+  "package": "org.a2aproject.sdk:a2a-java-sdk-server-common",
+  "cwe": [
+   "CWE-862",
+   "CWE-1188"
+  ],
+  "severity": "high",
+  "summary": "A2A Java SDK has a fail-open default task authorization",
+  "commits": [
+   [
+    "a2aproject/a2a-java",
+    "efb4e985e99390c4fc1f78c0a187a4254c0a2553"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-w294-6q5q-53p8",
+  "cve": "CVE-2026-107725",
+  "published": "2026-10-08",
+  "eco": "maven",
+  "package": "com.hazelcast:hazelcast",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "Hazelcast has an authorization bypass in IMap Predicates API",
+  "commits": [
+   [
+    "hazelcast/hazelcast",
+    "5d68f4828e2a914398a39f12fe11cafd335cefe0"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2jwh-9rmr-j4xf",
+  "cve": "CVE-2026-107228",
+  "published": "2026-10-08",
+  "eco": "maven",
+  "package": "org.asynchttpclient:async-http-client",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "medium",
+  "summary": "AsyncHttpClient CookieStore Silently Overrides Caller's Explicit Cookie Header via setHeader (Bypass of CVE-2024-53990 Fix)",
+  "commits": [
+   [
+    "AsyncHttpClient/async-http-client",
+    "fd9763620725126c1c8bb0af1ceb9a7523099a5f"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-v2j5-22fr-j62r",
+  "cve": "CVE-2026-107230",
+  "published": "2026-10-08",
+  "eco": "maven",
+  "package": "org.asynchttpclient:async-http-client",
+  "cwe": [
+   "CWE-346",
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "AsyncHttpClient: Pooled connections can still be shared across NTLM, Negotiate and proxy logins",
+  "commits": [
+   [
+    "AsyncHttpClient/async-http-client",
+    "d3bb4d68b41acf5d3ab7541afa9fdfe7ec3ba054"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-5f42-97gr-vfhq",
+  "cve": "CVE-2026-85724",
+  "published": "2026-09-23",
+  "eco": "maven",
+  "package": "io.moquette:moquette-broker",
+  "cwe": [
+   "CWE-155",
+   "CWE-863"
+  ],
+  "severity": "critical",
+  "summary": "Moquette: Pattern-ACL wildcard injection (cross-tenant authorization bypass) plus a remote-unauthenticated DoS cluster, a Will-message authorization bypass, and a cross-session durable-corruption bug",
+  "commits": [
+   [
+    "moquette-io/moquette",
+    "14a2f4fd280c8f6a791600c306cbccecb7c67007"
+   ],
+   [
+    "moquette-io/moquette",
+    "26498631e92d50440b4e3ed42fa546253cc4090c"
+   ],
+   [
+    "moquette-io/moquette",
+    "72d6c8257191d2e4b2e3aa11ab25fd09f88c6cb7"
+   ],
+   [
+    "moquette-io/moquette",
+    "86feb7c31e6fac849c465d8079d08c0e7ef01cdf"
+   ],
+   [
+    "moquette-io/moquette",
+    "affdc71fdba92dc020421678970ae70518fb6da2"
+   ],
+   [
+    "moquette-io/moquette",
+    "b4a98bb3f3425ece476ed073aa080c627c1239af"
+   ],
+   [
+    "moquette-io/moquette",
+    "c65b3e90fa03e562e2c2fa69c3ee916c2cbfbd2b"
+   ],
+   [
+    "moquette-io/moquette",
+    "ca17e0be19e86d5e291f4532dfdc94616c8e0049"
+   ],
+   [
+    "moquette-io/moquette",
+    "d77753542e262b7aa573dee3c2b05e44439bbd96"
+   ],
+   [
+    "moquette-io/moquette",
+    "f5a323fe782d1505c0097498cb22eb6ec6c96973"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-m9c2-85gv-8xr5",
+  "cve": "CVE-2026-69190",
+  "published": "2026-09-22",
+  "eco": "maven",
+  "package": "org.graylog2:graylog2-server",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Graylog: Manager-to-Owner privilege escalation on saved searches and dashboards",
+  "commits": [
+   [
+    "Graylog2/graylog2-server",
+    "9303f395dd29c03abd8885f1c7d1c90f8aae72d4"
+   ],
+   [
+    "Graylog2/graylog2-server",
+    "ac1c0b19e3f44c2eed8e95f4d398ba455e30a8f2"
+   ],
+   [
+    "Graylog2/graylog2-server",
+    "c87879642537d07760a572ba01b76cb657582608"
+   ],
+   [
+    "Graylog2/graylog2-server",
+    "e98c6670d05748a9749ab0646be7f40561734b42"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-9jjc-fw8x-fmwx",
+  "cve": "CVE-2026-85058",
+  "published": "2026-09-18",
+  "eco": "maven",
+  "package": "io.moquette:moquette-broker",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "io.moquette:moquette-broker has a Missing Authorization issue",
+  "commits": [
+   [
+    "moquette-io/moquette",
+    "e23df019f6a11e22c7d2047d4f86d07095466c97"
+   ],
+   [
+    "moquette-io/moquette",
+    "f5a323fe782d1505c0097498cb22eb6ec6c96973"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fj9w-c36g-h5x8",
+  "cve": "CVE-2026-85716",
+  "published": "2026-09-17",
+  "eco": "maven",
+  "package": "org.asynchttpclient:async-http-client",
+  "cwe": [
+   "CWE-287",
+   "CWE-390"
+  ],
+  "severity": "low",
+  "summary": "AsyncHttpClient doesn't verify SCRAM and Digest mutual-authentication responses",
+  "commits": [
+   [
+    "AsyncHttpClient/async-http-client",
+    "10b3db9910f0bbad2ea3dc7c7553bae12bc4a5e4"
+   ],
+   [
+    "AsyncHttpClient/async-http-client",
+    "685173afea07892462071d966ef6ce5c88cbc66f"
+   ],
+   [
+    "AsyncHttpClient/async-http-client",
+    "7fe8700fd5b46c668cee7774624f36b87b9dd32a"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-9xww-74xv-gjfp",
+  "cve": "CVE-2026-69206",
+  "published": "2026-09-15",
+  "eco": "maven",
+  "package": "org.http4s:http4s-ember-core_2.12",
+  "cwe": [
+   "CWE-294"
+  ],
+  "severity": "medium",
+  "summary": "Http4s: DigestAuth allows replay of captured requests",
+  "commits": [
+   [
+    "http4s/http4s",
+    "7f065101c45f3d86bc105e8fc6323c2c4a11471f"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-j769-9gv9-65gr",
+  "cve": "CVE-2026-55867",
+  "published": "2026-08-28",
+  "eco": "maven",
+  "package": "org.graylog2:graylog2-server",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Graylog token revocation endpoint allows authenticated users to delete other users’ access tokens",
+  "commits": [
+   [
+    "Graylog2/graylog2-server",
+    "41d3745d0e52736d06c07d279ca0d72c1616df4c"
+   ],
+   [
+    "Graylog2/graylog2-server",
+    "4f280138b53dc3bbb5749213e8cb1c8e372f23a2"
+   ],
+   [
+    "Graylog2/graylog2-server",
+    "84b0ffa0bdf918f6edd2bb23a47254088634b1fc"
+   ],
+   [
+    "Graylog2/graylog2-server",
+    "e5accc5f4ce48bd61b84bb8e5a13d21f8eac3da5"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-8xjq-pr36-ccgf",
+  "cve": "CVE-2026-55548",
+  "published": "2026-08-28",
+  "eco": "maven",
+  "package": "org.yamcs:yamcs-core",
+  "cwe": [
+   "CWE-284",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Yamcs: Insecure Direct Object Reference (IDOR) in PacketsApi allows unprivileged users to dump all telemetry packets",
+  "commits": [
+   [
+    "yamcs/yamcs",
+    "b566beceba98cc35514b0e1519be126b8c5a0438"
+   ],
+   [
+    "yamcs/yamcs",
+    "c743cc3acf5b5c53ff5181b94eacc21340f70dd9"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-cvw4-55pp-3hfq",
+  "cve": "CVE-2026-55547",
+  "published": "2026-08-28",
+  "eco": "maven",
+  "package": "org.yamcs:yamcs-core",
+  "cwe": [
+   "CWE-285",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Yamcs's Missing Authorization on Role and Privilege Enumeration Endpoints Allows Any Authenticated User to Disclose Full Security Configuration",
+  "commits": [
+   [
+    "yamcs/yamcs",
+    "c2aec1c242e656e48b52c7f87deea88183bb592d"
+   ],
+   [
+    "yamcs/yamcs",
+    "dcaec5f0b2f4231b8e313e94d79a937169c9e0ba"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fwww-cp23-7f5g",
+  "cve": "CVE-2026-55545",
+  "published": "2026-08-28",
+  "eco": "maven",
+  "package": "org.yamcs:yamcs-core",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Yamcs's WebSocket subscription handlers omit the privilege checks their REST siblings enforce",
+  "commits": [
+   [
+    "yamcs/yamcs",
+    "0691731846c5a0aca81b88fabbd2cd51d56fe076"
+   ],
+   [
+    "yamcs/yamcs",
+    "12864af555e6ca4941b01c1f1217859cc0492ce0"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-h3x4-894j-xpx5",
+  "cve": "CVE-2026-68525",
+  "published": "2026-08-26",
+  "eco": "maven",
+  "package": "org.apache.tomcat:tomcat",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "critical",
+  "summary": "Apache Tomcat's FORM authentication process has an Incorrect Authorization vulnerability",
+  "commits": [
+   [
+    "apache/tomcat",
+    "10d048e16034ddf12055e0cede0da05b15c823b8"
+   ],
+   [
+    "apache/tomcat",
+    "32f0c38526b4e655ff0c17cd97afedefc624fe43"
+   ],
+   [
+    "apache/tomcat",
+    "58123aa468a20e2a079b7e0c68a4009e2475c098"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-9284-fjc3-fmmj",
+  "cve": "CVE-2026-54050",
+  "published": "2026-08-24",
+  "eco": "maven",
+  "package": "org.sakaiproject.profile2:profile2-api",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Sakai Profile Image Deletion has an IDOR",
+  "commits": [
+   [
+    "sakaiproject/sakai",
+    "a092dbf3dc6bf343131f50007c207a9abd95e852"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fpm2-m4qq-wghr",
+  "cve": "CVE-2026-66908",
+  "published": "2026-08-24",
+  "eco": "maven",
+  "package": "org.apache.camel:camel-platform-http-main",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "Apache Camel-platform-http-main: when JWT authentication was configured with a keystore but no issuer or audience, the iss and aud claims were never validated, so any unexpired token signed by a trusted key was accepted",
+  "commits": [
+   [
+    "apache/camel",
+    "23c6bbf0e026277f03732481f780b9f18044792b"
+   ],
+   [
+    "apache/camel",
+    "4dbb9387102c102ab207e61c8307a3eaaeec7fcf"
+   ],
+   [
+    "apache/camel",
+    "a69ff2b4504f9f10d6af6c6837142da6f076bdeb"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-45ph-gxxr-gwgw",
+  "cve": "CVE-2026-53966",
+  "published": "2026-08-19",
+  "eco": "maven",
+  "package": "org.xwiki.platform:xwiki-platform-livedata-livetable",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "XWiki Platform Live Data Live Table Connector has privilege escalation from edit to script right through Live Data editing",
+  "commits": [
+   [
+    "xwiki/xwiki-platform",
+    "448b0f074cc6711410eb2647c4740454c92d1626"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-p28p-j94q-pg32",
+  "cve": "CVE-2026-54148",
+  "published": "2026-08-17",
+  "eco": "maven",
+  "package": "org.http4k:http4k-security-digest",
+  "cwe": [
+   "CWE-294"
+  ],
+  "severity": "high",
+  "summary": "http4k: `DigestAuthProvider.verify` did not bind to request URI",
+  "commits": [
+   [
+    "http4k/http4k",
+    "725f1b9697"
+   ],
+   [
+    "http4k/http4k",
+    "725f1b96978dd433348e2b149c1e72b9f5147c90"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-qcxp-gm7m-4j5v",
+  "cve": "CVE-2026-50559",
+  "published": "2026-07-29",
+  "eco": "maven",
+  "package": "io.quarkus:quarkus-vertx-http",
+  "cwe": [
+   "CWE-41",
+   "CWE-178",
+   "CWE-287",
+   "CWE-551",
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "Quarkus: Authentication/Authorization Bypass via Advanced Path Normalization Vulnerabilities",
+  "commits": [
+   [
+    "quarkusio/quarkus",
+    "919b80017d85564143a845b38e9cca54aff5b3cc"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fp43-vj7g-pg92",
+  "cve": "CVE-2026-102695",
+  "published": "2026-07-24",
+  "eco": "maven",
+  "package": "org.omnifaces:omnifaces",
+  "cwe": [
+   "CWE-79",
+   "CWE-345",
+   "CWE-770",
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "OmniFaces: Forged combined-resource IDs and related output/push boundaries",
+  "commits": [
+   [
+    "omnifaces/omnifaces",
+    "59d6c5188c39418546fe500d05036645987a77d1"
+   ],
+   [
+    "omnifaces/omnifaces",
+    "a52b92461cf39d983f51ce8724fe7e6b944073e4"
+   ],
+   [
+    "omnifaces/omnifaces",
+    "aa42da361821ddfbb85b126564e71587347d2786"
+   ],
+   [
+    "omnifaces/omnifaces",
+    "c43eef01174a4dc09cec44eff553ff6284150af7"
+   ],
+   [
+    "omnifaces/omnifaces",
+    "d5cae243c4692555efaa4ba774e0f8f60e3f4db5"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-p279-2cqp-84jg",
+  "cve": "CVE-2026-73644",
+  "published": "2026-07-24",
+  "eco": "maven",
+  "package": "org.openidentityplatform.opendj:opendj-server-legacy",
+  "cwe": [
+   "CWE-285",
+   "CWE-639"
+  ],
+  "severity": "critical",
+  "summary": "OpenDJ SASL PLAIN authzid bypassing the proxy ACI scope check",
+  "commits": [
+   [
+    "OpenIdentityPlatform/OpenDJ",
+    "5c326850f1ab945cfca7ac9c5aaf77d1052c6bed"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-w7x5-g22v-xqhr",
+  "cve": "CVE-2026-8384",
+  "published": "2026-07-22",
+  "eco": "maven",
+  "package": "org.eclipse.jetty:jetty-util",
+  "cwe": [
+   "CWE-647"
+  ],
+  "severity": "medium",
+  "summary": "Eclipse Jetty: Path parameter traversal",
+  "commits": [
+   [
+    "jetty/jetty.project",
+    "82969c77f6da46e27008b10b3c14840cd31db084"
+   ],
+   [
+    "jetty/jetty.project",
+    "ade27ce93a37c33278720250d85c48601230ae3f"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-5gvw-p9qm-jgwh",
+  "cve": "CVE-2026-59889",
+  "published": "2026-07-21",
+  "eco": "maven",
+  "package": "tools.jackson.core:jackson-databind",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "jackson-databind: @JsonView bypassed for @JsonUnwrapped container properties on deserialization",
+  "commits": [
+   [
+    "FasterXML/jackson-databind",
+    "d627a8a86fcb062429282f79f3f256f181ed2c7b"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-h4pc-58cc-hc95",
+  "cve": "CVE-2026-59955",
+  "published": "2026-07-13",
+  "eco": "maven",
+  "package": "com.ctrip.framework.apollo:apollo",
+  "cwe": [
+   "CWE-20",
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "Apollo ConfigService access key authentication bypass via raw config file appId parsing",
+  "commits": [
+   [
+    "apolloconfig/apollo",
+    "310809d557e01c6803051736cd525e333ffe00ec"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-4w3q-qpfq-v992",
+  "cve": "CVE-2026-59954",
+  "published": "2026-07-13",
+  "eco": "maven",
+  "package": "com.ctrip.framework.apollo:apollo",
+  "cwe": [
+   "CWE-20",
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "Apollo ConfigService access key authentication bypass via appId parsing and non-canonical matching",
+  "commits": [
+   [
+    "apolloconfig/apollo",
+    "310809d557e01c6803051736cd525e333ffe00ec"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-jxpj-9j24-w337",
+  "cve": "CVE-2025-32781",
+  "published": "2026-07-13",
+  "eco": "maven",
+  "package": "com.ctrip.framework.apollo:apollo",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Apollo Portal: There is a risk of unauthorized access to the Apollo configuration center",
+  "commits": [
+   [
+    "apolloconfig/apollo",
+    "362735ded4f13b62f6ab9df135d7096066e8e291"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-xqr9-4wvv-gvch",
+  "cve": "CVE-2026-54641",
+  "published": "2026-07-06",
+  "eco": "maven",
+  "package": "io.openremote:openremote-manager",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "high",
+  "summary": "OpenRemote has Cross-Realm User Information Disclosure in UserResourceImpl",
+  "commits": [
+   [
+    "openremote/openremote",
+    "de89b8d3af272d717bf297934c2cbc97243f08b7"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-xj53-j257-hxvg",
+  "cve": "CVE-2026-49439",
+  "published": "2026-07-06",
+  "eco": "maven",
+  "package": "io.openremote:openremote-manager",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "OpenRemote read-only asset users can write predicted datapoints",
+  "commits": [
+   [
+    "openremote/openremote",
+    "583dbbfb96076ba099be8729ddf506acf9e48325"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-qvc3-6q9x-95pj",
+  "cve": "CVE-2026-53913",
+  "published": "2026-07-06",
+  "eco": "maven",
+  "package": "org.apache.camel:camel-keycloak",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "critical",
+  "summary": "Apache Camel: KeycloakSecurityPolicy has Improper Authentication, Missing Authentication for Critical Function and Failing Open Vulnerabilities",
+  "commits": [
+   [
+    "apache/camel",
+    "1477cb4e87b2c301f1cdcddca5b153fbbef6934b"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-64gv-6cq2-45jr",
+  "cve": "CVE-2026-48206",
+  "published": "2026-07-06",
+  "eco": "maven",
+  "package": "org.apache.camel:camel-jira",
+  "cwe": [
+   "CWE-20",
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Apache Camel-JIRA: A set of non-Camel-prefixed Exchange header constants bypass the HTTP header filter",
+  "commits": [
+   [
+    "apache/camel",
+    "024704f95f16d1260304054088fa0b34acb57ebf"
+   ],
+   [
+    "apache/camel",
+    "3240a174a3707ba2b1d893c4ac0880829e0c9233"
+   ],
+   [
+    "apache/camel",
+    "6863ea624605ab3fa8827c43a4c5df333f767dc4"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-gcc7-c8mp-34qx",
+  "cve": "CVE-2026-49099",
+  "published": "2026-07-06",
+  "eco": "maven",
+  "package": "org.apache.camel:camel-salesforce",
+  "cwe": [
+   "CWE-74",
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Apache Camel-Salesforce: Non-Camel-prefixed Exchange header constants bypass the HTTP header filter",
+  "commits": [
+   [
+    "apache/camel",
+    "3445c57e147da12ccfdde066c06ec5492d8c262b"
+   ],
+   [
+    "apache/camel",
+    "48880af9d401e8c03473a14bd652ce012b66157b"
+   ],
+   [
+    "apache/camel",
+    "578eb2a0a089c94f507853a737d7c46365f0272e"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-566h-v38h-3xp3",
+  "cve": "CVE-2026-46585",
+  "published": "2026-07-06",
+  "eco": "maven",
+  "package": "org.apache.camel:camel-lucene",
+  "cwe": [
+   "CWE-20",
+   "CWE-639"
+  ],
+  "severity": "high",
+  "summary": "Apache Camel-Lucene: The query control headers used non-Camel-prefixed names (QUERY, RETURN_LUCENE_DOCS) that bypass the HTTP header filter, allowing an HTTP client to inject the full-text search query",
+  "commits": [
+   [
+    "apache/camel",
+    "16a70d48145605c1a35e909d308bf9e5e2d3e7d8"
+   ],
+   [
+    "apache/camel",
+    "349f197115d60e0c180cf9836e08f4aeb5a87872"
+   ],
+   [
+    "apache/camel",
+    "878ea07996caff19ed227984bf6cb6cf01983422"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-rp9m-hfv5-pfvr",
+  "cve": "CVE-2026-46453",
+  "published": "2026-07-06",
+  "eco": "maven",
+  "package": "org.apache.camel:camel-elasticsearch-rest-client",
+  "cwe": [
+   "CWE-20",
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Apache Camel-Elasticsearch-Rest-Client: Exchange header constants without the Camel prefix bypass inbound HTTP header filtering, allowing untrusted clients to override the Elasticsearch query and operation",
+  "commits": [
+   [
+    "apache/camel",
+    "0a87d31c8d19f59da4a5477bde192cc258ecc5d7"
+   ],
+   [
+    "apache/camel",
+    "81f3a625c8853d6dff5fd748a0da9dba259c4076"
+   ],
+   [
+    "apache/camel",
+    "ff88400e3a95af16e17d553b34d3752d96496c5d"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-mhp6-f224-j2c3",
+  "cve": "CVE-2026-54475",
+  "published": "2026-06-30",
+  "eco": "maven",
+  "package": "org.apache.activemq:activemq-broker",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "Apache ActiveMQ Broker, Apache ActiveMQ All, Apache ActiveMQ have a Missing Authorization vulnerability",
+  "commits": [
+   [
+    "apache/activemq",
+    "225dcb649c5994463df12549a3f4eb9f6c509b34"
+   ],
+   [
+    "apache/activemq",
+    "708c90f2c0f0d874649ea0f0454760668a8f90fc"
+   ],
+   [
+    "apache/activemq",
+    "d8c5672e224883a16465f8550d0e6d900bfa383c"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-c5ph-rghf-fjfj",
+  "cve": "CVE-2026-55955",
+  "published": "2026-06-29",
+  "eco": "maven",
+  "package": "org.apache.tomcat:tomcat",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "medium",
+  "summary": "Apache Tomcat has an Improper Authentication vulnerability",
+  "commits": [
+   [
+    "apache/tomcat",
+    "3a9ff01d2dfaca651edacbda3260e37b98b540d3"
+   ],
+   [
+    "apache/tomcat",
+    "5e594400c7f6ac0eaf2526bd64442a70f5ccaace"
+   ],
+   [
+    "apache/tomcat",
+    "6a7a432cd7fb4ef358dc12e8da99cf3ab320f3fe"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-f2cx-463q-7m2c",
+  "cve": "CVE-2026-47426",
+  "published": "2026-06-29",
+  "eco": "maven",
+  "package": "org.openidentityplatform.openam:openam-oauth2",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "OpenAM OAuth Client Impersonation via JWKS Resolver Cache",
+  "commits": [
+   [
+    "OpenIdentityPlatform/OpenAM",
+    "91acaf499162097ec83bcd729275ba7a12e1bd21"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-cj8f-2fhf-826r",
+  "cve": "CVE-2026-46498",
+  "published": "2026-06-25",
+  "eco": "maven",
+  "package": "org.openidentityplatform.openam:openam-oauth2",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "high",
+  "summary": "OpenAM Arbitrary OAuth Token Minting via Push Registration",
+  "commits": [
+   [
+    "OpenIdentityPlatform/OpenAM",
+    "e047b01f24ce5006dbd62b3084b17df2d7835763"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-m8g6-vrr2-x7ff",
+  "cve": "CVE-2026-56130",
+  "published": "2026-06-25",
+  "eco": "maven",
+  "package": "org.apache.shiro:shiro-core",
+  "cwe": [
+   "CWE-294"
+  ],
+  "severity": "low",
+  "summary": "Apache Shiro's \"remember me\" cookie age is not verified on the server.",
+  "commits": [
+   [
+    "apache/shiro",
+    "e441ea37009a426b122c53b0120ae5879d00e354"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-qj64-jj84-w38j",
+  "cve": "CVE-2026-56091",
+  "published": "2026-06-25",
+  "eco": "maven",
+  "package": "org.apache.shiro:shiro-guice",
+  "cwe": [
+   "CWE-289"
+  ],
+  "severity": "high",
+  "summary": "Apache Shiro shiro-guice module vulnerable to authentication bypass",
+  "commits": [
+   [
+    "apache/shiro",
+    "42aa34467ad30f085fc8e003042db0c397fe8d57"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-mpff-xhg4-vr45",
+  "cve": "CVE-2026-57300",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "io.jenkins.plugins:mcp-server",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins MCP Server Plugin missing a permission check",
+  "commits": [
+   [
+    "jenkinsci/mcp-server-plugin",
+    "ffe5ae770f3bd7e88c99aea3018263af0b2f9cc4"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-8263-qv4g-vfxr",
+  "cve": "CVE-2026-57299",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "org.jenkins-ci.plugins:contrast-continuous-application-security",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins Contrast Continuous Application Security Plugin missing permission checks",
+  "commits": [
+   [
+    "jenkinsci/contrast-continuous-application-security-plugin",
+    "d7776646af26d928cb0d50922d61dadc2c6aa11c"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-p44q-fmwr-jqr7",
+  "cve": "CVE-2026-57297",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "org.jenkins-ci.plugins:contrast-continuous-application-security",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins Contrast Continuous Application Security Plugin has a missing permission check",
+  "commits": [
+   [
+    "jenkinsci/contrast-continuous-application-security-plugin",
+    "ddea0a815aec52c0695d8c0c7f09f9cfce4989e5"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-9v77-j4xv-34gq",
+  "cve": "CVE-2026-57294",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "com.amazon.jenkins.fleet:ec2-fleet",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins EC2 Fleet Plugin has a missing permission check",
+  "commits": [
+   [
+    "jenkinsci/ec2-fleet-plugin",
+    "a6eedb7bc112de92bbba179c03840d845b845c82"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-wjmq-rpqq-w4h9",
+  "cve": "CVE-2026-57291",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "org.jenkins-ci.plugins:gitee",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins Gitee Plugin missing permission checks",
+  "commits": [
+   [
+    "jenkinsci/gitee-plugin",
+    "2559f2f3f2c02659d9abe5ab3d66c13cef9278dc"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-hwvp-7xqv-8jx3",
+  "cve": "CVE-2026-57286",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "org.jenkins-ci.tools:git-parameter",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins Git Parameter Plugin has a missing permission check that allows listing SCM branch and tag names ",
+  "commits": [
+   [
+    "jenkinsci/git-parameter-plugin",
+    "496a59f698e5ada712dea1ebf980709f0040e394"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-jhcq-6wqp-qcfx",
+  "cve": "CVE-2026-57293",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "org.jenkins-ci.plugins:gitee",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins Gitee Plugin has an incorrect permission check that allows enumerating credentials IDs",
+  "commits": [
+   [
+    "jenkinsci/gitee-plugin",
+    "2559f2f3f2c02659d9abe5ab3d66c13cef9278dc"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-g7c6-wxjf-8564",
+  "cve": "CVE-2026-57285",
+  "published": "2026-06-24",
+  "eco": "maven",
+  "package": "org.jenkins-ci.plugins:github-branch-source",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins GitHub Branch Source Plugin has missing permission check that allows enumerating GitHub Enterprise server URLs",
+  "commits": [
+   [
+    "jenkinsci/github-branch-source-plugin",
+    "d869797365462234fe061c74fe6bf0bcae8777ea"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-5hh8-q8hv-fr38",
+  "cve": "CVE-2026-54517",
+  "published": "2026-06-23",
+  "eco": "maven",
+  "package": "com.fasterxml.jackson.core:jackson-databind",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "jackson-databind has @JsonView bypass for setterless creator properties",
+  "commits": [
+   [
+    "FasterXML/jackson-databind",
+    "5bf23edb4221f7dd2ec8e71ff6d26c61640f261d"
+   ],
+   [
+    "FasterXML/jackson-databind",
+    "94c5d215b3af1505098c686405d9641f041a9962"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-rcqc-6cw3-h962",
+  "cve": "CVE-2026-54518",
+  "published": "2026-06-23",
+  "eco": "maven",
+  "package": "com.fasterxml.jackson.core:jackson-databind",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "jackson-databind has a @JsonView bypass for unwrapped creator parameters",
+  "commits": [
+   [
+    "FasterXML/jackson-databind",
+    "721fa07ebbd4aab4a659a1a68940878315c3e341"
+   ],
+   [
+    "FasterXML/jackson-databind",
+    "d633bc038f200c1397c07f1a2b46f58e72c91eea"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-r2g5-993q-664g",
+  "cve": "CVE-2026-44914",
+  "published": "2026-06-22",
+  "eco": "maven",
+  "package": "org.apache.nifi:nifi-web-api",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "Apache NiFi: Missing authorization when replacing Process Groups with restricted components",
+  "commits": [
+   [
+    "apache/nifi",
+    "8fb3240441282825b6ef131b856c67b2476aeb28"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-qvj8-gwpm-4x49",
+  "cve": "CVE-2026-44911",
+  "published": "2026-06-22",
+  "eco": "maven",
+  "package": "org.apache.nifi:nifi-web-api",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "low",
+  "summary": "Apache NiFi allows read-only users to submit component configuration verification request",
+  "commits": [
+   [
+    "apache/nifi",
+    "f30f877fb3e0e2a0db7850be8b6d586203860a45"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-h3m5-97jq-qjrf",
+  "cve": "CVE-2026-56120",
+  "published": "2026-06-19",
+  "eco": "maven",
+  "package": "io.openremote:openremote-manager",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "critical",
+  "summary": "OpenRemote Manager: removeAlarms cross-realm IDOR (bulk delete)",
+  "commits": [
+   [
+    "openremote/openremote",
+    "9fad55e5a448c82772d241d395826e5d6fe1ce2d"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-jr45-52cw-69h5",
+  "cve": "CVE-2026-54683",
+  "published": "2026-06-18",
+  "eco": "maven",
+  "package": "nl.nl-portal:documenten-api",
+  "cwe": [
+   "CWE-285",
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "NL Portal Backend Libraries: Document contents remained downloadable by any logged-in user (incomplete fix of CVE-2026-49463)",
+  "commits": [
+   [
+    "nl-portal/nl-portal-backend-libraries",
+    "6e738a876ff9f581991b5b070706100b5516e183"
+   ],
+   [
+    "nl-portal/nl-portal-backend-libraries",
+    "e326e6db862f71f76dd46d3b17cbb5fa6f2fba02"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-6mfm-98wv-32wm",
+  "cve": "CVE-2026-40995",
+  "published": "2026-06-11",
+  "eco": "maven",
+  "package": "org.springframework.ws:spring-ws-security",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "medium",
+  "summary": "Spring Web Services: X.509 authentication bypasses Spring Security account checks",
+  "commits": [
+   [
+    "spring-projects/spring-ws",
+    "e5dc311359e14f5b25bcb33f20d43cc3513e9d10"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-g28p-6mcc-v4rv",
+  "cve": "CVE-2026-53439",
+  "published": "2026-06-10",
+  "eco": "maven",
+  "package": "org.jenkins-ci.main:jenkins-core",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins exposes other users' timezone and view names to users with Overall/Read permission",
+  "commits": [
+   [
+    "jenkinsci/jenkins",
+    "0586de425598497cfb4dcdafa5007e507a440a77"
+   ],
+   [
+    "jenkinsci/jenkins",
+    "98fe05f1753f664ffddd295a03492684b74e1950"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-mw82-xcg6-gx79",
+  "cve": "CVE-2026-53438",
+  "published": "2026-06-10",
+  "eco": "maven",
+  "package": "org.jenkins-ci.main:jenkins-core",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Jenkins: Missing permission check allows unauthorized cancellation of queue items",
+  "commits": [
+   [
+    "jenkinsci/jenkins",
+    "a154e1108f3170dc036ecbe6b2a89f164ff1554e"
+   ],
+   [
+    "jenkinsci/jenkins",
+    "d22d0916148a430dd308760641539d06c0d8a184"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-jrv5-8w28-4265",
+  "cve": "CVE-2026-41720",
+  "published": "2026-06-09",
+  "eco": "maven",
+  "package": "org.springframework.ldap:spring-ldap-core",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "Spring LDAP has Authentication Bypass with Empty Password",
+  "commits": [
+   [
+    "spring-projects/spring-ldap",
+    "30b90c9fb61af87208ed051fc31349ef4d418f75"
+   ],
+   [
+    "spring-projects/spring-ldap",
+    "5cc73a6b7fb1d2bcb950c4d69221c6d192d79795"
+   ],
+   [
+    "spring-projects/spring-ldap",
+    "e2748d44bdce4f6cb4663b9b8d8462e34808f09c"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-rf99-f9j2-gv3f",
+  "cve": "CVE-2026-40914",
+  "published": "2026-05-28",
+  "eco": "maven",
+  "package": "org.apache.artemis:artemis-stomp-protocol",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Apache Artemis has an Incorrect Authorization issue",
+  "commits": [
+   [
+    "apache/artemis",
+    "53173375c4d5e4b57890e89d37ed8b666c974474"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-4q93-v92x-p89f",
+  "cve": "CVE-2026-9791",
+  "published": "2026-05-28",
+  "eco": "maven",
+  "package": "org.keycloak:keycloak-server-spi-private",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Keycloak Vulnerable to Incorrect Authorization",
+  "commits": [
+   [
+    "keycloak/keycloak",
+    "0e706e7c83d1e971b48656ad9e674eec6adc225b"
+   ],
+   [
+    "keycloak/keycloak",
+    "a77c60f2f3e0793046add44120579871e92553df"
+   ],
+   [
+    "keycloak/keycloak",
+    "f19e1f2b4e998116d4e321f50ecf99c0f87b862f"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-qrvh-r3f2-9h4r",
+  "cve": "CVE-2026-33137",
+  "published": "2026-05-26",
+  "eco": "maven",
+  "package": "org.xwiki.platform:xwiki-platform-rest-server",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "critical",
+  "summary": "XWiki Platform has an Unauthenticated XAR Import via REST /wikis/{wikiName}",
+  "commits": [
+   [
+    "xwiki/xwiki-platform",
+    "4b7b95b79256374d487e9ece1dc48f527966990f"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-m6qj-3mpp-57v8",
+  "cve": "CVE-2026-9087",
+  "published": "2026-05-20",
+  "eco": "maven",
+  "package": "org.keycloak:keycloak-services",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Keycloak: Insufficient verification proof scoping enables identity provider account linking attack and account compromise",
+  "commits": [
+   [
+    "keycloak/keycloak",
+    "37dabf59d0b5ca3e5b3b272bcd3b2580e67b94dd"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-hf67-5vvq-fm3r",
+  "cve": "CVE-2026-7507",
+  "published": "2026-05-19",
+  "eco": "maven",
+  "package": "org.keycloak:keycloak-services",
+  "cwe": [
+   "CWE-290"
+  ],
+  "severity": "high",
+  "summary": "Keycloak: Session fixation in OIDC login flow that can lead to account takeover",
+  "commits": [
+   [
+    "keycloak/keycloak",
+    "d791b270b9ea5203be40a9533c1c12c4d044fb52"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-c739-f6xw-6pv2",
+  "cve": "CVE-2026-4630",
+  "published": "2026-05-19",
+  "eco": "maven",
+  "package": "org.keycloak:keycloak-services",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Keycloak Protection API allows authenticated clients to access and modify resources owned by other Resource Servers",
+  "commits": [
+   [
+    "keycloak/keycloak",
+    "0cea089bd19f5061f5fd47099fd6fb41a17d8c55"
+   ],
+   [
+    "keycloak/keycloak",
+    "1192267af8f16a7b722bdc2abbd3410c477388aa"
+   ],
+   [
+    "keycloak/keycloak",
+    "4e9b17cbedb828b4afc6b62399eee317d4735234"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-w4p5-rfh6-cwrv",
+  "cve": "CVE-2026-37982",
+  "published": "2026-05-19",
+  "eco": "maven",
+  "package": "org.keycloak:keycloak-services",
+  "cwe": [
+   "CWE-294"
+  ],
+  "severity": "medium",
+  "summary": "Keycloak: Unauthorized account takeover via WebAuthn token replay",
+  "commits": [
+   [
+    "keycloak/keycloak",
+    "2d1a24f501454a44c52daa62855419b31dc499c1"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-rrv7-3mqf-hxfr",
+  "cve": "CVE-2026-37978",
+  "published": "2026-05-19",
+  "eco": "maven",
+  "package": "org.keycloak:keycloak-services",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Keycloak: Information Disclosure via evaluate-scopes Admin API",
+  "commits": [
+   [
+    "keycloak/keycloak",
+    "492d1f04cdad425dadb9d5e1faa94dd17a875573"
+   ],
+   [
+    "keycloak/keycloak",
+    "ba9a18744dcec2ef46f284d25c1c0aa1c962a500"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2rgp-f66f-4499",
+  "cve": "CVE-2026-45083",
+  "published": "2026-05-13",
+  "eco": "maven",
+  "package": "io.goobi.viewer:viewer-core",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "critical",
+  "summary": "Goobi viewer - Core: Unauthenticated Solr Streaming Expression Proxy",
+  "commits": [
+   [
+    "intranda/goobi-viewer-core",
+    "326980f24ce1e7cfabf658dd5f615934ca68ebbd"
+   ],
+   [
+    "intranda/goobi-viewer-core",
+    "6bfb1cbd4250b0b347e84a80f38e8bf46acac705"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-97jf-46m3-8953",
+  "cve": "CVE-2026-33117",
+  "published": "2026-05-12",
+  "eco": "maven",
+  "package": "com.azure:azure-security-keyvault-keys",
+  "cwe": [
+   "CWE-287",
+   "CWE-347"
+  ],
+  "severity": "critical",
+  "summary": "Security feature bypass vulnerability in Azure Key Vault Keys library for Java",
+  "commits": [
+   [
+    "Azure/azure-sdk-for-java",
+    "1b5c5c79d85a5c9a9cfd07f6cdff6fd0f50eccf9"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-h6fc-48rj-7qqh",
+  "cve": "CVE-2026-43512",
+  "published": "2026-05-12",
+  "eco": "maven",
+  "package": "org.apache.tomcat.embed:tomcat-embed-core",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "critical",
+  "summary": "Apache Tomcat - Digest authenticator will authenticate any unknown user",
+  "commits": [
+   [
+    "apache/tomcat",
+    "3d4d3fae07a6cd9c2eb193c5491001740ec64448"
+   ],
+   [
+    "apache/tomcat",
+    "6565a6cb6499e56fe2f34457cec99f9d1c4f39e9"
+   ],
+   [
+    "apache/tomcat",
+    "a99c355e8199adbfd67c9a1fffbd85b810b196cd"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-xhqj-2fcc-8vf7",
+  "cve": "CVE-2026-141554",
+  "published": "2026-12-02",
+  "eco": "pip",
+  "package": "ag2",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "low",
+  "summary": "AG2 SandboxShellTool: files hidden with `ignore` are still readable through recursive `grep` / `diff` in readonly mode",
+  "commits": [
+   [
+    "ag2ai/ag2",
+    "92e842709be3010853e9964905cd23487385e570"
+   ],
+   [
+    "ag2ai/ag2",
+    "c1d943df06f0506269f9a6c7312afaf47c3c4871"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-r2qv-x3rg-p49m",
+  "cve": "CVE-2026-114497",
+  "published": "2026-12-01",
+  "eco": "npm",
+  "package": "codebase-memory-mcp",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "codebase-memory-mcp: UI process-kill route skipped the ownership check on Windows, allowing termination of arbitrary processes",
+  "commits": [
+   [
+    "DeusData/codebase-memory-mcp",
+    "0baddf788737b1b0792f5af7ac63e05de87f382a"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-24pw-rf5p-mgp7",
+  "cve": "CVE-2026-77318",
+  "published": "2026-11-20",
+  "eco": "pip",
+  "package": "jupyter-mcp-server",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "high",
+  "summary": "Jupyter MCP Server: Unauthenticated management routes can hijack the Jupyter backend in standalone HTTP mode",
+  "commits": [
+   [
+    "datalayer/jupyter-mcp-server",
+    "c2e98fca2df1bbd608451ec416aaa38a4d246fc5"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-pj7p-238h-76pv",
+  "cve": "CVE-2026-69139",
+  "published": "2026-11-19",
+  "eco": "pip",
+  "package": "djangocms-moderation",
+  "cwe": [
+   "CWE-200",
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "djangocms-moderation: Moderation comments disclosed to non-participant staff via the admin changelist",
+  "commits": [
+   [
+    "django-cms/djangocms-moderation",
+    "a044d9c98c127454b73e8a8ada6e59aaa0a8f621"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-vf85-8ff2-3r9w",
+  "cve": "CVE-2026-69131",
+  "published": "2026-11-18",
+  "eco": "pip",
+  "package": "django-filer",
+  "cwe": [
+   "CWE-285",
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "django-filer: Missing per-object authorization on `discard` and `edit_redirect` version transitions",
+  "commits": [
+   [
+    "django-cms/django-filer",
+    "29d20ec0de13d7f77fa2cea93166f8d50a3f508d"
+   ],
+   [
+    "django-cms/django-filer",
+    "742ba4c3094dd75e586ca3a05e6ad2703de4553b"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-5g9x-qwh5-33x4",
+  "cve": "CVE-2026-69138",
+  "published": "2026-11-18",
+  "eco": "pip",
+  "package": "djangocms-versioning",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "djangocms-versioning: Authorization Bypass Through User-Controlled Key and Missing Authorization",
+  "commits": [
+   [
+    "django-cms/djangocms-versioning",
+    "d8c570daa5f7805e8be51f15545fe77b24c44daf"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-x585-4vv8-2mh2",
+  "cve": "CVE-2026-100397",
+  "published": "2026-11-13",
+  "eco": "pip",
+  "package": "rucio",
+  "cwe": [
+   "CWE-287",
+   "CWE-305"
+  ],
+  "severity": "critical",
+  "summary": "Rucio: Unauthenticated administrator impersonation through SSH challenge tokens",
+  "commits": [
+   [
+    "rucio/rucio",
+    "4d4a58571ba853f3a55aef16ad9eb0944fce7483"
+   ],
+   [
+    "rucio/rucio",
+    "4df924feb539ef789b3e78cbc00712ef8cdf606e"
+   ],
+   [
+    "rucio/rucio",
+    "8295d72a9e2d76abf9e98eb6f9a4ed5cb3bb1869"
+   ],
+   [
+    "rucio/rucio",
+    "883d526c2f3c315cd775fb142038007053e3882b"
+   ],
+   [
+    "rucio/rucio",
+    "b1725ee5477b683202174f0ec77ae00921bc3bd0"
+   ],
+   [
+    "rucio/rucio",
+    "d7a3c2c2f933dce8edbcad07d8d076b9b782da35"
+   ],
+   [
+    "rucio/rucio",
+    "e6525523e3bbe8ae34cbfc9b043ae52bda209b87"
+   ],
+   [
+    "rucio/rucio",
+    "f5db3546d9c0de4642dc9aa52e6a6e447911d680"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-3hch-x692-6qj3",
+  "cve": "CVE-2026-103002",
+  "published": "2026-11-10",
+  "eco": "pip",
+  "package": "gpustack",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "GPUStack: Missing authorization on several cluster and resource endpoints allows cross-user access and cluster takeover",
+  "commits": [
+   [
+    "gpustack/gpustack",
+    "363191fa1da7e1426c6041f78b3cf00aff2622fe"
+   ],
+   [
+    "gpustack/gpustack",
+    "cdd67467e0f314609dc82216e142940d321abfed"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-62m9-f875-rqw6",
+  "cve": "CVE-2026-102894",
+  "published": "2026-11-10",
+  "eco": "pip",
+  "package": "gpustack",
+  "cwe": [
+   "CWE-294",
+   "CWE-347"
+  ],
+  "severity": "critical",
+  "summary": "GPUStack: SAML callback trusts an unverified SAMLResponse, allowing authentication bypass and account takeover",
+  "commits": [
+   [
+    "gpustack/gpustack",
+    "705edbe1b5feec63959306daecd640e1c70eced2"
+   ],
+   [
+    "gpustack/gpustack",
+    "adc6d82be34e48390720a1361df616e2ea9d6d45"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-gj9m-f8ph-pmhr",
+  "cve": "CVE-2026-102895",
+  "published": "2026-11-09",
+  "eco": "pip",
+  "package": "gpustack",
+  "cwe": [
+   "CWE-287",
+   "CWE-290",
+   "CWE-346"
+  ],
+  "severity": "critical",
+  "summary": "GPUStack: Authentication bypass via trusted loopback source (reverse-proxy TCP peer or X-GPUStack-Real-IP header) grants unauthenticated admin",
+  "commits": [
+   [
+    "gpustack/gpustack",
+    "53f42a6a553542974396d16a4ff6b12bcbedb48d"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-9vhv-g5hf-m7m7",
+  "cve": "CVE-2026-102610",
+  "published": "2026-11-09",
+  "eco": "pip",
+  "package": "fast-agent-mcp",
+  "cwe": [
+   "CWE-78",
+   "CWE-306"
+  ],
+  "severity": "medium",
+  "summary": "fast-agent: `fast-agent serve` binds HTTP to 0.0.0.0 with no authentication by default; with --shell this is unauthenticated remote command execution",
+  "commits": [
+   [
+    "evalstate/fast-agent",
+    "ba99f89c3ec7f1ef1c8b1ebce381c12b60dfea29"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-c73q-w75p-j82v",
+  "cve": "CVE-2026-116672",
+  "published": "2026-10-30",
+  "eco": "pip",
+  "package": "Authlib",
+  "cwe": [
+   "CWE-639",
+   "CWE-1188"
+  ],
+  "severity": "high",
+  "summary": "Authlib RFC 7592 examples omit registration-access-token client binding",
+  "commits": [
+   [
+    "authlib/authlib",
+    "1bd2a313492ce0a4d0571c150730907aa3fc91ff"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-7984-qgvg-3j9c",
+  "cve": "CVE-2026-118669",
+  "published": "2026-10-30",
+  "eco": "pip",
+  "package": "oauthlib",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "OAuthLib: Token grants can use attacker-supplied client_id for authorization after authenticating a different client",
+  "commits": [
+   [
+    "oauthlib/oauthlib",
+    "c951a1d09f99f14e3240973fa83c4f4287d4753d"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-9gh4-xw24-9xh5",
+  "cve": "CVE-2026-116677",
+  "published": "2026-10-30",
+  "eco": "pip",
+  "package": "openwisp-controller",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "OpenWISP Controller CA CRL REST API does not scope requests to managed organizations",
+  "commits": [
+   [
+    "openwisp/openwisp-controller",
+    "90ded783267aa11b89768b0ec9ae69895cc3730c"
+   ],
+   [
+    "openwisp/openwisp-controller",
+    "9e1869e17734a0f34bc428622d463c1a8c230720"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-5324-3w58-qpp2",
+  "cve": "CVE-2026-116575",
+  "published": "2026-10-28",
+  "eco": "pip",
+  "package": "mem0ai",
+  "cwe": [
+   "CWE-200",
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Mem0: Cross-tenant conversation leak via unescaped delimiter collision in session-scope key (_build_session_scope)",
+  "commits": [
+   [
+    "mem0ai/mem0",
+    "71f2ebefa3494da21550fb525216818776cde67f"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-5j9r-fx4x-rpvg",
+  "cve": "CVE-2026-58273",
+  "published": "2026-10-28",
+  "eco": "pip",
+  "package": "rucio",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "high",
+  "summary": "rucio has an Authorization Bypass on REST API endpoint for signing URLs",
+  "commits": [
+   [
+    "rucio/rucio",
+    "64c0e6a6a93ae88427ff3b7d77532ce08c8a69ec"
+   ],
+   [
+    "rucio/rucio",
+    "8bdc38994a8766658d0314d36afc104c9242c96f"
+   ],
+   [
+    "rucio/rucio",
+    "8d9ba31514e6f5dca32b8c1db4738582cb37ec3a"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-w4fh-qvv9-3v23",
+  "cve": "CVE-2026-116684",
+  "published": "2026-10-27",
+  "eco": "pip",
+  "package": "mcp",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Model Context Protocol Python SDK: Server bearer-token authentication accepts tokens issued for a different resource server",
+  "commits": [
+   [
+    "modelcontextprotocol/python-sdk",
+    "0c9136841ff092987a20700ff9c2c9789bda2f40"
+   ],
+   [
+    "modelcontextprotocol/python-sdk",
+    "8c2fa6eabacde869d75568e33b9d466b58c2f512"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-8m4g-j4wp-wgcg",
+  "cve": "CVE-2026-114616",
+  "published": "2026-10-27",
+  "eco": "pip",
+  "package": "Authlib",
+  "cwe": [
+   "CWE-287",
+   "CWE-326",
+   "CWE-1391"
+  ],
+  "severity": "high",
+  "summary": "Authlib accepts an empty HMAC key, allowing JWS/JWT signature forgery (HS256/HS384/HS512)",
+  "commits": [
+   [
+    "authlib/authlib",
+    "4ff30db442c70e29486e1982cb0ad37c037f5f4b"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-c5mf-xmp2-59rc",
+  "cve": "CVE-2026-114617",
+  "published": "2026-10-27",
+  "eco": "pip",
+  "package": "authlib",
+  "cwe": [
+   "CWE-294",
+   "CWE-807"
+  ],
+  "severity": "medium",
+  "summary": "Authlib: ID token can disable its own nonce validation via the nonce_supported claim",
+  "commits": [
+   [
+    "authlib/authlib",
+    "6563f6f7a8c2f71d2f85ee7511d72a4fbae3acc0"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fch4-3c6x-j4gc",
+  "cve": "CVE-2026-114618",
+  "published": "2026-10-27",
+  "eco": "pip",
+  "package": "authlib",
+  "cwe": [
+   "CWE-287",
+   "CWE-1188"
+  ],
+  "severity": "medium",
+  "summary": "Authlib: Default JWT bearer grant accepts assertions for the wrong audience",
+  "commits": [
+   [
+    "authlib/authlib",
+    "e3bd41cb29dcfee434453b135ffb487884baeedf"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-q686-2qmg-hqc7",
+  "cve": "CVE-2026-114619",
+  "published": "2026-10-27",
+  "eco": "pip",
+  "package": "authlib",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Authlib: OpenID implicit grant checks raw scope instead of allowed scope before issuing ID tokens",
+  "commits": [
+   [
+    "authlib/authlib",
+    "e3bd41cb29dcfee434453b135ffb487884baeedf"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-3jp2-3mrg-2vxc",
+  "cve": "CVE-2026-49272",
+  "published": "2026-10-27",
+  "eco": "pip",
+  "package": "oauthlib",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "OAuthLib: Bearer token can be retrieved as long as client knows a valid client ID for device workflow",
+  "commits": [
+   [
+    "oauthlib/oauthlib",
+    "77a5f1c8ce00da2b0b8c5f6e9cc129920085f114"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-6hmw-9432-67qq",
+  "cve": "CVE-2026-115883",
+  "published": "2026-10-23",
+  "eco": "pip",
+  "package": "langgraph-checkpoint-postgres",
+  "cwe": [
+   "CWE-20",
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "LangGraph: Namespace labels containing `.` reach other namespaces in Postgres and SQLite stores",
+  "commits": [
+   [
+    "langchain-ai/langgraph",
+    "bfcfea554ed5c7f7be562cebf8825e911b493ab1"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-354v-3q48-cv69",
+  "cve": "CVE-2026-114135",
+  "published": "2026-10-22",
+  "eco": "pip",
+  "package": "jupyter-server",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "Jupyter Server: Gateway WebSocket handler bypasses kernel execute authorization",
+  "commits": [
+   [
+    "jupyter-server/jupyter_server",
+    "35ffe5d435682128da16dc144a8e9e9f8fa85dd8"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-rv4m-xm3f-3ccq",
+  "cve": "CVE-2026-111058",
+  "published": "2026-10-19",
+  "eco": "pip",
+  "package": "mercury",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "critical",
+  "summary": "Mercury: Unauthenticated Remote Code Execution via /api/kernels",
+  "commits": [
+   [
+    "mljar/mercury",
+    "73a40ceb0becf057f495a5738ad7f5a5222a53e1"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-w5f2-9q9c-ff4h",
+  "cve": "CVE-2026-105192",
+  "published": "2026-10-16",
+  "eco": "pip",
+  "package": "lmcache",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "critical",
+  "summary": "LMCache: Remote code execution via unsafe deserialization in multiprocess mode transport",
+  "commits": [
+   [
+    "LMCache/LMCache",
+    "160b6dec469edb765efd1fad42aca5a438b08bb5"
+   ],
+   [
+    "LMCache/LMCache",
+    "62f74c417dfe1ba56761733fd25dc8209a192f20"
+   ],
+   [
+    "LMCache/LMCache",
+    "767c7e367bbdc357c445cf7bd2ed259cff8d5865"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-hqm2-cfx2-2vgh",
+  "cve": "CVE-2026-102682",
+  "published": "2026-10-15",
+  "eco": "pip",
+  "package": "pipecat-ai",
+  "cwe": [
+   "CWE-345",
+   "CWE-770",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Pipecat: Public exposure of Pipecat’s development runner can allow unauthenticated bot session creation",
+  "commits": [
+   [
+    "pipecat-ai/pipecat",
+    "acaac3e49f50968f3ffb645a42ecc48d71c4e723"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-jwrc-gm9j-263p",
+  "cve": "CVE-2026-102832",
+  "published": "2026-10-15",
+  "eco": "pip",
+  "package": "jupyterlab",
+  "cwe": [
+   "CWE-367",
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "JupyterLab: Command link trust prompt in JupyterLab can trust a document other than the one clicked",
+  "commits": [
+   [
+    "jupyterlab/jupyterlab",
+    "0fc18ab4ef67e431a8f6560e387193baf786c70a"
+   ],
+   [
+    "jupyterlab/jupyterlab",
+    "b64bc88b8ca034cf158604a5cc48ca9170ea453b"
+   ],
+   [
+    "jupyterlab/jupyterlab",
+    "f7e5f9803fdf2aaaa0e9bfb9cc73386a8cc5f0b2"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-3hj7-6vmj-h8v4",
+  "cve": "CVE-2026-107841",
+  "published": "2026-10-09",
+  "eco": "pip",
+  "package": "pacioli-guard",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "pacioli: A submit consent marker licensed cancellation of caller-named pre-existing documents",
+  "commits": [
+   [
+    "john-broadway/pacioli",
+    "f3c7219f5dde6050bd7921e0ac55afd02771250c"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-r44w-v6gf-x3p6",
+  "cve": "CVE-2026-123816",
+  "published": "2026-10-09",
+  "eco": "pip",
+  "package": "pyload-ng",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "pyLoad has an authentication bypass in API key validation (check_apikey cache)",
+  "commits": [
+   [
+    "pyload/pyload",
+    "00d1372510f915f843b1574a3f1b28fbb724a42e"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-j92p-c242-7hfx",
+  "cve": "CVE-2026-75597",
+  "published": "2026-10-09",
+  "eco": "pip",
+  "package": "pyload-ng",
+  "cwe": [
+   "CWE-209",
+   "CWE-306"
+  ],
+  "severity": "medium",
+  "summary": "pyLoad: Unauthenticated access to /web/<path:filename> bypasses authentication on sensitive templates and leaks internal error details via exception attribute typo",
+  "commits": [
+   [
+    "pyload/pyload",
+    "e80c940cd604e60d93e3164429d4fc4aac54468d"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-pfvf-fwfp-25mp",
+  "cve": "CVE-2026-107728",
+  "published": "2026-10-09",
+  "eco": "pip",
+  "package": "strawberry-graphql",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "Strawberry GraphQL: Synchronous permission checks can treat an awaitable authorization result as truthy",
+  "commits": [
+   [
+    "strawberry-graphql/strawberry",
+    "2ebb79796c0e5ebb43cae1abd2b5a21363b1c00e"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-6p4f-j8j6-463q",
+  "cve": "CVE-2026-107395",
+  "published": "2026-10-08",
+  "eco": "pip",
+  "package": "indico",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Indico: Missing access check in legacy session export API",
+  "commits": [
+   [
+    "indico/indico",
+    "524e8e93eadcd8484905b1147020a35f5dce6038"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-c78w-2q4r-68r7",
+  "cve": "CVE-2026-61442",
+  "published": "2026-10-08",
+  "eco": "pip",
+  "package": "praisonai-platform",
+  "cwe": [
+   "CWE-862",
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "PraisonAI: Platform member PATCH routes allow owner resource rewrites and project lead reassignment delete bypass",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "846568c7a5d8ce9e71e56e4c213f027c04909753"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-xxgv-vgvj-qvxh",
+  "cve": "CVE-2026-61440",
+  "published": "2026-10-08",
+  "eco": "pip",
+  "package": "praisonai-platform",
+  "cwe": [
+   "CWE-862",
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "PraisonAI: Platform members can rewrite shared labels and owner issue labels without owner/admin authorization",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "846568c7a5d8ce9e71e56e4c213f027c04909753"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2gpf-2492-q9jh",
+  "cve": "CVE-2026-61435",
+  "published": "2026-10-08",
+  "eco": "pip",
+  "package": "praisonai",
+  "cwe": [
+   "CWE-287",
+   "CWE-306",
+   "CWE-346"
+  ],
+  "severity": "high",
+  "summary": "PraisonAI: Call API localhost-only authentication bypass via spoofed Host header",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "2a855c470077c7d2e2479a575f7ef7f548d51c33"
+   ],
+   [
+    "MervinPraison/PraisonAI",
+    "846568c7a5d8ce9e71e56e4c213f027c04909753"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-gh98-4phw-6fmw",
+  "cve": "CVE-2026-105698",
+  "published": "2026-10-07",
+  "eco": "pip",
+  "package": "langflow",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Langflow : Cross-user flow access and vertex execution via deprecated /api/v1/build/{flow_id}/vertices endpoints",
+  "commits": [
+   [
+    "langflow-ai/langflow",
+    "fb3d6ec90b1e4d52eaa40915a64b1f86b6542f55"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-4hmc-cfm3-w43c",
+  "cve": "CVE-2026-105699",
+  "published": "2026-10-07",
+  "eco": "pip",
+  "package": "langflow",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "high",
+  "summary": "Langflow has Authenticated Cross-Project File Disclosure via Unscoped MCP Resource Handlers",
+  "commits": [
+   [
+    "langflow-ai/langflow",
+    "b8fe970493fd5fb2e1fc71dfccc79f90b76058fa"
+   ],
+   [
+    "langflow-ai/langflow",
+    "f0fd436fe9829192ee550e6cb46961a01dd37032"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-4f6c-2vvp-gw82",
+  "cve": "CVE-2026-105741",
+  "published": "2026-10-07",
+  "eco": "pip",
+  "package": "langflow",
+  "cwe": [
+   "CWE-290",
+   "CWE-345"
+  ],
+  "severity": "high",
+  "summary": "Langflow: IP Spoofing Bypass via `X-Forwarded-For` Allowing Remote Configuration Write",
+  "commits": [
+   [
+    "langflow-ai/langflow",
+    "1f39a4b9d62c9dfa1b21fa7f85e23a180c351b72"
+   ],
+   [
+    "langflow-ai/langflow",
+    "94859df33acd70b2a1f816e26d68f5e89a7e5639"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-7c92-x8vg-4258",
+  "cve": "CVE-2026-61436",
+  "published": "2026-10-07",
+  "eco": "pip",
+  "package": "praisonai",
+  "cwe": [
+   "CWE-287",
+   "CWE-306",
+   "CWE-347"
+  ],
+  "severity": "high",
+  "summary": "PraisonAI: AgentMail webhook mode accepts forged unsigned message.received events and invokes agents",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "2a855c470077c7d2e2479a575f7ef7f548d51c33"
+   ],
+   [
+    "MervinPraison/PraisonAI",
+    "846568c7a5d8ce9e71e56e4c213f027c04909753"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-rjpf-7pf5-q54x",
+  "cve": "CVE-2026-46438",
+  "published": "2026-10-07",
+  "eco": "pip",
+  "package": "wger",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "wger: Cross-User Data Corruption via Missing Ownership Check on WorkoutLog.slot_entry",
+  "commits": [
+   [
+    "wger-project/wger",
+    "b29cf178651bbcc243d21673932e32bd42017893"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-c72h-82w6-rqfp",
+  "cve": "CVE-2026-43976",
+  "published": "2026-10-07",
+  "eco": "pip",
+  "package": "wger",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "wger: cross-tenant admin notes/contracts leak via gym=None bypass (5 views)",
+  "commits": [
+   [
+    "wger-project/wger",
+    "b51f472ab2f790d8b4e67b4371bd6d1915af2930"
+   ],
+   [
+    "wger-project/wger",
+    "e1d329ff4ef6213b0a1adc5daf115e6d8981190c"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-q43m-vhcp-mhvm",
+  "cve": "CVE-2026-105750",
+  "published": "2026-10-06",
+  "eco": "pip",
+  "package": "docling",
+  "cwe": [
+   "CWE-552",
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Docling: `enable_local_fetch` is not enforced in HTML browser-rendering mode",
+  "commits": [
+   [
+    "docling-project/docling",
+    "1612b8875b0937447ce3122536fb5360a7102a0a"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-ph72-cqr5-qpp7",
+  "cve": "CVE-2026-105754",
+  "published": "2026-10-05",
+  "eco": "pip",
+  "package": "vllm",
+  "cwe": [
+   "CWE-20",
+   "CWE-617",
+   "CWE-639",
+   "CWE-668",
+   "CWE-704",
+   "CWE-1284"
+  ],
+  "severity": "medium",
+  "summary": "vLLM: Scale-out disaggregated multimodal transport trusts caller-supplied features",
+  "commits": [
+   [
+    "vllm-project/vllm",
+    "1970f3ed4be7fa8620e4ddc4a12c36a8384cfc27"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2phq-3phc-84px",
+  "cve": "CVE-2026-105755",
+  "published": "2026-10-05",
+  "eco": "pip",
+  "package": "vllm",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "vLLM: Flash late-interaction scoring caches query embeddings under a caller-controlled request id — cross-request integrity break and induced errors on `/score` and `/rerank`",
+  "commits": [
+   [
+    "vllm-project/vllm",
+    "ee17d0d869203ef9a35ad73358a4987bba14b1fc"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fvww-7h3r-vfhp",
+  "cve": "CVE-2026-104873",
+  "published": "2026-10-05",
+  "eco": "pip",
+  "package": "langgraph-sdk",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "LangGraph SDK custom auth silently ignores actions= on resource decorators",
+  "commits": [
+   [
+    "langchain-ai/langgraph",
+    "5a77be5e8bec1600ad0a865638d88c1368497559"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-cf6m-vc3m-7cgm",
+  "cve": "CVE-2026-8505",
+  "published": "2026-10-05",
+  "eco": "pip",
+  "package": "langflow",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "critical",
+  "summary": "Langflow: Unauthenticated Flow Execution via Webhook Authentication Bypass",
+  "commits": [
+   [
+    "langflow-ai/langflow",
+    "cb6f7508dda83ead9c3e4417e96e4b5bd9a260c3"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-h46j-26q3-rggf",
+  "cve": "CVE-2026-71416",
+  "published": "2026-10-02",
+  "eco": "pip",
+  "package": "headroom-ai",
+  "cwe": [
+   "CWE-287",
+   "CWE-1385"
+  ],
+  "severity": "high",
+  "summary": "Headroom vulnerable to Cross-Site WebSocket Hijacking (CSWSH)",
+  "commits": [
+   [
+    "headroomlabs-ai/headroom",
+    "c632023cc1ec61d15f8f8e86efe3b54d51604a64"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-q986-4x7x-gx39",
+  "cve": "CVE-2026-57443",
+  "published": "2026-09-25",
+  "eco": "pip",
+  "package": "scbe-aethermoore",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "high",
+  "summary": "SCBE-AETHERMOORE Unauthenticated AetherBrowser Ops API Exposes Operator Email Digests",
+  "commits": [
+   [
+    "issdandavis/SCBE-AETHERMOORE",
+    "ca833795e01eab060e92572e5f667c0c136b8c1e"
+   ],
+   [
+    "issdandavis/SCBE-AETHERMOORE",
+    "de7779b722c501dbcf4eae95dd51bb3984506fb1"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-3c93-f73f-qc9h",
+  "cve": "CVE-2026-57178",
+  "published": "2026-09-24",
+  "eco": "pip",
+  "package": "social-auth-core",
+  "cwe": [
+   "CWE-287",
+   "CWE-347"
+  ],
+  "severity": "high",
+  "summary": "social-auth-core: VK App backend accepts unsigned callback data when auth_key is missing",
+  "commits": [
+   [
+    "python-social-auth/social-core",
+    "1bfacdd0379e5eb46e169a99ab648b835e9bb6a2"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fp7w-m676-w7gc",
+  "cve": "CVE-2026-57176",
+  "published": "2026-09-24",
+  "eco": "pip",
+  "package": "social-auth-core",
+  "cwe": [
+   "CWE-289"
+  ],
+  "severity": "medium",
+  "summary": "social-auth-core Vulnerable to Account Takeover via Identity Binding Flaw in Vend Backend",
+  "commits": [
+   [
+    "python-social-auth/social-core",
+    "dee7ad1785877afd355dd6860598823d2631b76e"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-vq6g-g6c7-5f2j",
+  "cve": "CVE-2026-57175",
+  "published": "2026-09-24",
+  "eco": "pip",
+  "package": "social-auth-core",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "medium",
+  "summary": "social-auth-core has an Improper Authentication issue",
+  "commits": [
+   [
+    "python-social-auth/social-core",
+    "5c72f71125bc60e4411f09e2a9f998de5da7fcb6"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-q4c5-2j6f-r476",
+  "cve": "CVE-2026-83805",
+  "published": "2026-09-22",
+  "eco": "pip",
+  "package": "nautobot",
+  "cwe": [
+   "CWE-285",
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Nautobot: Authorization bypass in approval workflow REST API allows self-approval and unauthorized activation of scheduled jobs",
+  "commits": [
+   [
+    "nautobot/nautobot",
+    "8682707d0391cbfd7694e3276127b78dc9cf29d8"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-wrhw-j3f9-8vc6",
+  "cve": "CVE-2026-77244",
+  "published": "2026-09-22",
+  "eco": "pip",
+  "package": "mcp-atlassian",
+  "cwe": [
+   "CWE-287",
+   "CWE-303",
+   "CWE-862"
+  ],
+  "severity": "critical",
+  "summary": "[mcp-atlassian] Authentication bypass in HTTP transport: AtlassianOpaqueTokenVerifier accepts any non-empty token",
+  "commits": [
+   [
+    "sooperset/mcp-atlassian",
+    "b041733473f95119dd539542a43c280737a8e460"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-3r68-hf9h-887v",
+  "cve": "CVE-2026-77243",
+  "published": "2026-09-22",
+  "eco": "pip",
+  "package": "mcp-atlassian",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "MCP Atlassian: ENABLED_TOOLS / Toolset authorization bypass",
+  "commits": [
+   [
+    "sooperset/mcp-atlassian",
+    "b041733473f95119dd539542a43c280737a8e460"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-w66g-j6c4-hcfc",
+  "cve": "CVE-2026-77251",
+  "published": "2026-09-22",
+  "eco": "pip",
+  "package": "mcp-atlassian",
+  "cwe": [
+   "CWE-184",
+   "CWE-693",
+   "CWE-863",
+   "CWE-1276"
+  ],
+  "severity": "high",
+  "summary": "MCP Atlassian: JIRA_PROJECTS_FILTER / CONFLUENCE_SPACES_FILTER allow forbidden-project content exfiltration (one LIVE-proven on Atlassian Cloud)",
+  "commits": [
+   [
+    "sooperset/mcp-atlassian",
+    "b041733473f95119dd539542a43c280737a8e460"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-rrxg-g2pf-6hh4",
+  "cve": "CVE-2026-59178",
+  "published": "2026-09-14",
+  "eco": "pip",
+  "package": "esphome-device-builder",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "critical",
+  "summary": "ESPHome Device Builder: Renamed auth env vars silently disable dashboard authentication on upgrade",
+  "commits": [
+   [
+    "esphome/device-builder",
+    "9e294f729c3eb7334bb57b9fc49b75b728052f52"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-h8m9-jgf8-vwvp",
+  "cve": "CVE-2026-59151",
+  "published": "2026-09-11",
+  "eco": "pip",
+  "package": "prowler-cloud",
+  "cwe": [
+   "CWE-287"
+  ],
+  "severity": "critical",
+  "summary": "Prowler: SAML Domain Claiming Enables Cross-Tenant Account Takeover",
+  "commits": [
+   [
+    "prowler-cloud/prowler",
+    "bf3b5c2ba713e533014927141b64948c82c8f32e"
+   ],
+   [
+    "prowler-cloud/prowler",
+    "f5ff30ad175bd2edf02cd28872653c1cda5867b7"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-wvm9-9g5j-623f",
+  "cve": "CVE-2026-88006",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Open WebUI: Users denied by the OAuth role policy can still sign in via token exchange",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "d799e81edbdc971c6deb096b6474cd95b93504bf"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-wjwr-xfp9-r66p",
+  "cve": "CVE-2026-87014",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-613",
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Open WebUI: Admin demoted through SSO role sync keeps read and write access to all users' notes",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "ce3c175e260709f359d7e6cbb3132f0572098b95"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-wpmr-8h3q-fwj7",
+  "cve": "CVE-2026-87016",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-155",
+   "CWE-287"
+  ],
+  "severity": "high",
+  "summary": "Open WebUI: Sign-in as another user via wildcard characters in the OAuth subject claim on SQLite",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "73c1f5806aeb6345dad5de8f5aa26d1f3d0bef80"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-pcvc-8vrv-8q6w",
+  "cve": "CVE-2026-87017",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-200",
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Open WebUI: Inaccessible knowledge bases are exposed through the built-in knowledge tool on most vector backends",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "1d6d4e6e6647e1d403438ede7bd9ba20bc4cc8f6"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-fmqh-xp37-5hr8",
+  "cve": "CVE-2026-87994",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Open WebUI: Channel members can overwrite another member's message via the chat completions endpoint",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "7d392bedc9c1aaecc94509a58e59186b614433dc"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-3pf7-q2g3-wj28",
+  "cve": "CVE-2026-87997",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-639",
+   "CWE-862"
+  ],
+  "severity": "medium",
+  "summary": "Open WebUI: Any authenticated user can inject chats into another user's folder via chat completions",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "d9e23b90c100d19b00270aea3cde0501d2354a6c"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2724-6cpj-gf3v",
+  "cve": "CVE-2026-87998",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-269",
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "Open WebUI: Non-admin users can delete admin-owned external knowledge connections via knowledge base deletion",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "dc03e7e595d61be97b25a1dd7bb99ad264f73199"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-4qg5-cxx4-g927",
+  "cve": "CVE-2026-88005",
+  "published": "2026-09-10",
+  "eco": "pip",
+  "package": "open-webui",
+  "cwe": [
+   "CWE-863"
+  ],
+  "severity": "medium",
+  "summary": "Open WebUI: Users denied by the OAuth domain allowlist or role policy can still sign in via token exchange",
+  "commits": [
+   [
+    "open-webui/open-webui",
+    "fb5ef978bfb451c3f2221931e08e54250cec58ca"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-96p9-rh4f-92cf",
+  "cve": "CVE-2026-84452",
+  "published": "2026-09-08",
+  "eco": "pip",
+  "package": "winml-cli",
+  "cwe": [
+   "CWE-306",
+   "CWE-942"
+  ],
+  "severity": "high",
+  "summary": "Windows ML CLI: CORS misconfig enables localhost RCE",
+  "commits": [
+   [
+    "microsoft/winml-cli",
+    "f4073e0ef4700a25b623487e7e45c421ca0b9993"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2q2q-jr9g-v9rf",
+  "cve": "CVE-2026-55228",
+  "published": "2026-08-28",
+  "eco": "pip",
+  "package": "Weblate",
+  "cwe": [
+   "CWE-639"
+  ],
+  "severity": "high",
+  "summary": "Weblate has IDOR in GroupViewSet that allows authenticated project manager to gain unauthorized read access to any private project",
+  "commits": [
+   [
+    "WeblateOrg/weblate",
+    "19babc99b05f2cc299b5090f90f79d8181f25d79"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2gh4-jmwq-rr8w",
+  "cve": "CVE-2026-55485",
+  "published": "2026-08-28",
+  "eco": "pip",
+  "package": "piccolo-admin",
+  "cwe": [
+   "CWE-200",
+   "CWE-269",
+   "CWE-863"
+  ],
+  "severity": "high",
+  "summary": "piccolo-admin has a privilege escalation issue - admin to superuser via session-token disclosure in GET /api/tables/sessions/.",
+  "commits": [
+   [
+    "piccolo-orm/piccolo_admin",
+    "96ddae12baf12288056cbb0cda6f9e8d7e22c86d"
+   ],
+   [
+    "piccolo-orm/piccolo_api",
+    "520ec2567ae1d2cc417c8c0d1ad0ddc05549a8a4"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-qr67-gv47-xwwh",
+  "cve": "CVE-2026-54590",
+  "published": "2026-08-26",
+  "eco": "pip",
+  "package": "asyncssh",
+  "cwe": [
+   "CWE-22",
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "asyncssh has an incomplete fix for CVE-2026-45309 — AuthorizedKeysFile %u still escapes the intended directory via a leading ~ (and weakly via ${ENV}) username substitution",
+  "commits": [
+   [
+    "ronf/asyncssh",
+    "3d515ba9ba0cd9990d248bdf62bcf05d51261a88"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-jrw6-7x4q-w25j",
+  "cve": "CVE-2026-54569",
+  "published": "2026-08-26",
+  "eco": "pip",
+  "package": "senaite.core",
+  "cwe": [
+   "CWE-95",
+   "CWE-862"
+  ],
+  "severity": "critical",
+  "summary": "senaite.core Vulnerable to Eval Injection and Missing Authorization",
+  "commits": [
+   [
+    "senaite/senaite.core",
+    "a24d65e99a17ac43c5374ed9f0a60d0fe60d2f74"
+   ],
+   [
+    "senaite/senaite.core",
+    "ef4b6d73575b0fbc0edc6114e5e025089aaf9eb7"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-6753-gr46-6wpr",
+  "cve": "CVE-2026-54553",
+  "published": "2026-08-26",
+  "eco": "pip",
+  "package": "starlette-admin",
+  "cwe": [
+   "CWE-200",
+   "CWE-248",
+   "CWE-602",
+   "CWE-639"
+  ],
+  "severity": "medium",
+  "summary": "Starlette-Admin's unvalidated `order_by` parameter allows ordering by hidden columns (info-exposure oracle) and HTTP 500 DoS",
+  "commits": [
+   [
+    "jowilf/starlette-admin",
+    "af05b45cd90944b726949fd650ab9d19f1abafc3"
+   ],
+   [
+    "jowilf/starlette-admin",
+    "d2a25ebbaf213d4c2cfc87187e34309ca6e30a51"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-xx4j-w367-7247",
+  "cve": "CVE-2026-55571",
+  "published": "2026-08-25",
+  "eco": "pip",
+  "package": "djust",
+  "cwe": [
+   "CWE-285",
+   "CWE-306"
+  ],
+  "severity": "high",
+  "summary": "djust authentication bypass: a login_required / on_mount LiveView mount redirect does not close the WebSocket, allowing an unauthenticated client to dispatch event-handler calls",
+  "commits": [
+   [
+    "djust-org/djust",
+    "1ae8aa9246b80477de7ddc4d90319a3b267bef04"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-8vh3-g2qg-2h2c",
+  "cve": "CVE-2026-55640",
+  "published": "2026-08-25",
+  "eco": "pip",
+  "package": "nextcloud-mcp-server",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "critical",
+  "summary": "nextcloud-mcp-server: Unauthenticated `POST /webhooks/nextcloud` allows arbitrary vector data deletion when `WEBHOOK_SECRET` is unset ( default )",
+  "commits": [
+   [
+    "cbcoutinho/nextcloud-mcp-server",
+    "4fc2b10945108cf1008ec9698291de6706ffcb73"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-gfq8-hmph-9gjv",
+  "cve": "CVE-2026-55533",
+  "published": "2026-08-25",
+  "eco": "pip",
+  "package": "PraisonAI",
+  "cwe": [
+   "CWE-287",
+   "CWE-306"
+  ],
+  "severity": "high",
+  "summary": "PraisonAI: Authentication fail-open in Recipe server allows unauthenticated access when API key or JWT auth is configured without a secret",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "2f9677abb2ea68eab864ee8b6a828fd0141612e1"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-2jgc-f764-c5r2",
+  "cve": "CVE-2026-55539",
+  "published": "2026-08-25",
+  "eco": "pip",
+  "package": "PraisonAI",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "high",
+  "summary": "PraisonAI: [Auth Bypass] PraisonAI async Jobs API (`/api/v1/runs`) has no authentication — unauthenticated job execution, result theft, cancel and delete",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "2f9677abb2ea68eab864ee8b6a828fd0141612e1"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-pvxx-r596-f5qj",
+  "cve": "CVE-2026-55541",
+  "published": "2026-08-25",
+  "eco": "pip",
+  "package": "PraisonAI",
+  "cwe": [
+   "CWE-862"
+  ],
+  "severity": "high",
+  "summary": "PraisonAI: `--api-key` flag on `praisonai serve` is not properly enforced",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "2f9677abb2ea68eab864ee8b6a828fd0141612e1"
+   ]
+  ]
+ },
+ {
+  "cat": "A_authbypass",
+  "ghsa": "GHSA-r7v3-x45f-g7hp",
+  "cve": "CVE-2026-55538",
+  "published": "2026-08-25",
+  "eco": "pip",
+  "package": "PraisonAI",
+  "cwe": [
+   "CWE-306"
+  ],
+  "severity": "high",
+  "summary": "PraisonAI: [Auth Bypass] `praisonai serve agents --api-key` is silently ignored — agent-invocation routes (`POST /agents`, `POST /agents/{agent_name}`) run unauthenticated",
+  "commits": [
+   [
+    "MervinPraison/PraisonAI",
+    "2f9677abb2ea68eab864ee8b6a828fd0141612e1"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-3924-r96c-gp9w",
+  "cve": "CVE-2026-141514",
+  "published": "2026-12-04",
+  "eco": "npm",
+  "package": "minimatch",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "low",
+  "summary": "minimatch: Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache",
+  "commits": [
+   [
+    "isaacs/minimatch",
+    "1c1198638b1df8fa0d688b55380bbfbe59fee908"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-mp7h-j8pr-w35w",
+  "cve": "CVE-2026-144409",
+  "published": "2026-12-04",
+  "eco": "npm",
+  "package": "vue-i18n",
+  "cwe": [
+   "CWE-915",
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Vue I18n: Prototype Pollution via the `locale` argument of `mergeLocaleMessage`, `mergeDateTimeFormat` and `mergeNumberFormat`",
+  "commits": [
+   [
+    "intlify/vue-i18n",
+    "0218ce4a9b4d2b67633a8c53cb627a2a625a6c94"
+   ],
+   [
+    "intlify/vue-i18n",
+    "644f9c586e56758731c0ce7b1a52998ad782d6a9"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-qhgm-jj2j-75wj",
+  "cve": "CVE-2026-139996",
+  "published": "2026-12-01",
+  "eco": "npm",
+  "package": "react-router",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "React Router: Prototype Pollution via Vendored turbo-stream Deserializer",
+  "commits": [
+   [
+    "remix-run/react-router",
+    "18e1fbd1f5323ec39f18a6de74ba15465d46f164"
+   ],
+   [
+    "remix-run/react-router",
+    "d7223c082799207b07d0f4ac5c4b1cb2eb763fb4"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-6jcc-5g8w-32mx",
+  "cve": "CVE-2026-63402",
+  "published": "2026-11-23",
+  "eco": "npm",
+  "package": "i18next",
+  "cwe": [
+   "CWE-471",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "i18next deepExtend recurses into inherited built-ins, allowing corruption of shared built-in objects (DoS)",
+  "commits": [
+   [
+    "i18next/i18next",
+    "642137b7786d83661ec3ee53027798dc4b81d30a"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-5pm8-86m8-9m6r",
+  "cve": "CVE-2026-126345",
+  "published": "2026-11-12",
+  "eco": "npm",
+  "package": "basic-ftp",
+  "cwe": [
+   "CWE-248",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "basic-ftp: Uncaught TypeError in MLSD directory-listing parser via __proto__ fact name causes DoS in Client.list()",
+  "commits": [
+   [
+    "patrickjuchli/basic-ftp",
+    "a22664a45d889f7d281e5bdd212c68c0a58d0ae6"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-8332-j7wj-wjw4",
+  "cve": "CVE-2026-125117",
+  "published": "2026-11-10",
+  "eco": "npm",
+  "package": "mongoose",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Mongoose walks into inherited properties when hydrating, setting, and merging, allowing overwrites of built-in functions (denial of service) and shared schema state",
+  "commits": [
+   [
+    "Automattic/mongoose",
+    "18b5513dd463731a2caf0d3395ef1d9eb0735f50"
+   ],
+   [
+    "Automattic/mongoose",
+    "2a195d19a4dd240f039a0a226614d5804e8187ee"
+   ],
+   [
+    "Automattic/mongoose",
+    "3cb702b8d079c3e267f0b10f41673a1590f703c8"
+   ],
+   [
+    "Automattic/mongoose",
+    "85cf897105edfeb5f56be42a18a68704434cac82"
+   ],
+   [
+    "Automattic/mongoose",
+    "8cee51beead554df1f3d05645edb439c69eb2a9b"
+   ],
+   [
+    "Automattic/mongoose",
+    "8eb74cb4a550cbe0225963b07aebacbd999d4b74"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-6972-9mcm-vhwj",
+  "cve": "CVE-2026-125118",
+  "published": "2026-11-10",
+  "eco": "npm",
+  "package": "mongoose",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Mongoose: Prototype pollution via Schema.prototype.virtual()",
+  "commits": [
+   [
+    "Automattic/mongoose",
+    "318f7e09dd363a1dfddb8180878488dccd2796d1"
+   ],
+   [
+    "Automattic/mongoose",
+    "74df7769b5a8d89c4413b764029911ee915ea467"
+   ],
+   [
+    "Automattic/mongoose",
+    "7a2a6567abbb72c0430c8cc5b7942141844fecff"
+   ],
+   [
+    "Automattic/mongoose",
+    "fb467e6d33174293dc0360649f20ce68d99117a9"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-6wvx-3r32-xmcg",
+  "cve": "CVE-2026-118777",
+  "published": "2026-10-30",
+  "eco": "npm",
+  "package": "node-forge",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Forge: Prototype Pollution in forge.http cookie handling via a malicious Set-Cookie",
+  "commits": [
+   [
+    "digitalbazaar/forge",
+    "797c3f816a22748a96fceebb34eb3a6716853991"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-7648-jmwf-vw7j",
+  "cve": "CVE-2026-116674",
+  "published": "2026-10-28",
+  "eco": "npm",
+  "package": "systeminformation",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "systeminformation has prototype pollution in `networkStats()` via the interface name",
+  "commits": [
+   [
+    "sebhildebrandt/systeminformation",
+    "6ff25a1ebc0b1fdc7a8aa3507e46f22007da2969"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-rmqc-xvr3-v46c",
+  "cve": "CVE-2026-118250",
+  "published": "2026-10-28",
+  "eco": "npm",
+  "package": "highcharts",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Highcharts: dotted series.keys paths write to Object.prototype",
+  "commits": [
+   [
+    "highcharts/highcharts",
+    "fd4ee8140732618bbe71295aba55398fb1f8fa9e"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-gfvx-2c2g-38wq",
+  "cve": "CVE-2026-118249",
+  "published": "2026-10-28",
+  "eco": "npm",
+  "package": "highcharts",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Highcharts: series column construction writes to Object.prototype",
+  "commits": [
+   [
+    "highcharts/highcharts",
+    "d3357705c8f348904441327e32f50ab528c3a205"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-c75x-9x9h-28rm",
+  "cve": "CVE-2026-118247",
+  "published": "2026-10-28",
+  "eco": "npm",
+  "package": "@highcharts/dashboards",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Highcharts Dashboards / Grid Pro: `DataTable.setCell` and column writers treat `__proto__` as an existing column.",
+  "commits": [
+   [
+    "highcharts/highcharts",
+    "02dd9349aeb6f4cc9c98806120d917ed316b4c74"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-jqgh-w3cc-7jqw",
+  "cve": "CVE-2026-118243",
+  "published": "2026-10-28",
+  "eco": "npm",
+  "package": "@highcharts/dashboards",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Highcharts Dashboards: `__proto__` data table id writes sync listeners to `Object.prototype`",
+  "commits": [
+   [
+    "highcharts/highcharts",
+    "ade5a41a700212f09133223ca990a3737d1d9ec6"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-h895-cgqg-jf52",
+  "cve": "CVE-2026-114142",
+  "published": "2026-10-22",
+  "eco": "npm",
+  "package": "toml",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "toml-node: Prototype pollution: parsing a TOML document can write to Object.prototype",
+  "commits": [
+   [
+    "BinaryMuse/toml-node",
+    "609c873fffea0a27ebe5b4dd098eed2b3daf3606"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-c4qx-w738-7hr3",
+  "cve": "CVE-2026-114604",
+  "published": "2026-10-22",
+  "eco": "npm",
+  "package": "@graphql-tools/utils",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "GraphQL Tools: Prototype pollution in mergeIncrementalResult via non-primitive path segments",
+  "commits": [
+   [
+    "ardatan/graphql-tools",
+    "19f5b3373fd7ace0688d19950fc529ce8347952a"
+   ],
+   [
+    "ardatan/graphql-tools",
+    "20d36a5c6eb8fd5524420988e01a48618c450d70"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-m2m5-rw3w-cwmj",
+  "cve": "CVE-2026-113659",
+  "published": "2026-10-20",
+  "eco": "npm",
+  "package": "apostrophe",
+  "cwe": [
+   "CWE-79",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "ApostropheCMS: Client-side Prototype Pollution in apos.http.parseQuery leading to DOM-based XSS against authenticated users",
+  "commits": [
+   [
+    "apostrophecms/apostrophe",
+    "9500b8b0e1d630d5e07fbb5fd2c25ed0943845ce"
+   ],
+   [
+    "apostrophecms/apostrophe",
+    "f84fd41cbf6c22eb8d0008fc9c25df1f7130b350"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-j5rq-xfvr-p969",
+  "cve": "CVE-2026-113666",
+  "published": "2026-10-20",
+  "eco": "npm",
+  "package": "@apostrophecms/db-connect",
+  "cwe": [
+   "CWE-400",
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "ApostropheCMS: Authenticated projection-exclusion prototype-member deletion in @apostrophecms/db-connect causes process-wide denial of service",
+  "commits": [
+   [
+    "apostrophecms/apostrophe",
+    "9500b8b0e1d630d5e07fbb5fd2c25ed0943845ce"
+   ],
+   [
+    "apostrophecms/apostrophe",
+    "f84fd41cbf6c22eb8d0008fc9c25df1f7130b350"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-8hq7-ggx2-cc6m",
+  "cve": "CVE-2026-107301",
+  "published": "2026-10-08",
+  "eco": "npm",
+  "package": "msgpack5",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "msgpack5: Partial options disable prototype protection",
+  "commits": [
+   [
+    "mcollina/msgpack5",
+    "20e82600ac9462e679c8a45e5723315f21e2c774"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-97rh-rhh2-7vjv",
+  "cve": "CVE-2026-105858",
+  "published": "2026-10-07",
+  "eco": "npm",
+  "package": "payload",
+  "cwe": [
+   "CWE-94",
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Payload: Remote Code Execution through first-register",
+  "commits": [
+   [
+    "payloadcms/payload",
+    "e947fc4ba4a434f276d043386e501b1d14eda679"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-r488-j9vj-wx3q",
+  "cve": "CVE-2026-105857",
+  "published": "2026-10-07",
+  "eco": "npm",
+  "package": "@payloadcms/plugin-form-builder",
+  "cwe": [
+   "CWE-94",
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "Payload Form Builder has an RCE issue",
+  "commits": [
+   [
+    "payloadcms/payload",
+    "333b82b9f3e685fed6826c2e3270da79df8336c6"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-qf28-8hc6-vwrp",
+  "cve": "CVE-2026-105844",
+  "published": "2026-10-06",
+  "eco": "npm",
+  "package": "@payloadcms/plugin-import-export",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "Payload: Prototype pollution in Payload Import Export plugin",
+  "commits": [
+   [
+    "payloadcms/payload",
+    "a742140ab4fca3160f7f83e9e7d996552ffc3b5a"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-7mx3-vvmw-hjmv",
+  "cve": "CVE-2026-104852",
+  "published": "2026-10-05",
+  "eco": "npm",
+  "package": "@graphql-tools/utils",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "GraphQL Tools has prototype pollution in well-established utility function `mergeDeep`",
+  "commits": [
+   [
+    "ardatan/graphql-tools",
+    "0b9529f1988fd36186a7c106a6efe0356f1b7f2e"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-5gmw-xhrv-c9v3",
+  "cve": "CVE-2026-104848",
+  "published": "2026-10-05",
+  "eco": "npm",
+  "package": "tinypool",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "Tinypool: Prototype Pollution gadget in worker options leads to Remote Code Execution",
+  "commits": [
+   [
+    "tinylibs/tinypool",
+    "24df4e730e7d0857a6d226c9b58f8924227404fd"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-85c8-ppgw-ccpr",
+  "cve": "CVE-2026-104849",
+  "published": "2026-10-05",
+  "eco": "npm",
+  "package": "tinypool",
+  "cwe": [
+   "CWE-94",
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "Tinypool: Prototype Pollution Gadget to RCE in run() options",
+  "commits": [
+   [
+    "tinylibs/tinypool",
+    "f41411a3e23324c674f35a19a3240f7a7c40ffbf"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-mjw6-4jj6-33hc",
+  "cve": "CVE-2026-104183",
+  "published": "2026-10-05",
+  "eco": "npm",
+  "package": "stream-json",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "stream-json has a prototype pollution issue: Assembler writes this.current[this.key] on plain objects",
+  "commits": [
+   [
+    "uhop/stream-json",
+    "2f2d35bbb547306991ded6487a279154d865a358"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-3vgf-8m4q-q4qr",
+  "cve": "CVE-2026-92953",
+  "published": "2026-10-05",
+  "eco": "npm",
+  "package": "vm2",
+  "cwe": [
+   "CWE-913",
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "vm2: Default VM can mutate host TypedArray and ArrayBuffer intrinsics after the host-prototype pollution fix",
+  "commits": [
+   [
+    "patriksimek/vm2",
+    "92a10fca7b3ca63bb1574b6795540264f6805b30"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-gcgf-fh7c-8gf2",
+  "cve": "CVE-2026-103918",
+  "published": "2026-10-05",
+  "eco": "npm",
+  "package": "@orpc/zod",
+  "cwe": [
+   "CWE-915",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "@orpc/zod: Prototype injection in smart coercion",
+  "commits": [
+   [
+    "middleapi/orpc",
+    "26314dfb443237c495116c5794d3d30a7a22c570"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-67c8-pqhq-4rmx",
+  "cve": "CVE-2026-102992",
+  "published": "2026-10-01",
+  "eco": "npm",
+  "package": "piscina",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "piscina: Prototype-pollution gadget in ThreadPool.options allows RCE via execArgv / loadBalancer / env",
+  "commits": [
+   [
+    "piscinajs/piscina",
+    "0cb12fca37f526065b072592afe954574dcc656f"
+   ],
+   [
+    "piscinajs/piscina",
+    "2f69f67159a0e48b38fd61fa4a91c2fdc19fff72"
+   ],
+   [
+    "piscinajs/piscina",
+    "5be7bbb19e3787bb698862cd516121a578d690f7"
+   ],
+   [
+    "piscinajs/piscina",
+    "bebbda255c2981cecddd36b171b94be2fd41c9a6"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-j8rh-479h-cp32",
+  "cve": "CVE-2026-101904",
+  "published": "2026-09-30",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-74",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Axios: Header Injection via Inherited headers After Minimal Interceptor",
+  "commits": [
+   [
+    "axios/axios",
+    "d19040bda7a8be2f82c3c6e1a5bc03917daee39a"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-4hqw-qxg8-jxx2",
+  "cve": "CVE-2026-101900",
+  "published": "2026-09-30",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-74",
+   "CWE-693",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Axios: Fetch Adapter Header Injection via Inherited FormData getHeaders",
+  "commits": [
+   [
+    "axios/axios",
+    "d19040bda7a8be2f82c3c6e1a5bc03917daee39a"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-m8m8-qj5v-23w3",
+  "cve": "CVE-2026-101905",
+  "published": "2026-09-30",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-441",
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Axios: Node HTTP adapter prototype-pollution gadget allows request socket hijack via inherited createConnection",
+  "commits": [
+   [
+    "axios/axios",
+    "d19040bda7a8be2f82c3c6e1a5bc03917daee39a"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-vh66-26gq-q6x8",
+  "cve": "CVE-2026-101908",
+  "published": "2026-09-30",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Axios: Prototype pollution gadget in fetch adapter can alter outbound requests",
+  "commits": [
+   [
+    "axios/axios",
+    "d19040bda7a8be2f82c3c6e1a5bc03917daee39a"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-9fr6-4gfg-395g",
+  "cve": "CVE-2026-101902",
+  "published": "2026-09-30",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Axios: Prototype-Pollution Gadget in the Default Instance Allows Inherited Object.prototype.method to Override HTTP Method",
+  "commits": [
+   [
+    "axios/axios",
+    "d19040bda7a8be2f82c3c6e1a5bc03917daee39a"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-x97p-jq2g-jp4f",
+  "cve": "CVE-2026-101909",
+  "published": "2026-09-30",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Axios: Prototype Pollution Gadget in axios toFormData Options",
+  "commits": [
+   [
+    "axios/axios",
+    "d19040bda7a8be2f82c3c6e1a5bc03917daee39a"
+   ],
+   [
+    "axios/axios",
+    "d29be181f85f6fe93397a07b1f69606d9622637b"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-2mhw-wcx5-v3xj",
+  "cve": "CVE-2026-61834",
+  "published": "2026-09-28",
+  "eco": "npm",
+  "package": "scim-patch",
+  "cwe": [
+   "CWE-915",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "scim-patch: Mutation of Inherited Built-in Method Objects",
+  "commits": [
+   [
+    "thomaspoignant/scim-patch",
+    "c86474f7a9b16191d939f59ba94eca6c6e63044b"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-fx6f-382r-j72c",
+  "cve": "CVE-2026-57439",
+  "published": "2026-09-24",
+  "eco": "npm",
+  "package": "cyberchef",
+  "cwe": [
+   "CWE-79",
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "CyberChef: Prototype pollution in Series Chart operation",
+  "commits": [
+   [
+    "gchq/CyberChef",
+    "85db3be5d0096859b810f0e8d3e151d5dc9b948f"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-wr44-6hxh-3jwq",
+  "cve": "CVE-2026-90771",
+  "published": "2026-09-13",
+  "eco": "npm",
+  "package": "joi",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "joi messages compilation allows prototype replacement through __proto__ error codes",
+  "commits": [
+   [
+    "hapijs/joi",
+    "5b8333c9177e08b4ef4ed02903c2d657084e7afb"
+   ],
+   [
+    "hapijs/joi",
+    "1d2001cad9971327a62c9fd8eb1afec20cd784d2"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-6w3j-5fw6-r9vr",
+  "cve": "CVE-2026-84368",
+  "published": "2026-09-08",
+  "eco": "npm",
+  "package": "joi",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "low",
+  "summary": "joi: Prototype pollution via a `__proto__` language key in custom messages",
+  "commits": [
+   [
+    "hapijs/joi",
+    "8d0b808f3e874d28f9078f61b7742290989afb36"
+   ],
+   [
+    "hapijs/joi",
+    "90d07571923c90e3432a328fc041d1cda03d30fa"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-gg4h-3hg2-grpc",
+  "cve": "CVE-2026-84367",
+  "published": "2026-09-08",
+  "eco": "npm",
+  "package": "joi",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "low",
+  "summary": "joi: object().rename() with a template target can set the validated object's prototype",
+  "commits": [
+   [
+    "hapijs/joi",
+    "162f367aa178d2e1ebec8dc1164e5fe16536ddf6"
+   ],
+   [
+    "hapijs/joi",
+    "172ececa192feda532b743d77bc9d3e523d19b01"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-8cw4-87c7-c6xx",
+  "cve": "CVE-2026-85063",
+  "published": "2026-09-08",
+  "eco": "npm",
+  "package": "csv-parse",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "node-csv: Prototype replacement still reachable via columns path",
+  "commits": [
+   [
+    "adaltas/node-csv",
+    "eb4d1484589c976dcb977db8dd0b90e015a6f66e"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-v5mp-jgw5-2x6j",
+  "cve": "CVE-2026-63376",
+  "published": "2026-09-03",
+  "eco": "npm",
+  "package": "toml",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "toml-node: Prototype Pollution Leads to `Object.prototype` Corruption via `__proto__` Key-Path Desynchronization",
+  "commits": [
+   [
+    "BinaryMuse/toml-node",
+    "def6ab5ea99038c0dd482cd6af1745a6af8b4c44"
+   ],
+   [
+    "BinaryMuse/toml-node",
+    "dfaff662276adc38a2e03df3139f7119b0185463"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-p95v-992w-h6c3",
+  "cve": "CVE-2026-82404",
+  "published": "2026-09-03",
+  "eco": "npm",
+  "package": "@toon-format/toon",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "TOON: Prototype pollution when decoding untrusted TOON input",
+  "commits": [
+   [
+    "toon-format/toon",
+    "94a2b7560b2b5ed903a4d466a3bce8b13daa2660"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-vmg4-6gfg-83qx",
+  "cve": "CVE-2026-71553",
+  "published": "2026-09-02",
+  "eco": "npm",
+  "package": "apostrophe",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "ApostropheCMS: 2nd-order prototype pollution via PATCH leading to single-request persistent DoS",
+  "commits": [
+   [
+    "apostrophecms/apostrophe",
+    "5a3746aaed49761e171c2cbfe793267c959829fd"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-73wf-gq98-2v4g",
+  "cve": "CVE-2026-73088",
+  "published": "2026-09-01",
+  "eco": "npm",
+  "package": "browserslist",
+  "cwe": [
+   "CWE-248",
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Browserslist: Uncaught crash / prototype write via untrusted browserslist-stats.json custom stats (normalizeStats)",
+  "commits": [
+   [
+    "browserslist/browserslist",
+    "f9914ad9effc865ccc27d816255625890b31ca51"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-f4jp-rw7w-ccwg",
+  "cve": "CVE-2026-55451",
+  "published": "2026-08-20",
+  "eco": "npm",
+  "package": "gettext-converter",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "gettext-converter: Prototype pollution in js2i18next() via crafted translation keys",
+  "commits": [
+   [
+    "locize/gettext-converter",
+    "df90c3b93e51faef68891d97b626544f619c5b31"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-p28v-f755-9qrg",
+  "cve": "CVE-2026-73654",
+  "published": "2026-08-13",
+  "eco": "npm",
+  "package": "@trigger.dev/core",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Trigger.dev: Prototype pollution via run metadata operations → process-wide cross-tenant DoS",
+  "commits": [
+   [
+    "triggerdotdev/trigger.dev",
+    "6997aeb05e27d2db47f9eda01fdc8a17c81a1ae0"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-c4c3-pg64-4m4v",
+  "cve": "CVE-2026-71438",
+  "published": "2026-08-06",
+  "eco": "npm",
+  "package": "mermaid",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "low",
+  "summary": "Mermaid configuration APIs allow prototype pollution",
+  "commits": [
+   [
+    "mermaid-js/mermaid",
+    "2cd6dcf735533b323507e3e889ffdea870540b43"
+   ],
+   [
+    "mermaid-js/mermaid",
+    "c34b07a0815842327e70794d69b0c8c5a1e2a956"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-3rrr-jr9j-h3q3",
+  "cve": "CVE-2026-71437",
+  "published": "2026-08-06",
+  "eco": "npm",
+  "package": "mermaid",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Mermaid Architecture diagrams are vulnerable to prototype pollution",
+  "commits": [
+   [
+    "mermaid-js/mermaid",
+    "99af3fc35ef0a9a9c8c6314521344d67523ddccf"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-ff2p-hmqr-hxm4",
+  "cve": "CVE-2026-70610",
+  "published": "2026-08-05",
+  "eco": "npm",
+  "package": "electron",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Electron: contextBridge object copy honors prototype setters",
+  "commits": [
+   [
+    "electron/electron",
+    "17d5d26499cd279fab48f5f26527f8edc02a7713"
+   ],
+   [
+    "electron/electron",
+    "23a6efb714dec80e2cf45d3054d18d701162e4dd"
+   ],
+   [
+    "electron/electron",
+    "4ac50292d552fb510eb778392620c85308770a55"
+   ],
+   [
+    "electron/electron",
+    "5b699544cbbed51bedb7c60d75c8c42be5825737"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-6h5j-32cf-4253",
+  "cve": "CVE-2026-53609",
+  "published": "2026-07-31",
+  "eco": "npm",
+  "package": "apostrophe",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "Apostrophe has Server-Side Prototype Pollution in apos.util.set via patch operators that leads to process-wide authorization bypass",
+  "commits": [
+   [
+    "apostrophecms/apostrophe",
+    "5a88e9630cbbdde33154ef8abe7557ddf7be418b"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-5957-5c94-3v7w",
+  "cve": "CVE-2026-54756",
+  "published": "2026-07-31",
+  "eco": "npm",
+  "package": "jodit",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Jodit has prototype pollution via Jodit.configure() / ConfigMerge",
+  "commits": [
+   [
+    "xdan/jodit",
+    "d298397bc993793b17145806c15f7dae53f90104"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-mj3g-7xcc-x4vh",
+  "cve": "CVE-2026-54737",
+  "published": "2026-07-31",
+  "eco": "npm",
+  "package": "@phun-ky/defaults-deep",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "@phun-ky/defaults-deep Has a Prototype Pollution issue via Unsafe Recursive Property Merging",
+  "commits": [
+   [
+    "phun-ky/defaults-deep",
+    "807dba930f8718f9126cad59d949b8fd3539b059"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-vj5c-m527-mpff",
+  "cve": "CVE-2026-54639",
+  "published": "2026-07-28",
+  "eco": "npm",
+  "package": "style-dictionary",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Style Dictionary - Prototype Pollution in convertTokenData utility function",
+  "commits": [
+   [
+    "style-dictionary/style-dictionary",
+    "209085d9782cfc0783c4d983f3f1bb2c515954ec"
+   ],
+   [
+    "style-dictionary/style-dictionary",
+    "23b5e8dda143441f0d6b8e2b4222e2da98058bc5"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-3r53-75j5-3g7j",
+  "cve": "CVE-2026-73647",
+  "published": "2026-07-24",
+  "eco": "npm",
+  "package": "quasar",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Quasar: Prototype pollution in the extend() utility",
+  "commits": [
+   [
+    "quasarframework/quasar",
+    "d0a95d95ab3c29d13e1b8ba8c5e5025fd6ce35e7"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-664h-wqgq-64gw",
+  "cve": "CVE-2026-73562",
+  "published": "2026-07-24",
+  "eco": "npm",
+  "package": "mongoose",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Mongoose: Prototype pollution in mongoose update casting via __proto__-prefixed dotted path (Schema._getSchema/path getter)",
+  "commits": [
+   [
+    "Automattic/mongoose",
+    "f494b8430f9097fc70446d6949c8a42a27518e0b"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-c96f-x56v-gq3h",
+  "cve": "CVE-2026-47219",
+  "published": "2026-07-23",
+  "eco": "npm",
+  "package": "find-my-way",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "find-my-way: DDoS with HTTP2",
+  "commits": [
+   [
+    "delvedor/find-my-way",
+    "cfe3fd6168b5ac1594c0820fb83fce251a533fc1"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-gcfj-64vw-6mp9",
+  "cve": "CVE-2026-67320",
+  "published": "2026-07-20",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-200",
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "Axios Node HTTP adapter can use an inherited proxy after interceptor config cloning",
+  "commits": [
+   [
+    "axios/axios",
+    "1417285c69344bbcc6420a021f67dee0c6fedb2d"
+   ],
+   [
+    "axios/axios",
+    "32fc489632377d214db55bfa4e2c48486a7d7ce2"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-7q8q-rj6j-mhjq",
+  "cve": "CVE-2026-67319",
+  "published": "2026-07-20",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Axios: Nested axios option objects can consume polluted prototype values",
+  "commits": [
+   [
+    "axios/axios",
+    "1417285c69344bbcc6420a021f67dee0c6fedb2d"
+   ],
+   [
+    "axios/axios",
+    "32fc489632377d214db55bfa4e2c48486a7d7ce2"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-mmx7-hfxf-jppx",
+  "cve": "CVE-2026-67316",
+  "published": "2026-07-20",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Axios: Prototype pollution gadgets can alter axios request construction",
+  "commits": [
+   [
+    "axios/axios",
+    "1417285c69344bbcc6420a021f67dee0c6fedb2d"
+   ],
+   [
+    "axios/axios",
+    "32fc489632377d214db55bfa4e2c48486a7d7ce2"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-jfj6-75fj-8934",
+  "cve": "CVE-2026-59876",
+  "published": "2026-07-20",
+  "eco": "npm",
+  "package": "protobufjs",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "protobufjs: Text Format string map parsing can mutate returned map object prototype",
+  "commits": [
+   [
+    "protobufjs/protobuf.js",
+    "9f97fe413072d3beb52c74e62d88ea8adc9444d8"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-xj6q-8x83-jv6g",
+  "cve": "CVE-2026-67314",
+  "published": "2026-07-20",
+  "eco": "npm",
+  "package": "axios",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "medium",
+  "summary": "Axios: Prototype pollution auth subfields can inject Basic auth",
+  "commits": [
+   [
+    "axios/axios",
+    "32fc489632377d214db55bfa4e2c48486a7d7ce2"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-28xv-ph75-77wh",
+  "cve": "CVE-2026-54335",
+  "published": "2026-07-14",
+  "eco": "npm",
+  "package": "@feathersjs/commons",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "low",
+  "summary": "Prototype pollution in @feathersjs/commons _.merge via JSON-parsed __proto__",
+  "commits": [
+   [
+    "feathersjs/feathers",
+    "28b3c03c63bdbff53115fdaa46c56980e7942acc"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-qcm7-3vpr-hj5h",
+  "cve": "CVE-2026-48795",
+  "published": "2026-06-30",
+  "eco": "npm",
+  "package": "@adonisjs/bodyparser",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "@adonisjs/bodyparser has an incomplete fix for CVE-2026-25754",
+  "commits": [
+   [
+    "adonisjs/bodyparser",
+    "40e1c71f958cffb74f6b91bed6630dca979062ed"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-9v98-6g37-x9g6",
+  "cve": "CVE-2026-49252",
+  "published": "2026-06-26",
+  "eco": "npm",
+  "package": "@deepstream/server",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "deepstream is vulnerable to prototype pollution",
+  "commits": [
+   [
+    "deepstreamIO/deepstream.io",
+    "54b8e2958a98df444b5b5d9a66e22872afd84e44"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-2933-q333-qg83",
+  "cve": "CVE-2026-48713",
+  "published": "2026-06-25",
+  "eco": "npm",
+  "package": "i18next-fs-backend",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "i18next-fs-backend vulnerable to prototype pollution via crafted missing-key string",
+  "commits": [
+   [
+    "i18next/i18next-fs-backend",
+    "3ab0448087da6935a40117f904b7457281f963f4"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-f49m-vf83-692w",
+  "cve": "CVE-2026-48714",
+  "published": "2026-06-25",
+  "eco": "npm",
+  "package": "i18next-http-middleware",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "i18next-http-middleware: MissingKeyHandler does not reject keys whose segments contain prototype-polluting names",
+  "commits": [
+   [
+    "i18next/i18next-http-middleware",
+    "7c6d26f137d3e940b8d229ca148bca38845faf49"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-9m6g-wc8r-q59c",
+  "cve": "CVE-2026-48170",
+  "published": "2026-06-22",
+  "eco": "npm",
+  "package": "scim-patch",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "critical",
+  "summary": "scimPatch vulnerable to prototype pollution via unfiltered keys in patch",
+  "commits": [
+   [
+    "thomaspoignant/scim-patch",
+    "260f9cd2ac5ceac3976978850bb47dcb391720f6"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-hp36-v28f-w3r4",
+  "cve": "CVE-2026-55091",
+  "published": "2026-06-19",
+  "eco": "npm",
+  "package": "flat-to-nested",
+  "cwe": [
+   "CWE-915",
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "flat-to-nested: Prototype pollution in flat-to-nested convert() via __proto__ parent/id key",
+  "commits": [
+   [
+    "joaonuno/flat-to-nested-js",
+    "680a5ebe1194edda16fa93baaa56ff14fe0e3d7f"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-qjx8-664m-686j",
+  "cve": "CVE-2026-46625",
+  "published": "2026-05-21",
+  "eco": "npm",
+  "package": "js-cookie",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "JavaScript Cookie: Per-instance prototype hijack in assign() enables cookie-attribute injection",
+  "commits": [
+   [
+    "js-cookie/js-cookie",
+    "eb3c40e89731e99b8970faaf35ddad249c6c0020"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-cmxg-94mg-jq94",
+  "cve": "CVE-2026-45325",
+  "published": "2026-05-18",
+  "eco": "npm",
+  "package": "@tmlmobilidade/utils",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "@tmlmobilidade/utils has prototype pollution in its setValueAtPath",
+  "commits": [
+   [
+    "tmlmobilidade/go",
+    "b10505baa7ba0701f830a05f3007c0a6bdd00eb7"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-xp7r-j8r6-j9h3",
+  "cve": "CVE-2026-45302",
+  "published": "2026-05-18",
+  "eco": "npm",
+  "package": "parse-nested-form-data",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "parse-nested-form-data has Prototype Pollution via `__proto__` in FormData field names",
+  "commits": [
+   [
+    "milamer/parse-nested-form-data",
+    "527ad58eb486e32438f7198fb88315c20449d792"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-m2hg-wjq3-28wq",
+  "cve": "CVE-2026-46510",
+  "published": "2026-05-18",
+  "eco": "npm",
+  "package": "form-data-objectizer",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": "form-data-objectizer: Prototype pollution in form-data-objectizer via bracket-notation form keys",
+  "commits": [
+   [
+    "kaspernj/form-data-objectizer",
+    "7c54b99408e6e9cd6533b7245bf197dadc2a2dbc"
+   ]
+  ]
+ },
+ {
+  "cat": "B_protopollution",
+  "ghsa": "GHSA-j4fx-xxwh-2485",
+  "cve": "CVE-2026-8657",
+  "published": "2026-05-16",
+  "eco": "npm",
+  "package": "jsondiffpatch",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "severity": "high",
+  "summary": " jsondiffpatch patch APIs are vulnerable to prototype pollution",
+  "commits": [
+   [
+    "benjamine/jsondiffpatch",
+    "381c0125efab49f6f0dbc08317d01d55717672af"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-2p5w-cvg5-gc5c",
+  "cve": "CVE-2026-0603",
+  "published": "2026-01-23",
+  "eco": "maven",
+  "package": "org.hibernate:hibernate-core",
+  "cwe": [
+   "CWE-89"
+  ],
+  "severity": "high",
+  "summary": "Hibernate vulnerable to SQL Injection",
+  "commits": [
+   [
+    "hibernate/hibernate-orm",
+    "3f820fdf16ee4d1f556bc73b259625416d703048"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-w27m-rmmf-g5w4",
+  "cve": "CVE-2026-54348",
+  "published": "2026-08-18",
+  "eco": "composer",
+  "package": "froxlor/froxlor",
+  "cwe": [
+   "CWE-89"
+  ],
+  "severity": "high",
+  "summary": "Froxlor: Second-Order SQL Injection via `Admins.add` `ipaddress` Parameter Allows Full Database Exfiltration",
+  "commits": [
+   [
+    "froxlor/froxlor",
+    "a1eaca5a1601c8a30e00814a4fc73ad0c185f89e"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-8f2v-2qhj-gfwg",
+  "cve": "CVE-2026-52771",
+  "published": "2026-07-09",
+  "eco": "composer",
+  "package": "yeswiki/yeswiki",
+  "cwe": [
+   "CWE-89"
+  ],
+  "severity": "high",
+  "summary": "YesWiki: Second-Order SQL Injection in Page Delete API via Unescaped Page Tag (`ApiController::deletePage`)",
+  "commits": [
+   [
+    "YesWiki/yeswiki",
+    "23d3cc124613b9428ab963b31807c08879a9c631"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-89v6-j5x6-cmj3",
+  "cve": "CVE-2026-52763",
+  "published": "2026-07-09",
+  "eco": "composer",
+  "package": "yeswiki/yeswiki",
+  "cwe": [
+   "CWE-89",
+   "CWE-1287"
+  ],
+  "severity": "medium",
+  "summary": "YesWiki: SQL injection via the `recentchanges` action `period` argument leads to arbitrary DB read",
+  "commits": [
+   [
+    "YesWiki/yeswiki",
+    "5da27474c3ee62270c8a6b9d7055d494cdbd38e5"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-65p8-9433-jpcp",
+  "cve": "CVE-2026-52762",
+  "published": "2026-07-09",
+  "eco": "composer",
+  "package": "yeswiki/yeswiki",
+  "cwe": [
+   "CWE-1336"
+  ],
+  "severity": "high",
+  "summary": "YesWiki: Authenticated (Admin) Server-Side Template Injection to Remote Code Execution via Bazar Semantic Templates",
+  "commits": [
+   [
+    "YesWiki/yeswiki",
+    "89462f1577a8a1fe7fcff75e77b5058a74d8047b"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-vc6p-m6vx-6cwq",
+  "cve": "CVE-2026-75506",
+  "published": "2026-11-18",
+  "eco": "go",
+  "package": "github.com/OliveTin/OliveTin",
+  "cwe": [
+   "CWE-74",
+   "CWE-78"
+  ],
+  "severity": "medium",
+  "summary": "OliveTin: Second-Order OS Command Injection via shellAfterCompleted",
+  "commits": [
+   [
+    "OliveTin/OliveTin",
+    "4ef86abee7aac4e4ec4a3200c7ca491ca3501065"
+   ],
+   [
+    "OliveTin/OliveTin",
+    "e5d29b68da66fd7f99072d6afd336dee2c28876c"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-x67c-8pwr-m8g3",
+  "cve": "CVE-2026-72807",
+  "published": "2026-09-03",
+  "eco": "go",
+  "package": "github.com/siyuan-note/siyuan/kernel",
+  "cwe": [
+   "CWE-89",
+   "CWE-1336"
+  ],
+  "severity": "high",
+  "summary": "SiYuan: Second-order SSTI to arbitrary SQL via attribute-view template column (queryBlocks): malicious imported package executes SQL on victim kernel",
+  "commits": [
+   [
+    "siyuan-note/siyuan",
+    "0a176345e02a0d19bdc7762e50e0b92002087d20"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-q2vg-7qgx-x5fc",
+  "cve": "CVE-2026-72811",
+  "published": "2026-09-03",
+  "eco": "go",
+  "package": "github.com/siyuan-note/siyuan/kernel",
+  "cwe": [
+   "CWE-89"
+  ],
+  "severity": "critical",
+  "summary": "SiYuan: SQL injection in backlink/mention search via unescaped stored and client input (publish mode): first-order (client keyword) and second-order (stored document title) breakout on read-write handle",
+  "commits": [
+   [
+    "siyuan-note/siyuan",
+    "1a5b3431d5ab3036b19c1cc79486fedd6906fb57"
+   ]
+  ]
+ },
+ {
+  "cat": "C_secondorder",
+  "ghsa": "GHSA-qf6p-p7ww-cwr9",
+  "cve": "CVE-2026-52806",
+  "published": "2026-06-23",
+  "eco": "go",
+  "package": "gogs.io/gogs",
+  "cwe": [
+   "CWE-77"
+  ],
+  "severity": "critical",
+  "summary": "Gogs vulnerable to RCE via git rebase --exec argument injection in pull request merge",
+  "commits": [
+   [
+    "gogs/gogs",
+    "a9dbafbfd8e1020bacc626420238c01d75d03364"
+   ]
+  ]
+ }
+]

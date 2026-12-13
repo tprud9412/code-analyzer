@@ -22,7 +22,7 @@ def _q(s: str) -> str:
 
 def apply(g) -> None:
     F = _Fw(g)
-    for step in (F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.ruby, F.native, F.prefix_guards, F.prefix_middlewares):
+    for step in (F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.stdio_rpc, F.ruby, F.native, F.prefix_guards, F.prefix_middlewares):
         try:
             step()
         except Exception as ex:  # noqa: BLE001  (한 프레임워크 규칙 실패가 전체 분석을 막지 않게)
@@ -956,6 +956,56 @@ class _Fw:
                 for e in g.entries_in_file(repo, file):
                     if re.match(rf"^\s*{inner}\.Handle(Func)?\(", e.get("code") or ""):
                         self.note(e, f"auth_wrapper({wrap} → {inner})")
+
+    # ------------------------------------------------------------------ 표준입력 JSON-RPC (MCP stdio 서버 등)
+    @staticmethod
+    def _rpc_vars(body: str) -> set:
+        """json.Unmarshal(x, &req) / dec.Decode(&req) 의 req (문자열 스캔)"""
+        out = set()
+        for key in ("json.Unmarshal(", ".Decode("):
+            p = body.find(key)
+            while p != -1:
+                e = body.find(chr(10), p)
+                seg = body[p + len(key):e if e != -1 else len(body)][:200]
+                q = seg.rfind("&")
+                if q != -1 and (key == "json.Unmarshal(" or q == 0):
+                    k = q + 1
+                    while k < len(seg) and (seg[k].isalnum() or seg[k] == "_"):
+                        k += 1
+                    if k > q + 1 and seg[k:k + 1] == ")":
+                        out.add(seg[q + 1:k])
+                p = body.find(key, p + 1)
+        return out
+
+    def stdio_rpc(self):
+        """표준입력에서 한 줄씩 읽어 JSON 으로 풀고 그 요청을 넘겨 부르는 루프 (Go). 요청을 받는 함수가 진입점이다 —
+        요청 내용은 상대 프로세스(MCP 클라이언트 = 모델)가 정한다. 프레임워크 이름이 아니라 읽기 → 풀기 → 넘기기 모양으로 찾는다."""
+        g = self.g
+        for (repo, file), fns in list(self.by_file.items()):
+            if not file.endswith(".go") or file.endswith("_test.go"):
+                continue
+            lines = self.lines(repo, file)
+            for f in fns:
+                if not f.get("end_line") or f.get("kind") == "file":
+                    continue
+                body = chr(10).join(lines[f["line"] - 1:f["end_line"]])
+                if "tdin" not in body or not ("NewScanner(" in body or "NewDecoder(" in body or "NewReader(" in body):
+                    continue
+                vs = self._rpc_vars(body)
+                if not vs:
+                    continue
+                for c in self.calls_by_file.get((repo, file), []):
+                    if c.get("caller") != f["id"] or not c.get("args"):
+                        continue
+                    if not any((a.get("text") or "").strip().lstrip("&*").split(".")[0] in vs for a in c["args"]):
+                        continue
+                    if c["name"] in ("Unmarshal", "Decode", "Println", "Printf", "Errorf", "Sprintf", "Marshal"):
+                        continue
+                    for hid in g.by_name.get((repo, c["name"]), [])[:2]:
+                        h = g.funcs.get(hid)
+                        if h and h.get("lang") == "go" and h["id"] != f["id"]:
+                            self.add(hid, "MCP", f"stdio:{c['name']}", "stdio-rpc", h["file"], h["line"], c.get("code") or "",
+                                     "표준입력 JSON-RPC 요청 처리 (요청 내용은 상대 프로세스가 정함)")
 
     # ------------------------------------------------------------------ C / C++
     _C_MAIN = ("main", "wmain", "_tmain", "WinMain", "wWinMain")

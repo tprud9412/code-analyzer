@@ -380,9 +380,11 @@ rule("py-imagemath", "CODE", "critical", "python", ["eval", "unsafe_eval", "lamb
 # 보안 값(토큰·비밀번호·솔트·인증 코드 …)을 만드는 맥락에서만: 표본 추출·셔플·시뮬레이션의 random 은 약점이 아니다.
 # 실수 분포 함수(uniform/gauss/…)는 지터·시뮬레이션용이라 뺀다. 지터/백오프/지연 계산과 확률 비교(random() < 0.1)도 보안 난수가 아니다
 rule("py-weak-random", "CONFIG", "low", "python", ["random", "randint", "randrange", "choice", "choices", "shuffle", "sample",
-                                                     "getrandbits", "randbytes"],
+                                                     "getrandbits", "randbytes", "uniform", "normalvariate", "gauss", "triangular",
+                                                     "betavariate", "expovariate", "gammavariate", "lognormvariate", "vonmisesvariate",
+                                                     "paretovariate", "weibullvariate"],
      recv=r"^(random|rnd|np\.random|numpy\.random)$",
-     nocode=r"SystemRandom|secrets\.|[Jj]itter|[Bb]ackoff|[Dd]elay|sleep\(|random\(\) *[<>]=? *[01]?\.[0-9]", fnctx=r"(?i)token|secret|passw|pwd|nonce|salt|otp|session|csrf|api_?key|auth|verif|reset|invite|captcha|cookie|signature|_key|key_|uuid|credential|activation|_code|_pin",
+     nocode=r"SystemRandom|secrets\.|[Jj]itter|[Bb]ackoff|[Dd]elay|sleep\(|random\(\) *[<>]=? *[01]?\.[0-9]", fnctx=r"(?i)token|secret|passw|pwd|nonce|salt|otp|session|csrf|api_?key|auth|verif|reset|invite|captcha|cookie|signature|_key|key_|uuid|credential|activation|_code|_pin|keygen|hexdigest|b64encode",
      always=True)
 # GDAL/OGR: 속성 필터·SQL 을 문자열로 조립 (OGR SQL 방언 인젝션, CWE-89/943)
 rule("py-ogr-sql", "SQLI", "high", "python", ["SetAttributeFilter", "ExecuteSQL"], concat=True)

@@ -1041,3 +1041,36 @@ cve5 에서 놓친 38건: 후보는 있으나 다른 함수 16, 탈락에만 15,
 - `CACHE_VERSION` 165.
 - cve6 Kubeshark (CVE-2026-129235) 를 읽고 만든 것이다. 수정 전 정답 줄 (`cmd/mcpRunner.go:904`) 이 PATH 후보로 올라오지만
   수정 후 (919행) 에도 남는다 — `O_NOFOLLOW` 와 경로 검사가 충분한지는 판단하지 못한다.
+
+## 28. d74 — 회귀 12종 복구, K&R 추출, 셸 인용 누락 (CVE 세트 전체 실행은 진행 중)
+
+**회귀 12종을 이 PC 에서 처음 돌렸다** (`bench/` 데이터 + 기준 `H:/ca-bench/ca_push` = b5f3c50). CVE 세트에서만 "잃은 것 0"을 확인하고 넣은
+후보 감축 필터들이 실습 앱 벤치에서는 정답을 잃고 있었다: real2 -1, real4 -2, real5 -1, real6 -2, real7 -5, vnseed -1, OWASP Python 약한 난수 99 → 19.
+**커밋 전에 `score_cmp2.sh` 도 돌려야 한다.**
+
+| 벤치 | 기준 | 수정 전 | d74 |
+|---|---|---|---|
+| real2 / real4 | 48/61, 66/71 | 47, 64 | 48, 66 |
+| real5 / real6 / real7 | 69/69, 48/67, 41/59 | 68, 46, 36 | 68, 46, 38 |
+| real3 / real8 | 56/64, 41/66 | 같음 | 같음 |
+| r10 / OWASP Java | 100%, 오탐 0 | 같음 | 같음 |
+| vnseed / OWASP Python | 11/12, 100% | 10, 82.3% | 11, 100% |
+
+고친 것:
+- 저우선 강등 예외 (`candidates.py`): RACE 는 쓰기 근처에 SQL 상대 갱신(`SET x = x - ?`)이 있으면 대기열에 남긴다 (전체 세트 저우선 RACE 약 2,100개 중 1건만 해당).
+  약한 난수는 그 문장에서 해시로 감싸거나 token·otp·salt 등에 대입되면 남긴다 (저우선 82개 중 11개).
+- `py-weak-random`: 결과 변수가 같은 함수 뒤 줄에서 세션·쿠키·토큰 맥락에 쓰이면 탐지 (`_ctx_later_use`), 분포 함수 이름 복구.
+- `frameworks.py` `handler_table()`: JS/TS 에서 요청 처리 함수가 같은 파일의 객체 리터럴에서 요청 값으로 함수를 골라 부르면 표의 함수가 진입점.
+- `trace.py` `_declared_taint_param()`: 호출자 없는 함수라도 sink 에 닿는 매개변수 이름이 user_input·userPath·untrusted 류면 입력원으로 본다.
+
+남은 차이 6건: real5 타인 비밀번호 변경·real7 debug 엔드포인트·real7 평문 비밀번호·real6 저장형 XSS 는 기준의 적중이 우연 (파일+유형 채점).
+real7 `rand.py` (맥락 없는 난수), real6 `dsvw.py` (튜플 대입 람다), real7 역할 검사 없는 기능 (되살리면 후보 약 240개 증가라 기각) 은 실제로 놓친다.
+
+C/C++ (cve7 의 less CVE-2022-48624 를 읽고 만듦):
+- `extract_native.py`: 옛 방식(K&R) 정의의 매개변수와 자료형을 읽는다. `#if` 블록 안에서 '선언 + 블록'으로 읽히는 K&R 정의도 함수로 묶는다.
+- 규칙 `c-shell-quote-deviation`: printf 식으로 조립한 명령을 popen/system (또는 감싼 함수) 에 넘기는데, 저장소의 다른 2곳 이상은 quote/escape 로
+  감싸고 이 함수만 문자열 매개변수를 그대로 넣는다. less 는 수정 전에만 잡힌다.
+- C-Kermit (CVE-2026-129121), MPD (CVE-2026-49128) 는 규칙 대상이 아니라 스킬 시트로 넘김.
+
+cve3·cve4 (d59 → d72): cve3 14 → 14, cve4 11 → 15, 놓침 0. cve4 수정 후에도 남음 11 → 14.
+**미완**: d74 의 cve2 회귀·cve7·cve6 재실행 (메모리 부족으로 세 번 중단). 결과가 나오면 여기에 덧붙인다. `CACHE_VERSION` 168.

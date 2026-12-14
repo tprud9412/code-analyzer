@@ -11,6 +11,7 @@ SITE="${SITE:-$CA/.venv/Lib/site-packages}"
 [ -d "$SITE" ] || SITE="$BENCH/../.venv/Lib/site-packages"
 export PYTHONIOENCODING=utf-8
 DEV=${DEV:-ca_dev18}
+D="${DATA:-$BENCH}"                            # 회귀 벤치 소스 (저장소 bench/ 에 들어 있다)
 run() { # side bench src
   if [ $1 = base ]; then d="$S/ca_push"; else d="$S/$DEV"; fi
   o="$S/bench_out/sc_${1}_$2"; rm -rf "$o"
@@ -20,17 +21,17 @@ run() { # side bench src
 score() { # side bench
   o="$S/bench_out/sc_${1}_$2"
   case $2 in
-    real) "$V" "$S/eval_real.py" "$o" 2>&1 | grep -E "MISS|FP|전체|총" | tail -3 ;;
-    real2|real3) n=${2#real}; "$V" "$S/eval_r$n.py" "$o" 2>&1 | grep -E "전체|MISS" | tail -3 ;;
-    real4|real5|real6|real7|real8) n=${2#real}; "$V" "$S/eval_r$n.py" "$o" 2>&1 | grep -E "전체|점수|MISS|FP" | tail -3 ;;
-    r10) "$V" "$BENCH/eval_strict.py" juliet "$o" "$S/r10" 2>&1 | tail -3 ;;
-    vnseed) "$V" "$BENCH/eval_strict.py" seeds "$o" "$S/vnseed/grp/vulnerable-node/sast/seeds" 2>&1 | tail -3 ;;
-    owjava) "$V" "$BENCH/owasp_score.py" "$S/ext/BenchmarkJava/expectedresults-1.2.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
-    owpy) "$V" "$BENCH/owasp_score.py" "$S/ext/BenchmarkPython/expectedresults-0.1.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
+    real) "$V" "$BENCH/eval_real.py" "$o" 2>&1 | grep -E "MISS|FP|전체|총" | tail -3 ;;
+    real2|real3) n=${2#real}; "$V" "$BENCH/eval_r$n.py" "$o" 2>&1 | grep -E "전체|MISS" | tail -3 ;;
+    real4|real5|real6|real7|real8) n=${2#real}; "$V" "$BENCH/eval_r$n.py" "$o" 2>&1 | grep -E "전체|점수|MISS|FP" | tail -3 ;;
+    r10) "$V" "$BENCH/eval_strict.py" juliet "$o" "$D/r10" 2>&1 | tail -3 ;;
+    vnseed) "$V" "$BENCH/eval_strict.py" seeds "$o" "$D/vnseed/grp/vulnerable-node/sast/seeds" 2>&1 | tail -3 ;;
+    owjava) "$V" "$BENCH/owasp_score.py" "$D/ext/BenchmarkJava/expectedresults-1.2.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
+    owpy) "$V" "$BENCH/owasp_score.py" "$D/ext/BenchmarkPython/expectedresults-0.1.csv" "$o" 2>&1 | grep -E "전체|overall|TOTAL|평균" | tail -3 ;;
   esac
 }
 for b in ${BENCHES:-real real2 real3 real4 real5 real6 real7 real8 r10 vnseed owjava owpy}; do
-  src="$S/$b"; [ $b = owjava ] && src="$S/owasp/java"; [ $b = owpy ] && src="$S/owasp/py"
+  src="$D/$b"; [ $b = owjava ] && src="$D/owasp/java"; [ $b = owpy ] && src="$D/owasp/py"
   [ -n "$NOBASE" ] || run base $b "$src"
   run dev $b "$src"
   echo "== $b"; echo "  base: $(score base $b | tr '\n' ' ')"; echo "  dev : $(score dev $b | tr '\n' ' ')"

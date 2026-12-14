@@ -22,7 +22,7 @@ def _q(s: str) -> str:
 
 def apply(g) -> None:
     F = _Fw(g)
-    for step in (F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.stdio_rpc, F.ruby, F.native, F.prefix_guards, F.prefix_middlewares):
+    for step in (F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.stdio_rpc, F.handler_table, F.ruby, F.native, F.prefix_guards, F.prefix_middlewares):
         try:
             step()
         except Exception as ex:  # noqa: BLE001  (한 프레임워크 규칙 실패가 전체 분석을 막지 않게)
@@ -1006,6 +1006,74 @@ class _Fw:
                         if h and h.get("lang") == "go" and h["id"] != f["id"]:
                             self.add(hid, "MCP", f"stdio:{c['name']}", "stdio-rpc", h["file"], h["line"], c.get("code") or "",
                                      "표준입력 JSON-RPC 요청 처리 (요청 내용은 상대 프로세스가 정함)")
+
+    # ------------------------------------------------------------------ 처리기 표 (JS/TS)
+    @staticmethod
+    def _table_lookup(line: str):
+        """'v = T[x]' 또는 'T[x](' 에서 (받는 변수 또는 '', 표 이름). 표 이름은 단순 식별자여야 한다."""
+        i = line.find("[")
+        while i > 0:
+            j = i
+            while j > 0 and (line[j - 1].isalnum() or line[j - 1] in "_$"):
+                j -= 1
+            t = line[j:i]
+            k = line.find("]", i)
+            if t and not t[0].isdigit() and k > i + 1 and (j == 0 or line[j - 1] not in ".'" + chr(34)):
+                inner = line[i + 1:k].strip()
+                if inner and inner[0] not in "0123456789'`" + chr(34):
+                    if line[k + 1:k + 2] == "(":
+                        return "", t
+                    head = line[:j].rstrip()
+                    if head.endswith("=") and not head.endswith(("==", "!=", "<=", ">=")):
+                        v = head[:-1].rstrip().split()[-1] if head[:-1].strip() else ""
+                        if v.replace("_", "a").replace("$", "a").isalnum():
+                            return v, t
+            i = line.find("[", i + 1)
+        return None
+
+    def handler_table(self):
+        """요청 처리 함수가 같은 파일의 객체 리터럴에서 요청 값으로 함수를 골라 부른다 (RPC 메서드 표·명령 표):
+        handler = methods[name]; handler(params).  표에 든 함수는 그 경로의 진입점이다 — 인자는 요청에서 온다."""
+        g = self.g
+        for (repo, file), fns in list(self.by_file.items()):
+            if not file.endswith((".js", ".mjs", ".cjs", ".ts")):
+                continue
+            ents = [f for f in fns if f["id"] in g.entries and f.get("end_line")]
+            if not ents:
+                continue
+            lines = self.lines(repo, file)
+            calls = self.calls_by_file.get((repo, file), [])
+            for e in ents:
+                found = {}
+                for n in range(e["line"], min(e["end_line"], len(lines)) + 1):
+                    r = self._table_lookup(lines[n - 1])
+                    if r:
+                        found.setdefault(r[1], set()).add(r[0] or r[1])
+                for table, vs in found.items():
+                    if not any(c["name"] in vs and not c.get("recv") and e["line"] <= c["line"] <= e["end_line"] for c in calls):
+                        continue
+                    start = next((n for n, ln in enumerate(lines, 1) if n < e["line"] and
+                                  ln.replace(" ", "").replace(chr(9), "").endswith(table + "={") and
+                                  ln.lstrip().startswith(("var ", "let ", "const ", table))), None)
+                    if start is None:
+                        continue
+                    depth, end = 0, None
+                    for n in range(start, len(lines) + 1):
+                        depth += lines[n - 1].count("{") - lines[n - 1].count("}")
+                        if depth <= 0:
+                            end = n
+                            break
+                    if end is None or end >= e["line"]:
+                        continue
+                    members = [f for f in fns if f.get("kind") == "function" and start < f["line"] <= end and f.get("end_line")]
+                    members = [f for f in members if not any(o is not f and o["line"] <= f["line"] and f["end_line"] <= o["end_line"]
+                                                             and (o["line"], o["end_line"]) != (f["line"], f["end_line"]) for o in members)]
+                    ent = g.entries[e["id"]]
+                    for f in members[:60]:
+                        if f["id"] in g.entries or not f.get("params"):
+                            continue
+                        self.add(f["id"], ent.get("method") or "ANY", f"{ent.get('path') or '/'}#{f['name']}", ent.get("framework") or "table",
+                                 file, f["line"], lines[f["line"] - 1].strip(), f"요청 값으로 고르는 처리기 표 {table}[…] 의 함수")
 
     # ------------------------------------------------------------------ C / C++
     _C_MAIN = ("main", "wmain", "_tmain", "WinMain", "wWinMain")

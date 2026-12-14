@@ -202,15 +202,58 @@ def _local_source_only(c: dict) -> bool:
     return bool(srcs) and all(t.startswith(_LOCAL_SRC) for t in srcs)
 
 
-def _low_tier(c: dict) -> str:
+_SECRET_LHS = ("token", "secret", "passw", "pwd", "nonce", "salt", "otp", "session", "csrf", "apikey", "api_key", "key", "captcha",
+               "code", "pin")
+_HASH_WRAP = ("hashlib", "hexdigest", "md5(", "sha1(", "sha256(", "b64encode", "hmac")
+
+
+def _secret_statement(c: dict) -> bool:
+    """약한 난수가 바로 그 문장에서 비밀값이 된다: 해시·인코딩으로 감싸거나 (sha256(str(random…))), 대입받는 이름이 token·otp·salt·key 등."""
+    code = (((c.get("evidence") or [{}])[0].get("code")) or "").lower()
+    if any(h in code for h in _HASH_WRAP):
+        return True
+    head = code.split("=", 1)[0] if "=" in code else ""
+    if not head.strip() or head.rstrip().endswith(("!", "<", ">")) or "(" in head:
+        return False
+    return any(w in head.strip().split()[-1] for w in _SECRET_LHS)
+
+
+def _relative_update(g, c: dict) -> bool:
+    """쓰기 가운데 SQL 의 상대 갱신 (SET balance = balance - ?) 이 있다: 잔액·재고·횟수를 여러 문장으로 옮기는 코드라
+    트랜잭션 없이 중간에 실패하거나 겹치면 값이 어긋난다. '잠금이 안 보인다'뿐인 후보와 달리 근거가 있다."""
+    for e in c.get("evidence") or []:
+        if e.get("kind") != "data-write" or not e.get("file"):
+            continue
+        try:
+            ls = g._file_lines(e.get("repo") or c["repo"], e["file"]) or []
+        except Exception:
+            ls = []
+        ln = e.get("line") or 1
+        for raw in ls[max(0, ln - 12):ln + 1]:
+            low = raw.lower()
+            if "set " not in low and "update" not in low:
+                continue
+            parts = low.replace("`", "").replace('"', " ").split("=")
+            for i in range(len(parts) - 1):
+                l, r = parts[i].split(), parts[i + 1].split()
+                if l and len(r) >= 2 and r[0].isidentifier() and l[-1].split(".")[-1] == r[0] and r[1][:1] in ("+", "-"):
+                    return True
+    return False
+
+
+def _low_tier(c: dict, g=None) -> str:
     """검토 대기열에서 빼 candidates_low.json 으로 보낼 이유(없으면 빈 문자열). 지우는 게 아니라 뒤로 미룬다.
     세 검증 세트(163개 저장소)에서 후보만으로 채점했을 때 이 분류를 빼도 잃는 정답이 없었고, 후보는 30~40% 줄었다.
     RACE·설정 위생은 정답표에 해당 유형이 없어 측정되지 않은 판단이다 (표본을 읽어 보고 정함)."""
     t, f = c.get("type"), c.get("facts") or {}
     if t == "RACE":
+        if g is not None and _relative_update(g, c):
+            return ""
         return "동시성 추정 (잠금이 안 보인다는 것 외에 근거 없음)"
     if t == "INJECTION":
         if f.get("sev") == "low":
+            if "weak-random" in (f.get("rule") or "") and _secret_statement(c):
+                return ""
             return "영향이 낮은 유형 (존재 확인·반복 횟수 등)"
         if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG"):
             return "설정 위생 점검 (약한 해시·쿠키 속성·로그 등, 값 추적 없음)"
@@ -314,7 +357,7 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     out = _merge_same_function(out)
     low = []
     for c in out:
-        why = _low_tier(c)
+        why = _low_tier(c, g)
         if why:
             c["tier"], c["tier_reason"] = "low", why
             low.append(c)

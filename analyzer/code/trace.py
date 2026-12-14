@@ -1214,6 +1214,27 @@ def _lib_parser_param(g, sink: dict) -> bool:
     return "public" in head or "protected" in head
 
 
+_TAINT_WORD = ("untrusted", "tainted", "attacker")
+_TAINT_AFTER_USER = ("input", "path", "url", "file", "data", "supplied", "controlled", "provided")
+
+
+def _declared_taint_param(r: dict) -> bool:
+    """호출자 없는 함수의 sink 에 닿는 매개변수 이름이 '사용자 입력'이라고 적혀 있다 (user_input, userPath, untrusted…).
+    작성자가 외부 값이라고 밝힌 것이므로 호출 경로가 없어도 입력원으로 본다 (이름으로 함수를 고르는 동적 호출, 공개 API)."""
+    steps = ((r.get("paths") or [{}])[0] or {}).get("steps") or [{}]
+    fl = (steps[0] or {}).get("flow") or ""
+    if not fl.startswith("파라미터"):
+        return False
+    for raw in fl[len("파라미터"):].split(" / ")[0].split(","):
+        n = raw.split("(")[0].strip().lower().replace("_", "")
+        if any(w in n for w in _TAINT_WORD):
+            return True
+        i = n.find("user")
+        if i >= 0 and n[i + 4:].startswith(_TAINT_AFTER_USER):
+            return True
+    return False
+
+
 def _no_caller_result(t, sink: dict) -> dict:
     fn = t.g.funcs[sink["fid"]]
     step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
@@ -1293,6 +1314,7 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
                 drop = {"reason": "외부 입력이 닿는 경로를 찾지 못함 (상수·내부 값만 도달하거나 호출자 없음)"}
             if r and s.get("require_source") and not r.get("source_confirmed") and \
                     not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER") and \
+                    not (r.get("verdict") == "NO_CALLER" and _declared_taint_param(r)) and \
                     not (r.get("verdict") == "SANITIZED" and r.get("sanitized_paths")):
                 # SANITIZED = 외부 입력이 살균을 거쳐 도달 → 소스가 있었던 경우라 감사 기록으로 남긴다
                 # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지) — 판정 요약은 보관

@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "165"
+CACHE_VERSION = "168"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2119,7 +2119,7 @@ class Graph:
                             pass
                     if re.search(r["unless_file"], file_code[key]) and self._guard_applies(fn, call, r["unless_file"], file_code[key]):
                         continue
-                if r.get("fnctx") and not S._rx(r["fnctx"]).search(call["code"] + " " + fn["name"] + " " + (fn.get("cls") or "")):
+                if r.get("fnctx") and not S._rx(r["fnctx"]).search(call["code"] + " " + fn["name"] + " " + (fn.get("cls") or ""))                         and not self._ctx_later_use(fn, call, r["fnctx"]):
                     continue                    # 호출 줄·함수/클래스 이름에 해당 맥락이 있을 때만 (예: 보안 값 생성)
                 if r.get("if_repo") and not self._repo_build_match(fn["repo"], r["if_repo"]):
                     continue
@@ -2205,6 +2205,7 @@ class Graph:
         self._wp_missing_capability_sinks()
         self._deviant_unchecked_sinks()
         self._c_archive_extract_sinks()
+        self._c_shell_quote_deviation()
         self._php_owner_check_sinks()
         self._clone_known_vuln_sinks()
         self._redirect_weak_prefix_sinks()
@@ -2319,6 +2320,26 @@ class Graph:
             except OSError:
                 cache[k] = []
         return cache[k]
+
+    def _ctx_later_use(self, fn: dict, call: dict, ctx: str) -> bool:
+        """호출 결과를 받은 변수가 같은 함수의 뒤 줄에서 그 맥락(세션·쿠키·토큰 등)에 쓰인다:
+        value = str(random.random()) … session[cookie] = value"""
+        code = call.get("code") or ""
+        head = code.split("=", 1)[0].strip() if "=" in code else ""
+        if not head or not head.replace("_", "a").isalnum() or head[0].isdigit():
+            return False
+        ls = self._file_lines(fn["repo"], fn["file"]) or []
+        rx = S._rx(ctx)
+        for ln in ls[call["line"]:min(fn.get("end_line") or len(ls), call["line"] + 30)]:
+            i = ln.find(head)
+            while i >= 0:
+                before, after = ln[i - 1:i] if i else "", ln[i + len(head):i + len(head) + 1]
+                if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
+                    if rx.search(ln):
+                        return True
+                    break
+                i = ln.find(head, i + 1)
+        return False
 
     def _fn_src(self, fn: dict) -> str:
         ls = self._file_lines(fn["repo"], fn["file"])
@@ -5566,6 +5587,69 @@ class Graph:
             n += 1
         if n:
             print(f"[graph] 압축 항목 이름 검사 없는 풀기 {n}개")
+
+    # C/C++: 셸 명령을 printf 식으로 조립해 popen/system (또는 그것을 감싼 저장소 함수) 에 넘기는데, 같은 저장소의 다른 곳은
+    # 끼워 넣는 값을 quote/escape 함수로 감싸고 이 함수만 매개변수를 그대로 끼워 넣는다 (CWE-78).
+    _SHQ_EXEC = frozenset(("popen", "system", "_popen", "_wpopen", "_wsystem"))
+    _SHQ_STR = ("char*", "wchar_t*", "gchar*", "TCHAR*", "WCHAR*")
+
+    def _c_shell_quote_deviation(self) -> None:
+        by: dict = {}
+        for c in self.calls:
+            by.setdefault(c.get("caller"), []).append(c)
+        wrap: dict = {}
+        for fid, cs in by.items():
+            fn = self.funcs.get(fid)
+            if not fn or fn.get("lang") not in ("c", "cpp") or fn.get("kind") == "file":
+                continue
+            ps = fn.get("params") or []
+            if any(c["name"] in self._SHQ_EXEC and c.get("args") and (c["args"][0].get("text") or "").strip() in ps for c in cs):
+                wrap.setdefault(fn["repo"], set()).add(fn["name"].split("::")[-1])
+        sites: dict = {}
+        for fid, cs in by.items():
+            fn = self.funcs.get(fid)
+            if not fn or fn.get("lang") not in ("c", "cpp") or fn.get("kind") == "file":
+                continue
+            names = self._SHQ_EXEC | wrap.get(fn["repo"], set())
+            ex = [c for c in cs if c["name"] in names and c.get("args") and not c.get("recv")]
+            if not ex:
+                continue
+            qn = {c["name"] for c in cs if "quote" in c["name"].lower() or "escape" in c["name"].lower()}
+            compact = None
+            for e in ex:
+                v = (e["args"][0].get("text") or "").strip()
+                fm = [c for c in cs if "printf" in c["name"].lower() and c["line"] <= e["line"] and c.get("args")
+                      and (c["args"][0].get("text") or "").strip() == v]
+                if not v.isidentifier() or not fm:
+                    continue
+                pc = max(fm, key=lambda c: c["line"])
+                texts = [(a.get("text") or "").strip() for a in pc["args"][1:]]
+                if compact is None:
+                    compact = "".join((self._fn_src(fn) or "").split())
+                quoted = any(q + "(" in t for t in texts for q in qn)
+                for t in texts:
+                    i = compact.find(t + "=") if t.isidentifier() else -1
+                    while i >= 0 and not quoted:
+                        quoted = any(q + "(" in compact[i + len(t) + 1:i + len(t) + 40] for q in qn)
+                        i = compact.find(t + "=", i + 1)
+                pt = fn.get("param_types") or {}
+                plain = [t for t in texts if t in (fn.get("params") or []) and pt.get(t) in self._SHQ_STR]
+                sites.setdefault(fn["repo"], []).append((fid, fn, pc, e, quoted, plain, bool(qn)))
+        n = 0
+        for repo, ss in sites.items():
+            if sum(1 for x in ss if x[4]) < 2:
+                continue                               # 인용해서 넣는 것이 이 저장소의 관례라고 볼 만큼(2곳 이상) 있어야 한다
+            for fid, fn, pc, e, quoted, plain, has_q in ss:
+                if quoted or has_q or not plain or self._NONPROD_PATH.search(fn["file"]):
+                    continue
+                self.sinks.append({"fid": fid, "rule": "c-shell-quote-deviation", "cat": "CMDI", "sev": "high", "file": fn["file"],
+                                   "line": pc["line"], "repo": repo, "args": [], "local_proof": True,
+                                   "code": (pc.get("code") or "")[:200],
+                                   "detail": f"매개변수 {', '.join(plain[:3])} 를 인용 없이 셸 명령에 끼워 넣어 {e['name']}() 로 실행한다 — "
+                                             "이 저장소의 다른 곳은 quote/escape 함수로 감싼다 (CWE-78)"})
+                n += 1
+        if n:
+            print(f"[graph] 인용 없이 조립한 셸 명령 {n}개")
 
     def _wp_missing_capability_sinks(self) -> None:
         n = 0

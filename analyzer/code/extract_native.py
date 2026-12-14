@@ -100,7 +100,7 @@ def _unwrap_decl(d: Node | None):
     return None, indirect, arr, func
 
 
-def _c_params(self, plist: Node | None):
+def _c_params(self, plist: Node | None, knr: bool = False):
     params, ptypes = [], {}
     variadic = valist = False
     if plist is None:
@@ -108,6 +108,12 @@ def _c_params(self, plist: Node | None):
     for p in plist.children:
         if p.type in ("variadic_parameter", "..."):
             variadic = True
+            continue
+        if p.type == "identifier":                    # 옛 방식 정의 f(a, b) int a; char *b; { … } — 자료형은 뒤따르는 선언에 있다
+            params.append(_t(p, self.src))
+            continue
+        if knr and p.type == "parameter_declaration" and p.child_by_field_name("declarator") is None:
+            params.append(_t(p, self.src).strip())    # 선언으로 잘못 읽힌 옛 방식 정의: 이름이 자료형 자리에 들어가 있다
             continue
         if p.type not in ("parameter_declaration", "optional_parameter_declaration", "variadic_parameter_declaration"):
             continue
@@ -815,12 +821,31 @@ def _fmt_like(fname: str, pname: str) -> bool:
     return "fmt" in p or "format" in p or "printf" in fname.lower()
 
 
-def _c_function(self, node: Node, name: str, plist: Node | None, kind: str, cls: dict | None):
-    params, ptypes, variadic, valist = _c_params(self, plist)
+def _knr_types(self, node: Node, params: list, ptypes: dict) -> None:
+    """옛 방식 정의의 매개변수 선언 (char *a; int b;) 에서 자료형을 채운다"""
+    for d in node.children:
+        if d.type != "declaration":
+            continue
+        tt = _t(d.child_by_field_name("type"), self.src)
+        for x in d.children_by_field_name("declarator"):
+            nm, indirect, arr, func = _unwrap_decl(x)
+            if nm is not None and _t(nm, self.src) in params:
+                ptypes[_t(nm, self.src)] = _c_type(tt, indirect or arr is not None or func is not None)
+
+
+def _c_function(self, node: Node, name: str, plist: Node | None, kind: str, cls: dict | None, body: Node | None = None):
+    params, ptypes, variadic, valist = _c_params(self, plist, knr=body is not None)
+    if params and not ptypes:
+        _knr_types(self, node, params, ptypes)
     if cls is not None:
         self._cls_stack.append(cls)
     fn = self.new_function(name, node, params, kind=kind, param_types=ptypes)
-    body = node.child_by_field_name("body")
+    ctx_node = node
+    if body is not None:
+        fn["end_line"] = body.end_point[0] + 1
+        ctx_node = body
+    else:
+        body = node.child_by_field_name("body")
     fn["has_body"] = body is not None
     if variadic and params and ptypes.get(params[-1]) in ("char*", "wchar_t*", "gchar*", "TCHAR*", "WCHAR*") and             (_fmt_like(name, params[-1]) or
              (body is not None and any(v in _t(body, self.src) for v in _VPRINTF))):    # 본문이 v*printf 로 넘김
@@ -830,7 +855,7 @@ def _c_function(self, node: Node, name: str, plist: Node | None, kind: str, cls:
     if body is not None:
         self._fn_stack.append(fn)
         st = self.__dict__.setdefault("_c_ctx", [])
-        st.append({"node": node, "arrays": {}, "sizes": {}, "variadic": variadic, "valist": valist})
+        st.append({"node": ctx_node, "arrays": {}, "sizes": {}, "variadic": variadic, "valist": valist})
         try:
             for ch in node.children:
                 if ch.type == "field_initializer_list":           # K(int a) : m(a) {}
@@ -891,6 +916,31 @@ def _c_declaration(self, node: Node) -> None:
                 self.add_call(d, tt.split("::")[-1].strip(), "new", vals, kind="new")
             val = vals[0] if vals else None
         self.add_assign(name, val, line, vtype if vtype[:1].isupper() else "")
+
+
+def _knr_definition(self, node: Node) -> bool:
+    """전처리 블록 안의 옛 방식 정의는 '선언 + 뒤따르는 블록'으로 읽힌다:  static FILE *f(cmd) char *cmd; { … }
+    파일 범위에서 자료형 없는 매개변수를 가진 함수 선언 바로 뒤에 블록이 오면 함수 정의로 묶는다."""
+    if not self._fn_stack or self._fn_stack[-1].get("kind") != "file" or self._cls_stack:
+        return False
+    body = node.next_named_sibling
+    while body is not None and body.type == "comment":
+        body = body.next_named_sibling
+    if body is None or body.type != "compound_statement":
+        return False
+    ds = node.children_by_field_name("declarator")
+    if len(ds) != 1:
+        return False
+    nm, _ind, _arr, func = _unwrap_decl(ds[0])
+    if nm is None or nm.type != "identifier" or func is None:
+        return False
+    plist = func.child_by_field_name("parameters")
+    ps = [p for p in (plist.children if plist is not None else []) if p.is_named and p.type != "comment"]
+    if not ps or any(p.type != "parameter_declaration" or p.child_by_field_name("declarator") is not None for p in ps):
+        return False
+    self.__dict__.setdefault("_knr_bodies", set()).add((body.start_byte, body.end_byte))
+    _c_function(self, node, _t(nm, self.src)[:80], plist, "function", None, body=body)
+    return True
 
 
 def visit_c(self: FileExtractor, node: Node):
@@ -961,9 +1011,13 @@ def visit_c(self: FileExtractor, node: Node):
     if ty in ("preproc_def", "preproc_function_def", "preproc_include", "comment"):
         return
     if ty == "declaration":
+        if _knr_definition(self, node):
+            return
         _c_declaration(self, node)
         self.visit_children(node, self.visit_c)
         return
+    if ty == "compound_statement" and (node.start_byte, node.end_byte) in self.__dict__.get("_knr_bodies", ()):
+        return                                        # 바로 앞 선언과 묶어 함수로 이미 처리했다
     if ty == "assignment_expression":
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         l0 = _strip(left)

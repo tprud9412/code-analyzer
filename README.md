@@ -4,7 +4,7 @@
 **위험 함수(sink) → 호출 체인 역추적 → 진입점 → 게이트웨이/Ingress → 외부** 경로를
 단계마다 근거(파일:라인, 코드, 연결 이유, 신뢰도)와 함께 보여주는 도구. LLM 을 사용하지 않는다.
 
-지원 언어: Java, PHP, Python, TypeScript, JavaScript (Node)
+지원 언어: Java, PHP, Python, TypeScript, JavaScript (Node), Go, Kotlin, Swift, C#, Ruby, C/C++, 셸 스크립트
 
 ## 빠른 시작 (macOS)
 
@@ -68,6 +68,55 @@ sh install.sh                                   # macOS / Linux
 .\install.ps1                                   # Windows
 .\.venv\Scripts\python.exe tests\e2e.py
 ```
+
+### 내부망(인터넷 없는 PC)에 들여놓기
+
+설치와 분석은 인터넷 없이 된다. pip 은 `vendor/wheels/` 만 보고 (`--no-index`), 분석기는 실행 중에 외부로 접속하지 않는다.
+
+**들고 들어갈 것**
+
+| 무엇 | 비고 |
+|---|---|
+| 이 저장소 폴더 전체 | 외부 PC 에서 `git clone` 한 폴더를 그대로, 또는 GitHub 의 "Download ZIP". `vendor/wheels/` 가 반드시 포함돼야 한다 |
+| Python 3.10~3.14 설치 파일 | 내부망 PC 에 Python 이 없을 때만. python.org 의 Windows 설치 파일(.exe) / macOS 패키지(.pkg), 또는 사내 배포본 |
+| (선택) git | 없어도 된다. 없으면 커밋 전 키 검사 훅만 켜지지 않는다 |
+
+용량을 줄이려면 `bench/` (약 140MB, 회귀 벤치 데이터) 는 빼도 된다 — 분석에는 쓰이지 않는다. `.venv/`, `output/`, `repos/` 는 옮기지 않는다 (PC 마다 새로 만든다).
+
+**내부망 PC 에서**
+
+```powershell
+# Windows (PowerShell)
+.\install.ps1
+.\.venv\Scripts\python.exe tests\wheels_test.py     # 필요한 wheel 이 다 있는지 (네트워크 사용 안 함)
+.\.venv\Scripts\python.exe tests\e2e.py             # 마지막 줄 "통과"
+.un.ps1 D:\workepos
+```
+```bash
+# macOS / Linux
+sh install.sh
+.venv/bin/python tests/wheels_test.py
+.venv/bin/python tests/e2e.py
+sh run.sh ~/work/repos
+```
+
+- PowerShell 이 스크립트 실행을 막으면: `powershell -ExecutionPolicy Bypass -File .\install.ps1`
+- 지원 플랫폼: Windows x64, macOS (Apple Silicon·Intel), Linux x86_64 (glibc 2.17 이상). **Linux ARM64 와 Alpine(musl) 용 wheel 은 들어 있지 않다.**
+- 컴파일러·Node·Java 는 필요 없다. 분석 대상 소스를 빌드하지 않는다.
+- AI 검증(선택 기능)만 LLM 주소가 필요하다. 내부망에 LLM 이 없으면 쓰지 않으면 되고, 나머지 기능은 그대로 동작한다. 키는 `~/.code-analyzer/settings.env` 에만 둔다.
+
+**패키지를 추가·갱신할 때 (인터넷 되는 PC 에서)**
+
+`requirements.txt` 에 패키지를 추가했으면 wheel 도 같이 넣어야 내부망 설치가 된다. 플랫폼별로 받는다:
+
+```bash
+for plat in win_amd64 macosx_11_0_arm64 macosx_10_9_x86_64 manylinux2014_x86_64 manylinux_2_28_x86_64; do
+  python -m pip download --no-deps --only-binary=:all: --platform $plat --python-version 3.12 --implementation cp       -d vendor/wheels "<패키지>"
+done
+python tests/wheels_test.py        # 빠진 플랫폼·Python 버전이 있으면 FAIL 로 알려 준다
+```
+
+`abi3` 가 아닌 패키지(PyYAML, orjson, tree-sitter 본체)는 `--python-version` 을 3.10~3.14 로 바꿔 가며 각각 받는다.
 
 ## 사용법
 

@@ -122,6 +122,7 @@ OBJECT = (
     (("command", "shellarg", "arg", "argv", "shell", "cmd"), "cmdi.argument"),
     (("class", "classname", "typename", "subtype", "basetype", "deserializ", "unmarshal", "converter"), "deser.allowlist"),
     (("origin", "referer", "referrer", "csrf", "cors"), "config.cors"),
+    (("response", "redirect", "serializ"), "validation.type-confusion"),
 )
 BARE = {"escape": "sqli.escape-insufficient", "quote": "cmdi.argument", "sanitize": "validation.check-use-mismatch", "unentity": "xxe.partial-hardening",
         "unescape": "validation.check-use-mismatch", "unmarshal": "deser.native", "readobject": "deser.native", "readresolve": "deser.native",
@@ -139,6 +140,10 @@ def grid_sections(norm: str) -> dict:
     for a in AUTH_NAME:
         if a in norm:
             return {"authn.token-verify": a, "authz.missing-check": a}
+    if "key" in norm and any(k in norm for k in ("cache", "hash", "memo", "options")) and len(norm) > 8:
+        return {"validation.check-use-mismatch": "캐시·해시 키를 만드는 함수"}       # 키가 서로 다른 입력을 같게 보면 검사가 통째로 건너뛰어진다
+    if norm.startswith("fasthash") or any(k in norm for k in ("withpathprefix", "bypathprefix", "withprefix", "byprefix")):
+        return {"validation.prefix-suffix": "접두어·해시로 대상을 고르는 함수"}
     verb = next((v for v in DECIDE + TRANSFORM if norm.startswith(v) and len(norm) > len(v) + 2), "")
     if not verb:
         return {}

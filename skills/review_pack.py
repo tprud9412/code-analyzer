@@ -69,6 +69,30 @@ class Src:
         self.root = root
         self._t: dict = {}
         self._sp: dict = {}
+        self._rs: dict = {}
+
+    def resolve(self, rel: str, repo: str = "") -> str:
+        """분석 결과의 경로를 이 소스 폴더 기준 경로로 맞춘다. 분석기는 경로를 '분석한 폴더' 기준으로 적으므로, 팩을 만들 때 준 소스 폴더가
+        레포 하나(또는 그 위·아래 폴더)면 앞부분이 어긋난다. 그대로 → 앞 폴더를 하나씩 떼어 봄 → 레포 이름을 붙여 봄 순서로 실제 파일을 찾는다.
+        못 찾으면 빈 문자열 (조용히 버리지 않도록 호출하는 쪽이 센다)."""
+        rel = str(rel or "").replace(chr(92), "/").lstrip("./")
+        key = (rel, repo)
+        hit = self._rs.get(key)
+        if hit is not None:
+            return hit
+        tries = [rel]
+        parts = rel.split("/")
+        tries += ["/".join(parts[i:]) for i in range(1, len(parts))]
+        rp = str(repo or "").replace(chr(92), "/").strip("/")
+        if rp:
+            tries += [rp + "/" + rel, rp.split("/")[-1] + "/" + rel]
+        out = ""
+        for t in tries:
+            if t and (self.root / t).is_file():
+                out = t
+                break
+        self._rs[key] = out
+        return out
 
     def lines(self, rel: str) -> list:
         if rel not in self._t:
@@ -315,8 +339,16 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
     STAGES.clear()
     items = []
 
+    lost = STAGES.setdefault("경로", {"분석 결과의 경로를 소스 폴더에서 못 찾음": 0, "경로를 맞춰 찾음": 0})
+
     def rel_of(c):
-        return str(c.get("file") or "").replace("\\", "/")
+        raw = str(c.get("file") or "").replace("\\", "/")
+        got = src.resolve(raw, str(c.get("repo") or ""))
+        if raw and not got:
+            lost["분석 결과의 경로를 소스 폴더에서 못 찾음"] += 1
+        elif got != raw:
+            lost["경로를 맞춰 찾음"] += 1
+        return got
 
     cands = load_json(analysis / "candidates.json", [])
     cands = cands if isinstance(cands, list) else cands.get("candidates", [])
@@ -332,7 +364,11 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                           "why": f"후보 {c.get('key')} [{c.get('cat') or c.get('type')}] {c.get('priority', '')} — {str(ev)[:220]}"})
     if only == "A":
         return items
-    have = FS.load_candidates([str(analysis / "candidates.json")])
+    have = {}
+    for c in cands:                                        # find_sinks 가 '이미 후보인 줄' 을 빼는 데 쓰는 표도 맞춘 경로로 만든다
+        f = src.resolve(str(c.get("file") or ""), str(c.get("repo") or "")) if isinstance(c, dict) else ""
+        if f:
+            have.setdefault(f, []).append(int(c.get("line") or 0))
     taken = {(i["file"], i["line"]) for i in items}
     calls = Calls(src)
     st = STAGES.setdefault("B1", {"목록": 0, "상수·바인딩으로만 만들어짐": 0, "호출자가 전부 고정값": 0, "출처 불명(뒤로 미룸)": 0, "외부·설정·매개변수에서 옴": 0})
@@ -371,7 +407,9 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 continue
             if d.get("stage") != "trace" or d.get("cat") not in HIGH or not d.get("file"):
                 continue
-            f = str(d["file"]).replace("\\", "/")
+            f = rel_of(d)
+            if not f:
+                continue
             low_f = f.lower()
             if any(("/" + x + "/") in ("/" + low_f) for x in FV.SKIP_DIR) or (f, int(d.get("line") or 0)) in taken:
                 continue
@@ -777,6 +815,10 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
     idx = L.load()
     src = Src(root)
     items = collect(src, analysis, idx, only, wide)
+    miss = STAGES.get("경로", {}).get("분석 결과의 경로를 소스 폴더에서 못 찾음", 0)
+    if miss:
+        print(f"[review_pack] 경고: 분석 결과의 경로 {miss}개를 소스 폴더 {root} 에서 찾지 못했다 — 소스 폴더가 분석한 폴더와 같은 레포인지 확인할 것",
+              file=sys.stderr)
     packs, left = build(src, items, max_a, budget, max_lines, batch_lines)
     files = all_files(root)
     call = callers(src, files, packs) if out else {}

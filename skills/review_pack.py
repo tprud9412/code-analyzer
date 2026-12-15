@@ -139,8 +139,8 @@ class Src:
 # 검사가 보여도 버리지 않는다 — 그 검사가 거절로 이어지는지는 문자열로 알 수 없다(분기용 비교를 허용 목록으로 잘못 읽어 정답을 버린 적이 있다).
 # 값이 목록에 있는지 묻는 꼴만 근거에 적어 AI 가 그 줄부터 보게 한다.
 MEMBER = ("in_array(", ".includes(", "switch(", "notin(", "in(", "in[", "in{")
-EXTERNAL = ("$_get", "$_post", "$_request", "$_cookie", "$_server", "req.", "request", "params", "query", "body", "header", "argv", "getenv",
-            "environ", "config", "setting", "option", "input", "form", "cookie", "session", "gpc_get", "args", "payload")
+EXTERNAL = ("$_get", "$_post", "$_request", "$_cookie", "$_server", "req.", "request", "params", "query", "body", "header",
+            "config", "setting", "option", "input", "form", "cookie", "session", "gpc_get", "payload")
 
 
 def idents(piece: str) -> list:
@@ -345,7 +345,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
         if verdict == "const":
             st["상수·바인딩으로만 만들어짐"] += 1
             continue
-        if r["cat"] == "PROTO" and r["where"].startswith("새 객체") and verdict != "external":
+        if r["cat"] == "PROTO" and r["where"].startswith("새 객체") and verdict != "external" and "." not in r["piece"]:
             st["새 객체 쓰기인데 키가 밖에서 오는지 확인 안 됨"] = st.get("새 객체 쓰기인데 키가 밖에서 오는지 확인 안 됨", 0) + 1
             continue                                        # 한 단계 쓰기는 키가 외부에서 올 때만 의미가 있다
         st["외부·설정·매개변수에서 옴" if verdict == "external" else "출처 불명(뒤로 미룸)"] += 1
@@ -418,10 +418,24 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
     return items
 
 
+DEV_DIR = (".github/", "scripts/", "hack/", "ci/", "benchmarks/", "benchmark/", "examples/", "example/", "docs/", "demo/", "demos/",
+           "fixtures/", "samples/", "sample/", "tools/dev/", "devtools/", "e2e/", "playground/")
+
+
+def is_dev_path(rel: str) -> bool:
+    """제품에 실려 나가지 않는 개발·빌드·예제 폴더인가. 여기 코드는 운영자 본인이 돌리는 것이라 외부 입력 경계가 없다."""
+    low = "/" + rel.lower()
+    return any(("/" + d) in low for d in DEV_DIR)
+
+
 def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_lines: int = 700) -> tuple:
     groups: dict = {}
     for it in items:
         if not it["file"] or not src.lines(it["file"]):
+            continue
+        if it["kind"] != "A" and is_dev_path(it["file"]):
+            STAGES.setdefault("B", {}).setdefault("개발·예제 폴더라 뺌", 0)
+            STAGES["B"]["개발·예제 폴더라 뺌"] += 1
             continue
         s, e, nm = src.enclosing(it["file"], it["line"] or 1)
         g = groups.setdefault((it["file"], s), {"file": it["file"], "start": s, "end": e, "name": nm, "items": []})
@@ -538,6 +552,12 @@ GUIDE = """# 검토 팩 사용법 (먼저 읽는다)
 `batch_NN.md` 하나에 묶음(`# P001 …`)이 여러 개 있다. 묶음 하나 = 함수 하나.
 **묶음마다 `할 일` 의 번호를 순서대로 하고, 번호마다 답을 적는다.** 건너뛰지 않는다. 저장소 전체를 훑지 않는다.
 
+**외부가 정할 수 있는 값**이란: 요청(경로·쿼리·본문·헤더·쿠키), 다른 서버의 응답, 처리 대상으로 받은 파일·아카이브·저장소의 **내용**,
+DB·캐시에 저장됐다가 다시 읽히는 값, 다른 사용자가 바꿀 수 있는 설정, 라이브러리 공개 함수의 인자.
+**아닌 것** — 이것이 출처면 문제가 아니다: 도구를 실행하는 사람이 명령줄에 직접 준 경로·옵션, 그 사람만 바꾸는 환경변수·설정 파일,
+도구 자신의 설치 폴더, `.git` 폴더 안의 파일, 테스트·빌드·예제 스크립트, 코드에 적힌 상수.
+또 **넘을 경계가 있어야** 문제다: 누구나 볼 수 있게 만든 공개 데이터를 인증 없이 읽는 것, 원래 하라고 만든 기능을 그대로 쓰는 것은 문제가 아니다.
+
 규칙 5개:
 1. 답은 줄 번호로 한다. "문제없어 보인다", "안전해 보인다" 는 답이 아니다. 막는 줄을 못 찾았으면 "없음" 이라고 적는다.
 2. 발췌에 없는 것(값이 오는 곳, 불리는 함수 본문, 호출자)이 필요하면 묶음 머리에 적힌 파일을 열어 그 부분만 읽는다.
@@ -546,8 +566,9 @@ GUIDE = """# 검토 팩 사용법 (먼저 읽는다)
    - "저장소 밖의 무언가가 막아 줄 것이다" (프록시, 외부 서비스, 호출하는 쪽)
    - "호출자가 없다" (라이브러리의 공개 함수는 호출자가 밖에 있다)
    - 검사가 있지만 결과를 쓰지 않는다 (만료 시각을 읽기만 함, 실패해도 `return` 없음, 값이 없으면 검사를 건너뜀)
-4. **적은 것과 결론이 어긋나면 안 된다.** steps 에 "검사 없음", "따라간다", "건너뛴다", "통과한다", "다른 위험 동작에 닿는다" 를 적었으면
-   결론은 `OK`·`FP` 가 될 수 없다 — `FINDING`·`TP`·`UNSURE` 중 하나다.
+4. **적은 것과 결론이 어긋나면 안 된다.** 값이 위에서 정의한 "외부가 정할 수 있는 값" 이고 steps 에 "검사 없음", "따라간다", "건너뛴다", "통과한다",
+   "다른 위험 동작에 닿는다" 를 적었으면 결론은 `OK`·`FP` 가 될 수 없다 — `FINDING`·`TP`·`UNSURE` 중 하나다.
+   반대로 값의 출처가 "아닌 것" 목록에 있으면 막는 줄이 없어도 `OK`·`FP` 다(출처를 줄 번호로 적는다).
 5. 결론은 묶음 끝의 `결론 규칙` 대로만 낸다. 권한이 필요해도(관리자만 바꿀 수 있는 설정 등) 규칙대로 내고, 필요한 권한은 `why` 에 적는다.
 
 ## 답 — 이 폴더에 `answers_NN.json` (NN = 받은 batch 번호). 묶음마다 한 항목, 빠짐없이.
@@ -583,6 +604,16 @@ def steps_for(g: dict, idx: dict) -> tuple:
     it = its[0]
     k, cat = it["kind"], it["cat"]
     lines = ", ".join(str(x) for x in sorted({i["line"] for i in its if i["kind"] == k})[:6])
+    if k == "A" and cat in ("AUTHZ", "AUTH", "IDOR", "STATE_SKIP", "MASS_ASSIGN"):
+        return ([f"{lines}행의 진입점이 하는 일을 적는다: 무엇을 읽는가 / 무엇을 바꾸는가(쓰기·삭제·실행·외부 요청).",
+                 "그 데이터·동작이 **누구의 것**인지 적는다: 모두에게 공개된 것 / 로그인한 사용자 각자의 것 / 특정 조직·역할의 것 / 서버 자신의 것.",
+                 "호출자가 누구인지 확인하는 줄(인증)과, 그 호출자가 **이 대상**에 권한이 있는지 확인하는 줄(소유자·조직·역할 비교)의 번호를 적는다. "
+                 "미들웨어·데코레이터·라우터 그룹에 있으면 그 파일과 줄. 없으면 \"없음\".",
+                 "요청의 식별자(id, 사용자 이름, 조직, 경로)를 남의 것으로 바꿔 보내면 어디서 거절되는지 줄 번호로 적는다. 없으면 \"없음\".",
+                 "같은 요청 값이 이 함수에서 **다른 위험 동작**(서버가 보내는 요청, 파일, 명령, 역직렬화, SQL)에 닿는지 적는다."],
+                "2번이 \"모두에게 공개된 것\" 이고 1번이 읽기뿐이면 `FP`(공개 데이터를 인증 없이 읽는 것은 문제가 아니다). "
+                "2번이 누군가의 것인데 3번이나 4번이 \"없음\" 이면 `TP`. 3·4번에 줄이 있으면 `FP`(줄 번호를 why 에). "
+                "5번에서 닿으면 그 분류로 `TP`/`UNSURE`. 미들웨어를 이 저장소에서 확인하지 못했으면 `UNSURE`.")
     if k == "A":
         return ([f"{lines}행의 위험 호출을 적고, 그 **인자를 전부** 나열한다(파일 이름뿐 아니라 폴더를 만든 조각, 주소의 각 부분도).",
                  "인자마다 값이 처음 생기는 줄을 적는다: 요청·매개변수·다른 서버 응답·저장된 값·설정 / 상수.",
@@ -620,9 +651,10 @@ def steps_for(g: dict, idx: dict) -> tuple:
                  "그 변수가 값을 받는 줄을 전부 적는다. 매개변수면 부르는 곳이 무엇을 넘기는지도 적는다.",
                  "위험 호출에 닿기 전에 그 값을 거절하거나 바꾸는 줄의 번호를 적는다. 없으면 \"없음\".",
                  f"넣어 볼 값: {TRY.get(cat, '경계값')} — 하나를 골라 3번의 줄을 통과하는지 따라간다.",
-                 "파일 경로라면: 경로가 **심볼릭 링크**일 때 따라가는지, 기준 폴더 안인지 확인하는 줄이 있는지 적는다(없거나 선택 인자가 비어 건너뛰면 \"없음\")."],
+                 "파일 경로라면: 그 파일이 **처리 대상으로 받은 폴더·저장소·아카이브 안**에 있는가(그렇다면 남이 심볼릭 링크나 `..` 이름을 넣어 둘 수 있다)? "
+                 "그렇다면 링크를 따라가는지, 기준 폴더 안인지 확인하는 줄을 적는다(없거나 선택 인자가 비어 건너뛰면 \"없음\"). 명령줄로 직접 준 경로·도구 설치 폴더·`.git` 안이면 \"해당 없음\"."],
                 "값이 요청·매개변수·저장된 값·설정·다른 서버 응답에서 오고 3번이 \"없음\" 이거나 4번에서 통과하면 `FINDING`. "
-                "5번이 \"없음\" 이고 그 파일을 저장소·작업 폴더를 만든 사람이 둘 수 있으면 `FINDING`(읽은 내용이 어디로 나가는지 why 에). "
+                "5번이 \"없음\" 이면 `FINDING`(읽은 내용이나 쓴 결과가 어디로 나가는지 why 에). 5번이 \"해당 없음\" 이고 값의 출처가 명령줄·운영자 설정뿐이면 `OK`. "
                 "값이 이 저장소 안의 상수뿐이면 `OK`(그 줄 번호). 출처를 못 찾았으면 `UNSURE`.")
     if k == "B2":
         return (["이 함수가 **막으려는 것**을 한 문장으로 적는다.",

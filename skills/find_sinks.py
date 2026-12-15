@@ -30,7 +30,7 @@ import find_validators as FV  # noqa: E402
 
 EXT = {".go": "go", ".php": "php", ".java": "java", ".kt": "java", ".js": "js", ".ts": "js", ".jsx": "js", ".tsx": "js", ".mjs": "js",
        ".cjs": "js", ".py": "py", ".rb": "rb", ".cs": "java"}
-SKILLS = {"SQLI": ["sqli.identifier", "sqli.second-order", "sqli.concat"], "CMDI": ["cmdi.shell-string", "cmdi.argument"],
+SKILLS = {"HTML": ["xss.wrong-context", "xss.raw-output"], "SQLI": ["sqli.identifier", "sqli.second-order", "sqli.concat"], "CMDI": ["cmdi.shell-string", "cmdi.argument"],
           "CODE": ["code.reflection", "code.eval"], "REDIRECT": ["redirect.open", "redirect.local-check"],
           "PATH": ["path.traversal", "path.include"], "PROTO": ["logic.prototype-pollution"]}
 # 두 낱말 이상이거나 SQL 에서만 쓰는 낱말은 대소문자 무시, 영어 문장에도 나오는 한 낱말은 대문자일 때만
@@ -64,6 +64,16 @@ CALLS = {
              "go": ("http.ServeFile(", "http.ServeContent("), "java": ("new FileInputStream(", "Files.newInputStream("),
              "rb": ("send_file(", "send_file ")},
 }
+HTML_SAFE = ("escape", "encode", "sanitiz", "htmlspecialchars", "esc_", "esc(", "attr(", "purify", "safe", "e(", "quote", "json", "stringify",
+             "classname", "class", "nonce")
+PATHFMT_SKIP = ("url", "uri", "http", "href", "route", "endpoint", "log", "print(", "println", "printf(\"", "console.", "error", "throw", "raise", "msg", "message",
+                "label", "title", "name:", "key", "id:", "describe(", "it(", "test(", "expect", "date", "ratio", "version")
+RAWQ = {"go": (".Query(", ".QueryContext(", ".QueryRow(", ".Exec(", ".ExecContext(", ".Raw("),
+        "js": (".query(", ".execute(", ".raw(", ".unsafe("), "py": (".execute(", ".raw(", ".executescript("),
+        "php": ("->query(", "->exec(", "->statement(", "::raw(", "->whereRaw(", "->selectRaw(", "->orderByRaw("),
+        "java": (".createQuery(", ".createNativeQuery(", ".executeQuery(", ".execute(", ".prepareStatement("), "rb": (".execute(", ".find_by_sql(")}
+RAWQ_FIELD = ("rawquery", "rawsql", "sql", "query", "statement", "rawwhere", "where", "filter", "orderby", "sort", "order")
+RAWQ_OWN = ("this", "self", "db", "conn", "tx", "c", "ctx", "r", "s", "h", "client", "pool", "knex", "session", "cursor", "stmt", "builder", "qb")
 BARE = {"exec(", "system(", "eval(", "require(", "import(", "popen(", "send(", "redirect(", "include(", "passthru("}
 KW_ARG = {"true", "false", "none", "null", "nil", "shell", "check", "capture_output", "text", "encoding", "stdio", "timeout",
           "universal_newlines", "stdout", "stderr", "subprocess.pipe", "pipe", "inherit", "utf8", "utf"}
@@ -375,6 +385,38 @@ def scan_text(text: str, lang: str) -> list:
     cat_op = "." if lang == "php" else "+"
     for (s, e, q, pre) in lits:
         body = text[s + len(q):max(s + len(q), e - len(q))]
+        if 2 < len(body) <= 4000:
+            ivs = interp_vars(body, q, pre, lang)
+            mark = "#{" if lang == "rb" else "${" if lang in ("js", "java") else "$" if lang == "php" else "{"
+            # (가) HTML 속성값 자리에 끼워 넣기: <span style="${css}"> — 본문 이스케이프로는 따옴표를 못 막는 자리
+            for v in ivs:
+                at = body.find(mark + v) if mark != "$" else body.find(v)
+                if at <= 0:
+                    continue
+                head = body[:at]
+                lt, gt = head.rfind("<"), head.rfind(">")
+                if lt > gt and head[lt + 1:lt + 2].isalpha() and head.rstrip()[-2:] in ('="', "='") and \
+                        not any(k in v.lower() for k in HTML_SAFE):
+                    add("HTML", s + len(q) + at, "속성값에 끼워 넣기", v)
+            # (나) 값만으로 경로를 짜는 형식 문자열: '%s/%s' · `${dir}/${name}` · f"{a}/{b}"
+            bare = body
+            for v in ivs:
+                bare = bare.replace((mark + v + "}") if mark != "$" else v, "\x02", 1)
+            for ph in ("%s", "%v", "{}", "{0}", "{1}"):
+                bare = bare.replace(ph, "\x02")
+            tail = bare.rsplit("\x02", 1)[-1]
+            ext_ok = tail == "" or (tail[:1] == "." and tail[1:].isalnum() and len(tail) <= 6)
+            mid = bare[:len(bare) - len(tail)]
+            eol = code.find("\n", e)
+            ctx = code[max(0, code.rfind("\n", 0, s)):s].lower() + code[e:min(e + 60, eol if eol != -1 else len(code))].lower()
+            if bare.count("\x02") >= 2 and ext_ok and mid.replace("\x02", "").replace("/", "") == "" and "/" in mid and \
+                    "\x02\x02" not in mid and "//" not in mid and not mid.startswith("/") and not any(k in ctx for k in PATHFMT_SKIP) and \
+                    any(k in (ctx + " " + " ".join(ivs).lower()) for k in ("dir", "path", "file", "folder", "root")):
+                add("PATH", s, "값만으로 짠 경로", " ".join(body.split())[:60])
+            elif bare.count("\x02") == 1 and bare.startswith("/\x02") and ext_ok and ivs and \
+                    any(k in ctx for k in ("dir", "path", "file", "folder", "root")) and not any(k in ctx for k in PATHFMT_SKIP) and \
+                    not safe_piece(ivs[0]):
+                add("PATH", s, "폴더에 이름을 붙여 경로 만들기", ivs[0])
         if len(body) < 6 or len(body) > 4000 or not sql_like(body):
             continue
         for v in interp_vars(body, q, pre, lang):
@@ -450,11 +492,41 @@ def scan_text(text: str, lang: str) -> list:
                         walk = bool(bname) and "." not in bname and any((bname + "=" + bname + "[") in x for x in cl_ns[max(0, n - 15):n + 15])
                         fresh = bool(bname) and "." not in bname and any(x.find(bname + "={}") != -1 or x.find(bname + ":Record<") != -1 or
                                                                            x.find(bname + "=Object.create(") != -1 for x in back)
-                        kind = "객체를 따라 내려가며 쓰기" if walk else "두 단계 키에 쓰기" if two else "새 객체에 계산된 키로 쓰기" if fresh else ""
+                        kw = "".join(ch if (ch.isalnum() or ch in "_$") else " " for ch in key).split()
+                        k0 = kw[0] if kw else ""
+                        loop = bool(k0) and any(("for(const" + k0 + "in") in x or ("for(let" + k0 + "in") in x or ("for(var" + k0 + "in") in x or
+                                                ("for(" + k0 + "in") in x or
+                                                ((("const" + k0 + "of") in x or ("let" + k0 + "of") in x or ("[" + k0 + ",") in x) and
+                                                 ("Object.keys(" in x or "Object.entries(" in x or "getOwnPropertyNames(" in x))
+                                                for x in cl_ns[max(0, n - 20):n + 1])
+                        kind = "객체를 따라 내려가며 쓰기" if walk else "두 단계 키에 쓰기" if two else                             "반복문 키로 다른 객체에 복사" if loop and not fresh else "새 객체에 계산된 키로 쓰기" if fresh else ""
                         if kind and not any(g in near for g in PROTO_GUARD):
                             add("PROTO", off + o, kind, key)
                 q = c.find("] =", q + 3)
             off += len(c) + 1
+
+    for name in RAWQ.get(lang, ()):                          # 질의 전체가 요청 객체의 필드: db.Query(ctx, req.RawQuery)
+        p = code.find(name)
+        while p != -1:
+            a = p + len(name)
+            depth, z = 0, a
+            while z < len(code) and z - a < 200:
+                if code[z] == "(":
+                    depth += 1
+                elif code[z] == ")":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                z += 1
+            raw = code[a:z]
+            if 0 < len(raw) < 160 and "\x01" not in raw:
+                ws = "".join(ch if (ch.isalnum() or ch in "_$.") else " " for ch in raw.replace("->", ".")).split()
+                for w in ws:
+                    seg = w.strip(".").split(".")
+                    if len(seg) >= 2 and seg[0].lstrip("$").lower() not in RAWQ_OWN and seg[-1].lower() in RAWQ_FIELD and                             (seg[-1].lower().startswith("raw") or any(k in seg[0].lower() for k in ("req", "param", "input", "body", "query", "args", "opts", "option", "payload", "dto", "form"))):
+                        add("SQLI", p, "질의 전체가 요청 필드", w)
+                        break
+            p = code.find(name, p + len(name))
 
     for cat, per in CALLS.items():
         for name in per.get(lang, ()):

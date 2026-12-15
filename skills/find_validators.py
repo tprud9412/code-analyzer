@@ -99,6 +99,56 @@ def def_name(line: str, lang: str) -> str:
     return nm
 
 
+# 이름 격자: 섹션의 `신호`(통째 이름 조각)에 없는 보안 판단·변환 함수를 "동사 × 대상" 으로 잡는다.
+# 판단 동사나 변환 동사로 시작하고, 이름에 아래 대상 낱말이 들어 있을 때만 — 동사만 보거나 대상만 보면 일반 함수가 쏟아진다.
+DECIDE = ("is", "has", "can", "should", "must", "check", "verify", "validate", "assert", "ensure", "require", "allow", "deny", "permit",
+          "authorize", "authenticate", "match", "compare", "equal", "constanttime", "timingsafe")
+TRANSFORM = ("sanitize", "sanitise", "escape", "unescape", "quote", "unquote", "strip", "clean", "purify", "filter", "encode", "decode",
+             "normalize", "normalise", "canonicalize", "canonical", "without", "unentity", "resolve", "join", "expand")
+OBJECT = (
+    (("linklocal", "loopback", "privateip", "privateaddr", "internalip", "localaddr", "localhost", "reservedip", "publicip", "ipaddress",
+      "sourceaddr", "cgnat", "allowedip", "blockedip"), "ssrf.ip-encoding"),
+    (("securetransport", "safeurl", "allowedurl", "trustedurl", "validurl", "urlallowed", "redirecturl", "redirecturi", "returnurl", "callbackurl",
+      "samesite", "sameorigin", "allowedhost", "trustedhost", "validhost", "hostallowed", "apipath", "location"), "ssrf.url-parse-diff"),
+    (("base", "redirect", "nexturl", "returnto"), "redirect.local-check"),
+    (("path", "filename", "filepath", "dirname", "subpath", "insidedir", "withinroot", "sessionid", "objectkey", "copysource", "archive",
+      "symlink", "entryname"), "path.traversal"),
+    (("delegation", "expir", "expiry", "notbefore", "audience", "issuer", "nonce", "credential", "apikey", "bearer", "passcode", "otp",
+      "signature", "hmac", "digest", "checksum", "webhook", "jwt", "token", "assertion"), "authn.token-verify"),
+    (("allowlist", "whitelist", "allowed", "permission", "access", "scope", "tenant", "owner", "membership", "role", "privilege", "admin",
+      "project", "organization", "readonly", "readtier", "writetier"), "authz.missing-check"),
+    (("html", "attr", "attribute", "tag", "script", "entity", "entities", "markup", "css", "style", "svg", "xml", "jsonscript"), "xss.sanitizer-bypass"),
+    (("sql", "identifier", "column", "tablename", "orderby", "sortfield", "like", "buffer", "literal"), "sqli.escape-insufficient"),
+    (("command", "shellarg", "arg", "argv", "shell", "cmd"), "cmdi.argument"),
+    (("class", "classname", "typename", "subtype", "basetype", "deserializ", "unmarshal", "converter"), "deser.allowlist"),
+    (("origin", "referer", "referrer", "csrf", "cors"), "config.cors"),
+)
+BARE = {"escape": "sqli.escape-insufficient", "quote": "cmdi.argument", "sanitize": "validation.check-use-mismatch", "unentity": "xxe.partial-hardening",
+        "unescape": "validation.check-use-mismatch", "purify": "xss.sanitizer-bypass", "clean": "xss.sanitizer-bypass"}
+AUTH_NAME = ("authmiddleware", "authenticationmiddleware", "authguard", "requireauth", "requirelogin", "getauthenticationtoken",
+             "getauthenticationservice", "authenticateuser", "authenticaterequest", "webhookpayload", "verifywebhook", "loginwithtoken",
+             "isauthenticated", "currentuser")
+
+
+def grid_sections(norm: str) -> dict:
+    """이름(소문자·밑줄 없음) → {섹션: 근거}. 격자에 안 걸리면 빈 사전."""
+    if norm in BARE:
+        return {BARE[norm]: norm}
+    for a in AUTH_NAME:
+        if a in norm:
+            return {"authn.token-verify": a, "authz.missing-check": a}
+    verb = next((v for v in DECIDE + TRANSFORM if norm.startswith(v) and len(norm) > len(v) + 2), "")
+    if not verb:
+        return {}
+    rest = norm[len(verb):]
+    out = {}
+    for words, sid in OBJECT:
+        w = next((x for x in words if x in rest), "")
+        if w:
+            out[sid] = verb + "+" + w
+    return out
+
+
 def scan(root: Path, idx: dict) -> list:
     signals = idx["inv"]["signal"]
     keys = sorted(signals, key=len, reverse=True)
@@ -123,14 +173,16 @@ def scan(root: Path, idx: dict) -> list:
                 if len(line) > 400:
                     continue
                 nm = def_name(line, lang)
-                if len(nm) < 5:
-                    continue
                 norm = nm.lower().replace("_", "")
+                if len(nm) < 5 and norm not in BARE:
+                    continue
                 secs = {}
                 for k in keys:
                     if k in norm:
                         for sid in signals[k]:
                             secs.setdefault(sid, k)
+                if not secs and (len(nm) >= 5 or norm in BARE):
+                    secs = {sid: why for sid, why in grid_sections(norm).items() if sid in idx["sections"]}
                 if secs:
                     out.append({"file": rel, "line": no, "name": nm, "lang": lang, "skills": sorted(secs),
                                 "matched": sorted(set(secs.values()))})

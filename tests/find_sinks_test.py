@@ -121,6 +121,33 @@ function tally(rows) {
             bad.append(f"계산된 키 쓰기 자리를 못 잡음: {sorted(got)}")
         if any(g[0] == 15 for g in got):
             bad.append("인덱스 변수로 쓰는 자리(15행)는 빠져야 함")
+    NEW = {
+        "r.ts": "function render(span, css, n) {\n"
+                "  let h = `<span style=\"${css}\">x</span>`;\n"                       # 2: 속성값
+                "  h += `<a href=\"${escapeHtml(span.href)}\">y</a>`;\n"               # 이스케이프 → 안 잡는다
+                "  h += `<td colspan=\"${n}\">${span.text}</td>`;\n"                   # 4: 속성값 (n 은 이름만으로 안 뺀다)
+                "  return h;\n}\n",
+        "h.php": "<?php\nfunction name($dir, $id) {\n"
+                 "  return \\sprintf('%s/%s', $dir, $id);\n"                           # 3: 값만으로 짠 경로
+                 "  $u = sprintf('%s/%s', $owner, $repo);\n}\n",                        # 경로 낱말 없음 → 안 잡는다
+        "b.mjs": "function w(backupDir, file, c) {\n  let outputFile = backupDir\n"
+                 "  outputFile += `/${file}.json`\n"                                    # 3: 폴더에 이름 붙이기
+                 "  const apiUrl = base + `/${file}`\n}\n",                             # url → 안 잡는다
+        "s.go": "package s\n\nfunc q(h *H, c Ctx, query Q) {\n"
+                "\titems, err := h.svc.Query(c.Request().Context(), query.RawQuery)\n"  # 4: 질의 전체가 요청 필드
+                "\trows, _ := h.db.Query(c.Ctx(), h.sql)\n}\n",                          # 자기 필드 → 안 잡는다
+    }
+    with tempfile.TemporaryDirectory() as d:
+        for rel, body in NEW.items():
+            (Path(d) / rel).write_text(body, encoding="utf-8")
+        got = {(r["file"], r["line"], r["where"]) for r in S.scan(Path(d))}
+        for w in (("r.ts", 2, "속성값에 끼워 넣기"), ("h.php", 3, "값만으로 짠 경로"), ("b.mjs", 3, "폴더에 이름을 붙여 경로 만들기"),
+                  ("s.go", 4, "질의 전체가 요청 필드")):
+            if w not in got:
+                bad.append(f"새 규칙이 못 잡음: {w} / {sorted(got)}")
+        for f, ln in (("r.ts", 3), ("h.php", 4), ("b.mjs", 4), ("s.go", 5)):
+            if any(g[0] == f and g[1] == ln for g in got):
+                bad.append(f"빠져야 할 자리가 잡힘: {f}:{ln}")
     if bad:
         print("FAIL find_sinks")
         for b in bad:

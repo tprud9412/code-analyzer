@@ -1,7 +1,7 @@
 """검토 팩 만들기 — AI 가 저장소 전체를 읽지 않도록, 볼 함수만 잘라 지시와 함께 묶는다.
 
   python skills/review_pack.py <소스 폴더> --analysis <분석기 결과 폴더> --out <팩 폴더>
-         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B] [--wide]
+         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B] [--wide] [--model small|large]
 
 왜: "저장소를 보고 놓친 것을 찾아라" 고 시키면 Sonnet 급 모델은 큰 저장소에서 문제의 줄까지 가지 못하고, 후보를 걸러내라고 시키면
 함수 일부만 읽고 닫는다. 그래서 읽을 코드를 결정적으로 줄이고(함수 단위 발췌), 묶음마다 무엇을 넣어 볼지 지시를 붙인다.
@@ -15,6 +15,8 @@
      B3 분석기가 "외부 입력 경로 없음" 으로 탈락시킨 고위험 자리 (dropped.jsonl)
      B4 (--wide 일 때만) 저우선으로 내려간 후보 (candidates_low.json). 분석기가 이미 낮게 본 것이고, 이것만으로 닿는 정답이 없어 기본값에서 뺐다.
      B5 (--wide 일 때만) 위 어디에도 걸리지 않았지만 파일·요청·명령·역직렬화·인증을 다루는 함수. 근거가 약하고 양이 많아 기본값에서 뺐다.
+--model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
+  호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
 매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
@@ -756,7 +758,7 @@ def _steps_core(g: dict, idx: dict) -> tuple:
             "2번에서 위험한 곳에 쓰이는데 3번이 \"없음\" 이면 `FINDING`. 아니면 `OK`.")
 
 
-def render(src: Src, g: dict, call: list, idx: dict) -> str:
+def render(src: Src, g: dict, call: list, idx: dict, seen: dict | None = None) -> str:
     ls = src.lines(g["file"])
     focus = {i["line"] for i in g["items"]}
     kinds = sorted({i["kind"] for i in g["items"]}, key=lambda k: KIND_ORDER[k])
@@ -786,18 +788,29 @@ def render(src: Src, g: dict, call: list, idx: dict) -> str:
                 secs.append(sid)
     g["secs"] = secs[:2]
     todo, rule = steps_for(g, idx)
-    out += ["", "## 할 일 (번호 순서대로, 번호마다 답을 적는다)"] + [f"{n}. {t}" for n, t in enumerate(todo, 1)]
+    body = [f"{n}. {t}" for n, t in enumerate(todo, 1)]
     for sid in secs[:2]:
-        out += ["", "### 점검 항목 — " + section_brief(idx, sid)]
-    out += ["", "## 결론 규칙", rule]
+        body += ["", "### 점검 항목 — " + section_brief(idx, sid)]
+    body += ["", "## 결론 규칙", rule]
+    sig = "|".join(body)
+    if seen is not None and sig in seen:                  # 상위 모델용: 같은 batch 안에서 같은 절차는 한 번만 싣는다
+        out += ["", f"## 할 일 · 결론 규칙 — {seen[sig]} 과 같다 (그 묶음의 번호 순서·점검 항목·결론 규칙을 이 코드에 그대로 적용한다)"]
+    else:
+        if seen is not None:
+            seen[sig] = g["id"]
+        out += ["", "## 할 일 (번호 순서대로, 번호마다 답을 적는다)"] + body
     if g["kind"] == "A":
         out += ["판정할 후보 key: " + ", ".join(f"`{i['key']}`" for i in g["items"] if i["kind"] == "A")]
     return "\n".join(out) + "\n"
 
 
-def batch_body(src: Src, mine: list, call: dict, idx: dict) -> str:
+TIERS = {"small": (700, False), "large": (2400, True)}   # 모델 급 → (batch 하나의 줄 수, 같은 절차를 한 번만 실을지)
+
+
+def batch_body(src: Src, mine: list, call: dict, idx: dict, share: bool = False) -> str:
     """batch 하나의 본문. 할 일과 점검 항목은 묶음마다 코드 바로 아래에 싣는다 — 위로 올려 두면 작은 모델은 다시 찾아 읽지 않는다."""
-    return "\n---\n\n".join(render(src, g, call.get(g["id"], []), idx) for g in mine)
+    seen = {} if share else None
+    return "\n---\n\n".join(render(src, g, call.get(g["id"], []), idx, seen) for g in mine)
 
 
 def all_files(root: Path) -> list:
@@ -811,7 +824,7 @@ def all_files(root: Path) -> list:
 
 
 def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget: int = 6000, max_lines: int = 110, only: str = "",
-         batch_lines: int = 700, wide: bool = False) -> dict:
+         batch_lines: int = 700, wide: bool = False, share: bool = False) -> dict:
     idx = L.load()
     src = Src(root)
     items = collect(src, analysis, idx, only, wide)
@@ -841,7 +854,7 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
             side = "A 후보 판정" if mine[0]["kind"] == "A" else "B 놓친 것 찾기"
             head = (f"<!-- 검토 팩 {b}/{nb} · {side} · 묶음 {mine[0]['id']}–{mine[-1]['id']} · 답은 answers_{b:02d}.json · 지시는 00_GUIDE.md -->\n\n")
             io.open(out / f"batch_{b:02d}.md", "w", encoding="utf-8", newline="\n").write(
-                head + batch_body(src, mine, call, idx))
+                head + batch_body(src, mine, call, idx, share))
         io.open(out / "00_GUIDE.md", "w", encoding="utf-8", newline="\n").write(GUIDE)
         io.open(out / "index.json", "w", encoding="utf-8", newline="\n").write(json.dumps(index, ensure_ascii=False, indent=1))
     return index
@@ -856,8 +869,9 @@ def main() -> int:
     def opt(k, d):
         return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else d
 
+    bl, share = TIERS.get(opt("--model", "small"), TIERS["small"])
     ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--max-a", 300)), int(opt("--budget", 6000)),
-              int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", 700)), "--wide" in a)
+              int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", bl)), "--wide" in a, share)
     n = {}
     for p in ix["packets"]:
         n[p["kind"]] = n.get(p["kind"], 0) + 1

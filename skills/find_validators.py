@@ -156,4 +156,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for _st in (sys.stdout, sys.stderr):                   # 콘솔이 cp949 여도 깨지지 않게
+        if hasattr(_st, "reconfigure"):
+            _st.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

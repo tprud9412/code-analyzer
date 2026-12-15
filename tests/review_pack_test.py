@@ -93,10 +93,10 @@ def main() -> int:
         assert set(ix["left_out"]) == {"A", "B1", "B2", "B3", "B4", "B5"} and not any(ix["left_out"].values()), ix["left_out"]
         b1 = io.open(out / "batch_01.md", encoding="utf-8").read()
         b2 = io.open(out / "batch_02.md", encoding="utf-8").read()
-        assert "`k1`" in b1 and "A 후보 판정" in b1 and "readfile" in b1
-        assert "$t_order" in b2 and "    4> " in b2 and "점검 항목" in b2 and "sqli.identifier" in b2
+        assert "`k1`" in b1 and "A 후보 판정" in b1 and "readfile" in b1 and "## 할 일" in b1 and "결론 규칙" in b1
+        assert "$t_order" in b2 and "    4> " in b2 and "점검 항목" in b2 and "sqli.identifier" in b2 and "바인딩·따옴표 이스케이프로는 막을 수 없다" in b2
         guide = io.open(out / "00_GUIDE.md", encoding="utf-8").read()
-        assert "answers_NN.json" in guide and "UNSURE" in guide
+        assert "answers_NN.json" in guide and "UNSURE" in guide and "steps" in guide
         tiny = RP.make(src, an, None, budget=1, wide=True)                             # 예산이 모자라면 넣지 못한 것을 센다
         assert sum(tiny["left_out"].values()) >= 1 and len(tiny["packets"]) < len(wide["packets"]), tiny["left_out"]
         only_a = RP.make(src, an, None, only="A")

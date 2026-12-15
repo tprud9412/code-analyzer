@@ -184,15 +184,59 @@ def _piece_before(code: str, text: str, p: int) -> str:
     return text[j:p].strip()
 
 
+EXTRA_SAFE: set = set()          # 이 저장소가 직접 정의한 이스케이프·인용 함수 이름 (scan 이 채운다)
+ESC_BODY = ("->quote(", ".quote(", "real_escape_string", "addslashes(", "escape_string(", "pg_escape", "quoteidentifier(", "escapeliteral(",
+            "escapeidentifier(", "sqlstring.escape(", "pdo::quote", "connection->quote(", "pq.quoteliteral(", "pq.quoteidentifier(")
+CONST_WORD = ("__DIR__", "__FILE__", "__dirname", "__filename", "dirname", "DIRECTORY_SEPARATOR", "PHP_EOL")
+
+
+def learn_escapers(text: str, lang: str) -> set:
+    """본문이 짧고 DB 인용 함수를 불러 그 결과를 돌려주는 함수 이름. 이런 함수로 감싼 값은 끼워 넣어도 값 자리에서 벗어나지 못한다."""
+    out = set()
+    flang = {"java": "java", "js": "js", "py": "py", "go": "go", "php": "php", "rb": "rb"}.get(lang, lang)
+    ls = text.split(chr(10))
+    for i, line in enumerate(ls):
+        if len(line) > 300 or "(" not in line:
+            continue
+        nm = FV.def_name(line, flang)
+        if not nm or len(nm) < 3:
+            continue
+        body = " ".join(ls[i + 1:i + 14]).lower()
+        if "return" in body and any(k in body for k in ESC_BODY):
+            out.add(nm)
+    return out
+
+
+def _single_call(p: str) -> str:
+    """식 전체가 호출 하나이면 그 함수 이름 (수신자 `$this->`, `self::`, `db.` 는 뗀다)."""
+    o = p.find("(")
+    if o <= 0 or not p.endswith(")"):
+        return ""
+    depth = 0
+    for i in range(o, len(p)):
+        if p[i] == "(":
+            depth += 1
+        elif p[i] == ")":
+            depth -= 1
+            if depth == 0 and i != len(p) - 1:
+                return ""
+    head = p[:o]
+    for sep in ("->", "::", "."):
+        head = head.split(sep)[-1]
+    return head.strip() if head.strip().replace("_", "").isalnum() else ""
+
+
 def safe_piece(piece: str) -> bool:
     p = piece.strip()
     if not p:
+        return True
+    if EXTRA_SAFE and _single_call(p) in EXTRA_SAFE:
         return True
     low = p.lower()
     if any(k in low for k in SAFE_PIECE):
         return True
     core = p.lstrip("$").replace("self::", "").replace("static::", "").replace("_", "")
-    if core.isalnum() and core.upper() == core and not core.isdigit() and "$" not in p[1:]:   # 상수
+    if core.isalnum() and core.upper() == core and not core.isdigit() and "$" not in p:   # 상수 ($_GET 같은 변수는 상수가 아니다)
         return True
     o = p.find("(")
     if o > 0 and p.endswith(")") and p[:o].replace("_", "").replace("->", "").replace("::", "").replace(".", "").replace("$", "").isalnum():
@@ -240,6 +284,52 @@ def interp_vars(body: str, q: str, prefix: str, lang: str) -> list:
 FMT_FN = ("sprintf(", "Sprintf(", ".format(", "String.format(", "Errorf(", "printf(")
 
 
+def fmt_is_fixed(body: str, code: str, e: int) -> bool:
+    """형식 문자열에 들어가는 값이 전부 고정인가.
+    - 문자열 자리표시자(%s %v %q {} {0})가 하나도 없고 숫자 자리표시자만 있다
+    - %s 가 전부 식별자에 바로 붙어 있다 (`%sfaqconfig` — 테이블 접두어를 붙이는 꼴)
+    - 같은 호출의 인자가 전부 리터럴·상수·인자 없는 호출이다"""
+    n_str = sum(body.count(k) for k in ("%s", "%v", "%q", "{}", "{0}"))
+    if n_str == 0:
+        return True
+    if "{}" not in body and "{0}" not in body and "%v" not in body and "%q" not in body:
+        glued, p = True, body.find("%s")
+        while p != -1:
+            nxt = body[p + 2:p + 3]
+            if not (nxt.isalpha() or nxt == "_"):
+                glued = False
+                break
+            p = body.find("%s", p + 2)
+        if glued:
+            return True
+    j = e
+    while j < len(code) and code[j] in " \t\n":
+        j += 1
+    if j >= len(code) or code[j] != ",":
+        return False
+    depth, cur, args = 0, "", []
+    for ch in code[j + 1:j + 600]:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        if ch == "," and depth == 0:
+            args.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    else:
+        return False
+    args.append(cur)
+    return all(safe_piece(a.strip()) for a in args if a.strip())
+
+
+ROUTE_CALL = ("generate(", "url(", "route(", "url_for(", "reverse(", "urlfor(", "path(", "to_route(", "geturl(", "buildurl(", "router::url(",
+              "admin_url(", "site_url(", "home_url(", "base_url(", "createurl(", "linkto(")
+
+
 def scan_text(text: str, lang: str) -> list:
     lits, code = literals(text, lang)
     rows, seen = [], set()
@@ -274,7 +364,8 @@ def scan_text(text: str, lang: str) -> list:
             if any(k in around for k in FMT_FN) or (lang == "py" and tail.startswith("%")) or (lang == "rb" and tail.startswith("%")):
                 if not ("{}" in body and ".format(" not in around and "%" not in body):
                     cut = min([p for p in (body.find(k) for k in ("%s", "%d", "%v", "%q", "{}", "{0}")) if p != -1] or [0])
-                    add("SQLI", s, clause_before(body[:cut]), "형식 문자열")
+                    if not fmt_is_fixed(body, code, e):
+                        add("SQLI", s, clause_before(body[:cut]), "형식 문자열")
             del a
         j = e
         while j < len(code) and code[j] in " \t\n":
@@ -324,14 +415,30 @@ def scan_text(text: str, lang: str) -> list:
                         z = len(code) if z == -1 else z
                     raw = code[a:z]
                     words = "".join(ch if (ch.isalnum() or ch in "_$.") else " " for ch in raw.replace("\x01", " ")).split()
-                    words = [w for w in words if w.lower() not in KW_ARG and not w.replace(".", "").isdigit()]
+                    words = [w.strip(".") for w in words if w.strip(".") and w.lower() not in KW_ARG and not w.replace(".", "").isdigit()]
                     interp = any(interp_vars(text[x[0] + len(x[2]):x[1] - len(x[2])], x[2], x[3], lang)
                                  for x in lits if a <= x[0] < z)
                     piece = " ".join(text[a:z].split())[:80]
                     dyn = bool(words) or interp
                     if cat == "REDIRECT" and name == "header(":
                         dyn = dyn and "location" in text[a:a + 40].lower()
-                    if dyn and not safe_piece(words[0] if words and not interp else "x") and "=>" not in piece[:3]:
+                    if dyn and not interp and words and all(w in CONST_WORD or (w.replace("_", "").isalnum() and w.upper() == w) or
+                                                            w.split(".")[0] in ("path", "os") for w in words):
+                        dyn = False                          # 상수·__DIR__ 만으로 만든 경로·명령
+                    if dyn and cat == "REDIRECT":
+                        arg0 = text[a:z].lstrip()
+                        low0 = arg0.lower().replace(" ", "")
+                        first = next((x for x in lits if x[0] >= a and x[0] < z and not text[a:x[0]].strip()), None)
+                        if arg0[:1] == "[" or low0.startswith("array("):
+                            dyn = False                      # 라우트 배열 — 프레임워크가 자기 주소를 만든다
+                        elif any(low0.startswith(k) or ("->" + k) in low0[:60] or ("." + k) in low0[:60] or ("::" + k) in low0[:60] for k in ROUTE_CALL) \
+                                and not any(k in low0 for k in ("request", "$_", "referer", "req.", "input(", "query")):
+                            dyn = False                      # 주소 생성 함수의 결과
+                        elif first is not None and not interp:
+                            fb = text[first[0] + len(first[2]):first[1] - len(first[2])]
+                            if fb[:1] == "/" and fb[:2] not in ("//", "/" + chr(92)) and len(fb) > 1:
+                                dyn = False                  # 자기 사이트 경로로 시작하는 문자열에 값을 덧붙임
+                    if dyn and (interp or not words or not all(safe_piece(w) for w in words)) and "=>" not in piece[:3]:
                         add(cat, p, name.strip("(. \"+="), piece)
                 p = code.find(name, p + len(name))
     return rows
@@ -353,6 +460,8 @@ def load_candidates(paths: list) -> dict:
 def scan(root: Path, cands: dict | None = None, cats: set | None = None) -> list:
     out = []
     cands = cands or {}
+    EXTRA_SAFE.clear()
+    todo, learned = [], set()
     for d, dirs, files in os.walk(root):
         dirs[:] = [x for x in dirs if x.lower() not in FV.SKIP_DIR and not x.startswith(".")]
         for f in files:
@@ -369,13 +478,18 @@ def scan(root: Path, cands: dict | None = None, cats: set | None = None) -> list
             except OSError:
                 continue
             rel = os.path.relpath(p, root).replace(os.sep, "/")
-            have = cands.get(rel, [])
-            for r in scan_text(text, lang):
-                if cats and r["cat"] not in cats:
-                    continue
-                if any(abs(r["line"] - h) <= 3 for h in have):
-                    continue
-                out.append(dict(r, file=rel, lang=lang))
+            if any(k in text.lower() for k in ESC_BODY):
+                learned.update(learn_escapers(text, lang))
+            todo.append((rel, lang, text))
+    EXTRA_SAFE.update(learned)                             # 1차: 이 저장소의 이스케이프 함수를 먼저 모은 뒤 2차에서 자리를 찾는다
+    for rel, lang, text in todo:
+        have = cands.get(rel, [])
+        for r in scan_text(text, lang):
+            if cats and r["cat"] not in cats:
+                continue
+            if any(abs(r["line"] - h) <= 3 for h in have):
+                continue
+            out.append(dict(r, file=rel, lang=lang))
     first = ("ORDER BY", "GROUP BY", "LIMIT", "OFFSET")
     out.sort(key=lambda r: ((0 if r["where"] in first else 1 if r["where"] in IDENT_CLAUSE else 2) if r["cat"] == "SQLI" else 3,
                             r["cat"], r["file"], r["line"]))
@@ -415,4 +529,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for _st in (sys.stdout, sys.stderr):                   # 콘솔이 cp949 여도 깨지지 않게
+        if hasattr(_st, "reconfigure"):
+            _st.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

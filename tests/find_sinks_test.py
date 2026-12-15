@@ -67,6 +67,35 @@ def main() -> int:
         only = {r["cat"] for r in S.scan(Path(d), cats={"SQLI"})}
         if only != {"SQLI"}:
             bad.append(f"--cat 거르기 실패: {only}")
+    # 세부 규칙: 잡는 단계에서 빼야 하는 꼴(오탐)과, 비슷해 보여도 남겨야 하는 꼴(정탐)
+    FINE = """<?php
+function prepare( $p ) {
+	global $db;
+	return $db->quote( $p );
+}
+function a( $id, $name, $col ) {
+	q( 'SELECT * FROM t WHERE id = ' . prepare( $id ) );
+	q( sprintf( 'SELECT * FROM %sconfig WHERE id = %d', PREFIX, $id ) );
+	q( sprintf( 'SELECT * FROM t WHERE name = %s', $name ) );
+	q( 'SELECT * FROM t ORDER BY ' . wrap( $col ) );
+	$this->redirect( ['action' => 'edit', $id] );
+	$this->redirect( '/items/' . $id );
+	$this->redirect( $_GET['next'] );
+	include( __DIR__ . '/tpl.php' );
+	include( BASE . $name );
+}
+"""
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "x.php").write_text(FINE, encoding="utf-8")
+        got = {(r["line"], r["cat"]) for r in S.scan(Path(d))}
+        for ln, why in ((7, "프로젝트 이스케이프 함수로 감싼 값"), (8, "접두어·숫자뿐인 형식 문자열"), (11, "라우트 배열"),
+                        (12, "자기 사이트 경로로 시작"), (14, "상수만으로 만든 포함")):
+            if any(g[0] == ln for g in got):
+                bad.append(f"세부 규칙: {ln}행({why})은 빠져야 함")
+        for ln, cat, why in ((9, "SQLI", "값이 들어가는 형식 문자열"), (10, "SQLI", "이스케이프가 아닌 함수로 감싼 값"),
+                             (13, "REDIRECT", "요청 값으로 이동"), (15, "PATH", "변수가 섞인 포함")):
+            if (ln, cat) not in got:
+                bad.append(f"세부 규칙: {ln}행({why})은 남아야 함")
     if bad:
         print("FAIL find_sinks")
         for b in bad:

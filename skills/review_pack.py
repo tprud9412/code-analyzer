@@ -1,7 +1,7 @@
 """검토 팩 만들기 — AI 가 저장소 전체를 읽지 않도록, 볼 함수만 잘라 지시와 함께 묶는다.
 
   python skills/review_pack.py <소스 폴더> --analysis <분석기 결과 폴더> --out <팩 폴더>
-         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B]
+         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B] [--wide]
 
 왜: "저장소를 보고 놓친 것을 찾아라" 고 시키면 Sonnet 급 모델은 큰 저장소에서 문제의 줄까지 가지 못하고, 후보를 걸러내라고 시키면
 함수 일부만 읽고 닫는다. 그래서 읽을 코드를 결정적으로 줄이고(함수 단위 발췌), 묶음마다 무엇을 넣어 볼지 지시를 붙인다.
@@ -14,8 +14,11 @@
      B2 검증·차단·허용 판단 함수 (find_validators.py)
      B3 분석기가 "외부 입력 경로 없음" 으로 탈락시킨 고위험 자리 (dropped.jsonl)
      B4 저우선으로 내려간 후보 (candidates_low.json)
-     B5 위 어디에도 걸리지 않았지만 파일·요청·명령·역직렬화·인증을 다루거나 이름이 검증·변환인 함수 (남는 줄 예산을 채운다)
-B 는 줄 예산(--budget)까지만 싣는다. 작은 저장소는 B5 까지 거의 전부 실리고, 큰 저장소는 순위가 높은 것만 실린다.
+     B5 (--wide 일 때만) 위 어디에도 걸리지 않았지만 파일·요청·명령·역직렬화·인증을 다루는 함수. 근거가 약하고 양이 많아 기본값에서 뺐다.
+B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
+만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
+매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
+B 는 줄 예산(--budget)까지만 싣는다.
 결과는 batch_NN.md (한 번에 읽을 분량, --batch-lines) 로 나뉜다. AI 한 번에 batch 하나를 준다.
 넣지 못한 것은 index.json 의 `left_out` 에 개수와 함께 남긴다 — 팩이 전부라고 말하지 않는다.
 """
@@ -133,6 +136,171 @@ class Src:
         return (max(1, line - 30), min(n, line + 30), "<파일 수준>")
 
 
+# 검사가 보여도 버리지 않는다 — 그 검사가 거절로 이어지는지는 문자열로 알 수 없다(분기용 비교를 허용 목록으로 잘못 읽어 정답을 버린 적이 있다).
+# 값이 목록에 있는지 묻는 꼴만 근거에 적어 AI 가 그 줄부터 보게 한다.
+MEMBER = ("in_array(", ".includes(", "switch(", "notin(", "in(", "in[", "in{")
+EXTERNAL = ("$_get", "$_post", "$_request", "$_cookie", "$_server", "req.", "request", "params", "query", "body", "header", "argv", "getenv",
+            "environ", "config", "setting", "option", "input", "form", "cookie", "session", "gpc_get", "args", "payload")
+
+
+def idents(piece: str) -> list:
+    """끼워 넣는 식에서 변수 이름만 (호출 이름·속성 접근의 오른쪽은 뺀다)."""
+    out, cur, i = [], "", 0
+    p = piece + " "
+    while i < len(p):
+        ch = p[i]
+        if ch.isalnum() or ch in "_$":
+            cur += ch
+        else:
+            if cur and not cur[0].isdigit() and ch != "(" and cur not in out and cur not in ("this", "self", "new", "return", "null", "true", "false"):
+                out.append(cur)
+            cur = ""
+        i += 1
+    return out
+
+
+def refine_piece(src: Src, rel: str, line: int, piece: str) -> tuple:
+    """끼워 넣는 값이 같은 함수 안에서 어떻게 만들어졌는지 본다 (문자열 로직, 함수 안만).
+    돌려주는 것: (판정, 근거). 판정 = const(상수·정수·바인딩으로만 만들어짐) / guarded(허용 목록·형식 검사를 거침) /
+    external(요청·설정·매개변수에서 옴) / unknown(함수 안에서 출처를 못 찾음)."""
+    s0, e0, _nm = src.enclosing(rel, line)
+    ls = src.lines(rel)
+    ext = os.path.splitext(rel)[1].lower()
+    flang = FS.EXT.get(ext)
+    code = FS.literals("\n".join(ls), flang)[1].split("\n") if flang else ls
+    head = " ".join(code[s0 - 1:min(e0, s0 + 3)])
+    head = head[:head.find("{")] if "{" in head else head
+    if ext == ".py":
+        head = code[s0 - 1] if not code[s0 - 1].rstrip().endswith(("(", ",")) else " ".join(code[s0 - 1:min(e0, s0 + 8)]).split("):")[0]
+    verdicts = []
+    names = [x for x in idents(piece) if x.isascii()]
+    if not names:                                           # 변수 이름을 못 뽑은 자리(형식 문자열 등)는 판단하지 않고 남긴다
+        return "unknown", "끼워 넣는 값을 식에서 특정하지 못함", (idents(head), [])
+    for v in names:
+        if FS.safe_piece(v):
+            verdicts.append(("const", v))
+            continue
+        rhs, guard = [], ""
+        for n in range(s0, min(line, e0) + 1):
+            c = code[n - 1] if n - 1 < len(code) else ""
+            p = c.find(v)
+            while p != -1:
+                after = c[p + len(v):]
+                before_ok = p == 0 or not (c[p - 1].isalnum() or c[p - 1] in "_$")
+                if before_ok and not (after[:1].isalnum() or after[:1] == "_"):
+                    a = after.lstrip()
+                    if a.startswith("[") and "]" in a:
+                        a = a[a.find("]") + 1:].lstrip()
+                    if (a.startswith("=") and not a.startswith("==")) or a.startswith((":=", ".=", "+=")):
+                        rhs.append((n, a.lstrip(":.+=").strip()))
+                    elif a.startswith(",") and "=" in a and "==" not in a and "(" not in a[:a.find("=")]:
+                        rhs.append((n, a[a.find("=") + 1:].strip()))          # 여러 값을 한 번에 받는 대입: a, b = ...
+                    elif n < line and not guard and any((g + v) in c.replace(" ", "") or (v + g) in c.replace(" ", "") for g in MEMBER):
+                        guard = f"{n}행에 허용 목록 검사가 보임"
+                p = c.find(v, p + 1)
+        if not rhs and guard:
+            verdicts.append(("external", f"`{v}` — {guard}, 무엇을 통과시키는지 볼 것"))
+            continue
+        if not rhs:
+            verdicts.append(("external", f"`{v}` 는 이 함수의 매개변수") if v in idents(head) else ("unknown", f"`{v}` 를 함수 안에서 만든 줄이 없음"))
+            continue
+        kinds = []
+        if guard:
+            kinds.append(("external", f"`{v}` — {guard}, 무엇을 통과시키는지 볼 것"))
+        for n, r in rhs:
+            bare = "".join(ch for ch in r if ch.isalpha())
+            raw = ls[n - 1]
+            mixed = any(t in raw for t in ("${", "#{", "{$", "%s", "%d", "%v", ".format(", "f\"", "f'", "sprintf")) or                 (ext == ".php" and "\"" in raw and "$" in raw[raw.find("=") + 1:].replace("$" + v.lstrip("$"), "", 1) and not bare)
+            if mixed:                                       # 리터럴 안에 값을 끼워 넣는 꼴 — 상수가 아니다
+                kinds.append(("unknown", f"`{v}` ← {n}행 `{raw.strip()[:90]}`"))
+            elif not bare or FS.safe_piece(r.rstrip(";, ")):
+                kinds.append("const")
+            elif any(k in r.lower() for k in EXTERNAL) or any(x in idents(head) for x in idents(r)):
+                kinds.append(("external", f"`{v}` ← {n}행 `{ls[n - 1].strip()[:90]}`"))
+            else:
+                kinds.append(("unknown", f"`{v}` ← {n}행 `{ls[n - 1].strip()[:90]}`"))
+        dyn = [k for k in kinds if k != "const"]
+        verdicts.append(sorted(dyn, key=lambda k: k[0] != "external")[0] if dyn else ("const", v))
+    hp = idents(head)
+    for want in ("external", "unknown", "guarded", "const"):
+        hit = [x for x in verdicts if x[0] == want]
+        if hit:
+            note = "; ".join(x[1] for x in hit[:2])
+            via = [x for x in hp[1:] if ("`" + x + "`") in note or (x + ";") in note or (x + "[") in note or note.rstrip("`").endswith(x)]
+            return want, note, (hp, via)
+    return "unknown", "끼워 넣는 식에서 변수를 못 찾음", (hp, [])
+
+
+class Calls:
+    """함수 이름 → 호출 줄. 매개변수로 들어온 값이 호출자에서 전부 고정값인지 보는 데 쓴다."""
+
+    def __init__(self, src: Src):
+        self.src, self.files, self._c = src, None, {}
+
+    def args_at(self, name: str, skip: tuple) -> list:
+        if name in self._c:
+            return self._c[name]
+        if self.files is None:
+            self.files = all_files(self.src.root)
+        out = []
+        for rel in self.files:
+            ls = self.src.lines(rel)
+            if not ls or (name + "(") not in "\n".join(ls):
+                continue
+            flang = FS.EXT.get(os.path.splitext(rel)[1].lower())
+            code = FS.literals("\n".join(ls), flang)[1].split("\n") if flang else ls
+            for i, c in enumerate(code, 1):
+                p = c.find(name + "(")
+                if p == -1 or (p > 0 and (c[p - 1].isalnum() or c[p - 1] in "_$")) or (rel == skip[0] and i == skip[1]):
+                    continue
+                if c[:p].rstrip().endswith(("function", "def", "func")):
+                    continue
+                text = " ".join(code[i - 1:i + 5])
+                q = text.find(name + "(") + len(name) + 1
+                depth, cur, args = 0, "", []
+                for ch in text[q:]:
+                    if ch in "([{":
+                        depth += 1
+                    elif ch in ")]}":
+                        if depth == 0:
+                            break
+                        depth -= 1
+                    if ch == "," and depth == 0:
+                        args.append(cur)
+                        cur = ""
+                    else:
+                        cur += ch
+                args.append(cur)
+                out.append(args)
+                if len(out) >= 40:
+                    break
+        self._c[name] = out
+        return out
+
+
+def fixed_by_callers(calls: Calls, src: Src, rel: str, line: int, info: tuple) -> str:
+    """끼워 넣는 값이 매개변수에서만 오고, 찾은 호출자가 전부 그 자리에 고정값을 넘기면 근거 문자열 (아니면 빈 문자열)."""
+    hp, via = info
+    if not via or len(hp) < 2:
+        return ""
+    s0, _e0, nm = src.enclosing(rel, line)
+    if nm.startswith("<") or len(nm) < 4:
+        return ""
+    params = [x for x in hp if x != nm and x not in ("function", "def", "func", "public", "private", "protected", "static", "async", "array", "string", "int", "bool")]
+    sites = calls.args_at(nm, (rel, s0))
+    if not sites:
+        return ""
+    for v in via:
+        if v not in params:
+            return ""
+        k = params.index(v)
+        for args in sites:
+            a = args[k].strip() if k < len(args) else ""
+            if not a or "".join(ch for ch in a if ch.isalpha()):     # 리터럴 하나만 넘긴 호출만 고정으로 친다 (비었거나 이름이 섞이면 모름)
+                return ""
+    return f"호출 {len(sites)}곳이 전부 고정값을 넘김"
+
+
 def load_json(p: Path, default):
     try:
         return json.loads(io.open(p, encoding="utf-8").read())
@@ -140,7 +308,11 @@ def load_json(p: Path, default):
         return default
 
 
-def collect(src: Src, analysis: Path, idx: dict, only: str = "") -> list:
+STAGES: dict = {}
+
+
+def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = False) -> list:
+    STAGES.clear()
     items = []
 
     def rel_of(c):
@@ -162,10 +334,22 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "") -> list:
         return items
     have = FS.load_candidates([str(analysis / "candidates.json")])
     taken = {(i["file"], i["line"]) for i in items}
+    calls = Calls(src)
+    st = STAGES.setdefault("B1", {"목록": 0, "상수·바인딩으로만 만들어짐": 0, "호출자가 전부 고정값": 0, "출처 불명(뒤로 미룸)": 0, "외부·설정·매개변수에서 옴": 0})
     for n, r in enumerate(FS.scan(src.root, have)):       # scan 이 이미 바인딩 안 되는 자리를 앞에 둔다 — 그 순서를 지킨다
+        st["목록"] += 1
+        verdict, note, info = refine_piece(src, r["file"], r["line"], r["piece"])
+        if verdict == "external" and fixed_by_callers(calls, src, r["file"], r["line"], info):
+            st["호출자가 전부 고정값"] += 1
+            continue
+        if verdict == "const":
+            st["상수·바인딩으로만 만들어짐"] += 1
+            continue
+        st["외부·설정·매개변수에서 옴" if verdict == "external" else "출처 불명(뒤로 미룸)"] += 1
         items.append({"kind": "B1", "file": r["file"], "line": r["line"], "cat": r["cat"], "skills": r["skills"][:2],
-                      "rank": n,
-                      "why": f"{r['cat']} 자리({r['where']})에 `{r['piece']}` 를 끼워 넣음 — 분석기 후보에 없음. 이 값이 어디서 오는지, 누가 바꿀 수 있는지 따라갈 것"})
+                      "rank": n + (0 if verdict == "external" else 100000),
+                      "why": f"{r['cat']} 자리({r['where']})에 `{r['piece']}` 를 끼워 넣음 — 분석기 후보에 없음. 출처: {note}. "
+                             "이 값을 누가 바꿀 수 있는지 따라갈 것"})
     for r in FV.scan(src.root, idx):
         items.append({"kind": "B2", "file": r["file"], "line": r["line"], "cat": "VALIDATION", "skills": r["skills"][:2],
                       "why": f"검증·차단 판단 함수 `{r['name']}` — 통과시키면 안 되는 입력이 통과하는지 볼 것"})
@@ -195,6 +379,8 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "") -> list:
         items.append({"kind": "B4", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",
                       "key": c.get("key"), "skills": SR.for_candidate(idx, c)[:2], "rank": {"P1": 0, "P2": 1}.get(c.get("priority"), 2),
                       "why": f"저우선 후보 {c.get('key')} [{c.get('cat') or c.get('type')}] — {str(c.get('title') or '')[:160]}"})
+    if not wide:                                          # 표시 없는 함수까지 싣는 것은 요청했을 때만 (--wide)
+        return items
     marked = set()
     for it in items:
         if it["file"] and src.lines(it["file"]):
@@ -470,10 +656,10 @@ def all_files(root: Path) -> list:
 
 
 def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget: int = 6000, max_lines: int = 110, only: str = "",
-         batch_lines: int = 700) -> dict:
+         batch_lines: int = 700, wide: bool = False) -> dict:
     idx = L.load()
     src = Src(root)
-    items = collect(src, analysis, idx, only)
+    items = collect(src, analysis, idx, only, wide)
     packs, left = build(src, items, max_a, budget, max_lines, batch_lines)
     files = all_files(root)
     call = callers(src, files, packs) if out else {}
@@ -486,7 +672,7 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
                           "file": g["file"], "name": g["name"], "start": g["start"], "end": g["end"], "shown": g["shown"],
                           "keys": [i["key"] for i in g["items"] if i.get("key")], "cats": sorted({i["cat"] for i in g["items"] if i["cat"]})}
                          for g in packs],
-             "left_out": left}
+             "left_out": left, "stages": {k: dict(v) for k, v in STAGES.items()}}
     if out:
         out.mkdir(parents=True, exist_ok=True)
         for old in list(out.glob("batch_[0-9][0-9].md")) + list(out.glob("P[0-9][0-9][0-9].md")):
@@ -512,12 +698,14 @@ def main() -> int:
         return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else d
 
     ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--max-a", 300)), int(opt("--budget", 6000)),
-              int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", 700)))
+              int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", 700)), "--wide" in a)
     n = {}
     for p in ix["packets"]:
         n[p["kind"]] = n.get(p["kind"], 0) + 1
     print(f"묶음 {len(ix['packets'])}개 {n} · 파일 {ix['batches']}개(batch_NN.md) · 소스 {ix['source_lines']:,}줄 중 {ix['pack_lines']:,}줄 "
           f"({ix['ratio'] * 100:.1f}%) · 넣지 못한 것 {ix['left_out']}")
+    for k, v in ix["stages"].items():
+        print(f"  {k} 정제: " + " → ".join(f"{a} {b}" for a, b in v.items()))
     return 0
 
 

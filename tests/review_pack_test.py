@@ -33,6 +33,26 @@ function save_note( $p_id, $p_text ) {
 	return true;
 }
 
+function fixed_rows() {
+	$t_dir = 'DESC';
+	return db_query( 'SELECT * FROM {rows} ORDER BY id ' . $t_dir );
+}
+
+function checked_rows( $p_dir ) {
+	if( !in_array( $p_dir, array( 'ASC', 'DESC' ) ) ) {
+		$p_dir = 'ASC';
+	}
+	return db_query( 'SELECT * FROM {rows} ORDER BY id ' . $p_dir );
+}
+
+function by_column( $p_col ) {
+	return db_query( 'SELECT * FROM {rows} ORDER BY ' . $p_col );
+}
+
+function caller_one() {
+	return by_column( 'id' );
+}
+
 function drop_note( $p_id ) {
 	$t_path = note_dir() . $p_id;
 	unlink( $t_path );
@@ -62,8 +82,14 @@ def main() -> int:
         assert by["show_file"]["kind"] == "A" and by["show_file"]["keys"] == ["k1"], by
         assert by["list_rows"]["kind"] == "B1", by["list_rows"]              # 분석기 후보에 없는 ORDER BY 조립
         assert by["is_safe_url"]["kind"] == "B2", by["is_safe_url"]          # 검증 함수
-        assert by["save_note"]["kind"] == "B5", by["save_note"]              # 아무 표시도 없지만 파일을 쓰는 함수
+        assert "save_note" not in by, by                                    # 표시 없는 함수는 기본값에서 싣지 않는다
         assert ix["packets"][0]["kind"] == "A" and ix["batches"] == 2, ix["batches"]   # A 와 B 는 다른 batch
+        assert "fixed_rows" not in by and ix["stages"]["B1"]["상수·바인딩으로만 만들어짐"] >= 1, ix["stages"]   # 상수로만 만든 값은 코드가 거른다
+        assert by["checked_rows"]["kind"] == "B1"                           # 검사가 보여도 버리지 않는다 (거절로 이어지는지는 AI 가 본다)
+        assert "허용 목록 검사가 보임" in io.open(out / "batch_02.md", encoding="utf-8").read()
+        assert "by_column" not in by and ix["stages"]["B1"]["호출자가 전부 고정값"] == 1, ix["stages"]       # 호출자가 고정값만 넘기면 거른다
+        wide = RP.make(src, an, None, wide=True)
+        assert {p["name"]: p for p in wide["packets"]}["save_note"]["kind"] == "B5"
         assert set(ix["left_out"]) == {"A", "B1", "B2", "B3", "B4", "B5"} and not any(ix["left_out"].values()), ix["left_out"]
         b1 = io.open(out / "batch_01.md", encoding="utf-8").read()
         b2 = io.open(out / "batch_02.md", encoding="utf-8").read()
@@ -71,8 +97,8 @@ def main() -> int:
         assert "$t_order" in b2 and "    4> " in b2 and "점검 항목" in b2 and "sqli.identifier" in b2
         guide = io.open(out / "00_GUIDE.md", encoding="utf-8").read()
         assert "answers_NN.json" in guide and "UNSURE" in guide
-        tiny = RP.make(src, an, None, budget=1)                             # 예산이 모자라면 넣지 못한 것을 센다
-        assert sum(tiny["left_out"].values()) >= 1 and len(tiny["packets"]) < len(ix["packets"]), tiny["left_out"]
+        tiny = RP.make(src, an, None, budget=1, wide=True)                             # 예산이 모자라면 넣지 못한 것을 센다
+        assert sum(tiny["left_out"].values()) >= 1 and len(tiny["packets"]) < len(wide["packets"]), tiny["left_out"]
         only_a = RP.make(src, an, None, only="A")
         assert {p["kind"] for p in only_a["packets"]} == {"A"}
         print(f"OK review_pack (묶음 {len(ix['packets'])}개, batch {ix['batches']}개, 소스 대비 {ix['ratio'] * 100:.0f}%)")

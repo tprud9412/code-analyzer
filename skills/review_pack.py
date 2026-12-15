@@ -191,9 +191,9 @@ def refine_piece(src: Src, rel: str, line: int, piece: str) -> tuple:
                     a = after.lstrip()
                     if a.startswith("[") and "]" in a:
                         a = a[a.find("]") + 1:].lstrip()
-                    if (a.startswith("=") and not a.startswith("==")) or a.startswith((":=", ".=", "+=")):
+                    if (a.startswith("=") and not a.startswith(("==", "=>"))) or a.startswith((":=", ".=", "+=")):
                         rhs.append((n, a.lstrip(":.+=").strip()))
-                    elif a.startswith(",") and "=" in a and "==" not in a and "(" not in a[:a.find("=")]:
+                    elif a.startswith(",") and "=" in a and "==" not in a and "=>" not in a and "(" not in a[:a.find("=")]:
                         rhs.append((n, a[a.find("=") + 1:].strip()))          # 여러 값을 한 번에 받는 대입: a, b = ...
                     elif n < line and not guard and any((g + v) in c.replace(" ", "") or (v + g) in c.replace(" ", "") for g in MEMBER):
                         guard = f"{n}행에 허용 목록 검사가 보임"
@@ -443,7 +443,7 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
             STAGES["B"]["개발·예제 폴더라 뺌"] += 1
             continue
         s, e, nm = src.enclosing(it["file"], it["line"] or 1)
-        if e - s + 1 > max_lines:                          # 긴 함수·파일 수준: 자리 주변 창으로 나눠, 자리가 발췌 밖으로 밀려나지 않게 한다
+        if e - s + 1 > (2 * max_lines if it["kind"] == "A" else max_lines):   # 긴 함수·파일 수준: 자리 주변 창으로 나눠, 자리가 발췌 밖으로 밀려나지 않게 한다
             win = max(40, max_lines - 20)
             w0 = s + ((it["line"] or s) - s) // win * win
             s, e = max(s, w0 - 6), min(e, w0 + win + 6)
@@ -502,7 +502,7 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
 
 def excerpt_ranges(g: dict, max_lines: int) -> list:
     s, e = g["start"], g["end"]
-    if e - s + 1 <= max_lines:
+    if e - s + 1 <= (2 * max_lines if g.get("kind") == "A" else max_lines):   # 분석기 후보의 함수는 두 배 길이까지 통째로 보인다
         return [(s, e)]
     focus = sorted({i["line"] for i in g["items"] if s <= i["line"] <= e}) or [s]
     half = max(8, (max_lines - 12) // (2 * min(len(focus), 4)))

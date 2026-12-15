@@ -2826,7 +2826,11 @@
    "base": {
     "path.traversal": 1,
     "redirect.host-header": 3,
+    "redirect.local-check": 1,
     "validation.prefix-suffix": 1
+   },
+   "basedir": {
+    "path.traversal": 1
    },
    "basename": {
     "path.traversal": 4
@@ -4170,7 +4174,8 @@
     "validation.regex-anchor": 1
    },
    "new": {
-    "code.reflection": 3
+    "code.reflection": 3,
+    "redirect.local-check": 1
    },
    "next": {
     "redirect.open": 4
@@ -4727,7 +4732,8 @@
    },
    "root": {
     "native.privileged-files": 1,
-    "native.shell-quoting": 1
+    "native.shell-quoting": 1,
+    "path.traversal": 1
    },
    "router": {
     "redirect.open": 3
@@ -5028,6 +5034,9 @@
     "sqli.concat": 3,
     "sqli.nosql-operator": 1
    },
+   "strip": {
+    "redirect.local-check": 1
+   },
    "strpos": {
     "validation.prefix-suffix": 3
    },
@@ -5232,6 +5241,7 @@
     "cmdi.argument": 1,
     "code.jndi-lookup": 9,
     "dos.redos": 1,
+    "path.traversal": 1,
     "redirect.host-header": 12,
     "redirect.local-check": 9,
     "redirect.open": 1,
@@ -5248,6 +5258,9 @@
    },
    "url_for": {
     "redirect.open": 1
+   },
+   "urljoin": {
+    "redirect.local-check": 1
    },
    "use": {
     "memory.lifetime": 3,
@@ -5361,14 +5374,21 @@
     "path.upload": 1,
     "path.zip-slip": 1,
     "redirect.host-header": 4,
+    "redirect.local-check": 1,
     "sqli.nosql-operator": 1,
     "validation.check-use-mismatch": 1,
     "validation.partial-coverage": 1,
     "xss.file-content": 1,
     "xss.sanitizer-bypass": 1
    },
+   "x01": {
+    "redirect.local-check": 1
+   },
    "x09": {
     "xss.sanitizer-bypass": 1
+   },
+   "x1f": {
+    "redirect.local-check": 1
    },
    "x5c": {
     "authn.signature": 1
@@ -5470,6 +5490,7 @@
     "logic.trust-of-client": 1,
     "memory.integer": 1,
     "memory.unchecked-return": 1,
+    "path.zip-slip": 1,
     "redirect.header-injection": 1,
     "ssrf.dns-rebinding": 1,
     "ssrf.ip-encoding": 1,
@@ -5825,6 +5846,7 @@
    "값은": {
     "logic.trust-of-client": 1,
     "race.async-state": 1,
+    "redirect.local-check": 1,
     "sqli.identifier": 1,
     "sqli.second-order": 1,
     "ssrf.no-guard": 1,
@@ -5931,6 +5953,7 @@
    "값이면": {
     "authz.idor": 1,
     "cmdi.shell-string": 1,
+    "path.traversal": 1,
     "sqli.concat": 1,
     "validation.prefix-suffix": 1
    },
@@ -6031,9 +6054,6 @@
    },
    "개행": {
     "redirect.local-check": 4
-   },
-   "개행이": {
-    "redirect.local-check": 1
    },
    "객체": {
     "authz.idor": 4,
@@ -6516,6 +6536,7 @@
     "cmdi.argument": 1,
     "deser.config-objects": 1,
     "race.async-state": 1,
+    "redirect.local-check": 1,
     "sqli.concat": 1,
     "sqli.identifier": 1,
     "ssrf.url-parse-diff": 1,
@@ -6967,6 +6988,7 @@
    },
    "과": {
     "authn.signature": 1,
+    "redirect.local-check": 1,
     "ssrf.dns-rebinding": 1,
     "xss.file-content": 1
    },
@@ -7361,6 +7383,7 @@
     "race.check-then-act": 1,
     "race.file-toctou": 1,
     "redirect.host-header": 1,
+    "redirect.local-check": 1,
     "sqli.concat": 1,
     "sqli.escape-insufficient": 1,
     "sqli.nosql-operator": 1,
@@ -7434,7 +7457,8 @@
     "authz.missing-check": 1
    },
    "그리고": {
-    "path.zip-slip": 1
+    "path.zip-slip": 1,
+    "redirect.local-check": 1
    },
    "그만한": {
     "code.jndi-lookup": 1
@@ -7534,6 +7558,7 @@
     "config.tls-verify": 1,
     "deser.native": 5,
     "logic.prototype-pollution": 1,
+    "path.traversal": 1,
     "validation.fail-open": 3,
     "xss.dom": 1,
     "xss.sanitizer-bypass": 1,
@@ -7581,6 +7606,7 @@
     "authn.identity-source": 1,
     "path.traversal": 6,
     "redirect.host-header": 1,
+    "redirect.local-check": 1,
     "validation.prefix-suffix": 1
    },
    "기준값": {
@@ -7595,6 +7621,9 @@
    },
    "기준으로": {
     "dos.decompression": 1
+   },
+   "기준을": {
+    "redirect.local-check": 1
    },
    "기준인지": {
     "path.symlink": 1,
@@ -7755,6 +7784,7 @@
     "race.check-then-act": 1
    },
    "끼워": {
+    "path.traversal": 1,
     "xss.sanitizer-bypass": 1
    },
    "나": {
@@ -7763,6 +7793,7 @@
     "path.traversal": 1,
     "path.zip-slip": 1,
     "race.file-toctou": 1,
+    "redirect.local-check": 1,
     "sqli.identifier": 1
    },
    "나가는": {
@@ -7935,6 +7966,7 @@
     "xss.file-content": 1
    },
    "내려주는": {
+    "path.traversal": 1,
     "xss.file-content": 1
    },
    "내려줄": {
@@ -8075,6 +8107,7 @@
    },
    "넣는": {
     "authn.session": 1,
+    "path.traversal": 1,
     "xss.dom": 1
    },
    "넣는다": {
@@ -8252,6 +8285,9 @@
    "다": {
     "authn.token-verify": 1
    },
+   "다듬거나": {
+    "redirect.local-check": 1
+   },
    "다듬는지": {
     "validation.incomplete-denylist": 1
    },
@@ -8411,7 +8447,8 @@
     "validation.fail-open": 1
    },
    "단계가": {
-    "authz.state-bypass": 1
+    "authz.state-bypass": 1,
+    "redirect.local-check": 1
    },
    "단계로": {
     "authz.state-bypass": 1
@@ -8605,6 +8642,7 @@
     "crypto.password-storage": 1,
     "crypto.timing-compare": 1,
     "logic.prototype-pollution": 1,
+    "path.zip-slip": 1,
     "redirect.open": 1,
     "validation.order-of-checks": 1,
     "validation.partial-coverage": 1,
@@ -8737,6 +8775,9 @@
    "덮어쓰기": {
     "validation.prefix-suffix": 1
    },
+   "덮어쓰기가": {
+    "path.zip-slip": 1
+   },
    "덮어쓰는": {
     "path.traversal": 1
    },
@@ -8745,7 +8786,8 @@
     "path.upload": 1
    },
    "덮어쓴다": {
-    "path.upload": 1
+    "path.upload": 1,
+    "redirect.local-check": 1
    },
    "데": {
     "crypto.weak-random": 1
@@ -8779,6 +8821,7 @@
    },
    "도": {
     "crypto.password-storage": 1,
+    "path.traversal": 1,
     "redirect.open": 1,
     "xxe.default-parser": 1
    },
@@ -8902,6 +8945,7 @@
    },
    "되는": {
     "authz.mass-assignment": 1,
+    "path.zip-slip": 1,
     "validation.check-use-mismatch": 1,
     "validation.partial-coverage": 1,
     "validation.type-confusion": 1
@@ -8916,6 +8960,9 @@
    },
    "되돌려": {
     "config.cors": 1
+   },
+   "되살리는지": {
+    "redirect.local-check": 1
    },
    "되어": {
     "memory.integer": 1,
@@ -8937,6 +8984,9 @@
     "sqli.nosql-operator": 1,
     "validation.check-use-mismatch": 1,
     "validation.regex-anchor": 1
+   },
+   "될": {
+    "path.traversal": 1
    },
    "됨": {
     "memory.lifetime": 5,
@@ -8979,6 +9029,7 @@
     "native.shell-quoting": 1,
     "path.traversal": 1,
     "path.zip-slip": 1,
+    "redirect.local-check": 1,
     "validation.check-use-mismatch": 1,
     "validation.incomplete-denylist": 1,
     "validation.order-of-checks": 1,
@@ -8998,6 +9049,7 @@
     "validation.order-of-checks": 1
    },
    "뒤의": {
+    "path.zip-slip": 1,
     "validation.order-of-checks": 1
    },
    "뒷단계": {
@@ -9222,6 +9274,7 @@
     "memory.unchecked-return": 1,
     "native.shell-quoting": 1,
     "path.symlink": 1,
+    "path.traversal": 1,
     "path.upload": 1,
     "path.zip-slip": 1,
     "race.async-state": 1,
@@ -9294,6 +9347,7 @@
     "xss.dom": 4
    },
    "라이브러리": {
+    "path.traversal": 1,
     "ssrf.ip-encoding": 1,
     "xxe.indirect": 1
    },
@@ -9462,6 +9516,7 @@
    },
    "류": {
     "code.eval": 1,
+    "redirect.local-check": 1,
     "sqli.identifier": 1
    },
    "류로": {
@@ -10190,7 +10245,8 @@
     "sqli.escape-insufficient": 1
    },
    "문자를": {
-    "dos.redos": 1
+    "dos.redos": 1,
+    "redirect.local-check": 1
    },
    "문자셋": {
     "sqli.escape-insufficient": 4
@@ -10217,6 +10273,7 @@
     "xss.sanitizer-bypass": 1
    },
    "문자열로": {
+    "redirect.local-check": 1,
     "sqli.concat": 5,
     "sqli.identifier": 1,
     "sqli.nosql-operator": 1
@@ -11114,6 +11171,7 @@
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
     "race.check-then-act": 1,
+    "redirect.local-check": 1,
     "sqli.escape-insufficient": 1,
     "ssrf.no-guard": 1,
     "validation.partial-coverage": 1,
@@ -11284,6 +11342,7 @@
     "config.cors": 1,
     "dos.redos": 1,
     "memory.unchecked-return": 4,
+    "path.traversal": 1,
     "race.async-state": 1,
     "validation.regex-anchor": 4
    },
@@ -11479,13 +11538,11 @@
    "붙으면": {
     "cmdi.argument": 1
    },
-   "붙은": {
-    "redirect.local-check": 1
-   },
    "붙이면": {
     "redirect.open": 1
    },
    "붙인": {
+    "redirect.local-check": 1,
     "validation.prefix-suffix": 1
    },
    "붙인다": {
@@ -11679,6 +11736,7 @@
     "authn.token-verify": 6,
     "native.shell-quoting": 1,
     "path.traversal": 1,
+    "path.zip-slip": 1,
     "validation.fail-open": 4,
     "xxe.default-parser": 1
    },
@@ -11702,6 +11760,9 @@
    },
    "빠져나왔을": {
     "redirect.header-injection": 1
+   },
+   "빠지는가": {
+    "path.traversal": 1
    },
    "빠지는지": {
     "ssrf.ip-encoding": 1
@@ -11870,6 +11931,9 @@
    "사용만으로": {
     "ssrf.ip-encoding": 1
    },
+   "사용법이다": {
+    "path.traversal": 1
+   },
    "사용은": {
     "validation.check-use-mismatch": 1,
     "validation.partial-coverage": 1
@@ -11889,6 +11953,7 @@
     "native.binary-hardening": 1,
     "native.privileged-files": 1,
     "path.symlink": 1,
+    "path.traversal": 1,
     "path.upload": 1,
     "race.async-state": 1,
     "redirect.local-check": 1,
@@ -11953,7 +12018,8 @@
     "redirect.open": 1
    },
    "삭제": {
-    "authz.missing-check": 1
+    "authz.missing-check": 1,
+    "path.zip-slip": 1
    },
    "삭제하면서": {
     "authz.idor": 1
@@ -12494,6 +12560,7 @@
     "authz.mass-assignment": 1,
     "native.privileged-files": 3,
     "path.symlink": 1,
+    "path.traversal": 1,
     "path.zip-slip": 1
    },
    "소유자가": {
@@ -12581,6 +12648,7 @@
     "native.shell-quoting": 1,
     "path.include": 1,
     "path.symlink": 1,
+    "path.traversal": 1,
     "race.async-state": 1,
     "race.check-then-act": 1,
     "race.file-toctou": 1,
@@ -12790,6 +12858,9 @@
     "ssrf.no-guard": 1,
     "xss.wrong-context": 1
    },
+   "스킴이": {
+    "redirect.local-check": 1
+   },
    "스타일": {
     "xss.wrong-context": 1
    },
@@ -12838,6 +12909,7 @@
     "xxe.partial-hardening": 1
    },
    "시각": {
+    "path.zip-slip": 1,
     "race.check-then-act": 1
    },
    "시간": {
@@ -13308,6 +13380,7 @@
     "dos.decompression": 1,
     "native.binary-hardening": 1,
     "path.symlink": 1,
+    "path.traversal": 1,
     "race.file-toctou": 1,
     "ssrf.ip-encoding": 1,
     "ssrf.no-guard": 1
@@ -13324,6 +13397,9 @@
    },
    "아님": {
     "validation.fail-open": 1
+   },
+   "아래에": {
+    "path.traversal": 1
    },
    "아래인지": {
     "path.traversal": 1
@@ -13478,6 +13554,7 @@
     "cmdi.env-and-path": 1,
     "memory.unchecked-return": 1,
     "native.ci-pipeline": 1,
+    "redirect.local-check": 1,
     "sqli.second-order": 1,
     "ssrf.dns-rebinding": 1,
     "ssrf.url-parse-diff": 1,
@@ -13502,7 +13579,8 @@
     "authn.token-verify": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
-    "config.secrets": 1
+    "config.secrets": 1,
+    "path.traversal": 1
    },
    "않은": {
     "authn.token-verify": 1,
@@ -13621,7 +13699,8 @@
    },
    "앞의": {
     "cmdi.shell-string": 1,
-    "config.debug-exposure": 1
+    "config.debug-exposure": 1,
+    "redirect.local-check": 1
    },
    "애너테이션": {
     "authz.missing-check": 1
@@ -13786,6 +13865,7 @@
     "memory.integer": 1,
     "native.ci-pipeline": 1,
     "native.shell-quoting": 6,
+    "path.traversal": 1,
     "sqli.escape-insufficient": 1,
     "validation.fail-open": 1,
     "validation.incomplete-denylist": 1,
@@ -13910,6 +13990,7 @@
     "deser.native": 1,
     "memory.lifetime": 1,
     "native.shell-quoting": 1,
+    "path.traversal": 1,
     "ssrf.dns-rebinding": 1,
     "validation.check-use-mismatch": 1,
     "validation.partial-coverage": 1
@@ -14388,14 +14469,16 @@
     "config.tls-verify": 1,
     "deser.native": 1,
     "deser.polymorphic": 1,
-    "logic.prototype-pollution": 1
+    "logic.prototype-pollution": 1,
+    "path.traversal": 1
    },
    "옵션으로": {
     "cmdi.argument": 6,
     "native.shell-quoting": 1
    },
    "옵션을": {
-    "cmdi.argument": 1
+    "cmdi.argument": 1,
+    "path.traversal": 1
    },
    "옵션이": {
     "cmdi.argument": 1
@@ -14909,10 +14992,12 @@
     "native.binary-hardening": 1,
     "path.traversal": 1,
     "path.upload": 1,
+    "path.zip-slip": 1,
     "race.async-state": 1,
     "race.check-then-act": 1,
     "redirect.header-injection": 1,
     "redirect.host-header": 6,
+    "redirect.local-check": 1,
     "sqli.concat": 1,
     "sqli.escape-insufficient": 1,
     "sqli.second-order": 1,
@@ -15053,6 +15138,7 @@
     "native.download-exec": 1,
     "native.shell-quoting": 1,
     "path.symlink": 1,
+    "path.traversal": 1,
     "race.check-then-act": 1,
     "redirect.host-header": 1,
     "redirect.local-check": 1,
@@ -15096,6 +15182,9 @@
    "이동하는지": {
     "redirect.local-check": 1
    },
+   "이루는": {
+    "path.traversal": 1
+   },
    "이뤄지는지": {
     "code.reflection": 1,
     "deser.native": 1
@@ -15120,6 +15209,7 @@
     "native.ci-pipeline": 1,
     "native.shell-quoting": 4,
     "path.include": 7,
+    "path.traversal": 1,
     "path.upload": 9,
     "path.zip-slip": 4,
     "race.file-toctou": 1,
@@ -15129,6 +15219,9 @@
    },
    "이름도": {
     "redirect.header-injection": 1
+   },
+   "이름만이": {
+    "path.traversal": 1
    },
    "이름에": {
     "code.reflection": 1,
@@ -15340,6 +15433,7 @@
     "validation.regex-anchor": 1
    },
    "이어": {
+    "redirect.local-check": 1,
     "sqli.concat": 5,
     "ssrf.path-injection": 1,
     "validation.prefix-suffix": 1
@@ -15540,7 +15634,8 @@
     "deser.polymorphic": 1
    },
    "일": {
-    "config.csrf": 1
+    "config.csrf": 1,
+    "path.traversal": 1
    },
    "일괄": {
     "authz.missing-check": 1,
@@ -15588,6 +15683,9 @@
    },
    "일어나는지": {
     "authz.idor": 1
+   },
+   "일어난다": {
+    "path.zip-slip": 1
    },
    "일으키거나": {
     "code.reflection": 1
@@ -15890,6 +15988,7 @@
     "memory.integer": 1,
     "native.binary-hardening": 1,
     "native.privileged-files": 1,
+    "path.traversal": 1,
     "race.async-state": 1,
     "ssrf.dns-rebinding": 1,
     "ssrf.url-parse-diff": 1,
@@ -15913,6 +16012,7 @@
     "code.ssti": 1,
     "deser.config-objects": 1,
     "path.traversal": 1,
+    "path.zip-slip": 1,
     "race.async-state": 1,
     "sqli.escape-insufficient": 1,
     "sqli.second-order": 1
@@ -15932,6 +16032,7 @@
     "native.privileged-files": 1,
     "path.symlink": 1,
     "path.traversal": 1,
+    "redirect.local-check": 1,
     "sqli.concat": 1,
     "sqli.escape-insufficient": 1,
     "sqli.nosql-operator": 1,
@@ -15986,6 +16087,9 @@
    "자르기": {
     "crypto.weak-random": 1,
     "xss.sanitizer-bypass": 1
+   },
+   "자른": {
+    "path.traversal": 1
    },
    "자리": {
     "sqli.escape-insufficient": 1
@@ -16057,6 +16161,7 @@
     "config.tls-verify": 3,
     "deser.polymorphic": 1,
     "memory.format-string": 1,
+    "path.zip-slip": 1,
     "redirect.local-check": 1,
     "xss.sanitizer-bypass": 1
    },
@@ -16066,6 +16171,9 @@
    "자체를": {
     "dos.redos": 1,
     "sqli.identifier": 1
+   },
+   "자체에": {
+    "path.zip-slip": 1
    },
    "작업": {
     "cmdi.env-and-path": 6,
@@ -16228,6 +16336,7 @@
     "deser.native": 1,
     "logic.trust-of-client": 3,
     "memory.unchecked-return": 1,
+    "path.traversal": 1,
     "xss.dom": 1
    },
    "저장소를": {
@@ -16290,6 +16399,7 @@
     "dos.redos": 1,
     "logic.numeric-rules": 1,
     "path.traversal": 1,
+    "path.zip-slip": 1,
     "xxe.partial-hardening": 1
    },
    "적용되는": {
@@ -16367,6 +16477,7 @@
    },
    "전부": {
     "authz.missing-check": 1,
+    "path.traversal": 1,
     "validation.incomplete-fix": 1,
     "xxe.default-parser": 1
    },
@@ -16971,6 +17082,7 @@
     "dos.unbounded-size": 1
    },
    "조각": {
+    "path.traversal": 1,
     "path.upload": 1,
     "sqli.concat": 1
    },
@@ -17197,6 +17309,7 @@
     "xxe.indirect": 1
    },
    "주지": {
+    "path.traversal": 1,
     "ssrf.ip-encoding": 1
    },
    "주체가": {
@@ -17478,6 +17591,9 @@
    "지운다": {
     "native.shell-quoting": 1,
     "xss.sanitizer-bypass": 1
+   },
+   "지워": {
+    "redirect.local-check": 1
    },
    "지점": {
     "sqli.escape-insufficient": 1,
@@ -18040,6 +18156,7 @@
     "memory.bounds": 1,
     "native.download-exec": 1,
     "native.shell-quoting": 1,
+    "path.traversal": 1,
     "path.zip-slip": 1,
     "xss.dom": 1
    },
@@ -18745,6 +18862,9 @@
    "통과시키는": {
     "validation.prefix-suffix": 1
    },
+   "통과시키는지": {
+    "path.zip-slip": 1
+   },
    "통과시키면": {
     "validation.prefix-suffix": 1
    },
@@ -18774,6 +18894,9 @@
     "config.csrf": 1,
     "validation.incomplete-denylist": 1
    },
+   "통과하면": {
+    "path.zip-slip": 1
+   },
    "통과하지만": {
     "validation.check-use-mismatch": 1
    },
@@ -18784,7 +18907,8 @@
    "통째로": {
     "authz.mass-assignment": 5,
     "cmdi.env-and-path": 1,
-    "logic.info-exposure": 1
+    "logic.info-exposure": 1,
+    "path.traversal": 1
    },
    "통한": {
     "cmdi.env-and-path": 1,
@@ -18939,6 +19063,7 @@
     "native.privileged-files": 6,
     "path.include": 1,
     "path.symlink": 1,
+    "path.traversal": 1,
     "path.upload": 1,
     "race.file-toctou": 1
    },
@@ -19199,6 +19324,7 @@
    },
    "폴더가": {
     "path.symlink": 1,
+    "path.traversal": 1,
     "path.upload": 1
    },
    "폴더까지": {
@@ -19363,7 +19489,8 @@
    },
    "프로젝트": {
     "authz.idor": 1,
-    "deser.config-objects": 4
+    "deser.config-objects": 4,
+    "path.traversal": 1
    },
    "프로젝트에서": {
     "deser.allowlist": 1
@@ -19536,6 +19663,7 @@
     "validation.check-use-mismatch": 1
    },
    "하나": {
+    "redirect.local-check": 1,
     "validation.check-use-mismatch": 1
    },
    "하나가": {
@@ -19559,6 +19687,9 @@
     "config.tls-verify": 1,
     "ssrf.path-injection": 1,
     "validation.incomplete-fix": 1
+   },
+   "하는가": {
+    "path.traversal": 1
    },
    "하는지": {
     "native.binary-hardening": 1,
@@ -19674,6 +19805,7 @@
     "memory.lifetime": 1,
     "native.binary-hardening": 3,
     "race.check-then-act": 1,
+    "redirect.local-check": 1,
     "redirect.open": 1,
     "ssrf.ip-encoding": 1,
     "validation.incomplete-fix": 1
@@ -19692,6 +19824,9 @@
     "sqli.identifier": 1,
     "ssrf.ip-encoding": 1,
     "validation.check-use-mismatch": 1
+   },
+   "함수는": {
+    "path.traversal": 1
    },
    "함수들을": {
     "deser.allowlist": 1,
@@ -19739,8 +19874,12 @@
    "합쳐지는지도": {
     "race.async-state": 1
    },
+   "합치기": {
+    "redirect.local-check": 1
+   },
    "합치는": {
-    "race.async-state": 1
+    "race.async-state": 1,
+    "redirect.local-check": 1
    },
    "합칠": {
     "validation.fail-open": 1
@@ -19787,6 +19926,9 @@
     "sqli.nosql-operator": 1,
     "xxe.indirect": 1
    },
+   "해당하지": {
+    "redirect.local-check": 1
+   },
    "해당한다": {
     "xxe.default-parser": 1
    },
@@ -19820,6 +19962,9 @@
    },
    "해소": {
     "validation.prefix-suffix": 1
+   },
+   "해소한": {
+    "path.traversal": 1
    },
    "해시": {
     "authn.recovery": 1,
@@ -20151,6 +20296,7 @@
    "호출이": {
     "authn.session": 1,
     "memory.unchecked-return": 1,
+    "path.traversal": 1,
     "sqli.escape-insufficient": 1,
     "validation.order-of-checks": 1,
     "xss.sanitizer-bypass": 1,
@@ -20247,6 +20393,7 @@
    "확인이": {
     "authz.missing-check": 5,
     "logic.graphql": 1,
+    "path.traversal": 1,
     "redirect.header-injection": 1,
     "xss.dom": 1
    },

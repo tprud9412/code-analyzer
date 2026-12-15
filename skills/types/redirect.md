@@ -15,8 +15,8 @@
 - **이슈**: `/` 로 시작하면 로컬이라고 판단하지만 `//evil.com`, `/\evil.com`, `/%09/evil.com`, `/\t/evil.com` 은 브라우저에서 외부로 간다. 호스트를 비교하지만 `evil.com#@host`, `host.evil.com`, 사용자 정보 표기로 우회한다. 디코딩 전에 검사하고 디코딩 후에 쓴다.
 - **정적 탐지**: 부분만. `startsWith("/")` 만 있는 형태는 잡는다(`redirect-weak-prefix`). 자체 검사 함수의 논리는 불가.
 - **볼 것**: 두 번째 문자가 `/`·`\` 인 경우 처리, 제어 문자(탭·개행)를 브라우저가 무시한다는 점, 검사 전 디코딩 횟수, 호스트 비교가 파싱된 값 기준인지, 스킴 허용 목록(`javascript:`, `data:`).
-- **AI 지시**: "이 검사 함수에 다음 값을 넣었을 때 통과 여부를 줄 단위로 따라가라: `//evil.com`, `/\\evil.com`, `/\\/evil.com`, `/%2f%2fevil.com`, `/\\t/evil.com`, `\\\\evil.com`, `https:evil.com`, `http://<허용 호스트>@evil.com`, `http://<허용 호스트>.evil.com`, `javascript:alert(1)`, 앞에 공백·개행이 붙은 값. 통과하는 값이 브라우저에서 어디로 이동하는지 답하라."
-- **오탐 구분**: 검사 결과를 서버가 자기 출처에 붙여 절대 URL 로 만들어 보내면 대부분의 변형이 무력화된다.
+- **AI 지시**: "이 검사 함수에 다음 값을 넣었을 때 통과 여부를 줄 단위로 따라가라: `//evil.com`, `/\\evil.com`, `/\\/evil.com`, `/%2f%2fevil.com`, `/\\t/evil.com`, `\\\\evil.com`, `https:evil.com`, `http://<허용 호스트>@evil.com`, `http://<허용 호스트>.evil.com`, `javascript:alert(1)`, 그리고 `//evil.com` 과 `https://evil.com` 앞에 공백·탭·개행·제어 문자(`\x01`~`\x1f`)를 하나 붙인 값. 검사 뒤에 값을 다듬거나(`strip`) 기준 URL 과 합치는(`urljoin`, `new URL(x, base)`) 단계가 있으면 그 단계가 앞의 문자를 지워 `//evil.com` 을 되살리는지 본다. 통과하는 값이 브라우저에서 어디로 이동하는지 답하라."
+- **오탐 구분**: 검사 결과를 서버가 자기 출처에 **문자열로 이어 붙여** 절대 URL 로 만들어 보내면 대부분의 변형이 무력화된다. URL 합치기 함수(`urljoin` 류)로 합치는 것은 해당하지 않는다 — `//host` 나 스킴이 있는 값은 기준을 덮어쓴다.
 - **사례**: TYPO3 CVE-2025-59013 (`sanitizeLocalUrl`).
 
 ## redirect.header-injection — 값에 줄바꿈이 들어가 헤더가 갈라진다

@@ -26,6 +26,7 @@ skills/
   search.py            검색
   find_validators.py   소스 트리에서 검증 함수 목록 추출
   find_sinks.py        값을 끼워 넣어 만든 SQL·명령·동적 코드·이동 대상 자리 목록 (분석기 후보에 없는 것)
+  review_pack.py       볼 함수만 잘라 묶은 검토 팩 (batch_NN.md + 00_GUIDE.md) — AI 에게 저장소 대신 이것을 준다
   REVIEW.md            AI 에게 그대로 주는 두 지시문 (놓친 부분 점검 · 후보 오탐 걸러내기)
 ```
 
@@ -56,6 +57,7 @@ python skills/search.py --id redirect.local-check --show     # 섹션 본문 출
 python skills/search.py --candidates output/<run>/candidates.json   # 후보마다 볼 섹션 붙이기
 python skills/find_validators.py <소스 폴더> [--json] [--out 파일]   # 검증 함수 목록
 python skills/find_sinks.py <소스 폴더> --candidates output/<run>/candidates.json   # 위험 동작 자리 목록
+python skills/review_pack.py <소스 폴더> --analysis output/<run> --out <팩 폴더>     # 검토 팩 (AI 한 번에 batch 하나)
 ```
 
 검토 순서: (1) `ca` 후보를 본다 → 후보의 `cat`/`rule` 로 섹션을 찾아 `오탐 구분` 과 `볼 것` 으로 판정.

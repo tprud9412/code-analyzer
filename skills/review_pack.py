@@ -1,0 +1,525 @@
+"""검토 팩 만들기 — AI 가 저장소 전체를 읽지 않도록, 볼 함수만 잘라 지시와 함께 묶는다.
+
+  python skills/review_pack.py <소스 폴더> --analysis <분석기 결과 폴더> --out <팩 폴더>
+         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B]
+
+왜: "저장소를 보고 놓친 것을 찾아라" 고 시키면 Sonnet 급 모델은 큰 저장소에서 문제의 줄까지 가지 못하고, 후보를 걸러내라고 시키면
+함수 일부만 읽고 닫는다. 그래서 읽을 코드를 결정적으로 줄이고(함수 단위 발췌), 묶음마다 무엇을 넣어 볼지 지시를 붙인다.
+팩은 취약점 목록이 아니라 **읽을 순서와 범위**다.
+
+묶음(packet) 하나 = 함수 하나. 그 함수가 팩에 든 이유를 전부 적는다.
+  A  분석기가 올린 후보 (candidates.json) — 판정 대상
+  B  분석기가 올리지 않은 자리 — 놓친 것을 찾는 대상
+     B1 값을 끼워 넣어 만든 SQL·명령·동적 코드·이동 대상·내려주는 파일 (find_sinks.py)
+     B2 검증·차단·허용 판단 함수 (find_validators.py)
+     B3 분석기가 "외부 입력 경로 없음" 으로 탈락시킨 고위험 자리 (dropped.jsonl)
+     B4 저우선으로 내려간 후보 (candidates_low.json)
+     B5 위 어디에도 걸리지 않았지만 파일·요청·명령·역직렬화·인증을 다루거나 이름이 검증·변환인 함수 (남는 줄 예산을 채운다)
+B 는 줄 예산(--budget)까지만 싣는다. 작은 저장소는 B5 까지 거의 전부 실리고, 큰 저장소는 순위가 높은 것만 실린다.
+결과는 batch_NN.md (한 번에 읽을 분량, --batch-lines) 로 나뉜다. AI 한 번에 batch 하나를 준다.
+넣지 못한 것은 index.json 의 `left_out` 에 개수와 함께 남긴다 — 팩이 전부라고 말하지 않는다.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import find_sinks as FS  # noqa: E402
+import find_validators as FV  # noqa: E402
+import search as SR  # noqa: E402
+import skilllib as L  # noqa: E402
+
+HIGH = ("CMDI", "SQLI", "CODE", "DESER", "SSRF", "PATH", "XXE", "SSTI", "LFI", "UPLOAD", "NOSQLI", "REDIRECT", "JNDI", "REFLECT")
+SEV = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+KIND_ORDER = {"A": 0, "B1": 1, "B2": 2, "B3": 3, "B4": 4, "B5": 5}
+KIND_LABEL = {"A": "분석기 후보", "B1": "값을 끼워 넣는 자리", "B2": "검증 함수", "B3": "분석기가 탈락시킨 자리", "B4": "저우선 후보",
+              "B5": "아무 표시도 없지만 위험 동작을 하는 함수"}
+PRI = {"P1": 0, "P2": 1, "P3": 2}
+# B5: 표시가 하나도 없는 함수 중 무엇을 먼저 실을지 정하는 낱말 (본문을 소문자로 바꿔 부분 문자열로 찾는다 — 판정이 아니라 순서)
+RISK = {
+    "PATH": ("writefile", "readfile", "createwritestream", "createreadstream", "unlink", "rmtree", "os.remove", "mkdir", "path.join(",
+             "path.resolve(", "filepath.join(", "os.path.join(", "file_put_contents", "file_get_contents", "fopen(", "move_uploaded_file",
+             "extractall", "zipfile", "tarfile", "unzip", "new file(", "files.write", "sendfile", "os.create(", "os.openfile(", "open("),
+    "SSRF": ("fetch(", "axios", "requests.", "urlopen", "http.get(", "http.newrequest", "httpx", "curl_", "urllib", "resttemplate",
+             "httpclient", "net.dial", "http.request(", "session.get(", "session.post("),
+    "CMDI": ("exec(", "spawn(", "subprocess", "os.system", "popen", "exec.command", "getruntime", "processbuilder", "shell_exec", "system("),
+    "DESER": ("pickle", "yaml.load", "unserialize", "objectinputstream", "readobject", "unmarshal", "xstream", "deserialize"),
+    "XSS": ("innerhtml", "dangerouslysetinnerhtml", "html_safe", "mark_safe", "document.write", "outerhtml", "render_template_string",
+            "<script", "<a href", "<img", "<iframe"),
+    "CODE": ("eval(", "new function(", "import_module", "__import__", "setattr(", "class.forname", "call_user_func", "vm.run"),
+    "AUTH": ("jwt", "hmac", "signature", "password", "token", "session", "cookie", "credential", "permission", "role"),
+    "REDIRECT": ("redirect", "location"),
+    "SQLI": ("query(", "execute(", "select ", "where "),
+    "PROTO": ("__proto__", "object.assign(", "merge(", "prototype"),
+}
+NAME_WORDS = ("auth", "token", "verif", "valid", "sanitiz", "escape", "permission", "allow", "check", "access", "login", "password", "sign",
+              "secret", "origin", "url", "path", "redirect", "host", "quote", "encode", "decode", "parse", "upload", "download", "extract",
+              "command", "render", "equal", "compare", "base", "safe", "trust", "filter", "resolve", "normalize", "islocal", "private", "key")
+
+
+class Src:
+    def __init__(self, root: Path):
+        self.root = root
+        self._t: dict = {}
+        self._sp: dict = {}
+
+    def lines(self, rel: str) -> list:
+        if rel not in self._t:
+            p = self.root / rel
+            try:
+                self._t[rel] = io.open(p, encoding="utf-8", errors="replace").read().split("\n") if p.stat().st_size <= FS.MAX_BYTES else []
+            except OSError:
+                self._t[rel] = []
+        return self._t[rel]
+
+    def spans(self, rel: str) -> list:
+        """파일의 함수 범위 [(시작, 끝, 이름)]. 중괄호 언어는 괄호 짝, 파이썬은 들여쓰기."""
+        if rel in self._sp:
+            return self._sp[rel]
+        ls = self.lines(rel)
+        ext = os.path.splitext(rel)[1].lower()
+        lang = FV.EXT.get(ext)
+        out = []
+        if ls and lang:
+            flang = FS.EXT.get(ext)
+            code = FS.literals("\n".join(ls), flang)[1].split("\n") if flang else ls
+            for i, line in enumerate(ls):
+                if len(line) > 400:
+                    continue
+                nm = FV.def_name(line, lang)
+                if not nm:
+                    continue
+                if lang == "py":
+                    ind = len(line) - len(line.lstrip())
+                    j = i + 1
+                    while j < len(ls) and (not ls[j].strip() or len(ls[j]) - len(ls[j].lstrip()) > ind or
+                                           (j == i + 1 and ls[j].lstrip().startswith(")"))):
+                        j += 1
+                    end = j
+                    while end > i + 1 and not ls[end - 1].strip():
+                        end -= 1
+                else:
+                    depth, seen, end = 0, False, 0
+                    for j in range(i, min(len(code), i + 1500)):
+                        for ch in code[j]:
+                            if ch == "{":
+                                depth += 1
+                                seen = True
+                            elif ch == "}":
+                                depth -= 1
+                        if seen and depth <= 0:
+                            end = j + 1
+                            break
+                        if not seen and j - i > 6:
+                            break
+                    if not end:
+                        continue
+                out.append((i + 1, end, nm))
+        self._sp[rel] = out
+        return out
+
+    def enclosing(self, rel: str, line: int) -> tuple:
+        best = None
+        for s, e, nm in self.spans(rel):
+            if s <= line <= e and (best is None or s >= best[0]):
+                best = (s, e, nm)
+        if best:
+            return best
+        n = len(self.lines(rel))
+        return (max(1, line - 30), min(n, line + 30), "<파일 수준>")
+
+
+def load_json(p: Path, default):
+    try:
+        return json.loads(io.open(p, encoding="utf-8").read())
+    except (OSError, ValueError):
+        return default
+
+
+def collect(src: Src, analysis: Path, idx: dict, only: str = "") -> list:
+    items = []
+
+    def rel_of(c):
+        return str(c.get("file") or "").replace("\\", "/")
+
+    cands = load_json(analysis / "candidates.json", [])
+    cands = cands if isinstance(cands, list) else cands.get("candidates", [])
+    low = load_json(analysis / "candidates_low.json", [])
+    low = low if isinstance(low, list) else low.get("candidates", [])
+    if only != "B":
+        for c in cands:
+            ev = next((e.get("detail", "") for e in c.get("evidence") or [] if e.get("kind") == "sink"), "") or \
+                next((e.get("detail", "") for e in c.get("evidence") or []), "")
+            items.append({"kind": "A", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",
+                          "key": c.get("key"), "skills": SR.for_candidate(idx, c)[:2],
+                          "rank": PRI.get(c.get("priority"), 3) * 1000 - min(999, int(c.get("score") or 0)),
+                          "why": f"후보 {c.get('key')} [{c.get('cat') or c.get('type')}] {c.get('priority', '')} — {str(ev)[:220]}"})
+    if only == "A":
+        return items
+    have = FS.load_candidates([str(analysis / "candidates.json")])
+    taken = {(i["file"], i["line"]) for i in items}
+    for n, r in enumerate(FS.scan(src.root, have)):       # scan 이 이미 바인딩 안 되는 자리를 앞에 둔다 — 그 순서를 지킨다
+        items.append({"kind": "B1", "file": r["file"], "line": r["line"], "cat": r["cat"], "skills": r["skills"][:2],
+                      "rank": n,
+                      "why": f"{r['cat']} 자리({r['where']})에 `{r['piece']}` 를 끼워 넣음 — 분석기 후보에 없음. 이 값이 어디서 오는지, 누가 바꿀 수 있는지 따라갈 것"})
+    for r in FV.scan(src.root, idx):
+        items.append({"kind": "B2", "file": r["file"], "line": r["line"], "cat": "VALIDATION", "skills": r["skills"][:2],
+                      "why": f"검증·차단 판단 함수 `{r['name']}` — 통과시키면 안 되는 입력이 통과하는지 볼 것"})
+    drops = {}
+    dp = analysis / "dropped.jsonl"
+    if dp.exists():
+        for ln in io.open(dp, encoding="utf-8", errors="replace"):
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if d.get("stage") != "trace" or d.get("cat") not in HIGH or not d.get("file"):
+                continue
+            f = str(d["file"]).replace("\\", "/")
+            low_f = f.lower()
+            if any(("/" + x + "/") in ("/" + low_f) for x in FV.SKIP_DIR) or (f, int(d.get("line") or 0)) in taken:
+                continue
+            drops[(f, int(d.get("line") or 0), d.get("cat"))] = d
+    for (f, line, cat), d in drops.items():
+        items.append({"kind": "B3", "file": f, "line": line, "cat": cat, "skills": SR.by_key(idx, "cat", cat)[:2],
+                      "rank": SEV.get(str(d.get("sev")).lower(), 2),
+                      "why": f"분석기가 {cat} 위험 호출을 봤지만 외부 입력 경로를 못 찾아 뺌: `{str(d.get('code') or '')[:120]}` — "
+                             "인자가 저장된 값·설정·다른 서버 응답·공개 API 인자에서 오는지 볼 것"})
+    for c in low:
+        if (c.get("cat") or c.get("type")) in ("AUTHZ", "AUTH") and str(c.get("fn")) == "<file>":
+            continue                                     # 파일 하나가 진입점인 인가 후보는 수백 개씩 나온다
+        items.append({"kind": "B4", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",
+                      "key": c.get("key"), "skills": SR.for_candidate(idx, c)[:2], "rank": {"P1": 0, "P2": 1}.get(c.get("priority"), 2),
+                      "why": f"저우선 후보 {c.get('key')} [{c.get('cat') or c.get('type')}] — {str(c.get('title') or '')[:160]}"})
+    marked = set()
+    for it in items:
+        if it["file"] and src.lines(it["file"]):
+            marked.add((it["file"], src.enclosing(it["file"], it["line"] or 1)[0]))
+    entry = set()
+    ep = analysis / "entries.csv"
+    if ep.exists():
+        import csv
+        for row in csv.DictReader(io.open(ep, encoding="utf-8-sig", errors="replace")):
+            if str(row.get("line") or "").isdigit() and int(row["line"]) > 1:
+                entry.add((str(row.get("file") or "").replace("\\", "/"), int(row["line"])))
+    for rel in all_files(src.root):
+        if FV.is_test_path(rel) if hasattr(FV, "is_test_path") else any(w in rel.lower() for w in ("test", "spec.", "example", "fixture", "mock")):
+            continue
+        ls = src.lines(rel)
+        for s0, e0, nm in src.spans(rel):
+            if e0 - s0 < 2:
+                continue
+            body = "\n".join(ls[s0 - 1:e0]).lower()
+            groups = [g for g, toks in RISK.items() if any(t in body for t in toks)]
+            low_nm = nm.lower()
+            named = any(w in low_nm for w in NAME_WORDS)
+            is_entry = any(f == rel and s0 <= n <= e0 for f, n in entry) if entry else False
+            sc = min(len(groups), 3) + (2 if named else 0) + (3 if is_entry else 0)
+            if sc < 2 and (rel, s0) in marked:            # 이미 다른 이유로 실린 함수에는 약한 신호를 덧붙이지 않는다
+                continue
+            cat = groups[0] if groups else "VALIDATION"
+            items.append({"kind": "B5", "file": rel, "line": s0, "cat": cat, "skills": SR.by_key(idx, "cat", cat)[:1],
+                          "rank": -sc * 10000 + min(9999, e0 - s0),
+                          "why": "분석기·목록 어디에도 걸리지 않은 함수 — " + (", ".join(groups[:4]) + " 관련 동작을 한다" if groups else "이름이 검증·변환 함수다")
+                                 + (" · 진입점" if is_entry else "") + ". 매개변수마다 어디서 오고 어디로 가는지, 무엇이 막는지 볼 것"})
+    return items
+
+
+def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_lines: int = 700) -> tuple:
+    groups: dict = {}
+    for it in items:
+        if not it["file"] or not src.lines(it["file"]):
+            continue
+        s, e, nm = src.enclosing(it["file"], it["line"] or 1)
+        g = groups.setdefault((it["file"], s), {"file": it["file"], "start": s, "end": e, "name": nm, "items": []})
+        g["items"].append(it)
+    packs = list(groups.values())
+    for g in packs:
+        g["kind"] = min((i["kind"] for i in g["items"]), key=lambda k: KIND_ORDER[k])
+        g["rank"] = min(i.get("rank", 0) for i in g["items"] if i["kind"] == g["kind"])
+        g["nkind"] = len({i["kind"] for i in g["items"]})
+    for g in packs:
+        g["shown"] = excerpt_ranges(g, max_lines)
+        g["cost"] = sum(b - a0 + 1 for a0, b in g["shown"])
+    # A 는 우선순위 순으로 max_a 까지. B 는 줄 예산을 종류별 몫으로 나눠 채우고, 남는 몫은 다른 종류가 쓴다.
+    a = sorted((g for g in packs if g["kind"] == "A"), key=lambda g: (g["rank"], g["file"], g["start"]))
+    # B1 은 find_sinks 의 순서(바인딩 안 되는 자리 먼저)를 지키고, 나머지는 이유가 여럿 겹친 함수를 먼저 싣는다
+    rest = {k: sorted((g for g in packs if g["kind"] == k),
+                      key=lambda g: (g["rank"], g["file"], g["start"]) if k == "B1" else (-g["nkind"], g["rank"], g["file"], g["start"]))
+            for k in ("B1", "B2", "B3", "B4", "B5")}
+    chosen = a[:max_a]
+    share = {"B1": 0.25, "B2": 0.15, "B3": 0.12, "B4": 0.08, "B5": 0.40}
+    picked = {k: [] for k in rest}
+    used = 0
+    for k in rest:
+        lim, mine = budget * share[k], 0
+        for g in rest[k]:
+            if mine + g["cost"] > lim and picked[k]:
+                break
+            picked[k].append(g)
+            mine += g["cost"]
+        used += mine
+    moved = True
+    while moved and used < budget:                         # 남는 예산: 종류를 돌아가며 하나씩
+        moved = False
+        for k in ("B1", "B2", "B5", "B3", "B4"):
+            if len(picked[k]) < len(rest[k]):
+                g = rest[k][len(picked[k])]
+                if used + g["cost"] <= budget:
+                    picked[k].append(g)
+                    used += g["cost"]
+                    moved = True
+    for k in ("B1", "B2", "B3", "B4", "B5"):
+        chosen += picked[k]
+    left = {"A": max(0, len(a) - max_a)}
+    left.update({k: len(rest[k]) - len(picked[k]) for k in rest})
+    batch, fill, last = 1, 0, ""
+    for n, g in enumerate(chosen, 1):
+        g["id"] = f"P{n:03d}"
+        side = "A" if g["kind"] == "A" else "B"
+        size = g["cost"] + 10 + len(g["items"])            # 머리말·이유·호출자 줄까지 친 실제 분량
+        if fill and (fill + size > batch_lines or side != last):
+            batch, fill = batch + 1, 0
+        g["batch"], fill, last = batch, fill + size, side
+    return chosen, left
+
+
+def excerpt_ranges(g: dict, max_lines: int) -> list:
+    s, e = g["start"], g["end"]
+    if e - s + 1 <= max_lines:
+        return [(s, e)]
+    focus = sorted({i["line"] for i in g["items"] if s <= i["line"] <= e}) or [s]
+    half = max(8, (max_lines - 12) // (2 * min(len(focus), 4)))
+    rs = [(s, min(e, s + 11))]
+    for f in focus[:4]:
+        rs.append((max(s, f - half), min(e, f + half)))
+    rs.sort()
+    out = [rs[0]]
+    for a, b in rs[1:]:
+        if a <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def callers(src: Src, files: list, packs: list) -> dict:
+    want = {}
+    for g in packs:
+        nm = g["name"]
+        if nm.startswith("<") or len(nm) < 4:
+            continue
+        want.setdefault(nm, []).append(g)
+    out: dict = {g["id"]: [] for g in packs}
+    if not want:
+        return out
+    for rel in files:
+        ls = src.lines(rel)
+        if not ls:
+            continue
+        text = "\n".join(ls)
+        for nm, gs in want.items():
+            if all(len(out[g["id"]]) >= 3 for g in gs) or (nm + "(") not in text:
+                continue
+            for i, line in enumerate(ls, 1):
+                p = line.find(nm + "(")
+                if p == -1 or (p > 0 and (line[p - 1].isalnum() or line[p - 1] == "_")) or FV.def_name(line, FV.EXT.get(os.path.splitext(rel)[1].lower(), "js")) == nm:
+                    continue
+                for g in gs:
+                    if len(out[g["id"]]) < 3 and not (rel == g["file"] and g["start"] <= i <= g["end"]):
+                        out[g["id"]].append((rel, i, line.strip()[:160]))
+    return out
+
+
+def section_brief(idx: dict, sid: str) -> str:
+    keep = []
+    for ln in L.section_text(idx, sid).split("\n"):
+        if ln.startswith(("- **볼 것**", "- **AI 지시**", "- **오탐 구분**")):
+            keep.append(ln)
+    title = idx["sections"][sid]["title"]
+    return f"**{sid}** — {title}\n" + "\n".join(keep)
+
+
+GUIDE = """# 검토 팩 사용법 (이 파일을 먼저 읽는다)
+
+이 폴더는 소스 저장소에서 **읽어야 할 함수만** 잘라 묶은 것이다. `batch_NN.md` 하나가 한 번에 읽을 분량이고, 그 안의 묶음(`# P001 …`) 하나가 함수 하나다.
+저장소 전체를 훑지 않는다. 받은 batch 파일을 처음부터 끝까지 읽고, 묶음마다 거기 적힌 지시대로 본다. **묶음을 건너뛰지 않는다.**
+
+묶음마다 들어 있는 것:
+- **왜 여기 있나** — 이 함수를 보게 된 이유 전부. `A` 는 분석기가 올린 후보(판정 대상), `B` 는 분석기가 올리지 않은 자리(놓친 것을 찾는 대상)다.
+- **코드** — 줄 번호가 붙은 발췌. `>` 표시가 이유에 적힌 줄이다. `… (생략)` 이 있으면 함수가 길어 일부만 실었다.
+- **이 함수를 부르는 곳** — 최대 3곳.
+- **볼 것** — 이 묶음에 맞는 점검 항목 이름. 본문(넣어 볼 입력 포함)은 batch 파일 맨 위 `점검 항목` 에 한 번만 실려 있다.
+
+발췌만으로 판단이 안 되면 묶음 머리에 적힌 파일을 열어 필요한 만큼만 더 읽는다(값이 오는 곳, 불리는 검증 함수 본문, 호출자).
+팩에 없는 다른 함수를 새로 찾아 나서지는 않는다 — 단, 따라가다 만난 문제는 적는다.
+
+## A 묶음 — 후보 판정
+
+후보마다 `TP`(외부에서 조작 가능한 값이 닿고, 막는 것이 없거나 우회된다) / `FP` / `UNSURE`(무엇을 더 알아야 하는지 적는다).
+분석기 후보는 대부분 오탐이다. 걸러내는 것이 목적이지만 정탐을 같이 버리면 안 된다.
+
+FP 로 닫기 전 확인 — 하나라도 "안 봤다" 면 FP 가 아니라 UNSURE 다:
+ a. 위험 호출의 **인자 전부**를 봤는가. 파일 쓰기라면 파일 이름뿐 아니라 대상 폴더를 만든 조각(소유자·저장소·사용자 이름, URL 에서 자른 부분)도 본다.
+ b. 검증 함수가 있어서 FP 인가. 그 함수 본문을 읽고 `볼 것` 의 입력을 넣어 봤는가. 경계값: 결과가 기준 폴더 "자체" 가 되는 입력(`/`, `.`, 빈 이름),
+    빈 값, 대소문자·인코딩 변형. 검증을 통과한 뒤의 부수 동작(권한 적용, 덮어쓰기, 삭제)도 그 값으로 따라간다.
+ c. "신뢰된 출처라서" FP 인가. 다른 서버의 응답, 내려받은 파일·아카이브, 저장소 내용, DB 에 저장된 사용자 입력은 신뢰된 출처가 아니다.
+ d. 호출자가 없어서 FP 인가. 라이브러리의 공개 함수는 호출자가 저장소 밖에 있다 — UNSURE 로 두고 "인자를 외부가 정하면 취약" 이라고 적는다.
+ e. 분석기가 붙인 분류가 틀렸을 뿐인가. 같은 함수에서 같은 외부 값이 **다른 위험 동작**(요청, 파일, 명령, 역직렬화, Location 헤더·리다이렉트, HTML)에
+    닿는지 본다. 닿으면 올바른 분류로 TP/UNSURE 를 적는다.
+ f. 저장소 밖의 무언가가 막아 줄 것이라는 가정으로 FP 인가("외부 서비스가 거절한다", "프록시가 정규화한다"). 근거는 이 저장소 코드에 있는 검사뿐이다.
+ g. FP 의 근거로 "막는 줄" 의 줄 번호와, 그 줄이 막는 것을 확인한 입력 하나를 적었는가.
+
+## B 묶음 — 분석기가 놓친 것 찾기
+
+이 함수에 문제가 있다는 뜻이 아니다. 대부분은 문제가 없다. 묶음의 "왜 여기 있나" 가 시키는 것을 한다:
+- **값을 끼워 넣는 자리**: 끼워 넣는 값의 출처를 거슬러 올라간다. 요청에서 오지 않아도 닫지 않는다 — 설정값·DB 행·캐시·파일 이름처럼
+  **저장됐다가 다시 읽히는 값**은 누가 그 값을 쓸 수 있는지(그 설정을 바꾸는 화면·API 와 필요한 권한)까지 본다.
+  허용 목록(`=== 'ASC'` 류)·정수 변환·바인딩 없이 붙으면 보고한다.
+- **검증 함수**: 이 함수가 막으려는 것을 한 문장으로 적고, `볼 것` 의 입력을 하나씩 넣어 줄 단위로 따라간다. 통과하면 안 되는데 통과하는 입력을 적는다.
+- **분석기가 탈락시킨 자리**: 위험 호출의 인자가 어디서 오는지 본다. 공개 API 의 인자, 다른 서버 응답, 저장된 값이면 보고한다.
+- **아무 표시도 없는 함수**: 이 함수가 받는 값(매개변수, 옵션 객체의 각 항목, 읽어 오는 설정·응답)을 하나씩 적고, 각각이 파일 경로·요청 주소·명령·
+  HTML·비교(인증·서명·허용 판단)에 닿는지 본다. 닿는데 막는 줄이 없거나, 막는 줄이 `볼 것` 의 입력을 통과시키면 보고한다.
+  라이브러리의 공개 함수는 호출자가 저장소 밖에 있다 — "인자를 외부가 정하면" 을 전제로 본다.
+- 조건부 방어("서명이 있으면 검증", "`root` 옵션이 있으면 경로 검사")는 **조건이 거짓일 때** 무엇이 통과하는지 적는다.
+- 한 함수에서 문제를 하나 찾았다고 닫지 않는다. 그 함수가 받는 외부 값마다 따로 본다.
+
+**B 묶음은 하나도 빠짐없이 `checked` 에 한 줄씩 남긴다** — 그 함수가 받는 값과 출처, 그 값을 막는 줄(없으면 "없음"), 결론(`OK`/`FINDING`/`UNSURE`).
+"문제없어 보인다" 는 답이 아니다. `OK` 라면 막는 줄 번호를 적는다. 막는 줄을 못 찾았으면 `OK` 가 아니라 `FINDING` 이나 `UNSURE` 다.
+값을 바꾸려면 권한이 필요한 경우(관리자만 바꾸는 설정, 로그인한 사용자)도 닫지 않고 `FINDING` 으로 적는다 — 필요한 권한은 `why` 에 적는다.
+검사가 "있는 것처럼 보이는데 결과를 쓰지 않는" 경우(만료 시각을 읽기만 하고 비교하지 않음, 검증 실패 뒤 `return` 없음, 값이 없으면 검사를 건너뜀)를 특히 본다.
+
+## 답 형식 — 이 폴더에 `answers_NN.json` (NN 은 받은 batch 번호)
+
+```json
+{"triage": [{"packet": "P001", "key": "후보 key", "verdict": "TP|FP|UNSURE", "why": "근거 줄 번호와 넣어 본 입력"}],
+ "checked": [{"packet": "P014", "values": "받는 값과 출처", "blocks": "막는 줄 번호 또는 없음", "verdict": "OK|FINDING|UNSURE"}],
+ "findings": [{"packet": "P014", "file": "…", "line": 123, "function": "…", "category": "SQLI|PATH|AUTHZ|…",
+               "input": "통과하는 구체적 입력", "why": "두세 문장"}],
+ "skipped": ["읽지 못한 묶음 번호"]}
+```
+
+`triage` 에는 A 묶음의 후보 key 를 빠짐없이, `findings` 에는 B 묶음에서 찾은 것(과 A 를 보다 발견한 다른 문제)을 확신 높은 순으로 적는다.
+`checked` 에서 `FINDING` 인 묶음은 전부 `findings` 에 적는다(통과하는 입력과 함께). 영향이 작아 보여도 뺄지는 사람이 정한다.
+웹 검색·git 기록 조회는 하지 않는다. 아무것도 수정·실행하지 않는다.
+"""
+
+
+def render(src: Src, g: dict, call: list, idx: dict) -> str:
+    ls = src.lines(g["file"])
+    focus = {i["line"] for i in g["items"]}
+    kinds = sorted({i["kind"] for i in g["items"]}, key=lambda k: KIND_ORDER[k])
+    head = "A 후보 판정" if g["kind"] == "A" else "B 놓친 것 찾기"
+    out = [f"# {g['id']} · {head} · `{g['file']}:{g['start']}-{g['end']}` · `{g['name']}`", "",
+           "## 왜 여기 있나 (" + ", ".join(KIND_LABEL[k] for k in kinds) + ")"]
+    for it in sorted(g["items"], key=lambda i: (KIND_ORDER[i["kind"]], i["line"])):
+        out.append(f"- {it['line']}행 · {it['why']}")
+    out += ["", "## 코드", "```"]
+    prev = None
+    for a, b in g["shown"]:
+        if prev is not None and a > prev + 1:
+            out.append(f"      … (생략 {a - prev - 1}줄 — 필요하면 파일을 열어 볼 것)")
+        for n in range(a, b + 1):
+            if 1 <= n <= len(ls):
+                out.append(f"{n:>5}{'>' if n in focus else ' '} {ls[n - 1][:240]}")
+        prev = b
+    if g["shown"] and g["shown"][-1][1] < g["end"]:
+        out.append(f"      … (생략 {g['end'] - g['shown'][-1][1]}줄)")
+    out.append("```")
+    if call:
+        out += ["", "## 이 함수를 부르는 곳"] + [f"- `{f}:{n}`  `{c}`" for f, n, c in call]
+    secs = []
+    for it in g["items"]:
+        for sid in it.get("skills") or []:
+            if sid in idx["sections"] and sid not in secs:
+                secs.append(sid)
+    g["secs"] = secs[:3]
+    if secs:
+        out += ["", "## 볼 것 — 이 파일 맨 위 '점검 항목' 의 " + ", ".join(f"`{x}`" for x in secs[:3]), ""]
+    if g["kind"] == "A":
+        out += ["## 답", "후보마다 `triage` 한 항목: " + ", ".join(f"`{i['key']}`" for i in g["items"] if i["kind"] == "A")]
+    else:
+        out += ["## 답", "문제가 있으면 `findings` 에 적는다. 없으면 아무것도 적지 않는다."]
+    return "\n".join(out) + "\n"
+
+
+def batch_body(src: Src, mine: list, call: dict, idx: dict) -> str:
+    """batch 하나의 본문. 점검 항목은 묶음마다 되풀이하지 않고 맨 위에 한 번만 싣는다."""
+    body = [render(src, g, call.get(g["id"], []), idx) for g in mine]
+    secs = []
+    for g in mine:
+        secs += [x for x in g.get("secs", []) if x not in secs]
+    top = ""
+    if secs:
+        top = "# 점검 항목 (아래 묶음들이 이름으로 가리킨다)\n\n" + "\n\n".join(section_brief(idx, x) for x in secs) + "\n\n---\n\n"
+    return top + "\n---\n\n".join(body)
+
+
+def all_files(root: Path) -> list:
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x.lower() not in FV.SKIP_DIR and not x.startswith(".")]
+        for f in files:
+            if os.path.splitext(f)[1].lower() in FV.EXT and not f.lower().endswith((".min.js", ".d.ts")):
+                out.append(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/"))
+    return out
+
+
+def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget: int = 6000, max_lines: int = 110, only: str = "",
+         batch_lines: int = 700) -> dict:
+    idx = L.load()
+    src = Src(root)
+    items = collect(src, analysis, idx, only)
+    packs, left = build(src, items, max_a, budget, max_lines, batch_lines)
+    files = all_files(root)
+    call = callers(src, files, packs) if out else {}
+    total = sum(len(src.lines(f)) for f in files)
+    shown = sum(g["cost"] for g in packs)
+    nb = max((g["batch"] for g in packs), default=0)
+    index = {"source_files": len(files), "source_lines": total, "pack_lines": shown,
+             "ratio": round(shown / total, 4) if total else 0, "batches": nb,
+             "packets": [{"id": g["id"], "batch": g["batch"], "kind": g["kind"], "kinds": sorted({i["kind"] for i in g["items"]}),
+                          "file": g["file"], "name": g["name"], "start": g["start"], "end": g["end"], "shown": g["shown"],
+                          "keys": [i["key"] for i in g["items"] if i.get("key")], "cats": sorted({i["cat"] for i in g["items"] if i["cat"]})}
+                         for g in packs],
+             "left_out": left}
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+        for old in list(out.glob("batch_[0-9][0-9].md")) + list(out.glob("P[0-9][0-9][0-9].md")):
+            old.unlink()
+        for b in range(1, nb + 1):
+            mine = [g for g in packs if g["batch"] == b]
+            side = "A 후보 판정" if mine[0]["kind"] == "A" else "B 놓친 것 찾기"
+            head = (f"<!-- 검토 팩 {b}/{nb} · {side} · 묶음 {mine[0]['id']}–{mine[-1]['id']} · 답은 answers_{b:02d}.json · 지시는 00_GUIDE.md -->\n\n")
+            io.open(out / f"batch_{b:02d}.md", "w", encoding="utf-8", newline="\n").write(
+                head + batch_body(src, mine, call, idx))
+        io.open(out / "00_GUIDE.md", "w", encoding="utf-8", newline="\n").write(GUIDE)
+        io.open(out / "index.json", "w", encoding="utf-8", newline="\n").write(json.dumps(index, ensure_ascii=False, indent=1))
+    return index
+
+
+def main() -> int:
+    a = sys.argv[1:]
+    if not a or a[0].startswith("-") or "--analysis" not in a or "--out" not in a:
+        print(__doc__)
+        return 0
+
+    def opt(k, d):
+        return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else d
+
+    ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--max-a", 300)), int(opt("--budget", 6000)),
+              int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", 700)))
+    n = {}
+    for p in ix["packets"]:
+        n[p["kind"]] = n.get(p["kind"], 0) + 1
+    print(f"묶음 {len(ix['packets'])}개 {n} · 파일 {ix['batches']}개(batch_NN.md) · 소스 {ix['source_lines']:,}줄 중 {ix['pack_lines']:,}줄 "
+          f"({ix['ratio'] * 100:.1f}%) · 넣지 못한 것 {ix['left_out']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

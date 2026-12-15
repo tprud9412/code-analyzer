@@ -31,7 +31,23 @@ def loadj(p):
                     out.append(s[i:i + 2]); i += 2; continue
                 out.append(bs + bs); i += 1; continue
             out.append(s[i]); i += 1
-        return json.loads("".join(out))
+        try:
+            return json.loads("".join(out))
+        except ValueError:                                 # 그래도 깨져 있으면 묶음 번호와 판정만 건진다 (답을 잃는 것은 놓친 것과 같다)
+            packs, i = [], s.find('"packet"')
+            while i != -1:
+                nx = s.find('"packet"', i + 8)
+                seg = s[i:nx if nx != -1 else len(s)]
+                q = seg.find('"', seg.find(":") + 1)
+                pid = seg[q + 1:seg.find('"', q + 1)]
+                v = seg.find('"verdict"')
+                vd = ""
+                if v != -1:
+                    q = seg.find('"', seg.find(":", v) + 1)
+                    vd = seg[q + 1:seg.find('"', q + 1)]
+                packs.append({"packet": pid, "verdict": vd, "salvaged": True})
+                i = nx
+            return {"packets": packs}
 
 
 def key():

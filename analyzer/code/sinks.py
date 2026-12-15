@@ -410,6 +410,9 @@ rule("py-archive", "PATH", "high", "python", ["extractall", "extract"], recv=r"(
 rule("py-pathlib", "PATH", "high", "python", ["read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink",
                                               "rmdir", "touch", "iterdir", "rename", "replace"],
      recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True, require_source=True)
+# pathlib 에만 있는 메서드는 받는 변수 이름과 상관없이 경로 접근이다 (out = ROOT / name; out.write_text(..))
+rule("py-pathlib-any", "PATH", "high", "python", ["read_text", "read_bytes", "write_text", "write_bytes", "iterdir"],
+     recv=r"^[A-Za-z_]\w*$", args=[], recv_arg=True, require_source=True)
 rule("py-aiofiles", "PATH", "high", "python", ["open"], recv=r"^(aiofiles|io|codecs)$")
 rule("py-filestorage", "PATH", "high", "python", ["save"], recv=r"(?i)(file|upload|^f$|storage|attachment|image|img)\w*$")
 rule("py-markup", "XSS", "medium", "python", ["Markup", "mark_safe", "SafeString"], recv=r"^(|markupsafe|flask|django\.utils\.safestring|jinja2)$")
@@ -1401,6 +1404,10 @@ def custom_sanitizer(call: dict, cat: str) -> dict | None:
     for rx, cats in CUSTOM_SANITIZER_NAMES:
         if cat in cats and rx.search(nm):
             return {"id": "custom-name:" + nm, "fam": "*", "names": {nm}, "cats": cats, "custom": True}
+    low = nm.lower().lstrip("_")
+    if cat in ("PATH", "LFI") and len(low) <= 60 and low.startswith(("safe_", "secure_")) and             low.endswith(("_path", "_filename", "_file_name", "_dir")):
+        # safe_<무엇>_path: 사이에 낱말이 낀 이름 (_safe_variant_export_path). 정규식으로 쓰면 다항 시간이라 문자열로 본다.
+        return {"id": "custom-name:" + nm, "fam": "*", "names": {nm}, "cats": {"PATH", "LFI"}, "custom": True}
     return None
 
 

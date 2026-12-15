@@ -567,6 +567,21 @@ def _field_writes(fn: dict, fname: str) -> list:
 _ENC_CACHE: dict = {}
 
 
+def _module_literal(fn: dict, name: str) -> bool:
+    """이 함수 안에서 대입되지 않는 이름이 같은 파일의 최상위에서 리터럴로만 대입된다 (식별자·호출·입력원이 없는 값)."""
+    if _G is None or fn.get("kind") == "file":
+        return False
+    key = (id(_G), fn["repo"], fn["file"], "file")
+    if key not in _ENC_CACHE:
+        _ENC_CACHE[key] = [f for f in _G.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("kind") == "file"]
+    for f in _ENC_CACHE[key]:
+        asg = (f.get("assigns") or {}).get(name)
+        if asg:
+            return all((a.get("text") or "").strip() and not a.get("idents") and not a.get("sources") and not a.get("calls")
+                       for a in asg)
+    return False
+
+
 def _enclosing(fn: dict):
     """같은 파일에서 이 함수(콜백/중첩 함수)를 감싸는 가장 가까운 함수"""
     if _G is None or fn.get("kind") == "file" or fn["lang"] not in ("javascript", "typescript", "tsx", "python", "php", "kotlin", "swift"):
@@ -712,6 +727,8 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                 res["via"].extend(c2["via"][:4])
                 if c2["params"] or c2["unknown"]:
                     res["unknown"].add(v)
+            elif _module_literal(fn, base):
+                continue        # 파일 수준에서 리터럴로만 정해지는 이름 (const grepBin = '/usr/bin/grep'): 외부 값이 아니다
             elif _config_field(fn, base):
                 continue        # @Value("${...}") / @ConfigurationProperties 로 주입된 설정값: 요청 입력이 아님
             elif fn["lang"] in ("c", "cpp"):

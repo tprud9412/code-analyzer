@@ -598,7 +598,19 @@ TRY = {
 }
 
 
+OTHER_STEP = ("**마지막 단계 — 위 분류와 상관없이 반드시 한다.** 이 묶음의 코드가 외부 값으로 하는 일을 전부 훑어, 위에서 다루지 않은 위험 동작이 "
+              "있으면 줄 번호와 함께 적는다: HTML·속성·스크립트로 내보내기 / 명령·실행 파일 경로 / 파일 경로 / 서버가 보내는 요청 / SQL / 역직렬화·코드 실행 / "
+              "객체 키 쓰기 / 서명·토큰 검사 건너뛰기. 각 동작마다 막는 줄 번호를 적고, 막는 줄이 없으면 \"막는 줄 없음\" 이라고 적는다. 없으면 \"다른 동작 없음\".")
+OTHER_RULE = ("**먼저 마지막 단계를 본다:** 거기에 \"막는 줄 없음\" 이 하나라도 있으면, 이 묶음의 원래 분류가 무엇이든 결론은 그 동작의 분류로 "
+              "`TP`(A 묶음) 또는 `FINDING`(B 묶음)이다 — 원래 분류가 오탐이라는 이유로 닫지 않는다. 그렇지 않을 때만 아래 규칙을 따른다. ")
+
+
 def steps_for(g: dict, idx: dict) -> tuple:
+    todo, rule = _steps_core(g, idx)
+    return list(todo) + [OTHER_STEP], OTHER_RULE + rule
+
+
+def _steps_core(g: dict, idx: dict) -> tuple:
     """묶음에 붙일 (할 일 목록, 결론 규칙). 무엇을 할지 AI 가 찾아 읽게 두지 않고 코드 바로 아래에 적는다."""
     its = sorted(g["items"], key=lambda i: (KIND_ORDER[i["kind"]], i["line"]))
     it = its[0]

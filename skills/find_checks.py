@@ -16,6 +16,7 @@ SKILLS = {
     "XMLCFG": ["xxe.partial-hardening"],
     "ROUTE": ["authz.missing-check"],
     "LOOKUP": ["validation.type-confusion", "code.reflection"],
+    "QCONCAT": ["sqli.concat", "sqli.nosql-operator"],
 }
 IP_CALL = (".isloopback()", ".isprivate()", ".islinklocalunicast()", ".is_private", ".is_loopback", ".is_link_local", "isprivate(", "isloopback(",
            ".issitelocaladdress()", ".isloopbackaddress()", ".isanylocaladdress()", "ipaddress.ip_address(", "net.parseip(")
@@ -121,6 +122,28 @@ def scan_lines(text: str, lang: str) -> list:
             if nm and nm.upper() == nm and any(k in nm.lower() for k in LIST_NAME) and not any(x[1] == "LIST" and x[3] == nm for x in out[-40:]):
                 out.append((n, "LIST", "허용·차단 목록 정의", nm))
                 continue
+        if any(k in ns for k in ("='.$", '=".$', "='+", '="+', "=`+")) and any(k in low for k in ("where", "query", "filter", "sql", "cond", "criteria")) \
+                and not any(k in low for k in ("<", "?", "&", "http", "href", "src=", "select ", " from ", "console.", "log(", "print", "error", "message")):
+            out.append((n, "QCONCAT", "조건식에 값을 이어 붙임", st[:80]))
+            continue
+        lk = st.find("[")
+        if lk > 0 and "=" in st[:lk] and st.rstrip().endswith(("]", "];", "]]", ")]", ")];")) and st.count("[") == 1:
+            lhs = st[:st.find("=")].split()
+            var = lhs[-1] if lhs else ""
+            key = st[lk + 1:st.rfind("]")]
+            if len(var) > 2 and var.replace("_", "a").isalnum() and key and not key.strip("'\"` ").isdigit() and key[:1] not in "'\"`" and \
+                    ("." in key or "(" in key or key.lower().endswith(("name", "type", "key", "kind", "method", "action", "cmd", "command"))):
+                nxt = " ".join(lines[n:n + 7])
+                if (var + "(") in nxt and ("function " + var) not in nxt:
+                    out.append((n, "LOOKUP", "밖에서 온 이름으로 함수를 찾아 호출", key[:40]))
+                    continue
+        if ".push(" in st and "${" in st and "segment" in low and "encode" not in low:
+            out.append((n, "ESCOFF", "주소 조각에 값을 그대로 넣음", st[:80]))
+            continue
+        if ".replace(" in st and sum(1 for ch in ('"', "'", "<", ">", "\\\\") if ch in st[st.find(".replace("):st.find(".replace(") + 40]) >= 3 \
+                and "/" in st[st.find(".replace("):st.find(".replace(") + 14]:
+            out.append((n, "ESC", "직접 만든 이스케이프", st[:80]))
+            continue
         if low.count(".replace(") >= 3 or low.count("str_replace(") >= 3 or low.count(".replaceall(") >= 3:
             out.append((n, "ESC", "직접 만든 이스케이프", st[:80]))
             continue

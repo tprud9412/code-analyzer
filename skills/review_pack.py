@@ -443,6 +443,10 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
             STAGES["B"]["개발·예제 폴더라 뺌"] += 1
             continue
         s, e, nm = src.enclosing(it["file"], it["line"] or 1)
+        if e - s + 1 > max_lines:                          # 긴 함수·파일 수준: 자리 주변 창으로 나눠, 자리가 발췌 밖으로 밀려나지 않게 한다
+            win = max(40, max_lines - 20)
+            w0 = s + ((it["line"] or s) - s) // win * win
+            s, e = max(s, w0 - 6), min(e, w0 + win + 6)
         g = groups.setdefault((it["file"], s), {"file": it["file"], "start": s, "end": e, "name": nm, "items": []})
         g["items"].append(it)
     packs = list(groups.values())

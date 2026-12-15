@@ -1,0 +1,418 @@
+"""위험 동작 자리 목록 뽑기 — 값을 문자열에 끼워 넣어 만든 SQL·명령·코드·이동 대상·내려주는 파일 경로.
+
+  python skills/find_sinks.py <소스 폴더> [--candidates <분석기 candidates.json> ...] [--cat SQLI,CMDI,CODE,REDIRECT,PATH] [--json] [--out 파일]
+
+왜: 분석기는 "외부 입력에서 위험 동작까지" 흐름이 이어질 때만 후보로 올린다. 값이 설정·DB·캐시에 저장됐다가 다시 읽히거나
+(관리자가 바꾸는 정렬 방향이 `ORDER BY` 에 붙는 경우), 감싼 질의 객체를 거치면 흐름이 끊겨 후보에 없다.
+AI 에게 "위험 동작에서 거꾸로 훑어라" 고만 시키면 큰 저장소에서는 그 줄까지 가지 못한다 (MantisBT 로 확인).
+그래서 **자리만** 결정적으로 뽑는다. 취약점이라고 말하지 않는다 — 각 자리에서 끼워 넣는 값이 어디서 오는지는 읽는 쪽이 따라간다.
+
+찾는 것 (전부 문자열 로직, 정규식 없음):
+  SQLI      SQL 조각이 든 문자열 리터럴에 변수를 잇거나(`.`, `+`) 끼워 넣음(`$x`, `${x}`, f-string, `%s` + 형식 함수).
+            바인딩 자리표시자·인용 함수·정수 변환·상수는 뺀다. `자리` 칸은 값이 들어가는 절(ORDER BY, FROM …)이다 —
+            ORDER BY·LIMIT·FROM·JOIN·테이블 이름 자리는 바인딩이 안 되므로 먼저 본다.
+  CMDI      명령 실행 호출의 인자가 리터럴 하나가 아님.
+  CODE      eval·동적 import·이름으로 클래스 만들기의 인자가 리터럴이 아님.
+  REDIRECT  이동 대상·Location 헤더가 리터럴이 아님.
+  PATH      파일을 내려주거나(스트림·sendFile·ServeFile) 포함하는(include) 호출의 경로가 리터럴이 아님. 일반 파일 열기는 넣지 않는다.
+`--candidates` 를 주면 분석기가 이미 올린 자리(같은 파일, ±3줄)는 뺀다. 테스트·예제·벤더 경로도 뺀다.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import find_validators as FV  # noqa: E402
+
+EXT = {".go": "go", ".php": "php", ".java": "java", ".kt": "java", ".js": "js", ".ts": "js", ".jsx": "js", ".tsx": "js", ".mjs": "js",
+       ".cjs": "js", ".py": "py", ".rb": "rb", ".cs": "java"}
+SKILLS = {"SQLI": ["sqli.identifier", "sqli.second-order", "sqli.concat"], "CMDI": ["cmdi.shell-string", "cmdi.argument"],
+          "CODE": ["code.reflection", "code.eval"], "REDIRECT": ["redirect.open", "redirect.local-check"],
+          "PATH": ["path.traversal", "path.include"]}
+# 두 낱말 이상이거나 SQL 에서만 쓰는 낱말은 대소문자 무시, 영어 문장에도 나오는 한 낱말은 대문자일 때만
+SQL_ANY = ("order by", "group by", "insert into", "delete from", "select * from", "select count(", "inner join", "left join",
+           "create table", "alter table", "drop table", "attach database", "union select", " where 1", "values (", "values(")
+SQL_UP = ("SELECT ", " FROM ", "WHERE ", " SET ", "LIMIT ", " JOIN ", " IN (", " AND ", " OR ", "DESCRIBE ", "PRAGMA ", "UPDATE ",
+          " LIKE ", "OFFSET ", " ASC", " DESC", "HAVING ", "TRUNCATE ")
+CLAUSE = ("ORDER BY", "GROUP BY", "LIMIT", "OFFSET", "JOIN", "FROM", "INTO", "UPDATE", "TABLE", "DESCRIBE", "SET", "WHERE", "HAVING",
+          "VALUES", "LIKE", "IN", "AND", "OR", "SELECT")
+IDENT_CLAUSE = ("ORDER BY", "GROUP BY", "LIMIT", "OFFSET", "JOIN", "FROM", "INTO", "UPDATE", "TABLE", "DESCRIBE", "SELECT")
+SAFE_PIECE = ("param(", "quote", "escap", "placeholder", "bind", "intval(", "(int)", "int(", "itoa(", "prefix", "parseint(",
+              "number(", "implode(',', array_fill", "count(", "len(", "::class", "strconv.", "tostring(10)")
+CALLS = {
+    "CMDI": {"php": ("shell_exec(", "passthru(", "proc_open(", "popen(", "system(", "exec("),
+             "py": ("os.system(", "os.popen(", "subprocess.run(", "subprocess.Popen(", "subprocess.call(", "subprocess.check_output(",
+                    "subprocess.check_call("),
+             "js": ("execSync(", "exec(", "spawnSync(", "spawn(", "execFileSync(", "execFile("),
+             "go": ("exec.Command(", "exec.CommandContext("),
+             "java": ("getRuntime().exec(", "new ProcessBuilder("), "rb": ("system(", "exec(", "IO.popen(", "Open3.")},
+    "CODE": {"php": ("eval(", "call_user_func(", "call_user_func_array(", "create_function(", "ReflectionClass("),
+             "py": ("import_module(", "__import__(", "eval(", "exec("),
+             "js": ("eval(", "new Function(", "require(", "import("),
+             "go": (), "java": ("Class.forName(", ".loadClass("), "rb": ("eval(", "constantize", "const_get(", "send(")},
+    "REDIRECT": {"php": ("header(", "->redirect(", "redirect("), "py": ("redirect(", "HttpResponseRedirect("),
+                 "js": (".redirect(", "location.href =", "location.assign(", "location.replace("),
+                 "go": ("http.Redirect(",), "java": ("sendRedirect(", "\"redirect:\" +"), "rb": ("redirect_to ", "redirect_to(")},
+    # 파일을 내려주거나 포함하는 자리만 (모든 파일 열기를 넣으면 목록이 쓸 수 없게 길어진다)
+    "PATH": {"php": ("readfile(", "fpassthru(", "include(", "include_once(", "require(", "require_once(", "include $", "require $"),
+             "py": ("send_file(", "send_from_directory(", "FileResponse("),
+             "js": ("createReadStream(", ".sendFile(", ".download("),
+             "go": ("http.ServeFile(", "http.ServeContent("), "java": ("new FileInputStream(", "Files.newInputStream("),
+             "rb": ("send_file(", "send_file ")},
+}
+BARE = {"exec(", "system(", "eval(", "require(", "import(", "popen(", "send(", "redirect(", "include(", "passthru("}
+KW_ARG = {"true", "false", "none", "null", "nil", "shell", "check", "capture_output", "text", "encoding", "stdio", "timeout",
+          "universal_newlines", "stdout", "stderr", "subprocess.pipe", "pipe", "inherit", "utf8", "utf"}
+OPEN_Q = {"php": "'\"", "py": "'\"", "js": "'\"`", "go": "\"`", "java": "\"", "rb": "'\""}
+MAX_BYTES = 1_500_000
+
+
+def literals(text: str, lang: str) -> tuple:
+    """(리터럴 목록, 리터럴·주석을 공백으로 지운 코드). 리터럴 = (시작, 끝(닫는 따옴표 다음), 따옴표, 앞 글자)."""
+    qs = OPEN_Q[lang]
+    hash_c = lang in ("py", "rb", "php")
+    out, code = [], list(text)
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and lang != "py" and lang != "rb" and i + 1 < n and text[i + 1] in "/*":
+            if text[i + 1] == "/":
+                if i > 0 and text[i - 1] == ":":          # http://
+                    i += 2
+                    continue
+                j = text.find("\n", i)
+                j = n if j == -1 else j
+            else:
+                j = text.find("*/", i + 2)
+                j = n if j == -1 else j + 2
+            for k in range(i, j):
+                if code[k] != "\n":
+                    code[k] = " "
+            i = j
+            continue
+        if c == "#" and hash_c and (lang != "php" or i == 0 or text[i - 1] in " \t\n;{}"):
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            for k in range(i, j):
+                code[k] = " "
+            i = j
+            continue
+        if c in qs:
+            q = c
+            if lang == "py" and text.startswith(q * 3, i):
+                q = q * 3
+            j = i + len(q)
+            multi = len(q) == 3 or q == "`" or lang == "php"
+            while j < n:
+                if text[j] == "\\" and len(q) == 1 and q != "`" or (text[j] == "\\" and lang != "go"):
+                    j += 2
+                    continue
+                if text.startswith(q, j):
+                    break
+                if text[j] == "\n" and not multi:
+                    break
+                j += 1
+            end = min(n, j + len(q)) if j < n and text.startswith(q, j) else min(n, j)
+            b = i
+            while b > 0 and text[b - 1].isalpha() and i - b < 3:
+                b -= 1
+            out.append((i, end, q, text[b:i].lower()))
+            for k in range(i, end):
+                if code[k] != "\n":
+                    code[k] = "\x01"
+            i = max(end, i + 1)
+            continue
+        i += 1
+    return out, "".join(code)
+
+
+def sql_like(body: str) -> bool:
+    low = body.lower()
+    if any(k in low for k in SQL_ANY):
+        return True
+    hits = sum(1 for k in SQL_UP if k in body or body.startswith(k.strip() + " ") or body.endswith(k.rstrip()))
+    return hits >= 2 or (hits == 1 and any(body.strip().startswith(k.strip()) for k in ("SELECT ", "UPDATE ", "WHERE ", "DESCRIBE ")))
+
+
+def clause_before(body: str) -> str:
+    up = " " + body.upper().replace("\n", " ").replace("\t", " ")
+    best, pos = "", -1
+    for k in CLAUSE:
+        p = up.rfind(" " + k + " ")
+        if p == -1 and up.rstrip().endswith(" " + k):
+            p = len(up)
+        if p == -1:
+            p = up.rfind(" " + k + "(")
+        if p > pos:
+            best, pos = k, p
+    return best
+
+
+def _piece_after(code: str, text: str, p: int) -> str:
+    depth, j = 0, p
+    while j < len(code) and j - p < 160:
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and (c in ";,\n" or c == "+" or (c == "." and j + 1 < len(code) and code[j + 1] in " \t\n\x01'\"")):
+            break
+        j += 1
+    return text[p:j].strip()
+
+
+def _piece_before(code: str, text: str, p: int) -> str:
+    depth, j = 0, p
+    while j > 0 and p - j < 160:
+        c = code[j - 1]
+        if c in ")]}":
+            depth += 1
+        elif c in "([{":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and (c in ";,=\n" or c == "+" or (c == "." and j >= 2 and code[j - 2] in " \t\n\x01")):
+            break
+        j -= 1
+    return text[j:p].strip()
+
+
+def safe_piece(piece: str) -> bool:
+    p = piece.strip()
+    if not p:
+        return True
+    low = p.lower()
+    if any(k in low for k in SAFE_PIECE):
+        return True
+    core = p.lstrip("$").replace("self::", "").replace("static::", "").replace("_", "")
+    if core.isalnum() and core.upper() == core and not core.isdigit() and "$" not in p[1:]:   # 상수
+        return True
+    o = p.find("(")
+    if o > 0 and p.endswith(")") and p[:o].replace("_", "").replace("->", "").replace("::", "").replace(".", "").replace("$", "").isalnum():
+        inner = p[o + 1:-1].strip()                       # 인자가 리터럴뿐인 호출: db_get_table( 'config' )
+        if not inner or (inner[0] in "'\"" and inner[-1] == inner[0] and inner.count(inner[0]) == 2):
+            return True
+    return p[0].isdigit() or p[0] == "\x01"
+
+
+def interp_vars(body: str, q: str, prefix: str, lang: str) -> list:
+    """리터럴 안에 끼워 넣은 변수 이름들."""
+    out = []
+    if lang == "php" and q == '"':
+        i = body.find("$")
+        while i != -1:
+            j = i + 1
+            while j < len(body) and (body[j].isalnum() or body[j] in "_>-[]'") and body[j] != " ":
+                j += 1
+            if j > i + 1 and (i == 0 or body[i - 1] != "\\"):
+                out.append(body[i:j])
+            i = body.find("$", j)
+    elif (lang == "js" and q == "`") or lang == "rb" or lang == "java":
+        mark = "#{" if lang == "rb" else "${"
+        i = body.find(mark)
+        while i != -1:
+            j = body.find("}", i)
+            if j == -1:
+                break
+            out.append(body[i + 2:j])
+            i = body.find(mark, j)
+    elif lang == "py" and "f" in prefix:
+        i = body.find("{")
+        while i != -1:
+            if body.startswith("{{", i):
+                i = body.find("{", i + 2)
+                continue
+            j = body.find("}", i)
+            if j == -1:
+                break
+            out.append(body[i + 1:j])
+            i = body.find("{", j)
+    return [v for v in out if v.strip()]
+
+
+FMT_FN = ("sprintf(", "Sprintf(", ".format(", "String.format(", "Errorf(", "printf(")
+
+
+def scan_text(text: str, lang: str) -> list:
+    lits, code = literals(text, lang)
+    rows, seen = [], set()
+
+    def line_of(p):
+        return text.count("\n", 0, p) + 1
+
+    def add(cat, pos, where, piece):
+        ln = line_of(pos)
+        if (cat, ln) in seen:
+            return
+        seen.add((cat, ln))
+        a = text.rfind("\n", 0, pos) + 1
+        b = text.find("\n", pos)
+        rows.append({"line": ln, "cat": cat, "where": where, "piece": " ".join(piece.split())[:80],
+                     "code": " ".join(text[a:b if b != -1 else len(text)].split())[:200], "skills": SKILLS[cat]})
+
+    cat_op = "." if lang == "php" else "+"
+    for (s, e, q, pre) in lits:
+        body = text[s + len(q):max(s + len(q), e - len(q))]
+        if len(body) < 6 or len(body) > 4000 or not sql_like(body):
+            continue
+        for v in interp_vars(body, q, pre, lang):
+            if not safe_piece(v):
+                cut = body.find(v)
+                add("SQLI", s + len(q) + max(cut, 0), clause_before(body[:max(cut, 0)]), v)
+        has_fmt = any(k in body for k in ("%s", "%d", "%v", "%q")) or ("{}" in body or "{0}" in body)
+        if has_fmt:
+            a = code.rfind("\n", 0, s) + 1
+            around = code[max(0, s - 60):min(len(code), e + 200)]
+            tail = code[e:e + 40].lstrip()
+            if any(k in around for k in FMT_FN) or (lang == "py" and tail.startswith("%")) or (lang == "rb" and tail.startswith("%")):
+                if not ("{}" in body and ".format(" not in around and "%" not in body):
+                    cut = min([p for p in (body.find(k) for k in ("%s", "%d", "%v", "%q", "{}", "{0}")) if p != -1] or [0])
+                    add("SQLI", s, clause_before(body[:cut]), "형식 문자열")
+            del a
+        j = e
+        while j < len(code) and code[j] in " \t\n":
+            j += 1
+        if j < len(code) and code[j] == cat_op and not code.startswith("++", j) and not code.startswith("+=", j):
+            k = j + 1
+            while k < len(code) and code[k] in " \t\n":
+                k += 1
+            if k < len(code) and code[k] != "\x01":
+                piece = _piece_after(code, text, k)
+                if not safe_piece(piece):
+                    add("SQLI", k, clause_before(body), piece)
+        j = s
+        while j > 0 and code[j - 1] in " \t\n":
+            j -= 1
+        if j > 0 and code[j - 1] == cat_op and (j < 2 or code[j - 2] != cat_op):
+            k = j - 1
+            while k > 0 and code[k - 1] in " \t\n":
+                k -= 1
+            if k > 0 and code[k - 1] != "\x01":
+                piece = _piece_before(code, text, k)
+                if not safe_piece(piece) and len(piece) < 120:
+                    add("SQLI", s, "(앞에서 이어 붙임)", piece)
+
+    for cat, per in CALLS.items():
+        for name in per.get(lang, ()):
+            p = code.find(name)
+            while p != -1:
+                ok = p == 0 or not (code[p - 1].isalnum() or code[p - 1] in "_$") or name[0] in ".-\" "
+                if ok and name in BARE and p > 0 and code[p - 1] in ".>:":      # re.exec(str) · $pdo->exec($sql) · obj.eval(x)
+                    recv = code[max(0, p - 24):p].lower()
+                    ok = name in ("exec(", "execSync(") and any(k in recv for k in ("child", "cp.", "process.", "shell"))
+                if ok and not code[max(0, p - 9):p].strip().endswith(("function", "def", "func")):
+                    a = p + len(name)
+                    if name.endswith("("):
+                        depth, z = 0, a
+                        while z < len(code) and z - a < 400:
+                            if code[z] in "([{":
+                                depth += 1
+                            elif code[z] in ")]}":
+                                if depth == 0:
+                                    break
+                                depth -= 1
+                            z += 1
+                    else:
+                        z = code.find("\n", a)
+                        z = len(code) if z == -1 else z
+                    raw = code[a:z]
+                    words = "".join(ch if (ch.isalnum() or ch in "_$.") else " " for ch in raw.replace("\x01", " ")).split()
+                    words = [w for w in words if w.lower() not in KW_ARG and not w.replace(".", "").isdigit()]
+                    interp = any(interp_vars(text[x[0] + len(x[2]):x[1] - len(x[2])], x[2], x[3], lang)
+                                 for x in lits if a <= x[0] < z)
+                    piece = " ".join(text[a:z].split())[:80]
+                    dyn = bool(words) or interp
+                    if cat == "REDIRECT" and name == "header(":
+                        dyn = dyn and "location" in text[a:a + 40].lower()
+                    if dyn and not safe_piece(words[0] if words and not interp else "x") and "=>" not in piece[:3]:
+                        add(cat, p, name.strip("(. \"+="), piece)
+                p = code.find(name, p + len(name))
+    return rows
+
+
+def load_candidates(paths: list) -> dict:
+    have: dict = {}
+    for p in paths:
+        try:
+            d = json.loads(io.open(p, encoding="utf-8").read())
+        except (OSError, ValueError):
+            continue
+        for c in (d if isinstance(d, list) else d.get("candidates", [])):
+            if isinstance(c, dict) and c.get("file"):
+                have.setdefault(str(c["file"]).replace("\\", "/"), []).append(int(c.get("line") or 0))
+    return have
+
+
+def scan(root: Path, cands: dict | None = None, cats: set | None = None) -> list:
+    out = []
+    cands = cands or {}
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x.lower() not in FV.SKIP_DIR and not x.startswith(".")]
+        for f in files:
+            lang = EXT.get(os.path.splitext(f)[1].lower())
+            low = f.lower()
+            if not lang or low.endswith((".min.js", ".d.ts", "_test.go", ".test.js", ".test.ts", ".spec.ts", ".spec.js", ".bundle.js")) or \
+                    low.startswith("test_") or low.endswith(("test.java", "tests.java", "test.php", "test.kt", "_test.py", "_test.rb")):
+                continue
+            p = os.path.join(d, f)
+            try:
+                if os.path.getsize(p) > MAX_BYTES:
+                    continue
+                text = io.open(p, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            have = cands.get(rel, [])
+            for r in scan_text(text, lang):
+                if cats and r["cat"] not in cats:
+                    continue
+                if any(abs(r["line"] - h) <= 3 for h in have):
+                    continue
+                out.append(dict(r, file=rel, lang=lang))
+    first = ("ORDER BY", "GROUP BY", "LIMIT", "OFFSET")
+    out.sort(key=lambda r: ((0 if r["where"] in first else 1 if r["where"] in IDENT_CLAUSE else 2) if r["cat"] == "SQLI" else 3,
+                            r["cat"], r["file"], r["line"]))
+    return out
+
+
+def main() -> int:
+    a = sys.argv[1:]
+    if not a or a[0].startswith("-"):
+        print(__doc__)
+        return 0
+    cands, cats, i = [], None, 1
+    while i < len(a):
+        if a[i] == "--candidates":
+            i += 1
+            while i < len(a) and not a[i].startswith("--"):
+                cands.append(a[i])
+                i += 1
+            continue
+        if a[i] == "--cat" and i + 1 < len(a):
+            cats = {x.strip().upper() for x in a[i + 1].split(",")}
+            i += 1
+        i += 1
+    rows = scan(Path(a[0]), load_candidates(cands), cats)
+    if "--out" in a:
+        io.open(a[a.index("--out") + 1], "w", encoding="utf-8", newline="\n").write(json.dumps(rows, ensure_ascii=False, indent=1))
+    if "--json" in a:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+    else:
+        for r in rows:
+            print(f"{r['file']}:{r['line']}  {r['cat']}  자리={r['where']}  값={r['piece']}\n    {r['code']}")
+        n = {}
+        for r in rows:
+            n[r["cat"]] = n.get(r["cat"], 0) + 1
+        print(f"\n위험 동작 자리 {len(rows)}개 {n} (취약점이 아니라 '볼 곳' 목록 — 끼워 넣는 값의 출처를 따라갈 것)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

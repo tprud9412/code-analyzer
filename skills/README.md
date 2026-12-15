@@ -25,6 +25,8 @@ skills/
   build_index.py       색인 생성 / --check 형식·최신 여부 검사
   search.py            검색
   find_validators.py   소스 트리에서 검증 함수 목록 추출
+  find_sinks.py        값을 끼워 넣어 만든 SQL·명령·동적 코드·이동 대상 자리 목록 (분석기 후보에 없는 것)
+  REVIEW.md            AI 에게 그대로 주는 두 지시문 (놓친 부분 점검 · 후보 오탐 걸러내기)
 ```
 
 섹션 형식 (파서가 강제한다):
@@ -53,6 +55,7 @@ python skills/search.py --cwe 601
 python skills/search.py --id redirect.local-check --show     # 섹션 본문 출력
 python skills/search.py --candidates output/<run>/candidates.json   # 후보마다 볼 섹션 붙이기
 python skills/find_validators.py <소스 폴더> [--json] [--out 파일]   # 검증 함수 목록
+python skills/find_sinks.py <소스 폴더> --candidates output/<run>/candidates.json   # 위험 동작 자리 목록
 ```
 
 검토 순서: (1) `ca` 후보를 본다 → 후보의 `cat`/`rule` 로 섹션을 찾아 `오탐 구분` 과 `볼 것` 으로 판정.

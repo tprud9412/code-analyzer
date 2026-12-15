@@ -1,0 +1,7861 @@
+[
+ {
+  "cve": "CVE-2026-85710",
+  "ghsa": "GHSA-qh3v-q696-68m4",
+  "cwe": [
+   "CWE-288"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "middleware-if-unless",
+  "repo_url": "https://github.com/BackendStack21/middleware-if-unless",
+  "pre_sha": "0128342572e20260a089322257792e3ff5d67da2",
+  "post_sha": "a30e9ac85ff0c30f6b470d20ec6fe4a0d03b9c5c",
+  "fix_commit_url": "https://github.com/BackendStack21/middleware-if-unless/commit/a30e9ac85ff0c30f6b470d20ec6fe4a0d03b9c5c",
+  "advisory_url": "https://github.com/advisories/GHSA-qh3v-q696-68m4",
+  "files": [
+   {
+    "path": "index.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      17,
+      35
+     ],
+     [
+      83,
+      84
+     ],
+     [
+      90,
+      92
+     ]
+    ],
+    "post_ranges": [
+     [
+      64,
+      64
+     ],
+     [
+      71,
+      73
+     ]
+    ],
+    "functions": [
+     "fastHashEndpoints",
+     "exec"
+    ],
+    "function_spans": [
+     {
+      "name": "fastHashEndpoints",
+      "start": 20,
+      "end": 34,
+      "kind": "function"
+     },
+     {
+      "name": "exec",
+      "start": 69,
+      "end": 149,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "exec",
+      "start": 50,
+      "end": 131,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "const routerCache = new WeakMap()",
+     "module.exports = function (routerOpts = {}, routerFactory = require('find-my-way"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "middleware-if-unless: Route Cache Collision Enables Authentication Middleware Bypass",
+  "advisory_summary": "middleware-if-unless: Route Cache Collision Enables Authentication Middleware Bypass"
+ },
+ {
+  "cve": "CVE-2026-75518",
+  "ghsa": "GHSA-vg83-hcp4-5qcc",
+  "cwe": [
+   "CWE-266",
+   "CWE-863"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "@apireno/domshell",
+  "repo_url": "https://github.com/apireno/DOMShell",
+  "pre_sha": "2d63dab07c12aafb2d8790e07e859c0105279f40",
+  "post_sha": "03c1d7625e220297aff0dde37613d65cfe6f9a36",
+  "fix_commit_url": "https://github.com/apireno/DOMShell/commit/03c1d7625e220297aff0dde37613d65cfe6f9a36",
+  "advisory_url": "https://github.com/advisories/GHSA-vg83-hcp4-5qcc",
+  "files": [
+   {
+    "path": "mcp-server/index.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      14,
+      15
+     ],
+     [
+      113,
+      114
+     ],
+     [
+      469,
+      470
+     ],
+     [
+      534,
+      535
+     ],
+     [
+      594,
+      595
+     ],
+     [
+      672,
+      673
+     ],
+     [
+      880,
+      883
+     ],
+     [
+      1241,
+      1242
+     ]
+    ],
+    "post_ranges": [
+     [
+      14,
+      14
+     ],
+     [
+      113,
+      118
+     ],
+     [
+      474,
+      474
+     ],
+     [
+      539,
+      539
+     ],
+     [
+      599,
+      599
+     ],
+     [
+      677,
+      677
+     ],
+     [
+      885,
+      885
+     ],
+     [
+      887,
+      887
+     ],
+     [
+      1246,
+      1246
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "import { appendFileSync, openSync, readSync, writeSync } from \"node:fs\";",
+     "function audit(entry: string): void {",
+     "COMMAND REFERENCE",
+     "WHEN TO USE DOMSHELL (prefer over native browser tools):",
+     "IMPORTANT TIPS:",
+     "ANTI-PATTERNS (avoid these):",
+     "function createMcpServer(sidRef: { sid: string }): McpServer {",
+     "COMMAND REFERENCE"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "DOMShell: domshell_eval classified as read-tier can execute side-effecting JavaScript without --allow-write",
+  "advisory_summary": "DOMShell: domshell_eval classified as read-tier can execute side-effecting JavaScript without --allow-write"
+ },
+ {
+  "cve": "CVE-2026-69131",
+  "ghsa": "GHSA-vf85-8ff2-3r9w",
+  "cwe": [
+   "CWE-285",
+   "CWE-639",
+   "CWE-862"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "django-filer",
+  "repo_url": "https://github.com/django-cms/django-filer",
+  "pre_sha": "731b3620ee74b95b5017841fd5a37da5625ca2e4",
+  "post_sha": "29d20ec0de13d7f77fa2cea93166f8d50a3f508d",
+  "fix_commit_url": "https://github.com/django-cms/django-filer/commit/29d20ec0de13d7f77fa2cea93166f8d50a3f508d",
+  "advisory_url": "https://github.com/advisories/GHSA-vf85-8ff2-3r9w",
+  "files": [
+   {
+    "path": "filer/admin/folderadmin.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      758,
+      759
+     ]
+    ],
+    "post_ranges": [
+     [
+      759,
+      765
+     ]
+    ],
+    "functions": [
+     "FolderAdmin.delete_files_or_folders"
+    ],
+    "function_spans": [
+     {
+      "name": "FolderAdmin.delete_files_or_folders",
+      "start": 741,
+      "end": 853,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "FolderAdmin.delete_files_or_folders",
+      "start": 741,
+      "end": 860,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def delete_files_or_folders(self, request, files_queryset, folders_queryset):"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "django-filer: Missing per-object authorization on `discard` and `edit_redirect` version transitions",
+  "advisory_summary": "django-filer: Missing per-object authorization on `discard` and `edit_redirect` version transitions"
+ },
+ {
+  "cve": "CVE-2026-71861",
+  "ghsa": "GHSA-wq26-3j2m-4hvv",
+  "cwe": [
+   "CWE-290",
+   "CWE-294",
+   "CWE-347"
+  ],
+  "ecosystem": "go",
+  "lang": "go",
+  "lang_group": "go",
+  "package": "chainguard.dev/sdk",
+  "repo_url": "https://github.com/chainguard-dev/sdk",
+  "pre_sha": "1513e449652e00127881c2bd45af859aee34d7e2",
+  "post_sha": "d27997d62aaffe85f905cce4cbe8cdebbd5e24eb",
+  "fix_commit_url": "https://github.com/chainguard-dev/sdk/commit/d27997d62aaffe85f905cce4cbe8cdebbd5e24eb",
+  "advisory_url": "https://github.com/advisories/GHSA-wq26-3j2m-4hvv",
+  "files": [
+   {
+    "path": "auth/aws/doc.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      8,
+      9
+     ]
+    ],
+    "post_ranges": [
+     [
+      9,
+      15
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "SPDX-License-Identifier: Apache-2.0"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "auth/aws/generate.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      26,
+      27
+     ],
+     [
+      42,
+      44
+     ],
+     [
+      50,
+      51
+     ]
+    ],
+    "post_ranges": [
+     [
+      27,
+      35
+     ],
+     [
+      56,
+      56
+     ]
+    ],
+    "functions": [
+     "GenerateToken"
+    ],
+    "function_spans": [
+     {
+      "name": "GenerateToken",
+      "start": 29,
+      "end": 62,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "GenerateToken",
+      "start": 38,
+      "end": 68,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "const (",
+     "func GenerateToken(ctx context.Context, creds aws.Credentials, audience, identit"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "auth/aws/verify.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      18,
+      19
+     ],
+     [
+      30,
+      33
+     ],
+     [
+      38,
+      39
+     ],
+     [
+      46,
+      65
+     ],
+     [
+      77,
+      78
+     ],
+     [
+      82,
+      83
+     ],
+     [
+      88,
+      89
+     ],
+     [
+      119,
+      120
+     ]
+    ],
+    "post_ranges": [
+     [
+      19,
+      20
+     ],
+     [
+      32,
+      39
+     ],
+     [
+      42,
+      74
+     ],
+     [
+      81,
+      87
+     ],
+     [
+      95,
+      98
+     ],
+     [
+      100,
+      101
+     ],
+     [
+      103,
+      137
+     ],
+     [
+      150,
+      150
+     ],
+     [
+      156,
+      162
+     ],
+     [
+      168,
+      168
+     ],
+     [
+      200,
+      250
+     ]
+    ],
+    "functions": [
+     "VerifyToken"
+    ],
+    "function_spans": [
+     {
+      "name": "VerifyToken",
+      "start": 39,
+      "end": 119,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "VerifyToken",
+      "start": 88,
+      "end": 199,
+      "kind": "function"
+     },
+     {
+      "name": "len",
+      "start": 116,
+      "end": 119,
+      "kind": "function"
+     },
+     {
+      "name": "decodeRequest",
+      "start": 203,
+      "end": 221,
+      "kind": "function"
+     },
+     {
+      "name": "signedHeaderNames",
+      "start": 237,
+      "end": 250,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import (",
+     "var (",
+     "func VerifyToken(ctx context.Context, token string, opts ...VerifyOption) (*Veri",
+     "func VerifyToken(ctx context.Context, token string, opts ...VerifyOption) (*Veri"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "auth/aws/verify_options.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      19,
+      23
+     ],
+     [
+      25,
+      27
+     ],
+     [
+      51,
+      52
+     ],
+     [
+      68,
+      69
+     ]
+    ],
+    "post_ranges": [
+     [
+      19,
+      22
+     ],
+     [
+      25,
+      34
+     ],
+     [
+      37,
+      40
+     ],
+     [
+      66,
+      71
+     ],
+     [
+      89,
+      116
+     ]
+    ],
+    "functions": [
+     "func",
+     "newDefaultConfig"
+    ],
+    "function_spans": [
+     {
+      "name": "func",
+      "start": 19,
+      "end": 28,
+      "kind": "function"
+     },
+     {
+      "name": "newDefaultConfig",
+      "start": 23,
+      "end": 29,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "func",
+      "start": 19,
+      "end": 19,
+      "kind": "function"
+     },
+     {
+      "name": "newDefaultConfig",
+      "start": 35,
+      "end": 43,
+      "kind": "function"
+     },
+     {
+      "name": "WithExpectedSTSHost",
+      "start": 100,
+      "end": 105,
+      "kind": "function"
+     },
+     {
+      "name": "func",
+      "start": 101,
+      "end": 104,
+      "kind": "function"
+     },
+     {
+      "name": "WithAllowedClockSkew",
+      "start": 111,
+      "end": 115,
+      "kind": "function"
+     },
+     {
+      "name": "func",
+      "start": 112,
+      "end": 114,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "type verifyConf struct {",
+     "func (c *verifyConf) valid() error {",
+     "func WithIdentity(id string) VerifyOption {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "auth/aws/verify_replay_test.go",
+    "status": "added",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      355
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "signAtTime",
+      "start": 46,
+      "end": 46,
+      "kind": "function"
+     },
+     {
+      "name": "serializeToken",
+      "start": 49,
+      "end": 56,
+      "kind": "function"
+     },
+     {
+      "name": "setChainguardHeaders",
+      "start": 59,
+      "end": 63,
+      "kind": "function"
+     },
+     {
+      "name": "mintSignedToken",
+      "start": 69,
+      "end": 81,
+      "kind": "function"
+     },
+     {
+      "name": "serializeToken",
+      "start": 80,
+      "end": 80,
+      "kind": "function"
+     },
+     {
+      "name": "tokenWithSignedHeaders",
+      "start": 88,
+      "end": 98,
+      "kind": "function"
+     },
+     {
+      "name": "serializeToken",
+      "start": 97,
+      "end": 107,
+      "kind": "function"
+     },
+     {
+      "name": "rawToken",
+      "start": 102,
+      "end": 110,
+      "kind": "function"
+     },
+     {
+      "name": "serializeToken",
+      "start": 109,
+      "end": 119,
+      "kind": "function"
+     },
+     {
+      "name": "okSTS",
+      "start": 115,
+      "end": 122,
+      "kind": "function"
+     },
+     {
+      "name": "TestGenerateTokenSignsBindingHeaders",
+      "start": 127,
+      "end": 150,
+      "kind": "function"
+     },
+     {
+      "name": "TestVerifyRejectsUnsignedBindingHeaders",
+      "start": 157,
+      "end": 193,
+      "kind": "function"
+     },
+     {
+      "name": "WithAudience",
+      "start": 185,
+      "end": 189,
+      "kind": "function"
+     },
+     {
+      "name": "withSTSURL",
+      "start": 186,
+      "end": 189,
+      "kind": "function"
+     },
+     {
+      "name": "TestVerifyAcceptsRealGeneratedToken",
+      "start": 197,
+      "end": 213,
+      "kind": "function"
+     },
+     {
+      "name": "WithAudience",
+      "start": 208,
+      "end": 212,
+      "kind": "function"
+     },
+     {
+      "name": "withSTSURL",
+      "start": 209,
+      "end": 212,
+      "kind": "function"
+     },
+     {
+      "name": "TestVerifyHardening",
+      "start": 217,
+      "end": 295,
+      "kind": "function"
+     },
+     {
+      "name": "func",
+      "start": 222,
+      "end": 229,
+      "kind": "function"
+     },
+     {
+      "name": "rawToken",
+      "start": 223,
+      "end": 228,
+      "kind": "function"
+     },
+     {
+      "name": "setChainguardHeaders",
+      "start": 224,
+      "end": 224,
+      "kind": "function"
+     },
+     {
+      "name": "set",
+      "start": 227,
+      "end": 238,
+      "kind": "function"
+     },
+     {
+      "name": "func",
+      "start": 234,
+      "end": 239,
+      "kind": "function"
+     },
+     {
+      "name": "mintSignedToken",
+      "start": 241,
+      "end": 243,
+      "kind": "function"
+     },
+     {
+      "name": "mintSignedToken",
+      "start": 246,
+      "end": 247,
+      "kind": "function"
+     },
+     {
+      "name": "rawToken",
+      "start": 264,
+      "end": 269,
+      "kind": "function"
+     },
+     {
+      "name": "setChainguardHeaders",
+      "start": 265,
+      "end": 271,
+      "kind": "function"
+     },
+     {
+      "name": "WithAudience",
+      "start": 281,
+      "end": 289,
+      "kind": "function"
+     },
+     {
+      "name": "withSTSURL",
+      "start": 282,
+      "end": 289,
+      "kind": "function"
+     },
+     {
+      "name": "TestVerifyRejectedTokenNeverReachesSTS",
+      "start": 299,
+      "end": 312,
+      "kind": "function"
+     },
+     {
+      "name": "WithAudience",
+      "start": 307,
+      "end": 311,
+      "kind": "function"
+     },
+     {
+      "name": "withSTSURL",
+      "start": 308,
+      "end": 311,
+      "kind": "function"
+     },
+     {
+      "name": "TestWithExpectedSTSHostDerivesURL",
+      "start": 318,
+      "end": 331,
+      "kind": "function"
+     },
+     {
+      "name": "WithAudience",
+      "start": 320,
+      "end": 324,
+      "kind": "function"
+     },
+     {
+      "name": "WithExpectedSTSHost",
+      "start": 321,
+      "end": 324,
+      "kind": "function"
+     },
+     {
+      "name": "TestSignedHeaderNames",
+      "start": 333,
+      "end": 355,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "Chainguard SDK: AWS SigV4 token replay in auth/aws.VerifyToken — Chainguard-Audience/Chainguard-Identity binding headers not required in SignedHeaders",
+  "advisory_summary": "Chainguard SDK: AWS SigV4 token replay in auth/aws.VerifyToken — Chainguard-Audience/Chainguard-Identity binding headers not required in SignedHeaders"
+ },
+ {
+  "cve": "CVE-2026-128071",
+  "ghsa": "GHSA-f3x9-2chm-73c8",
+  "cwe": [
+   "CWE-436",
+   "CWE-863"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "nuxt",
+  "repo_url": "https://github.com/nuxt/nuxt",
+  "pre_sha": "89d3306d1976dd52ac2e73078806a3e889cbb8bd",
+  "post_sha": "084396b101e3b4d3545e86ff80dc313496bc87c0",
+  "fix_commit_url": "https://github.com/nuxt/nuxt/commit/084396b101e3b4d3545e86ff80dc313496bc87c0",
+  "advisory_url": "https://github.com/advisories/GHSA-f3x9-2chm-73c8",
+  "files": [
+   {
+    "path": "packages/nitro-server/src/index.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      363,
+      364
+     ]
+    ],
+    "post_ranges": [
+     [
+      364,
+      364
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "export async function bundle (nuxt: Nuxt & { _nitro?: Nitro }): Promise<void> {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/nitro-server/src/internal.d.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      4,
+      5
+     ]
+    ],
+    "post_ranges": [
+     [
+      5,
+      5
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "declare module '#internal/nuxt.config.mjs'"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/nitro-server/src/runtime/utils/route-rules.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      9,
+      10
+     ],
+     [
+      29,
+      30
+     ]
+    ],
+    "post_ranges": [
+     [
+      9,
+      9
+     ],
+     [
+      29,
+      29
+     ]
+    ],
+    "functions": [
+     "matchRouteRules"
+    ],
+    "function_spans": [
+     {
+      "name": "matchRouteRules",
+      "start": 28,
+      "end": 30,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "matchRouteRules",
+      "start": 28,
+      "end": 30,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import { createRouter, toRouteMatcher } from 'radix3'",
+     "function getMatcher (): RouteMatcher {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/nuxt/src/core/templates.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      902,
+      906
+     ]
+    ],
+    "post_ranges": [
+     [
+      902,
+      903
+     ],
+     [
+      905,
+      905
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "export const routeRulesTemplate: NuxtTemplate = {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/nuxt/src/core/utils/index.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      54,
+      55
+     ]
+    ],
+    "post_ranges": [
+     [
+      55,
+      75
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "export function foldRouteCase (path: string) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/nuxt/src/core/utils/route-rules.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      7,
+      8
+     ],
+     [
+      240,
+      241
+     ],
+     [
+      273,
+      276
+     ],
+     [
+      282,
+      283
+     ]
+    ],
+    "post_ranges": [
+     [
+      7,
+      7
+     ],
+     [
+      240,
+      240
+     ],
+     [
+      273,
+      276
+     ],
+     [
+      284,
+      284
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "import { compileRouterToString } from 'rou3/compiler'",
+     "export function resolveRouteRulesRoutes (nuxt: Nuxt): { routes: RouteRulesRoute[",
+     "export function createRouteRulesRouter (routes: RouteRulesRoute[], baseURL: stri"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/vite-server/src/route-rules.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      2,
+      2
+     ],
+     [
+      6,
+      7
+     ],
+     [
+      24,
+      25
+     ],
+     [
+      49,
+      50
+     ]
+    ],
+    "post_ranges": [
+     [
+      5,
+      5
+     ],
+     [
+      23,
+      23
+     ],
+     [
+      48,
+      48
+     ]
+    ],
+    "functions": [
+     "createRouteRulesMatcher",
+     "addRouteRulesTemplate"
+    ],
+    "function_spans": [
+     {
+      "name": "createRouteRulesMatcher",
+      "start": 21,
+      "end": 25,
+      "kind": "function"
+     },
+     {
+      "name": "addRouteRulesTemplate",
+      "start": 31,
+      "end": 54,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "createRouteRulesMatcher",
+      "start": 20,
+      "end": 24,
+      "kind": "function"
+     },
+     {
+      "name": "addRouteRulesTemplate",
+      "start": 30,
+      "end": 53,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "const defuPath = resolveModulePath('defu', { try: true, from: import.meta.url })",
+     "export function addRouteRulesTemplate (): string {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "Nuxt: Incomplete fix for GHSA-6gq8-jgmh-3ffp: an encoded slash (`%2F`) in the request path bypasses route rules on catch-all page routes",
+  "advisory_summary": "Nuxt: Incomplete fix for GHSA-6gq8-jgmh-3ffp: an encoded slash (`%2F`) in the request path bypasses route rules on catch-all page routes"
+ },
+ {
+  "cve": "CVE-2026-62683",
+  "ghsa": "GHSA-pp88-jhwj-5qh5",
+  "cwe": [
+   "CWE-863"
+  ],
+  "ecosystem": "go",
+  "lang": "go",
+  "lang_group": "go",
+  "package": "github.com/filebrowser/filebrowser/v2",
+  "repo_url": "https://github.com/filebrowser/filebrowser",
+  "pre_sha": "ec130546713c44cd24556907552ac554c7f809c9",
+  "post_sha": "f30fca636c1af9ef401e9a82ff60391cb3db97e1",
+  "fix_commit_url": "https://github.com/filebrowser/filebrowser/commit/f30fca636c1af9ef401e9a82ff60391cb3db97e1",
+  "advisory_url": "https://github.com/advisories/GHSA-pp88-jhwj-5qh5",
+  "files": [
+   {
+    "path": "storage/bolt/share.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      80,
+      83
+     ],
+     [
+      89,
+      90
+     ]
+    ],
+    "post_ranges": [
+     [
+      81,
+      83
+     ],
+     [
+      85,
+      85
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "func (s shareBackend) Delete(hash string) error {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "storage/bolt/share_test.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      86,
+      87
+     ]
+    ],
+    "post_ranges": [
+     [
+      87,
+      124
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "TestDeleteWithPathPrefixTrailingSlash",
+      "start": 90,
+      "end": 123,
+      "kind": "function"
+     },
+     {
+      "name": "len",
+      "start": 115,
+      "end": 117,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func TestDeleteWithPathPrefix(t *testing.T) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "AUTH_BYPASS",
+  "cat": "A",
+  "fix_patterns": [
+   "AUTH_BYPASS"
+  ],
+  "summary": "File Browser: Trailing-slash directory deletion leaves public shares active for recreated paths",
+  "advisory_summary": "File Browser: Trailing-slash directory deletion leaves public shares active for recreated paths"
+ },
+ {
+  "cve": "CVE-2026-90771",
+  "ghsa": "GHSA-wr44-6hxh-3jwq",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "joi",
+  "repo_url": "https://github.com/hapijs/joi",
+  "pre_sha": "e30b50e242c91ae9f54bf3c3be0e48a03a13cca0",
+  "post_sha": "5b8333c9177e08b4ef4ed02903c2d657084e7afb",
+  "fix_commit_url": "https://github.com/hapijs/joi/commit/5b8333c9177e08b4ef4ed02903c2d657084e7afb",
+  "advisory_url": "https://github.com/advisories/GHSA-wr44-6hxh-3jwq",
+  "files": [
+   {
+    "path": "lib/messages.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      38,
+      39
+     ],
+     [
+      43,
+      44
+     ],
+     [
+      61,
+      62
+     ],
+     [
+      148,
+      149
+     ],
+     [
+      153,
+      154
+     ],
+     [
+      171,
+      172
+     ]
+    ],
+    "post_ranges": [
+     [
+      39,
+      43
+     ],
+     [
+      49,
+      51
+     ],
+     [
+      70,
+      71
+     ],
+     [
+      159,
+      162
+     ],
+     [
+      168,
+      170
+     ],
+     [
+      189,
+      190
+     ]
+    ],
+    "functions": [
+     "compile",
+     "merge"
+    ],
+    "function_spans": [
+     {
+      "name": "compile",
+      "start": 11,
+      "end": 75,
+      "kind": "function"
+     },
+     {
+      "name": "merge",
+      "start": 117,
+      "end": 185,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "compile",
+      "start": 11,
+      "end": 85,
+      "kind": "function"
+     },
+     {
+      "name": "merge",
+      "start": 127,
+      "end": 204,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "exports.compile = function (messages, target) {",
+     "exports.compile = function (messages, target) {",
+     "exports.merge = function (base, extended) {",
+     "exports.merge = function (base, extended) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PROTO_POLLUTION",
+  "cat": "B",
+  "fix_patterns": [
+   "PROTO_POLLUTION"
+  ],
+  "summary": "joi messages compilation allows prototype replacement through __proto__ error codes",
+  "advisory_summary": "joi messages compilation allows prototype replacement through __proto__ error codes"
+ },
+ {
+  "cve": "CVE-2026-85063",
+  "ghsa": "GHSA-8cw4-87c7-c6xx",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "csv-parse",
+  "repo_url": "https://github.com/adaltas/node-csv",
+  "pre_sha": "1d4ed3b24327d65dae4610f3ec643de8ce56d3fb",
+  "post_sha": "eb4d1484589c976dcb977db8dd0b90e015a6f66e",
+  "fix_commit_url": "https://github.com/adaltas/node-csv/commit/eb4d1484589c976dcb977db8dd0b90e015a6f66e",
+  "advisory_url": "https://github.com/advisories/GHSA-8cw4-87c7-c6xx",
+  "files": [
+   {
+    "path": "packages/csv-parse/lib/api/index.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      600,
+      601
+     ],
+     [
+      608,
+      609
+     ]
+    ],
+    "post_ranges": [
+     [
+      600,
+      600
+     ],
+     [
+      608,
+      613
+     ]
+    ],
+    "functions": [
+     "__onRecord"
+    ],
+    "function_spans": [
+     {
+      "name": "__onRecord",
+      "start": 506,
+      "end": 665,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "__onRecord",
+      "start": 506,
+      "end": 670,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "const transform = function (original_options = {}) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PROTO_POLLUTION",
+  "cat": "B",
+  "fix_patterns": [
+   "PROTO_POLLUTION"
+  ],
+  "summary": "node-csv: Prototype replacement still reachable via columns path",
+  "advisory_summary": "node-csv: Prototype replacement still reachable via columns path"
+ },
+ {
+  "cve": "CVE-2026-82404",
+  "ghsa": "GHSA-p95v-992w-h6c3",
+  "cwe": [
+   "CWE-1321"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "@toon-format/toon",
+  "repo_url": "https://github.com/toon-format/toon",
+  "pre_sha": "09a7b38f2ca7c4ea79cf61bf9173460e8878eec9",
+  "post_sha": "94a2b7560b2b5ed903a4d466a3bce8b13daa2660",
+  "fix_commit_url": "https://github.com/toon-format/toon/commit/94a2b7560b2b5ed903a4d466a3bce8b13daa2660",
+  "advisory_url": "https://github.com/advisories/GHSA-p95v-992w-h6c3",
+  "files": [
+   {
+    "path": "packages/toon/src/decode/event-builder.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      1,
+      2
+     ],
+     [
+      66,
+      67
+     ],
+     [
+      119,
+      120
+     ],
+     [
+      180,
+      181
+     ]
+    ],
+    "post_ranges": [
+     [
+      2,
+      2
+     ],
+     [
+      67,
+      67
+     ],
+     [
+      120,
+      120
+     ],
+     [
+      181,
+      181
+     ]
+    ],
+    "functions": [
+     "applyEvent"
+    ],
+    "function_spans": [
+     {
+      "name": "applyEvent",
+      "start": 47,
+      "end": 191,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "applyEvent",
+      "start": 48,
+      "end": 192,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "function applyEvent(state: BuildState, event: JsonStreamEvent): void {",
+     "function applyEvent(state: BuildState, event: JsonStreamEvent): void {",
+     "function applyEvent(state: BuildState, event: JsonStreamEvent): void {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/toon/src/decode/expand.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      3,
+      4
+     ],
+     [
+      76,
+      77
+     ],
+     [
+      90,
+      91
+     ],
+     [
+      95,
+      96
+     ],
+     [
+      134,
+      135
+     ],
+     [
+      139,
+      140
+     ],
+     [
+      155,
+      156
+     ],
+     [
+      162,
+      163
+     ],
+     [
+      166,
+      167
+     ],
+     [
+      180,
+      181
+     ],
+     [
+      204,
+      211
+     ],
+     [
+      222,
+      223
+     ]
+    ],
+    "post_ranges": [
+     [
+      4,
+      4
+     ],
+     [
+      77,
+      77
+     ],
+     [
+      91,
+      91
+     ],
+     [
+      96,
+      96
+     ],
+     [
+      135,
+      135
+     ],
+     [
+      140,
+      140
+     ],
+     [
+      156,
+      156
+     ],
+     [
+      163,
+      163
+     ],
+     [
+      167,
+      167
+     ],
+     [
+      181,
+      181
+     ],
+     [
+      205,
+      205
+     ],
+     [
+      207,
+      208
+     ],
+     [
+      210,
+      212
+     ],
+     [
+      224,
+      224
+     ]
+    ],
+    "functions": [
+     "expandPathsSafe",
+     "insertPathSafe",
+     "mergeObjects"
+    ],
+    "function_spans": [
+     {
+      "name": "expandPathsSafe",
+      "start": 43,
+      "end": 104,
+      "kind": "function"
+     },
+     {
+      "name": "insertPathSafe",
+      "start": 123,
+      "end": 182,
+      "kind": "function"
+     },
+     {
+      "name": "mergeObjects",
+      "start": 198,
+      "end": 225,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "expandPathsSafe",
+      "start": 44,
+      "end": 105,
+      "kind": "function"
+     },
+     {
+      "name": "insertPathSafe",
+      "start": 124,
+      "end": 183,
+      "kind": "function"
+     },
+     {
+      "name": "mergeObjects",
+      "start": 199,
+      "end": 227,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export function expandPathsSafe(value: JsonValue, strict: boolean): JsonValue {",
+     "export function expandPathsSafe(value: JsonValue, strict: boolean): JsonValue {",
+     "function insertPathSafe(",
+     "function insertPathSafe(",
+     "function insertPathSafe(",
+     "function mergeObjects(",
+     "function mergeObjects("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/toon/src/encode/encoders.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      244,
+      245
+     ]
+    ],
+    "post_ranges": [
+     [
+      244,
+      244
+     ]
+    ],
+    "functions": [
+     "isTabularArray"
+    ],
+    "function_spans": [
+     {
+      "name": "isTabularArray",
+      "start": 230,
+      "end": 254,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "isTabularArray",
+      "start": 230,
+      "end": 254,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export function isTabularArray("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/toon/src/encode/normalize.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      1,
+      2
+     ],
+     [
+      79,
+      80
+     ]
+    ],
+    "post_ranges": [
+     [
+      2,
+      2
+     ],
+     [
+      80,
+      80
+     ]
+    ],
+    "functions": [
+     "normalizeValue"
+    ],
+    "function_spans": [
+     {
+      "name": "normalizeValue",
+      "start": 5,
+      "end": 88,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "normalizeValue",
+      "start": 6,
+      "end": 89,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export function normalizeValue(value: unknown): JsonValue {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/toon/src/encode/replacer.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      1,
+      2
+     ],
+     [
+      86,
+      87
+     ]
+    ],
+    "post_ranges": [
+     [
+      2,
+      2
+     ],
+     [
+      87,
+      87
+     ]
+    ],
+    "functions": [
+     "transformObject"
+    ],
+    "function_spans": [
+     {
+      "name": "transformObject",
+      "start": 65,
+      "end": 90,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "transformObject",
+      "start": 66,
+      "end": 91,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "function transformObject("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/toon/src/shared/object-utils.ts",
+    "status": "added",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      33
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "getOwnProperty",
+      "start": 9,
+      "end": 11,
+      "kind": "function"
+     },
+     {
+      "name": "setOwnProperty",
+      "start": 21,
+      "end": 33,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PROTO_POLLUTION",
+  "cat": "B",
+  "fix_patterns": [
+   "PROTO_POLLUTION"
+  ],
+  "summary": "TOON: Prototype pollution when decoding untrusted TOON input",
+  "advisory_summary": "TOON: Prototype pollution when decoding untrusted TOON input"
+ },
+ {
+  "cve": "CVE-2026-87001",
+  "ghsa": "GHSA-5j8x-q7q6-58j5",
+  "cwe": [
+   "CWE-20",
+   "CWE-22",
+   "CWE-73"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "openlore",
+  "repo_url": "https://github.com/clay-good/OpenLore",
+  "pre_sha": "543384001acd21a294c5f6e4b146629d65bc3ed7",
+  "post_sha": "c0466d27ea021412196cd84cd9ab886fe552ab79",
+  "fix_commit_url": "https://github.com/clay-good/OpenLore/commit/c0466d27ea021412196cd84cd9ab886fe552ab79",
+  "advisory_url": "https://github.com/advisories/GHSA-5j8x-q7q6-58j5",
+  "files": [
+   {
+    "path": "src/core/generator/openspec-format-generator.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      18,
+      19
+     ],
+     [
+      561,
+      566
+     ]
+    ],
+    "post_ranges": [
+     [
+      19,
+      19
+     ],
+     [
+      563,
+      569
+     ],
+     [
+      571,
+      571
+     ],
+     [
+      573,
+      573
+     ]
+    ],
+    "functions": [
+     "OpenSpecFormatGenerator.generateDomainSpec"
+    ],
+    "function_spans": [
+     {
+      "name": "OpenSpecFormatGenerator.generateDomainSpec",
+      "start": 353,
+      "end": 568,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "OpenSpecFormatGenerator.generateDomainSpec",
+      "start": 354,
+      "end": 576,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import type {",
+     "export class OpenSpecFormatGenerator {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/core/generator/openspec-writer.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      22,
+      23
+     ],
+     [
+      248,
+      248
+     ],
+     [
+      250,
+      251
+     ]
+    ],
+    "post_ranges": [
+     [
+      23,
+      23
+     ],
+     [
+      251,
+      269
+     ]
+    ],
+    "functions": [
+     "OpenSpecWriter.writeSpec"
+    ],
+    "function_spans": [
+     {
+      "name": "OpenSpecWriter.writeSpec",
+      "start": 247,
+      "end": 305,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "OpenSpecWriter.writeSpec",
+      "start": 248,
+      "end": 324,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import {",
+     "export class OpenSpecWriter {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "OpenLore: Path Traversal in OpenLore Spec-Generation Writer via Unsanitized LLM-Derived domain Field",
+  "advisory_summary": "OpenLore: Path Traversal in OpenLore Spec-Generation Writer via Unsanitized LLM-Derived domain Field"
+ },
+ {
+  "cve": "CVE-2026-129296",
+  "ghsa": "GHSA-fr3h-cpq2-9496",
+  "cwe": [
+   "CWE-22",
+   "CWE-73"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "mail-parser",
+  "repo_url": "https://github.com/SpamScope/mail-parser",
+  "pre_sha": "01c177fecddd9db1def23ba509ab31b12ab4fbc5",
+  "post_sha": "3d6cb7a51f2ad7ea57e529121dbd5d56f29fefe8",
+  "fix_commit_url": "https://github.com/SpamScope/mail-parser/commit/3d6cb7a51f2ad7ea57e529121dbd5d56f29fefe8",
+  "advisory_url": "https://github.com/advisories/GHSA-fr3h-cpq2-9496",
+  "files": [
+   {
+    "path": "src/mailparser/core.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      28,
+      29
+     ],
+     [
+      432,
+      433
+     ],
+     [
+      435,
+      436
+     ],
+     [
+      628,
+      629
+     ]
+    ],
+    "post_ranges": [
+     [
+      29,
+      29
+     ],
+     [
+      434,
+      438
+     ],
+     [
+      442,
+      442
+     ],
+     [
+      635,
+      640
+     ]
+    ],
+    "functions": [
+     "MailParser.attachments",
+     "MailParser.parse"
+    ],
+    "function_spans": [
+     {
+      "name": "MailParser.attachments",
+      "start": 626,
+      "end": 632,
+      "kind": "function"
+     },
+     {
+      "name": "MailParser.parse",
+      "start": 321,
+      "end": 493,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "MailParser.parse",
+      "start": 322,
+      "end": 500,
+      "kind": "function"
+     },
+     {
+      "name": "MailParser.attachments",
+      "start": 633,
+      "end": 644,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def parse(self):",
+     "def __getattr__(self, name):"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/mailparser/utils.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      783,
+      785
+     ],
+     [
+      789,
+      790
+     ],
+     [
+      792,
+      793
+     ],
+     [
+      804,
+      807
+     ]
+    ],
+    "post_ranges": [
+     [
+      784,
+      786
+     ],
+     [
+      788,
+      789
+     ],
+     [
+      794,
+      794
+     ],
+     [
+      798,
+      844
+     ],
+     [
+      856,
+      869
+     ]
+    ],
+    "functions": [
+     "write_attachments",
+     "write_sample"
+    ],
+    "function_spans": [
+     {
+      "name": "write_attachments",
+      "start": 783,
+      "end": 792,
+      "kind": "function"
+     },
+     {
+      "name": "write_sample",
+      "start": 793,
+      "end": 815,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "write_attachments",
+      "start": 783,
+      "end": 797,
+      "kind": "function"
+     },
+     {
+      "name": "_safe_attachment_filename",
+      "start": 798,
+      "end": 810,
+      "kind": "function"
+     },
+     {
+      "name": "_split_attachment_extension",
+      "start": 822,
+      "end": 830,
+      "kind": "function"
+     },
+     {
+      "name": "_deduplicate_filename",
+      "start": 831,
+      "end": 844,
+      "kind": "function"
+     },
+     {
+      "name": "write_sample",
+      "start": 845,
+      "end": 878,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def print_attachments(attachments, flag_hash):  # pragma: no cover",
+     "def write_sample(binary, payload, path, filename):  # pragma: no cover"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "mail-parser: Path Traversal vulnerability in attachment extraction",
+  "advisory_summary": "mail-parser: Path Traversal vulnerability in attachment extraction"
+ },
+ {
+  "cve": "CVE-2026-128079",
+  "ghsa": "GHSA-jv6m-48w5-5rpr",
+  "cwe": [
+   "CWE-22",
+   "CWE-367"
+  ],
+  "ecosystem": "pip",
+  "lang": "go",
+  "lang_group": "go",
+  "package": "envd",
+  "repo_url": "https://github.com/tensorchord/envd",
+  "pre_sha": "64bfe688f2a55173366a3eccb877622991dae41d",
+  "post_sha": "9d575b354ce17a02ef9698b6ff0d5d14296c5734",
+  "fix_commit_url": "https://github.com/tensorchord/envd/commit/9d575b354ce17a02ef9698b6ff0d5d14296c5734",
+  "advisory_url": "https://github.com/advisories/GHSA-jv6m-48w5-5rpr",
+  "files": [],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "envd: Host file disclosure through requirements path traversal and TOCTOU",
+  "advisory_summary": "envd: Host file disclosure through requirements path traversal and TOCTOU"
+ },
+ {
+  "cve": "CVE-2026-123368",
+  "ghsa": "GHSA-6wcv-rj3c-mhv3",
+  "cwe": [
+   "CWE-22",
+   "CWE-59"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "compose-lint",
+  "repo_url": "https://github.com/tmatens/compose-lint",
+  "pre_sha": "162cf90f41b78d475751fca69bd5553e1511b4b9",
+  "post_sha": "c43204ad4dab11d54e20574a52bc4e5835246ca5",
+  "fix_commit_url": "https://github.com/tmatens/compose-lint/commit/c43204ad4dab11d54e20574a52bc4e5835246ca5",
+  "advisory_url": "https://github.com/advisories/GHSA-6wcv-rj3c-mhv3",
+  "files": [
+   {
+    "path": "src/compose_lint/_env_file.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      95,
+      96
+     ],
+     [
+      203,
+      204
+     ],
+     [
+      215,
+      216
+     ],
+     [
+      219,
+      220
+     ],
+     [
+      225,
+      226
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      394,
+      395
+     ]
+    ],
+    "post_ranges": [
+     [
+      95,
+      99
+     ],
+     [
+      207,
+      212
+     ],
+     [
+      225,
+      231
+     ],
+     [
+      235,
+      237
+     ],
+     [
+      243,
+      243
+     ],
+     [
+      256,
+      258
+     ],
+     [
+      415,
+      420
+     ]
+    ],
+    "functions": [
+     "read_env",
+     "env_read_failure",
+     "_scan"
+    ],
+    "function_spans": [
+     {
+      "name": "read_env",
+      "start": 203,
+      "end": 224,
+      "kind": "function"
+     },
+     {
+      "name": "env_read_failure",
+      "start": 225,
+      "end": 247,
+      "kind": "function"
+     },
+     {
+      "name": "_scan",
+      "start": 373,
+      "end": 424,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "read_env",
+      "start": 207,
+      "end": 242,
+      "kind": "function"
+     },
+     {
+      "name": "env_read_failure",
+      "start": 243,
+      "end": 267,
+      "kind": "function"
+     },
+     {
+      "name": "_scan",
+      "start": 393,
+      "end": 450,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "class _Entry:",
+     "def read_env(directory: Path, wanted: Iterable[str] | None = None) -> EnvFile |",
+     "def env_read_failure(directory: Path) -> str | None:",
+     "def _scan(text: str, *, raw: bool = False) -> tuple[list[_Entry], list[int]]:"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/compose_lint/_selection.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      298,
+      301
+     ]
+    ],
+    "post_ranges": [
+     [
+      298,
+      298
+     ],
+     [
+      300,
+      300
+     ]
+    ],
+    "functions": [
+     "_compose_file_entries"
+    ],
+    "function_spans": [
+     {
+      "name": "_compose_file_entries",
+      "start": 282,
+      "end": 338,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_compose_file_entries",
+      "start": 282,
+      "end": 338,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def _compose_file_entries("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/compose_lint/_service_env.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      317,
+      318
+     ]
+    ],
+    "post_ranges": [
+     [
+      317,
+      317
+     ]
+    ],
+    "functions": [
+     "_dotenv_scope"
+    ],
+    "function_spans": [
+     {
+      "name": "_dotenv_scope",
+      "start": 303,
+      "end": 320,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_dotenv_scope",
+      "start": 303,
+      "end": 320,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def _dotenv_scope("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/compose_lint/parser.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      25,
+      26
+     ],
+     [
+      1205,
+      1206
+     ],
+     [
+      2157,
+      2158
+     ]
+    ],
+    "post_ranges": [
+     [
+      26,
+      26
+     ],
+     [
+      1206,
+      1212
+     ],
+     [
+      2164,
+      2169
+     ]
+    ],
+    "functions": [
+     "_entry_directory",
+     "_loads_full"
+    ],
+    "function_spans": [
+     {
+      "name": "_entry_directory",
+      "start": 1186,
+      "end": 1209,
+      "kind": "function"
+     },
+     {
+      "name": "_loads_full",
+      "start": 2019,
+      "end": 2269,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_entry_directory",
+      "start": 1187,
+      "end": 1216,
+      "kind": "function"
+     },
+     {
+      "name": "_loads_full",
+      "start": 2026,
+      "end": 2281,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def _entry_directory(",
+     "def _loads_full(  # noqa: PLR0913"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "compose-lint: .env read through a symlink outside the project can expose the CI job's environment",
+  "advisory_summary": "compose-lint: .env read through a symlink outside the project can expose the CI job's environment"
+ },
+ {
+  "cve": "CVE-2026-108262",
+  "ghsa": "GHSA-9hq4-hm3j-jmph",
+  "cwe": [
+   "CWE-22",
+   "CWE-59"
+  ],
+  "ecosystem": "go",
+  "lang": "go",
+  "lang_group": "go",
+  "package": "github.com/ddev/ddev",
+  "repo_url": "https://github.com/ddev/ddev",
+  "pre_sha": "e40c5e6bd74b76cf4207aded80532c096ec03e49",
+  "post_sha": "7034963403c5374fecceb02070d27b335329cede",
+  "fix_commit_url": "https://github.com/ddev/ddev/commit/7034963403c5374fecceb02070d27b335329cede",
+  "advisory_url": "https://github.com/advisories/GHSA-9hq4-hm3j-jmph",
+  "files": [
+   {
+    "path": "pkg/archive/archive.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      156,
+      157
+     ],
+     [
+      292,
+      302
+     ],
+     [
+      309,
+      309
+     ]
+    ],
+    "post_ranges": [
+     [
+      157,
+      169
+     ],
+     [
+      305,
+      313
+     ],
+     [
+      315,
+      315
+     ]
+    ],
+    "functions": [
+     "Untar"
+    ],
+    "function_spans": [
+     {
+      "name": "Untar",
+      "start": 160,
+      "end": 323,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "isArchiveAbsolutePath",
+      "start": 166,
+      "end": 168,
+      "kind": "function"
+     },
+     {
+      "name": "isArchiveAbsolutePath",
+      "start": 312,
+      "end": 314,
+      "kind": "function"
+     },
+     {
+      "name": "Untar",
+      "start": 173,
+      "end": 336,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func UnXz(source string, destDirectory string) error {",
+     "func Untar(source string, dest string, extractionDir string) error {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "pkg/archive/archive_test.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      227,
+      227
+     ],
+     [
+      231,
+      232
+     ],
+     [
+      234,
+      239
+     ]
+    ],
+    "post_ranges": [
+     [
+      230,
+      230
+     ],
+     [
+      233,
+      237
+     ],
+     [
+      240,
+      281
+     ],
+     [
+      283,
+      284
+     ]
+    ],
+    "functions": [
+     "TestUntarPathTraversal"
+    ],
+    "function_spans": [
+     {
+      "name": "TestUntarPathTraversal",
+      "start": 179,
+      "end": 240,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "TestUntarPathTraversal",
+      "start": 179,
+      "end": 286,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func TestUntarPathTraversal(t *testing.T) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "pkg/ddevapp/ddevapp_test.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      158,
+      165
+     ]
+    ],
+    "post_ranges": [
+     [
+      158,
+      159
+     ],
+     [
+      161,
+      164
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "var ("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "pkg/ddevapp/magento.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      168,
+      169
+     ],
+     [
+      171,
+      172
+     ]
+    ],
+    "post_ranges": [
+     [
+      168,
+      168
+     ],
+     [
+      171,
+      171
+     ]
+    ],
+    "functions": [
+     "magento2ConfigOverrideAction"
+    ],
+    "function_spans": [
+     {
+      "name": "magento2ConfigOverrideAction",
+      "start": 170,
+      "end": 173,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "magento2ConfigOverrideAction",
+      "start": 170,
+      "end": 173,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func setMagento2SiteSettingsPaths(app *DdevApp) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "DDEV incomplete tar symlink traversal fix allows host file overwrite - Incomplete fix of CVE-2026-32885",
+  "advisory_summary": "DDEV incomplete tar symlink traversal fix allows host file overwrite - Incomplete fix of CVE-2026-32885"
+ },
+ {
+  "cve": "CVE-2026-102657",
+  "ghsa": "GHSA-g3c2-rjq2-c763",
+  "cwe": [
+   "CWE-22"
+  ],
+  "ecosystem": "go",
+  "lang": "go",
+  "lang_group": "go",
+  "package": "github.com/esm-dev/esm.sh/web",
+  "repo_url": "https://github.com/esm-dev/esm.sh",
+  "pre_sha": "5ac4990f49a1c647c2ef1b30fe115afcb634c9b5",
+  "post_sha": "468b6b2a4b4dfec334cf6b33b01fcd4e5cd93bed",
+  "fix_commit_url": "https://github.com/esm-dev/esm.sh/commit/468b6b2a4b4dfec334cf6b33b01fcd4e5cd93bed",
+  "advisory_url": "https://github.com/advisories/GHSA-g3c2-rjq2-c763",
+  "files": [
+   {
+    "path": "web/handler.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      63,
+      64
+     ],
+     [
+      74,
+      75
+     ]
+    ],
+    "post_ranges": [
+     [
+      64,
+      68
+     ],
+     [
+      79,
+      79
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "func NewHandler(config Config) *Handler {",
+     "func (s *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "PATH_TRAVERSAL",
+  "cat": "D",
+  "fix_patterns": [
+   "PATH_TRAVERSAL"
+  ],
+  "summary": "esm.sh: web.NewHandler allows arbitrary file read via encoded dot-segment path traversal",
+  "advisory_summary": "esm.sh: web.NewHandler allows arbitrary file read via encoded dot-segment path traversal"
+ },
+ {
+  "cve": "CVE-2026-75515",
+  "ghsa": "GHSA-94v4-2fvf-ff8p",
+  "cwe": [
+   "CWE-918"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "async-upnp-client",
+  "repo_url": "https://github.com/StevenLooman/async_upnp_client",
+  "pre_sha": "08b42e18994f7e6c2106f0809b00d6c767582c51",
+  "post_sha": "4b005375b67b71363842c575bf82e936b3ea1f7d",
+  "fix_commit_url": "https://github.com/StevenLooman/async_upnp_client/commit/4b005375b67b71363842c575bf82e936b3ea1f7d",
+  "advisory_url": "https://github.com/advisories/GHSA-94v4-2fvf-ff8p",
+  "files": [
+   {
+    "path": "async_upnp_client/client_factory.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      106,
+      107
+     ],
+     [
+      155,
+      157
+     ],
+     [
+      182,
+      183
+     ]
+    ],
+    "post_ranges": [
+     [
+      106,
+      107
+     ],
+     [
+      156,
+      164
+     ],
+     [
+      191,
+      225
+     ]
+    ],
+    "functions": [
+     "UpnpFactory._async_create_device",
+     "UpnpFactory._async_create_service"
+    ],
+    "function_spans": [
+     {
+      "name": "UpnpFactory._async_create_device",
+      "start": 98,
+      "end": 121,
+      "kind": "function"
+     },
+     {
+      "name": "UpnpFactory._async_create_service",
+      "start": 155,
+      "end": 182,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "UpnpFactory._async_create_device",
+      "start": 98,
+      "end": 122,
+      "kind": "function"
+     },
+     {
+      "name": "UpnpFactory._async_create_service",
+      "start": 156,
+      "end": 190,
+      "kind": "function"
+     },
+     {
+      "name": "UpnpFactory._service_urls_valid",
+      "start": 191,
+      "end": 225,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "async def _async_create_device(self, device_el: ET.Element, description_url: str",
+     "def _parse_device_el(self, device_desc_el: ET.Element, description_url: str) ->",
+     "async def _async_create_service(self, service_description_el: ET.Element, base_u"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "async_upnp_client/ssdp_listener.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      5,
+      6
+     ],
+     [
+      10,
+      13
+     ],
+     [
+      45,
+      51
+     ],
+     [
+      55,
+      57
+     ]
+    ],
+    "post_ranges": [
+     [
+      6,
+      6
+     ],
+     [
+      11,
+      11
+     ],
+     [
+      13,
+      13
+     ],
+     [
+      46,
+      77
+     ],
+     [
+      82,
+      123
+     ]
+    ],
+    "functions": [
+     "is_valid_location"
+    ],
+    "function_spans": [
+     {
+      "name": "is_valid_location",
+      "start": 54,
+      "end": 58,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_parse_ip_literal",
+      "start": 52,
+      "end": 80,
+      "kind": "function"
+     },
+     {
+      "name": "is_valid_location",
+      "start": 81,
+      "end": 125,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "SSRF",
+  "cat": "E",
+  "fix_patterns": [
+   "SSRF"
+  ],
+  "summary": "async-upnp-client: SSRF via unvalidated service URLs and weak discovery-location validation",
+  "advisory_summary": "async-upnp-client: SSRF via unvalidated service URLs and weak discovery-location validation"
+ },
+ {
+  "cve": "CVE-2026-56678",
+  "ghsa": "GHSA-6mwv-4mrm-5p3m",
+  "cwe": [
+   "CWE-20",
+   "CWE-918"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "9router",
+  "repo_url": "https://github.com/decolua/9router",
+  "pre_sha": "f2a7ae20309b4af55023eb11d1c02f63be1b80d1",
+  "post_sha": "126aa244c5b51b74ab8c7594e3418fcf4437bf6f",
+  "fix_commit_url": "https://github.com/decolua/9router/commit/126aa244c5b51b74ab8c7594e3418fcf4437bf6f",
+  "advisory_url": "https://github.com/advisories/GHSA-6mwv-4mrm-5p3m",
+  "files": [
+   {
+    "path": "src/app/api/oauth/kiro/api-key/route.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      61,
+      62
+     ]
+    ],
+    "post_ranges": [
+     [
+      61,
+      65
+     ]
+    ],
+    "functions": [
+     "POST"
+    ],
+    "function_spans": [
+     {
+      "name": "POST",
+      "start": 11,
+      "end": 63,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "POST",
+      "start": 11,
+      "end": 67,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export async function POST(request) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/lib/oauth/constants/oauth.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      69,
+      70
+     ]
+    ],
+    "post_ranges": [
+     [
+      70,
+      80
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "assertValidAwsRegion",
+      "start": 74,
+      "end": 79,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export const GITHUB_CONFIG = { ...PROVIDER_OAUTH[\"github\"] };"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/lib/oauth/providers.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      20,
+      21
+     ],
+     [
+      794,
+      795
+     ],
+     [
+      862,
+      863
+     ]
+    ],
+    "post_ranges": [
+     [
+      21,
+      21
+     ],
+     [
+      796,
+      796
+     ],
+     [
+      865,
+      865
+     ]
+    ],
+    "functions": [
+     "pollToken"
+    ],
+    "function_spans": [
+     {
+      "name": "pollToken",
+      "start": 861,
+      "end": 912,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "pollToken",
+      "start": 863,
+      "end": 915,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import {",
+     "const PROVIDERS = {",
+     "const PROVIDERS = {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/lib/oauth/services/kiro.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      1,
+      2
+     ],
+     [
+      19,
+      20
+     ],
+     [
+      52,
+      53
+     ],
+     [
+      86,
+      87
+     ],
+     [
+      179,
+      180
+     ],
+     [
+      264,
+      265
+     ]
+    ],
+    "post_ranges": [
+     [
+      1,
+      1
+     ],
+     [
+      20,
+      20
+     ],
+     [
+      54,
+      54
+     ],
+     [
+      89,
+      89
+     ],
+     [
+      182,
+      184
+     ],
+     [
+      270,
+      270
+     ]
+    ],
+    "functions": [
+     "class:KiroService",
+     "KiroService.registerClient",
+     "KiroService.startDeviceAuthorization",
+     "KiroService.pollDeviceToken",
+     "KiroService.listAvailableProfiles"
+    ],
+    "function_spans": [
+     {
+      "name": "KiroService",
+      "start": 14,
+      "end": 375,
+      "kind": "class"
+     },
+     {
+      "name": "KiroService.registerClient",
+      "start": 19,
+      "end": 47,
+      "kind": "function"
+     },
+     {
+      "name": "KiroService.startDeviceAuthorization",
+      "start": 52,
+      "end": 81,
+      "kind": "function"
+     },
+     {
+      "name": "KiroService.pollDeviceToken",
+      "start": 86,
+      "end": 123,
+      "kind": "function"
+     },
+     {
+      "name": "KiroService.listAvailableProfiles",
+      "start": 264,
+      "end": 288,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "KiroService.registerClient",
+      "start": 19,
+      "end": 48,
+      "kind": "function"
+     },
+     {
+      "name": "KiroService.startDeviceAuthorization",
+      "start": 53,
+      "end": 83,
+      "kind": "function"
+     },
+     {
+      "name": "KiroService.pollDeviceToken",
+      "start": 88,
+      "end": 126,
+      "kind": "function"
+     },
+     {
+      "name": "KiroService",
+      "start": 14,
+      "end": 381,
+      "kind": "class"
+     },
+     {
+      "name": "KiroService.listAvailableProfiles",
+      "start": 269,
+      "end": 294,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export class KiroService {",
+     "export class KiroService {",
+     "export class KiroService {",
+     "export class KiroService {",
+     "export class KiroService {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "SSRF",
+  "cat": "E",
+  "fix_patterns": [
+   "SSRF"
+  ],
+  "summary": "9router: Kiro region injection allows authenticated SSRF with Authorization header forwarding",
+  "advisory_summary": "9router: Kiro region injection allows authenticated SSRF with Authorization header forwarding"
+ },
+ {
+  "cve": "CVE-2026-62282",
+  "ghsa": "GHSA-ch3g-4xvr-674q",
+  "cwe": [
+   "CWE-918"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "opencve",
+  "repo_url": "https://github.com/opencve/opencve",
+  "pre_sha": "928bbadbb1672051bcfc2a6289a9e6a8f029c106",
+  "post_sha": "0af7f894debc95c67fa53e7ba5a6cdecb10c34f0",
+  "fix_commit_url": "https://github.com/opencve/opencve/commit/0af7f894debc95c67fa53e7ba5a6cdecb10c34f0",
+  "advisory_url": "https://github.com/advisories/GHSA-ch3g-4xvr-674q",
+  "files": [
+   {
+    "path": "web/opencve/utils/__init__.py",
+    "status": "renamed",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [],
+    "post_ranges": [],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   },
+   {
+    "path": "web/opencve/utils/ssrf.py",
+    "status": "added",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      296
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "UnsafeURL",
+      "start": 25,
+      "end": 28,
+      "kind": "class"
+     },
+     {
+      "name": "_guarded_getaddrinfo",
+      "start": 29,
+      "end": 42,
+      "kind": "function"
+     },
+     {
+      "name": "_normalize_hostname",
+      "start": 47,
+      "end": 51,
+      "kind": "function"
+     },
+     {
+      "name": "_default_port",
+      "start": 52,
+      "end": 58,
+      "kind": "function"
+     },
+     {
+      "name": "_host_header",
+      "start": 59,
+      "end": 66,
+      "kind": "function"
+     },
+     {
+      "name": "_is_blocked_ip",
+      "start": 67,
+      "end": 84,
+      "kind": "function"
+     },
+     {
+      "name": "_validate_ip",
+      "start": 85,
+      "end": 90,
+      "kind": "function"
+     },
+     {
+      "name": "_looks_like_ip_shorthand",
+      "start": 91,
+      "end": 103,
+      "kind": "function"
+     },
+     {
+      "name": "_validate_hostname",
+      "start": 104,
+      "end": 117,
+      "kind": "function"
+     },
+     {
+      "name": "_resolve_validated_ips",
+      "start": 118,
+      "end": 152,
+      "kind": "function"
+     },
+     {
+      "name": "_parse_and_validate_url",
+      "start": 153,
+      "end": 188,
+      "kind": "function"
+     },
+     {
+      "name": "validate_public_http_url",
+      "start": 189,
+      "end": 197,
+      "kind": "function"
+     },
+     {
+      "name": "_pin_results",
+      "start": 198,
+      "end": 207,
+      "kind": "function"
+     },
+     {
+      "name": "_pin_dns",
+      "start": 208,
+      "end": 225,
+      "kind": "function"
+     },
+     {
+      "name": "_request_with_pinned_dns",
+      "start": 226,
+      "end": 243,
+      "kind": "function"
+     },
+     {
+      "name": "safe_request",
+      "start": 244,
+      "end": 296,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   },
+   {
+    "path": "web/projects/forms.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      13,
+      14
+     ],
+     [
+      209,
+      210
+     ],
+     [
+      231,
+      232
+     ],
+     [
+      240,
+      241
+     ]
+    ],
+    "post_ranges": [
+     [
+      14,
+      14
+     ],
+     [
+      211,
+      218
+     ],
+     [
+      241,
+      243
+     ],
+     [
+      253,
+      255
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "_validate_notification_outbound_url",
+      "start": 211,
+      "end": 218,
+      "kind": "function"
+     },
+     {
+      "name": "WebhookForm.clean_url",
+      "start": 241,
+      "end": 244,
+      "kind": "function"
+     },
+     {
+      "name": "SlackForm.clean_webhook_url",
+      "start": 253,
+      "end": 256,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def __init__(self, *args, **kwargs):",
+     "def clean_headers(self):",
+     "class SlackForm(NotificationForm):"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "web/projects/notifications.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      6,
+      9
+     ],
+     [
+      13,
+      14
+     ],
+     [
+      16,
+      17
+     ],
+     [
+      49,
+      50
+     ],
+     [
+      56,
+      58
+     ],
+     [
+      60,
+      65
+     ],
+     [
+      70,
+      100
+     ],
+     [
+      102,
+      104
+     ],
+     [
+      106,
+      107
+     ],
+     [
+      109,
+      110
+     ],
+     [
+      115,
+      116
+     ]
+    ],
+    "post_ranges": [
+     [
+      7,
+      7
+     ],
+     [
+      13,
+      14
+     ],
+     [
+      18,
+      27
+     ],
+     [
+      61,
+      71
+     ],
+     [
+      78,
+      79
+     ],
+     [
+      86,
+      86
+     ],
+     [
+      89,
+      89
+     ],
+     [
+      91,
+      100
+     ],
+     [
+      102,
+      102
+     ],
+     [
+      104,
+      109
+     ],
+     [
+      112,
+      113
+     ],
+     [
+      116,
+      116
+     ],
+     [
+      119,
+      119
+     ],
+     [
+      126,
+      132
+     ]
+    ],
+    "functions": [
+     "_http_post_json"
+    ],
+    "function_spans": [
+     {
+      "name": "_http_post_json",
+      "start": 50,
+      "end": 125,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_redact_request_headers",
+      "start": 61,
+      "end": 71,
+      "kind": "function"
+     },
+     {
+      "name": "_http_post_json",
+      "start": 72,
+      "end": 142,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def as_template_dict(self):"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "SSRF",
+  "cat": "E",
+  "fix_patterns": [
+   "SSRF"
+  ],
+  "summary": "OpenCVE: Server-Side Request Forgery (SSRF) in notifications",
+  "advisory_summary": "OpenCVE: Server-Side Request Forgery (SSRF) in notifications"
+ },
+ {
+  "cve": "CVE-2026-61612",
+  "ghsa": "GHSA-798p-78g2-v556",
+  "cwe": [
+   "CWE-918"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "@aborruso/ckan-mcp-server",
+  "repo_url": "https://github.com/ondata/ckan-mcp-server",
+  "pre_sha": "129ba172ec15429347ea1faf5c919af730720370",
+  "post_sha": "bb7439b553b9f965adc3d43bcd415c42eebe2f40",
+  "fix_commit_url": "https://github.com/ondata/ckan-mcp-server/commit/bb7439b553b9f965adc3d43bcd415c42eebe2f40",
+  "advisory_url": "https://github.com/advisories/GHSA-798p-78g2-v556",
+  "files": [
+   {
+    "path": "src/server.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      22,
+      23
+     ]
+    ],
+    "post_ranges": [
+     [
+      22,
+      22
+     ]
+    ],
+    "functions": [
+     "createServer"
+    ],
+    "function_spans": [
+     {
+      "name": "createServer",
+      "start": 19,
+      "end": 24,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "createServer",
+      "start": 19,
+      "end": 24,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import { registerAllPrompts } from \"./prompts/index.js\";"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/tools/sparql.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      9,
+      10
+     ],
+     [
+      52,
+      53
+     ]
+    ],
+    "post_ranges": [
+     [
+      9,
+      9
+     ],
+     [
+      53,
+      54
+     ]
+    ],
+    "functions": [
+     "querySparqlEndpoint"
+    ],
+    "function_spans": [
+     {
+      "name": "querySparqlEndpoint",
+      "start": 47,
+      "end": 102,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "querySparqlEndpoint",
+      "start": 47,
+      "end": 104,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import { z } from \"zod\";",
+     "export async function querySparqlEndpoint(endpointUrl: string, query: string): P"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/transport/http.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      7,
+      10
+     ]
+    ],
+    "post_ranges": [
+     [
+      8,
+      8
+     ],
+     [
+      11,
+      14
+     ]
+    ],
+    "functions": [
+     "runHTTP"
+    ],
+    "function_spans": [
+     {
+      "name": "runHTTP",
+      "start": 9,
+      "end": 33,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "runHTTP",
+      "start": 10,
+      "end": 38,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/utils/http.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      240,
+      241
+     ],
+     [
+      243,
+      244
+     ],
+     [
+      268,
+      284
+     ],
+     [
+      286,
+      300
+     ],
+     [
+      309,
+      310
+     ],
+     [
+      386,
+      387
+     ],
+     [
+      390,
+      391
+     ]
+    ],
+    "post_ranges": [
+     [
+      241,
+      275
+     ],
+     [
+      278,
+      280
+     ],
+     [
+      305,
+      307
+     ],
+     [
+      310,
+      312
+     ],
+     [
+      323,
+      457
+     ],
+     [
+      535,
+      535
+     ],
+     [
+      540,
+      543
+     ]
+    ],
+    "functions": [
+     "validateServerUrl"
+    ],
+    "function_spans": [
+     {
+      "name": "validateServerUrl",
+      "start": 245,
+      "end": 308,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "isBlockedIp",
+      "start": 247,
+      "end": 274,
+      "kind": "function"
+     },
+     {
+      "name": "validateServerUrl",
+      "start": 282,
+      "end": 321,
+      "kind": "function"
+     },
+     {
+      "name": "assertHttpAllowlistConfigured",
+      "start": 329,
+      "end": 348,
+      "kind": "function"
+     },
+     {
+      "name": "callback",
+      "start": 355,
+      "end": 355,
+      "kind": "function"
+     },
+     {
+      "name": "createSsrfSafeLookup",
+      "start": 366,
+      "end": 395,
+      "kind": "function"
+     },
+     {
+      "name": "getSafeAgents",
+      "start": 400,
+      "end": 400,
+      "kind": "function"
+     },
+     {
+      "name": "_safeAgents",
+      "start": 402,
+      "end": 417,
+      "kind": "function"
+     },
+     {
+      "name": "__setDnsResolverForTests",
+      "start": 426,
+      "end": 428,
+      "kind": "function"
+     },
+     {
+      "name": "assertHostnameResolvesSafe",
+      "start": 436,
+      "end": 456,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "async function decodePossiblyCompressed(",
+     "export function validateServerUrl(serverUrl: string): void {",
+     "export function validateServerUrl(serverUrl: string): void {",
+     "export async function makeCkanRequest<T>("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/worker.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      223,
+      224
+     ]
+    ],
+    "post_ranges": [
+     [
+      223,
+      223
+     ]
+    ],
+    "functions": [
+     "fetch"
+    ],
+    "function_spans": [
+     {
+      "name": "fetch",
+      "start": 20,
+      "end": 375,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "fetch",
+      "start": 20,
+      "end": 375,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export default {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "SSRF",
+  "cat": "E",
+  "fix_patterns": [
+   "SSRF"
+  ],
+  "summary": "@aborruso/ckan-mcp-server has SSRF via DNS-name → internal IP — incomplete fix of CVE-2026-53509",
+  "advisory_summary": "@aborruso/ckan-mcp-server has SSRF via DNS-name → internal IP — incomplete fix of CVE-2026-53509"
+ },
+ {
+  "cve": "CVE-2026-61793",
+  "ghsa": "GHSA-q8hw-4fvp-9rwv",
+  "cwe": [
+   "CWE-20",
+   "CWE-441",
+   "CWE-749",
+   "CWE-918",
+   "CWE-1188"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "nuxt-og-image",
+  "repo_url": "https://github.com/nuxt-modules/og-image",
+  "pre_sha": "5aa6dbf0b3848b578a87144032cfb6b734454b56",
+  "post_sha": "243cac2228671d3711c2bd65e300c278fcdf5a4e",
+  "fix_commit_url": "https://github.com/nuxt-modules/og-image/commit/243cac2228671d3711c2bd65e300c278fcdf5a4e",
+  "advisory_url": "https://github.com/advisories/GHSA-q8hw-4fvp-9rwv",
+  "files": [
+   {
+    "path": "src/runtime/server/og-image/bindings/font-assets/cloudflare.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      4,
+      5
+     ],
+     [
+      8,
+      9
+     ],
+     [
+      11,
+      12
+     ],
+     [
+      14,
+      15
+     ]
+    ],
+    "post_ranges": [
+     [
+      5,
+      5
+     ],
+     [
+      10,
+      10
+     ],
+     [
+      14,
+      15
+     ],
+     [
+      18,
+      25
+     ]
+    ],
+    "functions": [
+     "resolve"
+    ],
+    "function_spans": [
+     {
+      "name": "resolve",
+      "start": 10,
+      "end": 30,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "resolve",
+      "start": 12,
+      "end": 41,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import type { H3Event } from 'h3'"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/runtime/server/og-image/bindings/font-assets/dev-prerender.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      8,
+      11
+     ],
+     [
+      24,
+      25
+     ],
+     [
+      32,
+      33
+     ],
+     [
+      104,
+      108
+     ]
+    ],
+    "post_ranges": [
+     [
+      9,
+      9
+     ],
+     [
+      11,
+      11
+     ],
+     [
+      13,
+      13
+     ],
+     [
+      27,
+      28
+     ],
+     [
+      37,
+      44
+     ],
+     [
+      116,
+      122
+     ]
+    ],
+    "functions": [
+     "resolve"
+    ],
+    "function_spans": [
+     {
+      "name": "resolve",
+      "start": 22,
+      "end": 117,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "resolve",
+      "start": 25,
+      "end": 132,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import { useRuntimeConfig } from 'nitropack/runtime'",
+     "async function loadFontUrlMapping(): Promise<Record<string, string>> {",
+     "export async function resolve(event: H3Event, font: FontConfig): Promise<Buffer>",
+     "export async function resolve(event: H3Event, font: FontConfig): Promise<Buffer>"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/runtime/server/og-image/bindings/font-assets/external-url.ts",
+    "status": "added",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      95
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "isDataFontUrl",
+      "start": 11,
+      "end": 13,
+      "kind": "function"
+     },
+     {
+      "name": "isExternalFontUrl",
+      "start": 26,
+      "end": 37,
+      "kind": "function"
+     },
+     {
+      "name": "resolveSameOriginFontUrl",
+      "start": 49,
+      "end": 67,
+      "kind": "function"
+     },
+     {
+      "name": "fetchSpecialFontUrl",
+      "start": 79,
+      "end": 95,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   },
+   {
+    "path": "src/runtime/server/og-image/bindings/font-assets/node.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      5,
+      8
+     ],
+     [
+      10,
+      12
+     ],
+     [
+      14,
+      18
+     ]
+    ],
+    "post_ranges": [
+     [
+      5,
+      5
+     ],
+     [
+      7,
+      7
+     ],
+     [
+      9,
+      9
+     ],
+     [
+      13,
+      14
+     ],
+     [
+      17,
+      34
+     ]
+    ],
+    "functions": [
+     "resolve"
+    ],
+    "function_spans": [
+     {
+      "name": "resolve",
+      "start": 9,
+      "end": 27,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "resolve",
+      "start": 11,
+      "end": 44,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import type { H3Event } from 'h3'"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/runtime/server/og-image/fonts.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      250,
+      251
+     ],
+     [
+      253,
+      254
+     ],
+     [
+      257,
+      259
+     ],
+     [
+      261,
+      264
+     ]
+    ],
+    "post_ranges": [
+     [
+      251,
+      271
+     ],
+     [
+      275,
+      278
+     ],
+     [
+      282,
+      291
+     ],
+     [
+      294,
+      294
+     ]
+    ],
+    "functions": [
+     "loadDefinedFonts"
+    ],
+    "function_spans": [
+     {
+      "name": "loadDefinedFonts",
+      "start": 255,
+      "end": 277,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "isDataUri",
+      "start": 260,
+      "end": 262,
+      "kind": "function"
+     },
+     {
+      "name": "normalizeFontWeight",
+      "start": 265,
+      "end": 270,
+      "kind": "function"
+     },
+     {
+      "name": "loadDefinedFonts",
+      "start": 280,
+      "end": 308,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export async function loadAllFonts(event: H3Event, options: LoadFontsOptions): P"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "src/runtime/server/util/ssrf.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      229,
+      230
+     ],
+     [
+      235,
+      236
+     ],
+     [
+      258,
+      259
+     ]
+    ],
+    "post_ranges": [
+     [
+      230,
+      237
+     ],
+     [
+      244,
+      245
+     ],
+     [
+      268,
+      279
+     ]
+    ],
+    "functions": [
+     "fetchWithRedirectValidation",
+     "class:SafeFetchOptions"
+    ],
+    "function_spans": [
+     {
+      "name": "fetchWithRedirectValidation",
+      "start": 241,
+      "end": 287,
+      "kind": "function"
+     },
+     {
+      "name": "SafeFetchOptions",
+      "start": 226,
+      "end": 230,
+      "kind": "class"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "SafeFetchOptions",
+      "start": 226,
+      "end": 238,
+      "kind": "class"
+     },
+     {
+      "name": "fetchWithRedirectValidation",
+      "start": 251,
+      "end": 308,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export interface SafeFetchOptions {",
+     "export async function fetchWithRedirectValidation("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "SSRF",
+  "cat": "E",
+  "fix_patterns": [
+   "SSRF"
+  ],
+  "summary": "Nuxt OG Image has unauthenticated SSRF via `fonts[].path` URL parameter",
+  "advisory_summary": "Nuxt OG Image has unauthenticated SSRF via `fonts[].path` URL parameter"
+ },
+ {
+  "cve": "CVE-2026-102989",
+  "ghsa": "GHSA-qx66-fv34-fjm8",
+  "cwe": [
+   "CWE-79"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "@tanstack/start-server-core",
+  "repo_url": "https://github.com/TanStack/router",
+  "pre_sha": "614bc27034c8ec98747bf305ed41d4a619640949",
+  "post_sha": "d521abd71c69f1ff010bb3def4d417cb5fa058cb",
+  "fix_commit_url": "https://github.com/TanStack/router/commit/d521abd71c69f1ff010bb3def4d417cb5fa058cb",
+  "advisory_url": "https://github.com/advisories/GHSA-qx66-fv34-fjm8",
+  "files": [
+   {
+    "path": "packages/router-core/src/ssr/handlerCallback.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      16,
+      22
+     ],
+     [
+      28,
+      31
+     ]
+    ],
+    "post_ranges": [
+     [
+      17,
+      30
+     ],
+     [
+      32,
+      34
+     ],
+     [
+      41,
+      48
+     ]
+    ],
+    "functions": [
+     "isSsrResponse",
+     "normalizeSsrResponse"
+    ],
+    "function_spans": [
+     {
+      "name": "isSsrResponse",
+      "start": 16,
+      "end": 23,
+      "kind": "function"
+     },
+     {
+      "name": "normalizeSsrResponse",
+      "start": 25,
+      "end": 31,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "isSsrResponse",
+      "start": 16,
+      "end": 36,
+      "kind": "function"
+     },
+     {
+      "name": "normalizeSsrResponse",
+      "start": 38,
+      "end": 49,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export type SsrResponse ="
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/start-client-core/src/createServerFn.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      189,
+      190
+     ]
+    ],
+    "post_ranges": [
+     [
+      189,
+      190
+     ]
+    ],
+    "functions": [
+     "__executeServer"
+    ],
+    "function_spans": [
+     {
+      "name": "__executeServer",
+      "start": 183,
+      "end": 214,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "__executeServer",
+      "start": 183,
+      "end": 215,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export const createServerFn: CreateServerFn<Register> = (options, __opts) => {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/start-server-core/src/request-response.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      68,
+      70
+     ],
+     [
+      101,
+      116
+     ],
+     [
+      118,
+      119
+     ],
+     [
+      138,
+      142
+     ]
+    ],
+    "post_ranges": [
+     [
+      68,
+      73
+     ],
+     [
+      105,
+      112
+     ],
+     [
+      114,
+      114
+     ],
+     [
+      116,
+      119
+     ],
+     [
+      122,
+      125
+     ],
+     [
+      127,
+      127
+     ],
+     [
+      130,
+      141
+     ],
+     [
+      161,
+      169
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "isPromiseLike",
+      "start": 68,
+      "end": 74,
+      "kind": "function"
+     },
+     {
+      "name": "finalizeResponse",
+      "start": 105,
+      "end": 109,
+      "kind": "function"
+     },
+     {
+      "name": "finalizeMaybeResponse",
+      "start": 111,
+      "end": 123,
+      "kind": "function"
+     },
+     {
+      "name": "ensureResponse",
+      "start": 125,
+      "end": 131,
+      "kind": "function"
+     },
+     {
+      "name": "handleResponseError",
+      "start": 133,
+      "end": 142,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "type HeadersWithGetSetCookie = Headers & {",
+     "function mergeEventResponseHeaders(response: Response, event: H3Event): void {",
+     "export function requestHandler<TRegister = unknown>("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/start-server-core/src/serializer/ServerFunctionSerializationAdapter.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      21,
+      22
+     ]
+    ],
+    "post_ranges": [
+     [
+      21,
+      31
+     ]
+    ],
+    "functions": [
+     "fn"
+    ],
+    "function_spans": [
+     {
+      "name": "fn",
+      "start": 16,
+      "end": 23,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "fn",
+      "start": 16,
+      "end": 33,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export const ServerFunctionSerializationAdapter = createSerializationAdapter({"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "packages/start-server-core/src/server-functions-handler.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      158,
+      162
+     ],
+     [
+      165,
+      169
+     ],
+     [
+      171,
+      172
+     ],
+     [
+      177,
+      178
+     ],
+     [
+      520,
+      528
+     ]
+    ],
+    "post_ranges": [
+     [
+      158,
+      163
+     ],
+     [
+      167,
+      172
+     ],
+     [
+      175,
+      175
+     ],
+     [
+      181,
+      186
+     ],
+     [
+      529,
+      529
+     ],
+     [
+      531,
+      531
+     ],
+     [
+      533,
+      534
+     ]
+    ],
+    "functions": [
+     "isNotFoundResponse"
+    ],
+    "function_spans": [
+     {
+      "name": "isNotFoundResponse",
+      "start": 518,
+      "end": 528,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "isNotFoundResponse",
+      "start": 527,
+      "end": 535,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export const handleServerAction = async ({",
+     "function serializeResult("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "XSS",
+  "cat": "F",
+  "fix_patterns": [
+   "XSS"
+  ],
+  "summary": "TanStack Router: Unauthenticated reflected XSS in TanStack Start server-function responses",
+  "advisory_summary": "TanStack Router: Unauthenticated reflected XSS in TanStack Start server-function responses"
+ },
+ {
+  "cve": "CVE-2026-49264",
+  "ghsa": "GHSA-hj66-6f7g-4r5v",
+  "cwe": [
+   "CWE-79"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "oauthlib",
+  "repo_url": "https://github.com/oauthlib/oauthlib",
+  "pre_sha": "b3f9edffed6b370e3eb92721cea0da22ec7e18b9",
+  "post_sha": "c888359f3c42bec235b2c5caab2069c9ed62457c",
+  "fix_commit_url": "https://github.com/oauthlib/oauthlib/commit/c888359f3c42bec235b2c5caab2069c9ed62457c",
+  "advisory_url": "https://github.com/advisories/GHSA-hj66-6f7g-4r5v",
+  "files": [
+   {
+    "path": "oauthlib/oauth2/rfc6749/clients/base.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      323,
+      324
+     ],
+     [
+      332,
+      333
+     ],
+     [
+      337,
+      339
+     ],
+     [
+      351,
+      365
+     ],
+     [
+      374,
+      375
+     ]
+    ],
+    "post_ranges": [
+     [
+      323,
+      323
+     ],
+     [
+      354,
+      354
+     ]
+    ],
+    "functions": [
+     "Client.prepare_token_revocation_request"
+    ],
+    "function_spans": [
+     {
+      "name": "Client.prepare_token_revocation_request",
+      "start": 322,
+      "end": 376,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "Client.prepare_token_revocation_request",
+      "start": 322,
+      "end": 356,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def prepare_refresh_token_request(self, token_url, refresh_token=None,",
+     "def prepare_token_revocation_request(self, revocation_url, token,",
+     "def prepare_token_revocation_request(self, revocation_url, token,",
+     "def prepare_token_revocation_request(self, revocation_url, token,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "oauthlib/oauth2/rfc6749/endpoints/revocation.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      30,
+      32
+     ],
+     [
+      36,
+      36
+     ],
+     [
+      72,
+      73
+     ],
+     [
+      80,
+      84
+     ]
+    ],
+    "post_ranges": [
+     [
+      30,
+      30
+     ],
+     [
+      76,
+      76
+     ]
+    ],
+    "functions": [
+     "RevocationEndpoint.__init__",
+     "RevocationEndpoint.create_revocation_response"
+    ],
+    "function_spans": [
+     {
+      "name": "RevocationEndpoint.__init__",
+      "start": 30,
+      "end": 38,
+      "kind": "function"
+     },
+     {
+      "name": "RevocationEndpoint.create_revocation_response",
+      "start": 39,
+      "end": 84,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "RevocationEndpoint.__init__",
+      "start": 30,
+      "end": 36,
+      "kind": "function"
+     },
+     {
+      "name": "RevocationEndpoint.create_revocation_response",
+      "start": 37,
+      "end": 77,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "class RevocationEndpoint(BaseEndpoint):",
+     "def create_revocation_response(self, uri, http_method='POST', body=None,"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "oauthlib/oauth2/rfc6749/parameters.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      175,
+      176
+     ],
+     [
+      225,
+      230
+     ]
+    ],
+    "post_ranges": [
+     [
+      175,
+      175
+     ],
+     [
+      225,
+      225
+     ]
+    ],
+    "functions": [
+     "prepare_token_revocation_request"
+    ],
+    "function_spans": [
+     {
+      "name": "prepare_token_revocation_request",
+      "start": 174,
+      "end": 231,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "prepare_token_revocation_request",
+      "start": 174,
+      "end": 227,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def prepare_token_request(grant_type, body='', include_client_id=True, code_veri",
+     "def prepare_token_revocation_request(url, token, token_type_hint=\"access_token\","
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "XSS",
+  "cat": "F",
+  "fix_patterns": [
+   "XSS"
+  ],
+  "summary": "Oauthlib : Unsafe JSONP callback injection in RevocationEndpoint allows arbitrary JavaScript response generation",
+  "advisory_summary": "Oauthlib : Unsafe JSONP callback injection in RevocationEndpoint allows arbitrary JavaScript response generation"
+ },
+ {
+  "cve": "CVE-2026-61784",
+  "ghsa": "GHSA-j8r4-32c5-33rc",
+  "cwe": [
+   "CWE-79",
+   "CWE-116"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "xhtml-purifier",
+  "repo_url": "https://github.com/cstigler/node-xhtml-purifier",
+  "pre_sha": "9370430332aa1398cc3f5abae5f335d1d8da032b",
+  "post_sha": "21d461ad23e7bc9b3073693d5b51b9b8662044d3",
+  "fix_commit_url": "https://github.com/cstigler/node-xhtml-purifier/commit/21d461ad23e7bc9b3073693d5b51b9b8662044d3",
+  "advisory_url": "https://github.com/advisories/GHSA-j8r4-32c5-33rc",
+  "files": [
+   {
+    "path": "XHTMLPurifier.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      148,
+      149
+     ]
+    ],
+    "post_ranges": [
+     [
+      148,
+      157
+     ]
+    ],
+    "functions": [
+     "attributeString"
+    ],
+    "function_spans": [
+     {
+      "name": "attributeString",
+      "start": 127,
+      "end": 152,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "attributeString",
+      "start": 127,
+      "end": 161,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "var XHTMLPurifier = (function() {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "test.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      66,
+      67
+     ]
+    ],
+    "post_ranges": [
+     [
+      67,
+      76
+     ]
+    ],
+    "functions": [
+     "it"
+    ],
+    "function_spans": [
+     {
+      "name": "it",
+      "start": 60,
+      "end": 66,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "it",
+      "start": 69,
+      "end": 76,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "describe('XHTMLPurifier', function() {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "XSS",
+  "cat": "F",
+  "fix_patterns": [
+   "XSS"
+  ],
+  "summary": "xhtml-purifier has HTML attribute-injection (sanitizer bypass) that leads to XSS",
+  "advisory_summary": "xhtml-purifier has HTML attribute-injection (sanitizer bypass) that leads to XSS"
+ },
+ {
+  "cve": "CVE-2026-59167",
+  "ghsa": "GHSA-6rf4-v2fh-m6p4",
+  "cwe": [
+   "CWE-79"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "suneditor",
+  "repo_url": "https://github.com/JiHong88/suneditor",
+  "pre_sha": "d943fe581be00ba1218a367d9b302c015a7c3771",
+  "post_sha": "a94ace269c7102bfb6de58a27a6547bc4eb09045",
+  "fix_commit_url": "https://github.com/JiHong88/suneditor/commit/a94ace269c7102bfb6de58a27a6547bc4eb09045",
+  "advisory_url": "https://github.com/advisories/GHSA-6rf4-v2fh-m6p4",
+  "files": [
+   {
+    "path": "src/lib/core.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      4767,
+      4768
+     ],
+     [
+      5904,
+      5907
+     ]
+    ],
+    "post_ranges": [
+     [
+      4767,
+      4767
+     ],
+     [
+      5904,
+      5904
+     ],
+     [
+      5906,
+      5906
+     ]
+    ],
+    "functions": [
+     "_setCodeDataToEditor",
+     "_init"
+    ],
+    "function_spans": [
+     {
+      "name": "_setCodeDataToEditor",
+      "start": 4766,
+      "end": 4804,
+      "kind": "function"
+     },
+     {
+      "name": "_init",
+      "start": 5892,
+      "end": 6065,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_setCodeDataToEditor",
+      "start": 4766,
+      "end": 4804,
+      "kind": "function"
+     },
+     {
+      "name": "_init",
+      "start": 5892,
+      "end": 6065,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "export default function (context, pluginCallButtons, plugins, lang, options, _re",
+     "export default function (context, pluginCallButtons, plugins, lang, options, _re"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "XSS",
+  "cat": "F",
+  "fix_patterns": [
+   "XSS"
+  ],
+  "summary": "SunEditor: Critical XSS vulnerability - sanitizer bypass",
+  "advisory_summary": "SunEditor: Critical XSS vulnerability - sanitizer bypass"
+ },
+ {
+  "cve": "CVE-2026-86062",
+  "ghsa": "GHSA-xpjq-3w4w-w5wr",
+  "cwe": [
+   "CWE-79"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "lightrag-hku",
+  "repo_url": "https://github.com/HKUDS/LightRAG",
+  "pre_sha": "a1cd6b44d25cb20665859a0e0f1bc5bbfce460a9",
+  "post_sha": "8bf032a5200f293b482dd945d436e25cd08bd953",
+  "fix_commit_url": "https://github.com/HKUDS/LightRAG/commit/8bf032a5200f293b482dd945d436e25cd08bd953",
+  "advisory_url": "https://github.com/advisories/GHSA-xpjq-3w4w-w5wr",
+  "files": [
+   {
+    "path": "lightrag_webui/src/components/retrieval/ChatMessage.tsx",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      9,
+      10
+     ],
+     [
+      12,
+      13
+     ],
+     [
+      255,
+      256
+     ],
+     [
+      261,
+      262
+     ],
+     [
+      351,
+      352
+     ],
+     [
+      359,
+      360
+     ],
+     [
+      433,
+      434
+     ]
+    ],
+    "post_ranges": [
+     [
+      10,
+      10
+     ],
+     [
+      14,
+      14
+     ],
+     [
+      258,
+      261
+     ],
+     [
+      267,
+      267
+     ],
+     [
+      358,
+      361
+     ],
+     [
+      369,
+      369
+     ],
+     [
+      443,
+      449
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "import ReactMarkdown from 'react-markdown'",
+     "export const ChatMessage = ({",
+     "const MessageMarkdown = memo(function MessageMarkdown({",
+     "const CodeHighlight = memo(({ inline, className, children, renderAsDiagram = fal"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "lightrag_webui/src/utils/markdownSanitizeSchema.ts",
+    "status": "added",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      64
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "XSS",
+  "cat": "F",
+  "fix_patterns": [
+   "XSS"
+  ],
+  "summary": "lightrag-hku: Stored Cross-Site Scripting (XSS) in the LightRAG WebUI chat/answer renderer via ingested content",
+  "advisory_summary": "lightrag-hku: Stored Cross-Site Scripting (XSS) in the LightRAG WebUI chat/answer renderer via ingested content"
+ },
+ {
+  "cve": "CVE-2026-73295",
+  "ghsa": "GHSA-xvg9-69gf-fjrf",
+  "cwe": [
+   "CWE-79"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "mkdocs-material",
+  "repo_url": "https://github.com/squidfunk/mkdocs-material",
+  "pre_sha": "901e6335cc80b0f12e46a1e34bd85e983dd78a6e",
+  "post_sha": "52fb6be8aafe326419f34dc94d3211e7bbfbfb25",
+  "fix_commit_url": "https://github.com/squidfunk/mkdocs-material/commit/52fb6be8aafe326419f34dc94d3211e7bbfbfb25",
+  "advisory_url": "https://github.com/advisories/GHSA-xvg9-69gf-fjrf",
+  "files": [
+   {
+    "path": "src/templates/assets/javascripts/components/search/suggest/index.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      116,
+      120
+     ]
+    ],
+    "post_ranges": [
+     [
+      116,
+      116
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "export function mountSearchSuggest("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "XSS",
+  "cat": "F",
+  "fix_patterns": [
+   "XSS"
+  ],
+  "summary": "Material for MkDocs: DOM XSS in search suggestions via query parameter",
+  "advisory_summary": "Material for MkDocs: DOM XSS in search suggestions via query parameter"
+ },
+ {
+  "cve": "CVE-2026-69180",
+  "ghsa": "GHSA-v7c9-gjc9-fv7g",
+  "cwe": [
+   "CWE-345",
+   "CWE-502"
+  ],
+  "ecosystem": "composer",
+  "lang": "php",
+  "lang_group": "php",
+  "package": "tastyigniter/ti-ext-payregister",
+  "repo_url": "https://github.com/tastyigniter/ti-ext-payregister",
+  "pre_sha": "34d6f45004729eef3c296cbf3acce9d2dad12c9c",
+  "post_sha": "688666c445099be57d3f9c0067d75a897e32f640",
+  "fix_commit_url": "https://github.com/tastyigniter/ti-ext-payregister/commit/688666c445099be57d3f9c0067d75a897e32f640",
+  "advisory_url": "https://github.com/advisories/GHSA-v7c9-gjc9-fv7g",
+  "files": [
+   {
+    "path": "src/Payments/Stripe.php",
+    "status": "modified",
+    "primary": true,
+    "lang": "php",
+    "pre_ranges": [
+     [
+      820,
+      821
+     ]
+    ],
+    "post_ranges": [
+     [
+      820,
+      820
+     ]
+    ],
+    "functions": [
+     "Stripe.getWebhookPayload"
+    ],
+    "function_spans": [
+     {
+      "name": "Stripe.getWebhookPayload",
+      "start": 817,
+      "end": 830,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "Stripe.getWebhookPayload",
+      "start": 817,
+      "end": 830,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "public function processWebhookUrl()"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "DESERIALIZATION",
+  "cat": "G",
+  "fix_patterns": [
+   "DESERIALIZATION"
+  ],
+  "summary": "TastyIgniter: Forged Webhook Payload Leads to Order Fraud Without Payment",
+  "advisory_summary": "TastyIgniter: Forged Webhook Payload Leads to Order Fraud Without Payment"
+ },
+ {
+  "cve": "CVE-2026-85991",
+  "ghsa": "GHSA-x885-hr98-9crg",
+  "cwe": [
+   "CWE-78",
+   "CWE-88",
+   "CWE-732"
+  ],
+  "ecosystem": "go",
+  "lang": "go",
+  "lang_group": "go",
+  "package": "github.com/vshulcz/deja-vu",
+  "repo_url": "https://github.com/vshulcz/deja-vu",
+  "pre_sha": "5b1191cb433250a6a462c8ee7506f84e12432dc4",
+  "post_sha": "73aace77b192539c8ef2c3c3bf6f3cfd826cc0ea",
+  "fix_commit_url": "https://github.com/vshulcz/deja-vu/commit/73aace77b192539c8ef2c3c3bf6f3cfd826cc0ea",
+  "advisory_url": "https://github.com/advisories/GHSA-x885-hr98-9crg",
+  "files": [
+   {
+    "path": "cmd/deja/hook_context.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      32,
+      33
+     ]
+    ],
+    "post_ranges": [
+     [
+      33,
+      33
+     ]
+    ],
+    "functions": [
+     "runHookContext"
+    ],
+    "function_spans": [
+     {
+      "name": "runHookContext",
+      "start": 28,
+      "end": 47,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "runHookContext",
+      "start": 28,
+      "end": 48,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func runHookContext(plain bool) error {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "cmd/deja/install.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      240,
+      241
+     ],
+     [
+      263,
+      264
+     ]
+    ],
+    "post_ranges": [
+     [
+      240,
+      242
+     ],
+     [
+      265,
+      271
+     ]
+    ],
+    "functions": [
+     "backupOnce",
+     "writeIfChanged"
+    ],
+    "function_spans": [
+     {
+      "name": "backupOnce",
+      "start": 228,
+      "end": 241,
+      "kind": "function"
+     },
+     {
+      "name": "writeIfChanged",
+      "start": 243,
+      "end": 277,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "backupOnce",
+      "start": 228,
+      "end": 243,
+      "kind": "function"
+     },
+     {
+      "name": "writeIfChanged",
+      "start": 245,
+      "end": 285,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func backupOnce(path string) error {",
+     "func writeIfChanged(path string, old, next []byte) (string, error) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "cmd/deja/mcp.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      140,
+      142
+     ],
+     [
+      157,
+      158
+     ]
+    ],
+    "post_ranges": [
+     [
+      140,
+      140
+     ],
+     [
+      142,
+      142
+     ],
+     [
+      159,
+      159
+     ]
+    ],
+    "functions": [
+     "callMCPTool"
+    ],
+    "function_spans": [
+     {
+      "name": "callMCPTool",
+      "start": 126,
+      "end": 209,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "callMCPTool",
+      "start": 126,
+      "end": 211,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func callMCPTool(name string, raw json.RawMessage) (string, error) {",
+     "func callMCPTool(name string, raw json.RawMessage) (string, error) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "cmd/deja/recall_frame.go",
+    "status": "added",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      24
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "frameRecall",
+      "start": 19,
+      "end": 24,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   },
+   {
+    "path": "cmd/deja/recall_frame_test.go",
+    "status": "added",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      70
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "TestFrameRecallWrapsOnlyNonEmpty",
+      "start": 13,
+      "end": 21,
+      "kind": "function"
+     },
+     {
+      "name": "frameRecall",
+      "start": 14,
+      "end": 16,
+      "kind": "function"
+     },
+     {
+      "name": "TestResumeRefusesUnsafeSessionIDs",
+      "start": 23,
+      "end": 34,
+      "kind": "function"
+     },
+     {
+      "name": "TestInstallBackupAndNewConfigOwnerOnly",
+      "start": 36,
+      "end": 70,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   },
+   {
+    "path": "cmd/deja/resume.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      8,
+      9
+     ],
+     [
+      71,
+      72
+     ],
+     [
+      75,
+      76
+     ]
+    ],
+    "post_ranges": [
+     [
+      9,
+      9
+     ],
+     [
+      73,
+      78
+     ],
+     [
+      83,
+      85
+     ]
+    ],
+    "functions": [
+     "resumeCommand"
+    ],
+    "function_spans": [
+     {
+      "name": "resumeCommand",
+      "start": 72,
+      "end": 107,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "resumeCommand",
+      "start": 79,
+      "end": 117,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "import (",
+     "func formatResumeCommand(dir, cmdline string) string {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "deja-vu: Agent config backups can expose credentials and crafted session IDs can alter resume commands",
+  "advisory_summary": "deja-vu: Agent config backups can expose credentials and crafted session IDs can alter resume commands"
+ },
+ {
+  "cve": "CVE-2026-110634",
+  "ghsa": "GHSA-6wfj-92cw-88vg",
+  "cwe": [
+   "CWE-78"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "git-diff",
+  "repo_url": "https://github.com/danday74/git-diff",
+  "pre_sha": "39a229007b748fb1f08e3f0e29ea515ea0844ce2",
+  "post_sha": "bfd727b6cf1daa671c3528d1d681f55b70e8fb19",
+  "fix_commit_url": "https://github.com/danday74/git-diff/commit/bfd727b6cf1daa671c3528d1d681f55b70e8fb19",
+  "advisory_url": "https://github.com/advisories/GHSA-6wfj-92cw-88vg",
+  "files": [
+   {
+    "path": "js/gitDiffReal/generateDiff/index.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      3,
+      4
+     ],
+     [
+      18,
+      19
+     ],
+     [
+      25,
+      31
+     ]
+    ],
+    "post_ranges": [
+     [
+      4,
+      4
+     ],
+     [
+      20,
+      20
+     ],
+     [
+      27,
+      43
+     ],
+     [
+      45,
+      46
+     ]
+    ],
+    "functions": [
+     "generateDiff"
+    ],
+    "function_spans": [
+     {
+      "name": "generateDiff",
+      "start": 15,
+      "end": 103,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "generateDiff",
+      "start": 16,
+      "end": 119,
+      "kind": "function"
+     },
+     {
+      "name": "gitHashObject",
+      "start": 33,
+      "end": 43,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "function generateDiff(str1, str2, options, gitDir) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "git-diff: OS command injection vulnerability via crafted strings to the gitDiff API",
+  "advisory_summary": "git-diff: OS command injection vulnerability via crafted strings to the gitDiff API"
+ },
+ {
+  "cve": "CVE-2026-106446",
+  "ghsa": "GHSA-8r5x-fm3f-whwj",
+  "cwe": [
+   "CWE-94",
+   "CWE-843"
+  ],
+  "ecosystem": "npm",
+  "lang": "js",
+  "lang_group": "js",
+  "package": "handlebars",
+  "repo_url": "https://github.com/handlebars-lang/handlebars.js",
+  "pre_sha": "0fcf25c63038b43e78e17adbf029cf073e80554d",
+  "post_sha": "703fdcc5fd6cc8d1cc0c33cc19de40c467c4b8d2",
+  "fix_commit_url": "https://github.com/handlebars-lang/handlebars.js/commit/703fdcc5fd6cc8d1cc0c33cc19de40c467c4b8d2",
+  "advisory_url": "https://github.com/advisories/GHSA-8r5x-fm3f-whwj",
+  "files": [
+   {
+    "path": "lib/handlebars/compiler/base.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      4,
+      4
+     ],
+     [
+      15,
+      17
+     ],
+     [
+      39,
+      101
+     ]
+    ],
+    "post_ranges": [],
+    "functions": [
+     "parseWithoutProcessing",
+     "validateInputAst",
+     "validateAstNode",
+     "isValidDepth"
+    ],
+    "function_spans": [
+     {
+      "name": "parseWithoutProcessing",
+      "start": 12,
+      "end": 31,
+      "kind": "function"
+     },
+     {
+      "name": "validateInputAst",
+      "start": 40,
+      "end": 42,
+      "kind": "function"
+     },
+     {
+      "name": "validateAstNode",
+      "start": 44,
+      "end": 92,
+      "kind": "function"
+     },
+     {
+      "name": "isValidDepth",
+      "start": 94,
+      "end": 101,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [],
+    "hunk_context": [
+     "extend(yy, Helpers);",
+     "export function parse(input, options) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "lib/handlebars/compiler/compiler.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      103,
+      104
+     ],
+     [
+      221,
+      222
+     ],
+     [
+      246,
+      247
+     ],
+     [
+      291,
+      297
+     ],
+     [
+      299,
+      300
+     ],
+     [
+      305,
+      314
+     ],
+     [
+      317,
+      318
+     ],
+     [
+      321,
+      322
+     ],
+     [
+      325,
+      326
+     ],
+     [
+      340,
+      341
+     ],
+     [
+      370,
+      371
+     ],
+     [
+      411,
+      415
+     ],
+     [
+      418,
+      423
+     ],
+     [
+      433,
+      435
+     ],
+     [
+      564,
+      565
+     ]
+    ],
+    "post_ranges": [
+     [
+      104,
+      104
+     ],
+     [
+      223,
+      225
+     ],
+     [
+      250,
+      250
+     ],
+     [
+      295,
+      301
+     ],
+     [
+      303,
+      303
+     ],
+     [
+      305,
+      305
+     ],
+     [
+      308,
+      308
+     ],
+     [
+      314,
+      314
+     ],
+     [
+      316,
+      316
+     ],
+     [
+      321,
+      321
+     ],
+     [
+      326,
+      326
+     ],
+     [
+      331,
+      331
+     ],
+     [
+      346,
+      356
+     ],
+     [
+      387,
+      389
+     ],
+     [
+      431,
+      433
+     ],
+     [
+      435,
+      435
+     ],
+     [
+      438,
+      443
+     ],
+     [
+      447,
+      448
+     ],
+     [
+      450,
+      450
+     ],
+     [
+      461,
+      464
+     ],
+     [
+      595,
+      704
+     ]
+    ],
+    "functions": [
+     "ambiguousSexpr",
+     "PathExpression",
+     "Hash",
+     "pushParam",
+     "Program",
+     "ContentStatement",
+     "StringLiteral",
+     "NumberLiteral",
+     "BooleanLiteral",
+     "classifySexpr"
+    ],
+    "function_spans": [
+     {
+      "name": "ambiguousSexpr",
+      "start": 241,
+      "end": 255,
+      "kind": "function"
+     },
+     {
+      "name": "PathExpression",
+      "start": 290,
+      "end": 315,
+      "kind": "function"
+     },
+     {
+      "name": "Hash",
+      "start": 337,
+      "end": 351,
+      "kind": "function"
+     },
+     {
+      "name": "pushParam",
+      "start": 411,
+      "end": 453,
+      "kind": "function"
+     },
+     {
+      "name": "Program",
+      "start": 103,
+      "end": 118,
+      "kind": "function"
+     },
+     {
+      "name": "ContentStatement",
+      "start": 221,
+      "end": 225,
+      "kind": "function"
+     },
+     {
+      "name": "StringLiteral",
+      "start": 317,
+      "end": 319,
+      "kind": "function"
+     },
+     {
+      "name": "NumberLiteral",
+      "start": 321,
+      "end": 323,
+      "kind": "function"
+     },
+     {
+      "name": "BooleanLiteral",
+      "start": 325,
+      "end": 327,
+      "kind": "function"
+     },
+     {
+      "name": "classifySexpr",
+      "start": 370,
+      "end": 403,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "Program",
+      "start": 103,
+      "end": 119,
+      "kind": "function"
+     },
+     {
+      "name": "ContentStatement",
+      "start": 222,
+      "end": 229,
+      "kind": "function"
+     },
+     {
+      "name": "ambiguousSexpr",
+      "start": 245,
+      "end": 259,
+      "kind": "function"
+     },
+     {
+      "name": "PathExpression",
+      "start": 294,
+      "end": 318,
+      "kind": "function"
+     },
+     {
+      "name": "StringLiteral",
+      "start": 320,
+      "end": 323,
+      "kind": "function"
+     },
+     {
+      "name": "NumberLiteral",
+      "start": 325,
+      "end": 328,
+      "kind": "function"
+     },
+     {
+      "name": "BooleanLiteral",
+      "start": 330,
+      "end": 333,
+      "kind": "function"
+     },
+     {
+      "name": "Hash",
+      "start": 343,
+      "end": 367,
+      "kind": "function"
+     },
+     {
+      "name": "classifySexpr",
+      "start": 386,
+      "end": 422,
+      "kind": "function"
+     },
+     {
+      "name": "pushParam",
+      "start": 430,
+      "end": 483,
+      "kind": "function"
+     },
+     {
+      "name": "invalidAst",
+      "start": 603,
+      "end": 605,
+      "kind": "function"
+     },
+     {
+      "name": "validateDepth",
+      "start": 618,
+      "end": 632,
+      "kind": "function"
+     },
+     {
+      "name": "validateLiteral",
+      "start": 648,
+      "end": 657,
+      "kind": "function"
+     },
+     {
+      "name": "validateStringArray",
+      "start": 668,
+      "end": 678,
+      "kind": "function"
+     },
+     {
+      "name": "validateParts",
+      "start": 687,
+      "end": 689,
+      "kind": "function"
+     },
+     {
+      "name": "validateBlockParams",
+      "start": 699,
+      "end": 703,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "Compiler.prototype = {",
+     "Compiler.prototype = {",
+     "Compiler.prototype = {",
+     "Compiler.prototype = {",
+     "Compiler.prototype = {",
+     "Compiler.prototype = {",
+     "Compiler.prototype = {",
+     "Compiler.prototype = {",
+     "export function compile(input, options = {}, env) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "lib/handlebars/compiler/javascript-compiler.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      1227,
+      1228
+     ],
+     [
+      1278,
+      1279
+     ],
+     [
+      1298,
+      1299
+     ]
+    ],
+    "post_ranges": [
+     [
+      1227,
+      1227
+     ],
+     [
+      1279,
+      1292
+     ],
+     [
+      1312,
+      1312
+     ]
+    ],
+    "functions": [
+     "setupHelperArgs",
+     "strictLookup"
+    ],
+    "function_spans": [
+     {
+      "name": "setupHelperArgs",
+      "start": 1225,
+      "end": 1239,
+      "kind": "function"
+     },
+     {
+      "name": "strictLookup",
+      "start": 1279,
+      "end": 1304,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "setupHelperArgs",
+      "start": 1225,
+      "end": 1239,
+      "kind": "function"
+     },
+     {
+      "name": "locationLiteral",
+      "start": 1288,
+      "end": 1291,
+      "kind": "function"
+     },
+     {
+      "name": "strictLookup",
+      "start": 1293,
+      "end": 1318,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "JavaScriptCompiler.prototype = {",
+     "JavaScriptCompiler.isValidJavaScriptVariableName = function(name) {",
+     "function strictLookup(requireTerminal, compiler, parts, startPartIndex, type) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "lib/handlebars/exception.js",
+    "status": "modified",
+    "primary": true,
+    "lang": "js",
+    "pre_ranges": [
+     [
+      19,
+      21
+     ],
+     [
+      23,
+      24
+     ]
+    ],
+    "post_ranges": [
+     [
+      19,
+      21
+     ],
+     [
+      24,
+      27
+     ]
+    ],
+    "functions": [
+     "Exception"
+    ],
+    "function_spans": [
+     {
+      "name": "Exception",
+      "start": 12,
+      "end": 64,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "Exception",
+      "start": 12,
+      "end": 68,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "function Exception(message, node) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "types/index.d.ts",
+    "status": "modified",
+    "primary": true,
+    "lang": "ts",
+    "pre_ranges": [
+     [
+      75,
+      77
+     ]
+    ],
+    "post_ranges": [
+     [
+      76,
+      79
+     ],
+     [
+      81,
+      84
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "declare namespace Handlebars {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "Handlebars: JavaScript Injection via AST Type Confusion in compile (bypass of CVE-2026-33937)",
+  "advisory_summary": "Handlebars: JavaScript Injection via AST Type Confusion in compile (bypass of CVE-2026-33937)"
+ },
+ {
+  "cve": "CVE-2026-86540",
+  "ghsa": "GHSA-mc52-mwq4-vfx3",
+  "cwe": [
+   "CWE-78",
+   "CWE-94",
+   "CWE-427",
+   "CWE-829"
+  ],
+  "ecosystem": "npm",
+  "lang": "ts",
+  "lang_group": "js",
+  "package": "knowns",
+  "repo_url": "https://github.com/knowns-dev/knowns",
+  "pre_sha": "0e8da2c3d909b8fcb1b960eb9ed43da45c614388",
+  "post_sha": "d3989829fb5095666d23d005b2f78a082832a396",
+  "fix_commit_url": "https://github.com/knowns-dev/knowns/commit/d3989829fb5095666d23d005b2f78a082832a396",
+  "advisory_url": "https://github.com/advisories/GHSA-mc52-mwq4-vfx3",
+  "files": [
+   {
+    "path": "internal/lsp/binary_override.go",
+    "status": "added",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      34
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "selectBinaryCandidateOverride",
+      "start": 8,
+      "end": 18,
+      "kind": "function"
+     },
+     {
+      "name": "selectBinaryOverride",
+      "start": 20,
+      "end": 30,
+      "kind": "function"
+     },
+     {
+      "name": "invalidBinaryOverride",
+      "start": 32,
+      "end": 34,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   },
+   {
+    "path": "internal/lsp/detect.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      131,
+      134
+     ]
+    ],
+    "post_ranges": [
+     [
+      131,
+      133
+     ]
+    ],
+    "functions": [
+     "len"
+    ],
+    "function_spans": [
+     {
+      "name": "len",
+      "start": 132,
+      "end": 134,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [],
+    "hunk_context": [
+     "func isAutoDetectionIgnoredDir(name string) bool {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/lsp/detect_test.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      49,
+      50
+     ]
+    ],
+    "post_ranges": [
+     [
+      50,
+      74
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "TestDetectRejectsUnregisteredBinaryOverrideBeforeLookup",
+      "start": 50,
+      "end": 73,
+      "kind": "function"
+     },
+     {
+      "name": "len",
+      "start": 70,
+      "end": 72,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func TestDetectSilentlySkipsMissingBinaries(t *testing.T) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/lsp/manager.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      134,
+      135
+     ],
+     [
+      515,
+      516
+     ]
+    ],
+    "post_ranges": [
+     [
+      135,
+      151
+     ],
+     [
+      532,
+      537
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "func (m *Manager) SetConfig(cfg Config) {",
+     "func (m *Manager) StartLanguage(ctx context.Context, langID string) error {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/lsp/manager_test.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      683,
+      684
+     ],
+     [
+      686,
+      687
+     ],
+     [
+      726,
+      727
+     ]
+    ],
+    "post_ranges": [
+     [
+      683,
+      686
+     ],
+     [
+      689,
+      692
+     ],
+     [
+      732,
+      735
+     ]
+    ],
+    "functions": [
+     "TestServerForPathResolvesOnlyRequestedLanguage",
+     "TestServerForPathCSharpDirectAccessStartsAndReusesCustomBackend"
+    ],
+    "function_spans": [
+     {
+      "name": "TestServerForPathResolvesOnlyRequestedLanguage",
+      "start": 666,
+      "end": 712,
+      "kind": "function"
+     },
+     {
+      "name": "TestServerForPathCSharpDirectAccessStartsAndReusesCustomBackend",
+      "start": 714,
+      "end": 757,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "TestServerForPathResolvesOnlyRequestedLanguage",
+      "start": 666,
+      "end": 718,
+      "kind": "function"
+     },
+     {
+      "name": "TestServerForPathCSharpDirectAccessStartsAndReusesCustomBackend",
+      "start": 720,
+      "end": 766,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func TestServerForPathResolvesOnlyRequestedLanguage(t *testing.T) {",
+     "func TestServerForPathCSharpDirectAccessStartsAndReusesCustomBackend(t *testing."
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/lsp/status.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      412,
+      415
+     ]
+    ],
+    "post_ranges": [
+     [
+      412,
+      414
+     ]
+    ],
+    "functions": [
+     "resolveAdapterBinary",
+     "len"
+    ],
+    "function_spans": [
+     {
+      "name": "resolveAdapterBinary",
+      "start": 409,
+      "end": 447,
+      "kind": "function"
+     },
+     {
+      "name": "len",
+      "start": 413,
+      "end": 415,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "resolveAdapterBinary",
+      "start": 409,
+      "end": 447,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func applyBinaryStatus(ctx context.Context, status *LanguageRuntimeStatus, adapt"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/lsp/status_test.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      304,
+      305
+     ],
+     [
+      322,
+      323
+     ],
+     [
+      327,
+      328
+     ],
+     [
+      487,
+      490
+     ],
+     [
+      495,
+      496
+     ],
+     [
+      512,
+      513
+     ],
+     [
+      516,
+      517
+     ]
+    ],
+    "post_ranges": [
+     [
+      320,
+      320
+     ],
+     [
+      325,
+      325
+     ],
+     [
+      485,
+      488
+     ],
+     [
+      490,
+      491
+     ],
+     [
+      497,
+      497
+     ],
+     [
+      514,
+      514
+     ],
+     [
+      519,
+      547
+     ]
+    ],
+    "functions": [
+     "TestManagerRuntimeStatusesInvalidatesInventoryCacheOnConfigChange",
+     "len",
+     "TestCollectRuntimeStatusesConfigOverridePrecedesPATH"
+    ],
+    "function_spans": [
+     {
+      "name": "TestManagerRuntimeStatusesInvalidatesInventoryCacheOnConfigChange",
+      "start": 282,
+      "end": 330,
+      "kind": "function"
+     },
+     {
+      "name": "len",
+      "start": 327,
+      "end": 329,
+      "kind": "function"
+     },
+     {
+      "name": "TestCollectRuntimeStatusesConfigOverridePrecedesPATH",
+      "start": 484,
+      "end": 515,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "TestManagerRuntimeStatusesInvalidatesInventoryCacheOnConfigChange",
+      "start": 282,
+      "end": 328,
+      "kind": "function"
+     },
+     {
+      "name": "len",
+      "start": 325,
+      "end": 327,
+      "kind": "function"
+     },
+     {
+      "name": "TestCollectRuntimeStatusesConfigOverridePrecedesPATH",
+      "start": 482,
+      "end": 517,
+      "kind": "function"
+     },
+     {
+      "name": "TestCollectRuntimeStatusesRejectsUnregisteredOverrideWithoutExecution",
+      "start": 519,
+      "end": 546,
+      "kind": "function"
+     },
+     {
+      "name": "len",
+      "start": 543,
+      "end": 545,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func TestManagerRuntimeStatusesInvalidatesInventoryCacheOnConfigChange(t *testin",
+     "func TestManagerRuntimeStatusesInvalidatesInventoryCacheOnConfigChange(t *testin",
+     "func TestCollectRuntimeStatusesPrefersPATHAndReportsActualVersion(t *testing.T)",
+     "func TestCollectRuntimeStatusesConfigOverridePrecedesPATH(t *testing.T) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/server/routes/imports.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      62,
+      63
+     ],
+     [
+      150,
+      151
+     ],
+     [
+      335,
+      336
+     ],
+     [
+      533,
+      534
+     ],
+     [
+      574,
+      575
+     ],
+     [
+      597,
+      598
+     ]
+    ],
+    "post_ranges": [
+     [
+      63,
+      72
+     ],
+     [
+      161,
+      164
+     ],
+     [
+      350,
+      352
+     ],
+     [
+      551,
+      554
+     ],
+     [
+      596,
+      599
+     ],
+     [
+      623,
+      626
+     ]
+    ],
+    "functions": [
+     "respondError"
+    ],
+    "function_spans": [
+     {
+      "name": "respondError",
+      "start": 526,
+      "end": 533,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "validateImportName",
+      "start": 63,
+      "end": 71,
+      "kind": "function"
+     },
+     {
+      "name": "respondError",
+      "start": 162,
+      "end": 170,
+      "kind": "function"
+     },
+     {
+      "name": "respondError",
+      "start": 552,
+      "end": 562,
+      "kind": "function"
+     },
+     {
+      "name": "respondError",
+      "start": 597,
+      "end": 604,
+      "kind": "function"
+     },
+     {
+      "name": "respondError",
+      "start": 624,
+      "end": 632,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func (ir *ImportRoutes) importsDir() string {",
+     "func (ir *ImportRoutes) list(w http.ResponseWriter, r *http.Request) {",
+     "func (ir *ImportRoutes) gitLsRemoteHead(source, ref string) string {",
+     "func (ir *ImportRoutes) add(w http.ResponseWriter, r *http.Request) {",
+     "func (ir *ImportRoutes) add(w http.ResponseWriter, r *http.Request) {",
+     "func (ir *ImportRoutes) sync(w http.ResponseWriter, r *http.Request) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/server/routes/imports_security_test.go",
+    "status": "added",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [],
+    "post_ranges": [
+     [
+      1,
+      61
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [
+     {
+      "name": "TestImportRoutesRejectUnsafeNameBeforeFilesystemWrite",
+      "start": 15,
+      "end": 42,
+      "kind": "function"
+     },
+     {
+      "name": "TestImportRoutesAcceptSingleSegmentName",
+      "start": 44,
+      "end": 61,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [],
+    "pre_exists": false,
+    "post_exists": true
+   },
+   {
+    "path": "internal/server/routes/lsp.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      452,
+      453
+     ]
+    ],
+    "post_ranges": [
+     [
+      453,
+      458
+     ]
+    ],
+    "functions": [
+     "respondError"
+    ],
+    "function_spans": [
+     {
+      "name": "respondError",
+      "start": 450,
+      "end": 459,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "respondError",
+      "start": 450,
+      "end": 457,
+      "kind": "function"
+     },
+     {
+      "name": "respondError",
+      "start": 455,
+      "end": 465,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func (lr *LSPRoutes) patchConfig(w http.ResponseWriter, r *http.Request) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "internal/server/routes/lsp_test.go",
+    "status": "modified",
+    "primary": true,
+    "lang": "go",
+    "pre_ranges": [
+     [
+      61,
+      62
+     ],
+     [
+      67,
+      68
+     ],
+     [
+      80,
+      81
+     ],
+     [
+      91,
+      92
+     ]
+    ],
+    "post_ranges": [
+     [
+      61,
+      64
+     ],
+     [
+      70,
+      70
+     ],
+     [
+      83,
+      83
+     ],
+     [
+      95,
+      133
+     ]
+    ],
+    "functions": [
+     "TestLSPRoutesPatchConfigPersistsAndRefreshesManager"
+    ],
+    "function_spans": [
+     {
+      "name": "TestLSPRoutesPatchConfigPersistsAndRefreshesManager",
+      "start": 56,
+      "end": 90,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "TestLSPRoutesPatchConfigPersistsAndRefreshesManager",
+      "start": 56,
+      "end": 93,
+      "kind": "function"
+     },
+     {
+      "name": "TestLSPRoutesPatchConfigRejectsUnregisteredBinary",
+      "start": 95,
+      "end": 132,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "func TestLSPRoutesPatchConfigPersistsAndRefreshesManager(t *testing.T) {",
+     "func TestLSPRoutesPatchConfigPersistsAndRefreshesManager(t *testing.T) {",
+     "func TestLSPRoutesPatchConfigPersistsAndRefreshesManager(t *testing.T) {"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "knowns OS Command Injection via Insecure LSP Binary Path Config in .knowns/config.json",
+  "advisory_summary": "knowns OS Command Injection via Insecure LSP Binary Path Config in .knowns/config.json"
+ },
+ {
+  "cve": "CVE-2026-104851",
+  "ghsa": "GHSA-27vj-qcqg-25rc",
+  "cwe": [
+   "CWE-94",
+   "CWE-1336"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "fsspec",
+  "repo_url": "https://github.com/fsspec/filesystem_spec",
+  "pre_sha": "a1c16ab3f07f354aa371c38f7b1b07ea7fd4c5c8",
+  "post_sha": "86438783f93b1398ef245b92f0e6063b445b611c",
+  "fix_commit_url": "https://github.com/fsspec/filesystem_spec/commit/86438783f93b1398ef245b92f0e6063b445b611c",
+  "advisory_url": "https://github.com/advisories/GHSA-27vj-qcqg-25rc",
+  "files": [
+   {
+    "path": "ci/environment-win.yml",
+    "status": "modified",
+    "primary": true,
+    "lang": "config",
+    "pre_ranges": [
+     [
+      5,
+      8
+     ]
+    ],
+    "post_ranges": [
+     [
+      5,
+      5
+     ],
+     [
+      8,
+      11
+     ]
+    ],
+    "functions": [],
+    "function_spans": [],
+    "post_function_spans": [],
+    "hunk_context": [
+     "name: test_env"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "fsspec/asyn.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      239,
+      241
+     ]
+    ],
+    "post_ranges": [
+     [
+      239,
+      240
+     ]
+    ],
+    "functions": [
+     "_run_coros_in_chunks"
+    ],
+    "function_spans": [
+     {
+      "name": "_run_coros_in_chunks",
+      "start": 204,
+      "end": 286,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_run_coros_in_chunks",
+      "start": 204,
+      "end": 286,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "async def _run_coros_in_chunks("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "fsspec/implementations/cache_metadata.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      4,
+      4
+     ],
+     [
+      32,
+      34
+     ],
+     [
+      51,
+      54
+     ],
+     [
+      57,
+      63
+     ],
+     [
+      70,
+      76
+     ]
+    ],
+    "post_ranges": [
+     [
+      31,
+      31
+     ],
+     [
+      51,
+      52
+     ],
+     [
+      60,
+      61
+     ]
+    ],
+    "functions": [
+     "class:CacheMetadata",
+     "CacheMetadata.__init__",
+     "CacheMetadata._load",
+     "CacheMetadata._save"
+    ],
+    "function_spans": [
+     {
+      "name": "CacheMetadata",
+      "start": 25,
+      "end": 231,
+      "kind": "class"
+     },
+     {
+      "name": "CacheMetadata.__init__",
+      "start": 36,
+      "end": 54,
+      "kind": "function"
+     },
+     {
+      "name": "CacheMetadata._load",
+      "start": 55,
+      "end": 67,
+      "kind": "function"
+     },
+     {
+      "name": "CacheMetadata._save",
+      "start": 68,
+      "end": 76,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "CacheMetadata",
+      "start": 24,
+      "end": 217,
+      "kind": "class"
+     },
+     {
+      "name": "CacheMetadata._load",
+      "start": 49,
+      "end": 57,
+      "kind": "function"
+     },
+     {
+      "name": "CacheMetadata._save",
+      "start": 58,
+      "end": 62,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "class CacheMetadata:",
+     "def __init__(self, storage: list[str]):"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "fsspec/implementations/dbfs.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      444,
+      447
+     ]
+    ],
+    "post_ranges": [
+     [
+      444,
+      447
+     ]
+    ],
+    "functions": [
+     "DatabricksFile.__init__"
+    ],
+    "function_spans": [
+     {
+      "name": "DatabricksFile.__init__",
+      "start": 425,
+      "end": 458,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "DatabricksFile.__init__",
+      "start": 425,
+      "end": 459,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def __init__("
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "fsspec/implementations/reference.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      1015,
+      1016
+     ],
+     [
+      1021,
+      1022
+     ],
+     [
+      1052,
+      1057
+     ],
+     [
+      1078,
+      1082
+     ],
+     [
+      1084,
+      1085
+     ],
+     [
+      1087,
+      1088
+     ]
+    ],
+    "post_ranges": [
+     [
+      1015,
+      1015
+     ],
+     [
+      1021,
+      1025
+     ],
+     [
+      1056,
+      1056
+     ],
+     [
+      1058,
+      1062
+     ],
+     [
+      1084,
+      1084
+     ],
+     [
+      1086,
+      1095
+     ],
+     [
+      1098,
+      1100
+     ],
+     [
+      1103,
+      1105
+     ]
+    ],
+    "functions": [
+     "_render_jinja",
+     "ReferenceFileSystem._process_templates",
+     "ReferenceFileSystem._process_gen"
+    ],
+    "function_spans": [
+     {
+      "name": "_render_jinja",
+      "start": 1020,
+      "end": 1022,
+      "kind": "function"
+     },
+     {
+      "name": "ReferenceFileSystem._process_templates",
+      "start": 1046,
+      "end": 1059,
+      "kind": "function"
+     },
+     {
+      "name": "ReferenceFileSystem._process_gen",
+      "start": 1060,
+      "end": 1098,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "_render_jinja",
+      "start": 1020,
+      "end": 1026,
+      "kind": "function"
+     },
+     {
+      "name": "ReferenceFileSystem._process_templates",
+      "start": 1050,
+      "end": 1065,
+      "kind": "function"
+     },
+     {
+      "name": "ReferenceFileSystem._process_gen",
+      "start": 1066,
+      "end": 1116,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def _process_references0(self, references):",
+     "def _process_templates(self, tmp):",
+     "def _process_gen(self, gens):"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "fsspec: Server-Side Template Injection in ReferenceFileSystem leads to Remote Code Execution",
+  "advisory_summary": "fsspec: Server-Side Template Injection in ReferenceFileSystem leads to Remote Code Execution"
+ },
+ {
+  "cve": "CVE-2026-87817",
+  "ghsa": "GHSA-239g-whfq-7xj9",
+  "cwe": [
+   "CWE-94",
+   "CWE-427"
+  ],
+  "ecosystem": "pip",
+  "lang": "python",
+  "lang_group": "python",
+  "package": "gitpython",
+  "repo_url": "https://github.com/gitpython-developers/GitPython",
+  "pre_sha": "d160fb4124a56bd463a542a7bbff623354fb3397",
+  "post_sha": "c7cf4d13b1ed0a2e70f2a1f3c6b4fc6c2652cf0b",
+  "fix_commit_url": "https://github.com/gitpython-developers/GitPython/commit/c7cf4d13b1ed0a2e70f2a1f3c6b4fc6c2652cf0b",
+  "advisory_url": "https://github.com/advisories/GHSA-239g-whfq-7xj9",
+  "files": [
+   {
+    "path": "git/repo/base.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      48,
+      48
+     ],
+     [
+      236,
+      237
+     ],
+     [
+      271,
+      272
+     ],
+     [
+      293,
+      295
+     ],
+     [
+      300,
+      323
+     ],
+     [
+      343,
+      359
+     ],
+     [
+      368,
+      369
+     ],
+     [
+      376,
+      381
+     ],
+     [
+      389,
+      390
+     ],
+     [
+      392,
+      393
+     ],
+     [
+      993,
+      994
+     ],
+     [
+      1014,
+      1015
+     ]
+    ],
+    "post_ranges": [
+     [
+      236,
+      239
+     ],
+     [
+      274,
+      278
+     ],
+     [
+      300,
+      302
+     ],
+     [
+      308,
+      323
+     ],
+     [
+      325,
+      334
+     ],
+     [
+      336,
+      337
+     ],
+     [
+      339,
+      340
+     ],
+     [
+      361,
+      361
+     ],
+     [
+      372,
+      381
+     ],
+     [
+      397,
+      402
+     ],
+     [
+      405,
+      405
+     ],
+     [
+      1006,
+      1006
+     ],
+     [
+      1027,
+      1027
+     ]
+    ],
+    "functions": [
+     "Repo.__init__",
+     "Repo._get_alternates",
+     "Repo._set_alternates"
+    ],
+    "function_spans": [
+     {
+      "name": "Repo.__init__",
+      "start": 228,
+      "end": 397,
+      "kind": "function"
+     },
+     {
+      "name": "Repo._get_alternates",
+      "start": 987,
+      "end": 1000,
+      "kind": "function"
+     },
+     {
+      "name": "Repo._set_alternates",
+      "start": 1001,
+      "end": 1022,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "Repo.__init__",
+      "start": 227,
+      "end": 410,
+      "kind": "function"
+     },
+     {
+      "name": "Repo._get_alternates",
+      "start": 1000,
+      "end": 1013,
+      "kind": "function"
+     },
+     {
+      "name": "Repo._set_alternates",
+      "start": 1014,
+      "end": 1035,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def __init__(",
+     "def __init__(",
+     "def __init__(",
+     "def __init__(",
+     "def __init__(",
+     "def __init__(",
+     "def _get_alternates(self) -> List[str]:",
+     "def _set_alternates(self, alts: List[str]) -> None:"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   },
+   {
+    "path": "git/repo/fun.py",
+    "status": "modified",
+    "primary": true,
+    "lang": "python",
+    "pre_ranges": [
+     [
+      62,
+      63
+     ],
+     [
+      69,
+      79
+     ],
+     [
+      87,
+      90
+     ],
+     [
+      93,
+      100
+     ],
+     [
+      107,
+      127
+     ]
+    ],
+    "post_ranges": [
+     [
+      63,
+      67
+     ],
+     [
+      74,
+      117
+     ],
+     [
+      126,
+      126
+     ],
+     [
+      128,
+      128
+     ],
+     [
+      132,
+      139
+     ],
+     [
+      147,
+      158
+     ]
+    ],
+    "functions": [
+     "is_git_dir",
+     "find_worktree_git_dir",
+     "find_submodule_git_dir"
+    ],
+    "function_spans": [
+     {
+      "name": "is_git_dir",
+      "start": 60,
+      "end": 82,
+      "kind": "function"
+     },
+     {
+      "name": "find_worktree_git_dir",
+      "start": 83,
+      "end": 101,
+      "kind": "function"
+     },
+     {
+      "name": "find_submodule_git_dir",
+      "start": 102,
+      "end": 128,
+      "kind": "function"
+     }
+    ],
+    "post_function_spans": [
+     {
+      "name": "is_git_dir",
+      "start": 60,
+      "end": 121,
+      "kind": "function"
+     },
+     {
+      "name": "find_worktree_git_dir",
+      "start": 122,
+      "end": 141,
+      "kind": "function"
+     },
+     {
+      "name": "find_submodule_git_dir",
+      "start": 142,
+      "end": 160,
+      "kind": "function"
+     }
+    ],
+    "hunk_context": [
+     "def touch(filename: str) -> str:",
+     "def find_worktree_git_dir(dotgit: PathLike) -> Optional[str]:"
+    ],
+    "pre_exists": true,
+    "post_exists": true
+   }
+  ],
+  "fix_pattern": "CODE_EXEC",
+  "cat": "H",
+  "fix_patterns": [
+   "CODE_EXEC"
+  ],
+  "summary": "GitPython: Repository content can impersonate the git directory, leading to arbitrary code execution",
+  "advisory_summary": "GitPython: Repository content can impersonate the git directory, leading to arbitrary code execution"
+ }
+]

@@ -96,6 +96,31 @@ function a( $id, $name, $col ) {
                              (13, "REDIRECT", "요청 값으로 이동"), (15, "PATH", "변수가 섞인 포함")):
             if (ln, cat) not in got:
                 bad.append(f"세부 규칙: {ln}행({why})은 남아야 함")
+    JS = """function setPath(obj, path, value) {
+  const parts = path.split('.');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i];
+    cur[key] = cur[key] || {};
+    cur = cur[key];
+  }
+}
+function tally(rows) {
+  const out = {};
+  for (const r of rows) {
+    out[r.group][r.name] = r.value;
+  }
+  for (let i = 0; i < rows.length; i++) { out[i] = rows[i]; }
+  return out;
+}
+"""
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "m.js").write_text(JS, encoding="utf-8")
+        got = {(r["line"], r["where"]) for r in S.scan(Path(d), cats={"PROTO"})}
+        if (6, "객체를 따라 내려가며 쓰기") not in got or (13, "두 단계 키에 쓰기") not in got:
+            bad.append(f"계산된 키 쓰기 자리를 못 잡음: {sorted(got)}")
+        if any(g[0] == 15 for g in got):
+            bad.append("인덱스 변수로 쓰는 자리(15행)는 빠져야 함")
     if bad:
         print("FAIL find_sinks")
         for b in bad:

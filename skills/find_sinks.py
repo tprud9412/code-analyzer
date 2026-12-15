@@ -1,6 +1,6 @@
 """위험 동작 자리 목록 뽑기 — 값을 문자열에 끼워 넣어 만든 SQL·명령·코드·이동 대상·내려주는 파일 경로.
 
-  python skills/find_sinks.py <소스 폴더> [--candidates <분석기 candidates.json> ...] [--cat SQLI,CMDI,CODE,REDIRECT,PATH] [--json] [--out 파일]
+  python skills/find_sinks.py <소스 폴더> [--candidates <분석기 candidates.json> ...] [--cat SQLI,CMDI,CODE,REDIRECT,PATH,PROTO] [--json] [--out 파일]
 
 왜: 분석기는 "외부 입력에서 위험 동작까지" 흐름이 이어질 때만 후보로 올린다. 값이 설정·DB·캐시에 저장됐다가 다시 읽히거나
 (관리자가 바꾸는 정렬 방향이 `ORDER BY` 에 붙는 경우), 감싼 질의 객체를 거치면 흐름이 끊겨 후보에 없다.
@@ -32,7 +32,7 @@ EXT = {".go": "go", ".php": "php", ".java": "java", ".kt": "java", ".js": "js", 
        ".cjs": "js", ".py": "py", ".rb": "rb", ".cs": "java"}
 SKILLS = {"SQLI": ["sqli.identifier", "sqli.second-order", "sqli.concat"], "CMDI": ["cmdi.shell-string", "cmdi.argument"],
           "CODE": ["code.reflection", "code.eval"], "REDIRECT": ["redirect.open", "redirect.local-check"],
-          "PATH": ["path.traversal", "path.include"]}
+          "PATH": ["path.traversal", "path.include"], "PROTO": ["logic.prototype-pollution"]}
 # 두 낱말 이상이거나 SQL 에서만 쓰는 낱말은 대소문자 무시, 영어 문장에도 나오는 한 낱말은 대문자일 때만
 SQL_ANY = ("order by", "group by", "insert into", "delete from", "select * from", "select count(", "inner join", "left join",
            "create table", "alter table", "drop table", "attach database", "union select", " where 1", "values (", "values(")
@@ -330,6 +330,31 @@ ROUTE_CALL = ("generate(", "url(", "route(", "url_for(", "reverse(", "urlfor(", 
               "admin_url(", "site_url(", "home_url(", "base_url(", "createurl(", "linkto(")
 
 
+PROTO_GUARD = ("__proto__", "object.create(null)", "new map(", "issafekey", "isprototypepolluted", "unsafekeys",
+               "forbidden", "dangerouskeys", "blocklist", "denylist")
+INDEX_NAME = {"i", "j", "k", "n", "x", "y", "idx", "index", "len", "length", "pos", "offset", "start", "end", "count", "row", "col", "id",
+              "ii", "jj", "ix", "iy", "ptr", "cursor", "depth", "level", "slot", "size", "num", "step", "lo", "hi", "mid", "left", "right"}
+
+
+def proto_key(key: str) -> bool:
+    """대괄호 안의 식이 '외부가 정할 수 있는 이름' 일 수 있는가. 숫자·리터럴·흔한 인덱스 변수·산술식은 아니다."""
+    if "\x01" in key or not key or key[0].isdigit() or len(key) > 60:
+        return False
+    if any(op in key for op in ("+", "-", "*", "/", "%", "<", ">", "|", "&", "?", "++")):
+        return False
+    words = "".join(ch if (ch.isalnum() or ch in "_$") else " " for ch in key).split()
+    if not words:
+        return False
+    last = words[-1]
+    if all(w.lower() in INDEX_NAME for w in words) or last.lower() in INDEX_NAME or last.lower().endswith(("index", "idx", "id", "count", "length", "offset", "pos")):
+        return False
+    if last.upper() == last and last.replace("_", "").isalpha():       # 상수 키
+        return False
+    if key.startswith("Symbol.") or "symbol" in key.lower():
+        return False
+    return True
+
+
 def scan_text(text: str, lang: str) -> list:
     lits, code = literals(text, lang)
     rows, seen = [], set()
@@ -389,6 +414,47 @@ def scan_text(text: str, lang: str) -> list:
                 piece = _piece_before(code, text, k)
                 if not safe_piece(piece) and len(piece) < 120:
                     add("SQLI", s, "(앞에서 이어 붙임)", piece)
+
+    if lang == "js":                                          # 계산된 키에 값을 쓰는 자리: obj[key] = v, obj[a][b] = v
+        tl, cl = text.split(chr(10)), code.split(chr(10))
+        cl_ns = [x.replace(" ", "") for x in cl]
+        off = 0
+        for n, c in enumerate(cl):
+            q = c.find("] =")
+            while q != -1:
+                nxt = c[q + 3:q + 4]
+                if nxt not in ("=", ">"):
+                    depth, o = 0, q
+                    while o >= 0:
+                        if c[o] == "]":
+                            depth += 1
+                        elif c[o] == "[":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        o -= 1
+                    key = c[o + 1:q].strip() if o > 0 else ""
+                    base_ok = o > 0 and (c[o - 1].isalnum() or c[o - 1] in "_$])")
+                    lhs = c[:o].rstrip()
+                    decl = lhs.split()[-2:] if lhs.split() else []
+                    if key and base_ok and proto_key(key) and not any(d in ("const", "let", "var") for d in decl[:1])                             and not lhs.rstrip().endswith(("const", "let", "var", ",", "{", "(")):
+                        lo, hi = max(0, n - 40), min(len(tl), n + 12)
+                        near = " ".join(tl[lo:hi]).lower()
+                        base = lhs
+                        two = base.endswith("]")                         # obj[a][b] = v
+                        while base.endswith("]") and "[" in base:
+                            base = base[:base.rfind("[")].rstrip()
+                        bname = "".join(ch if (ch.isalnum() or ch in "_$.") else " " for ch in base).split()
+                        bname = bname[-1] if bname else ""
+                        back = [x.replace(" ", "") for x in cl[lo:n + 1]]
+                        walk = bool(bname) and "." not in bname and any((bname + "=" + bname + "[") in x for x in cl_ns[max(0, n - 15):n + 15])
+                        fresh = bool(bname) and "." not in bname and any(x.find(bname + "={}") != -1 or x.find(bname + ":Record<") != -1 or
+                                                                           x.find(bname + "=Object.create(") != -1 for x in back)
+                        kind = "객체를 따라 내려가며 쓰기" if walk else "두 단계 키에 쓰기" if two else "새 객체에 계산된 키로 쓰기" if fresh else ""
+                        if kind and not any(g in near for g in PROTO_GUARD):
+                            add("PROTO", off + o, kind, key)
+                q = c.find("] =", q + 3)
+            off += len(c) + 1
 
     for cat, per in CALLS.items():
         for name in per.get(lang, ()):

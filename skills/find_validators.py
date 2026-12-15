@@ -104,7 +104,7 @@ def def_name(line: str, lang: str) -> str:
 DECIDE = ("is", "has", "can", "should", "must", "check", "verify", "validate", "assert", "ensure", "require", "allow", "deny", "permit",
           "authorize", "authenticate", "match", "compare", "equal", "constanttime", "timingsafe")
 TRANSFORM = ("sanitize", "sanitise", "escape", "unescape", "quote", "unquote", "strip", "clean", "purify", "filter", "encode", "decode",
-             "normalize", "normalise", "canonicalize", "canonical", "without", "unentity", "resolve", "join", "expand")
+             "normalize", "normalise", "canonicalize", "canonical", "without", "unentity", "resolve", "join", "expand", "parse", "extract")
 OBJECT = (
     (("linklocal", "loopback", "privateip", "privateaddr", "internalip", "localaddr", "localhost", "reservedip", "publicip", "ipaddress",
       "sourceaddr", "cgnat", "allowedip", "blockedip"), "ssrf.ip-encoding"),
@@ -124,7 +124,9 @@ OBJECT = (
     (("origin", "referer", "referrer", "csrf", "cors"), "config.cors"),
 )
 BARE = {"escape": "sqli.escape-insufficient", "quote": "cmdi.argument", "sanitize": "validation.check-use-mismatch", "unentity": "xxe.partial-hardening",
-        "unescape": "validation.check-use-mismatch", "purify": "xss.sanitizer-bypass", "clean": "xss.sanitizer-bypass"}
+        "unescape": "validation.check-use-mismatch", "unmarshal": "deser.native", "readobject": "deser.native", "readresolve": "deser.native",
+        "canconvert": "deser.allowlist", "hydrate": "logic.prototype-pollution", "deepcopy": "logic.prototype-pollution",
+        "deepmerge": "logic.prototype-pollution", "setobjectkeypath": "logic.prototype-pollution", "purify": "xss.sanitizer-bypass", "clean": "xss.sanitizer-bypass"}
 AUTH_NAME = ("authmiddleware", "authenticationmiddleware", "authguard", "requireauth", "requirelogin", "getauthenticationtoken",
              "getauthenticationservice", "authenticateuser", "authenticaterequest", "webhookpayload", "verifywebhook", "loginwithtoken",
              "isauthenticated", "currentuser")

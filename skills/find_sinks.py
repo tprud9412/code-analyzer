@@ -30,6 +30,8 @@ import find_validators as FV  # noqa: E402
 
 EXT = {".go": "go", ".php": "php", ".java": "java", ".kt": "java", ".js": "js", ".ts": "js", ".jsx": "js", ".tsx": "js", ".mjs": "js",
        ".cjs": "js", ".py": "py", ".rb": "rb", ".cs": "java"}
+import find_checks as FC  # noqa: E402
+
 SKILLS = {"HTML": ["xss.wrong-context", "xss.raw-output"], "SQLI": ["sqli.identifier", "sqli.second-order", "sqli.concat"], "CMDI": ["cmdi.shell-string", "cmdi.argument"],
           "CODE": ["code.reflection", "code.eval"], "REDIRECT": ["redirect.open", "redirect.local-check"],
           "PATH": ["path.traversal", "path.include"], "PROTO": ["logic.prototype-pollution"]}
@@ -504,6 +506,12 @@ def scan_text(text: str, lang: str) -> list:
                             add("PROTO", off + o, kind, key)
                 q = c.find("] =", q + 3)
             off += len(c) + 1
+
+    for ln, cat, where, piece in FC.scan_lines(text, lang):  # 줄 모양으로 잡는 판단·설정 자리
+        if (cat, ln) not in seen:
+            seen.add((cat, ln))
+            rows.append({"line": ln, "cat": cat, "where": where, "piece": piece, "code": " ".join(text.split(chr(10))[ln - 1].split())[:200],
+                         "skills": FC.SKILLS[cat]})
 
     for name in RAWQ.get(lang, ()):                          # 질의 전체가 요청 객체의 필드: db.Query(ctx, req.RawQuery)
         p = code.find(name)

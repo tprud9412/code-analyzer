@@ -338,6 +338,11 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
     st = STAGES.setdefault("B1", {"목록": 0, "상수·바인딩으로만 만들어짐": 0, "호출자가 전부 고정값": 0, "출처 불명(뒤로 미룸)": 0, "외부·설정·매개변수에서 옴": 0})
     for n, r in enumerate(FS.scan(src.root, have)):       # scan 이 이미 바인딩 안 되는 자리를 앞에 둔다 — 그 순서를 지킨다
         st["목록"] += 1
+        if r["cat"] in FS.FC.SKILLS:                        # 줄 모양으로 잡은 판단·설정 자리 — 검증 함수와 같은 절차로 본다
+            st["판단·설정 자리"] = st.get("판단·설정 자리", 0) + 1
+            items.append({"kind": "B2", "file": r["file"], "line": r["line"], "cat": r["cat"], "skills": r["skills"][:2], "rank": n,
+                          "why": f"{r['where']} — `{r['piece']}`. 이 판단·설정이 빠뜨리는 경우가 있는지 본다."})
+            continue
         verdict, note, info = refine_piece(src, r["file"], r["line"], r["piece"])
         if verdict == "external" and fixed_by_callers(calls, src, r["file"], r["line"], info):
             st["호출자가 전부 고정값"] += 1
@@ -458,8 +463,8 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
     share = {"B1": 0.25, "B2": 0.15, "B3": 0.12, "B4": 0.08, "B5": 0.40}
     picked = {k: [] for k in rest}
     used = 0
-    for k in rest:
-        lim, mine = budget * share[k], 0
+    for k in ("B2", "B1", "B3", "B4", "B5"):               # 보안 판단을 내리는 함수는 수가 적고 놓친 것이 여기 몰려 있어 먼저, 넉넉히 싣는다
+        lim, mine = budget * (0.5 if k == "B2" else share[k]), 0
         for g in rest[k]:
             if mine + g["cost"] > lim and picked[k]:
                 break

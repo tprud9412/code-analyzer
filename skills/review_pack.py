@@ -467,6 +467,19 @@ DEV_DIR = (".github/", "scripts/", "hack/", "ci/", "benchmarks/", "benchmark/", 
            "fixtures/", "samples/", "sample/", "tools/dev/", "devtools/", "e2e/", "playground/")
 
 
+TEST_END = ("_test", ".test", ".spec", "_spec", "tests", ".e2e", "_bench")
+TEST_START = ("test_", "test-")
+BUILD_FILE = ("conftest.py", "setup.py", "gulpfile.js", "gruntfile.js", "webpack.config.js", "noxfile.py", "fabfile.py", "tasks.py")
+
+
+def is_test_file(rel: str) -> bool:
+    """파일 이름이 테스트·빌드 스크립트인가 (`x_test.go`, `x.spec.ts`, `test_x.py`, `XTest.java`). 폴더 이름으로는 안 걸리는 것들."""
+    base = rel.rsplit("/", 1)[-1]
+    stem = base.rsplit(".", 1)[0]
+    low = stem.lower()
+    return low.endswith(TEST_END) or low.startswith(TEST_START) or stem.endswith("Test") or base.lower() in BUILD_FILE
+
+
 def is_dev_path(rel: str) -> bool:
     """제품에 실려 나가지 않는 개발·빌드·예제 폴더인가. 여기 코드는 운영자 본인이 돌리는 것이라 외부 입력 경계가 없다."""
     low = "/" + rel.lower()
@@ -478,7 +491,7 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
     for it in items:
         if not it["file"] or not src.lines(it["file"]):
             continue
-        if it["kind"] != "A" and is_dev_path(it["file"]):
+        if it["kind"] != "A" and (is_dev_path(it["file"]) or is_test_file(it["file"])):
             STAGES.setdefault("B", {}).setdefault("개발·예제 폴더라 뺌", 0)
             STAGES["B"]["개발·예제 폴더라 뺌"] += 1
             continue

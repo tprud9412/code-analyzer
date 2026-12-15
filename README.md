@@ -63,6 +63,7 @@ sh install.sh                                   # macOS / Linux
 .venv/bin/python tests/e2e.py                   # 통합 테스트 (모두 OK 면 정상)
 .venv/bin/python tests/review_test.py           # AI 검증 흐름 테스트 (가짜 LLM 서버 사용, 실제 LLM 불필요)
 .venv/bin/python tests/rules_test.py            # 룰 단위 테스트
+.venv/bin/python tests/review_pack_test.py      # 검토 팩 (skills/ — 표준 라이브러리만 쓴다. find_sinks_test · find_checks_test · skills_test 도 같다)
 ```
 ```powershell
 .\install.ps1                                   # Windows
@@ -90,7 +91,9 @@ sh install.sh                                   # macOS / Linux
 .\install.ps1
 .\.venv\Scripts\python.exe tests\wheels_test.py     # 필요한 wheel 이 다 있는지 (네트워크 사용 안 함)
 .\.venv\Scripts\python.exe tests\e2e.py             # 마지막 줄 "통과"
-.un.ps1 D:\workepos
+.
+un.ps1 D:\work
+epos
 ```
 ```bash
 # macOS / Linux

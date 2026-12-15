@@ -26,6 +26,8 @@ skills/
   search.py            검색
   find_validators.py   소스 트리에서 검증 함수 목록 추출
   find_sinks.py        값을 끼워 넣어 만든 SQL·명령·동적 코드·이동 대상 자리 목록 (분석기 후보에 없는 것)
+  find_checks.py       줄 모양으로 잡는 판단·설정 자리 (주소 종류 판단, 앞·뒷부분 비교, 허용·차단 목록, 직접 만든 이스케이프,
+                       서버 여는 자리, 옵션 뒤에 값을 넣는 인자 목록, XML 파서 설정 …) — find_sinks 가 불러 쓴다
   review_pack.py       볼 함수만 잘라 묶은 검토 팩 (batch_NN.md + 00_GUIDE.md) — AI 에게 저장소 대신 이것을 준다
   REVIEW.md            AI 에게 그대로 주는 두 지시문 (놓친 부분 점검 · 후보 오탐 걸러내기)
 ```

@@ -13,7 +13,7 @@
      B1 값을 끼워 넣어 만든 SQL·명령·동적 코드·이동 대상·내려주는 파일 (find_sinks.py)
      B2 검증·차단·허용 판단 함수 (find_validators.py)
      B3 분석기가 "외부 입력 경로 없음" 으로 탈락시킨 고위험 자리 (dropped.jsonl)
-     B4 저우선으로 내려간 후보 (candidates_low.json)
+     B4 (--wide 일 때만) 저우선으로 내려간 후보 (candidates_low.json). 분석기가 이미 낮게 본 것이고, 이것만으로 닿는 정답이 없어 기본값에서 뺐다.
      B5 (--wide 일 때만) 위 어디에도 걸리지 않았지만 파일·요청·명령·역직렬화·인증을 다루는 함수. 근거가 약하고 양이 많아 기본값에서 뺐다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
@@ -419,7 +419,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                       "rank": SEV.get(str(d.get("sev")).lower(), 2),
                       "why": f"분석기가 {cat} 위험 호출을 봤지만 외부 입력 경로를 못 찾아 뺌: `{str(d.get('code') or '')[:120]}` — "
                              "인자가 저장된 값·설정·다른 서버 응답·공개 API 인자에서 오는지 볼 것"})
-    for c in low:
+    for c in (low if wide else []):                      # 저우선 후보는 요청했을 때만 (--wide): 4개 세트 2,413항목 중 이것만 닿는 정답 0
         if (c.get("cat") or c.get("type")) in ("AUTHZ", "AUTH") and str(c.get("fn")) == "<file>":
             continue                                     # 파일 하나가 진입점인 인가 후보는 수백 개씩 나온다
         items.append({"kind": "B4", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",

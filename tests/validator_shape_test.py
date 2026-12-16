@@ -32,7 +32,7 @@ def is_valid_location(location):
         return False
     return True
 '''
-WANT = {"is_enabled": "받는 값", "is_valid_level": "본문에", "check_origin": "한 문장", "is_safe_url": "", "is_allowed": "", "is_valid_location": ""}
+WANT = {"is_enabled": "받는 값", "is_valid_level": "본문에", "check_origin": "", "is_safe_url": "", "is_allowed": "", "is_valid_location": ""}
 
 
 def main():

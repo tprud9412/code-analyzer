@@ -437,7 +437,6 @@ SHAPES = {
     "xml": ("xml", "entity", "doctype", "dtd"),
     "class": ("class", "unserialize", "deserial", "pickle", "loads(", "unmarshal", "readobject"),
 }
-SHAPE_STRONG = ("partial", "regex", "rewrite")
 STUB_VALUES = ("true", "nil", "null", "none", "0", "1")
 BRACE_ONLY = ("}", "{", ")", "end", "};", "});", "*/")
 DOCQ = (chr(34) * 3, chr(39) * 3)
@@ -445,7 +444,8 @@ DOCQ = (chr(34) * 3, chr(39) * 3)
 
 def validator_shape(src: Src, rel: str, line: int) -> tuple:
     """검증 함수 본문의 꼴 → (거르는 이유 또는 "", 통과만 시키는 함수인가). 문자열 로직.
-    거르는 것: 받는 값이 없고 세 문장 이하(상태를 읽는 접근자) / 본문에 SHAPES 낱말이 하나도 없음 / 한 문장뿐이고 비교·정규식·치환이 없음(다른 함수에 넘기기만 함).
+    거르는 것: 받는 값이 없고 세 문장 이하(상태를 읽는 접근자) / 본문에 SHAPES 낱말이 하나도 없음.
+    한 문장으로 다른 함수에 넘기기만 하는 검증 함수는 거르지 않는다 — 빠진 검사가 바로 거기 있다(다른 세트에서 정답 1건을 잃어 뺌).
     통과만 시키는 함수(`return true`, 받은 값을 그대로 돌려줌)는 거르지 않는다 — 검사가 있다고 믿는 호출자가 있으면 그것이 문제다."""
     s0, e0, nm = src.enclosing(rel, line or 1)
     if nm.startswith("<"):
@@ -469,8 +469,6 @@ def validator_shape(src: Src, rel: str, line: int) -> tuple:
         return "받는 값이 없는 세 문장 이하 함수", False
     if not shapes:
         return "본문에 비교·치환·경로·주소·비밀값·권한을 다루는 것이 없음", False
-    if len(stm) <= 1 and not any(k in shapes for k in SHAPE_STRONG):
-        return "한 문장으로 다른 함수에 넘기기만 함", False
     return "", False
 
 

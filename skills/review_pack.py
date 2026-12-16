@@ -361,7 +361,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
             ev = next((e.get("detail", "") for e in c.get("evidence") or [] if e.get("kind") == "sink"), "") or \
                 next((e.get("detail", "") for e in c.get("evidence") or []), "")
             items.append({"kind": "A", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",
-                          "key": c.get("key"), "skills": SR.for_candidate(idx, c)[:2],
+                          "key": c.get("key"), "skills": SR.for_candidate(idx, c)[:2], "title": str(c.get("title") or ""),
                           "rank": PRI.get(c.get("priority"), 3) * 1000 - min(999, int(c.get("score") or 0)),
                           "why": f"후보 {c.get('key')} [{c.get('cat') or c.get('type')}] {c.get('priority', '')} — {str(ev)[:220]}"})
     if only == "A":
@@ -486,10 +486,43 @@ def is_dev_path(rel: str) -> bool:
     return any(("/" + d) in low for d in DEV_DIR)
 
 
+# 한 줄만 보면 판정되는 후보 — 함수 하나씩 묶음으로 만들지 않고 목록 묶음 하나에 LIST_SIZE 개씩 싣는다 (묶음 수 = AI 비용).
+LIST_SIZE = 25
+LIST_KINDS = {
+    "SECRET": ("코드에 적힌 비밀값",
+               ("하드코딩", "gitleaks", "generic-api-key", "비밀값", "시크릿"),
+               ["줄마다 값이 **실제로 쓰이는 비밀값**인지 본다: 자리표시자(`changeme`, `xxx`, `<your-key>`, `example`), 빈 값, 환경변수를 읽는 줄, "
+                "테스트·예제·문서용 값, 공개돼도 되는 값(공개 키, 클라이언트 ID)이면 아니다.",
+                "실제 값이면 그 값이 무엇을 여는지(서명 키·DB 비밀번호·외부 서비스 토큰) 한 마디로 적는다."],
+               "실제로 쓰이는 비밀값인 줄의 후보 key 를 `keys` 에 적는다. 하나라도 있으면 `TP`, 없으면 `FP`."),
+    "RAWOUT": ("이스케이프 없이 내보내는 템플릿 줄",
+               ("|safe", "{!! !!}", "{{{ }}}", "v-html", "html_safe", "dangerouslySetInnerHTML"),
+               ["줄마다 내보내는 값이 무엇인지 적는다: 고정 문자열·번역문·서버가 만든 HTML(폼, 페이지 번호, CSRF 필드)·이미 정화한 값이면 아니다.",
+                "사용자·다른 사용자·저장된 글·요청 값에서 오는 값이면, 같은 파일 안에서 그 값을 정화하는 줄이 있는지 찾는다. 줄만으로 알 수 없으면 파일을 연다."],
+               "외부 값이 정화 없이 나가는 줄의 후보 key 를 `keys` 에 적는다. 하나라도 있으면 `TP`, 없으면 `FP`. 값의 출처를 끝내 못 찾은 줄은 `keys` 에 넣고 이유를 적는다."),
+}
+
+
+def list_kind(it: dict) -> str:
+    if it["kind"] != "A":
+        return ""
+    t = it.get("title") or ""
+    if it["cat"] == "CONFIG" and any(w in t for w in LIST_KINDS["SECRET"][1]):
+        return "SECRET"
+    if it["cat"] == "XSS" and any(w in t for w in LIST_KINDS["RAWOUT"][1]):
+        return "RAWOUT"
+    return ""
+
+
 def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_lines: int = 700) -> tuple:
     groups: dict = {}
+    lists: dict = {}
     for it in items:
         if not it["file"] or not src.lines(it["file"]):
+            continue
+        lk = list_kind(it)
+        if lk:
+            lists.setdefault(lk, []).append(it)
             continue
         if it["kind"] != "A" and (is_dev_path(it["file"]) or is_test_file(it["file"])):
             STAGES.setdefault("B", {}).setdefault("개발·예제 폴더라 뺌", 0)
@@ -510,6 +543,13 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
     for g in packs:
         g["shown"] = excerpt_ranges(g, max_lines)
         g["cost"] = sum(b - a0 + 1 for a0, b in g["shown"])
+    for lk, its in lists.items():
+        its.sort(key=lambda i: (i.get("rank", 0), i["file"], i["line"]))
+        for n in range(0, len(its), LIST_SIZE):
+            chunk = its[n:n + LIST_SIZE]
+            packs.append({"file": chunk[0]["file"], "start": chunk[0]["line"], "end": chunk[0]["line"], "name": f"<목록: {LIST_KINDS[lk][0]}>",
+                          "items": chunk, "kind": "A", "rank": min(i.get("rank", 0) for i in chunk), "nkind": 1, "shown": [],
+                          "cost": 3 * len(chunk), "list": lk})
     # A 는 우선순위 순으로 max_a 까지. B 는 줄 예산을 종류별 몫으로 나눠 채우고, 남는 몫은 다른 종류가 쓴다.
     a = sorted((g for g in packs if g["kind"] == "A"), key=lambda g: (g["rank"], g["file"], g["start"]))
     # B1 은 find_sinks 의 순서(바인딩 안 되는 자리 먼저)를 지키고, 나머지는 이유가 여럿 겹친 함수를 먼저 싣는다
@@ -772,6 +812,20 @@ def _steps_core(g: dict, idx: dict) -> tuple:
 
 
 def render(src: Src, g: dict, call: list, idx: dict, seen: dict | None = None) -> str:
+    if g.get("list"):
+        label, _w, todo, rule = LIST_KINDS[g["list"]]
+        out = [f"# {g['id']} · A 후보 판정 (목록) · {label} {len(g['items'])}건", "",
+               "한 줄씩 보고 판정한다. 줄 앞뒤를 한 줄씩 붙였다. 그것만으로 모자라면 파일을 연다.", ""]
+        for it in g["items"]:
+            fl = src.lines(it["file"])
+            out.append(f"- `{it['key']}` · `{it['file']}:{it['line']}`")
+            out.append("```")
+            for n in range(max(1, it["line"] - 1), min(len(fl), it["line"] + 1) + 1):
+                out.append(f"{n:>5}{'>' if n == it['line'] else ' '} {fl[n - 1][:200]}")
+            out.append("```")
+        out += ["", "## 할 일 (줄마다)"] + [f"{n}. {t}" for n, t in enumerate(todo, 1)]
+        out += ["", "## 결론 규칙", rule + " `steps` 에는 `keys` 에 넣은 줄마다 이유를 한 줄씩 적는다."]
+        return "\n".join(out) + "\n"
     ls = src.lines(g["file"])
     focus = {i["line"] for i in g["items"]}
     kinds = sorted({i["kind"] for i in g["items"]}, key=lambda k: KIND_ORDER[k])
@@ -855,6 +909,7 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
              "ratio": round(shown / total, 4) if total else 0, "batches": nb,
              "packets": [{"id": g["id"], "batch": g["batch"], "kind": g["kind"], "kinds": sorted({i["kind"] for i in g["items"]}),
                           "file": g["file"], "name": g["name"], "start": g["start"], "end": g["end"], "shown": g["shown"],
+                          "list": [[i["file"], i["line"]] for i in g["items"]] if g.get("list") else None,
                           "keys": [i["key"] for i in g["items"] if i.get("key")], "cats": sorted({i["cat"] for i in g["items"] if i["cat"]})}
                          for g in packs],
              "left_out": left, "stages": {k: dict(v) for k, v in STAGES.items()}}

@@ -4,6 +4,8 @@
 
     # 제목
     > 분류: SSRF, REQ_PATH · CWE: 918 · 요약: 한 줄
+    > 방어 아님: 방어처럼 보이지만 이것만으로는 막지 못하는 것 (세미콜론으로 나눔)
+    > 방어: 실제로 막는 것 — 이 줄이 있으면 오탐으로 닫을 수 있다
 
     ## ssrf.ip-encoding — 섹션 제목
     > 키워드: a, b · CWE: 918 · 분류: SSRF · 규칙: go-http-get · 신호: checkip, isprivate
@@ -77,6 +79,10 @@ def parse_file(path: Path) -> tuple:
             cur = {"id": sid, "type": stem, "file": info["file"], "line": no, "title": title.strip(), "keywords": [], "cwe": [],
                    "cats": [], "rules": [], "signals": [], "fields": [], "body": []}
             secs.append(cur)
+        elif cur is None and ln.startswith("> 방어 아님:"):
+            info["not_defense"] = ln.split(":", 1)[1].strip()
+        elif cur is None and ln.startswith("> 방어:"):
+            info["defense"] = ln.split(":", 1)[1].strip()
         elif ln.startswith("> "):
             m = _meta(ln)
             if cur is None:
@@ -94,6 +100,9 @@ def parse_file(path: Path) -> tuple:
                 cur["fields"].append(name)
     if not info["title"]:
         errs.append(f"{path.name}: 첫 줄 제목(# …)이 없음")
+    for k, nm in (("not_defense", "방어 아님"), ("defense", "방어")):
+        if not info.get(k):
+            errs.append(f"{path.name}: 머리말에 '> {nm}: …' 줄이 없음")
     seen = set()
     for s in secs:
         if s["id"] in seen:
@@ -151,6 +160,17 @@ def build() -> tuple:
 
 def load() -> dict:
     return json.loads(io.open(INDEX, encoding="utf-8").read())
+
+
+def rubric(idx: dict, cat: str) -> tuple:
+    """분류(cat)에 맞는 유형의 (방어 아님, 방어). 분류를 첫 번째로 적은 유형을 먼저 고른다."""
+    cat = (cat or "").upper()
+    best = None
+    for t in idx["types"]:
+        cs = [c.upper() for c in t.get("cats") or []]
+        if cat in cs and (best is None or cs.index(cat) < best[0]):
+            best = (cs.index(cat), t)
+    return (best[1].get("not_defense", ""), best[1].get("defense", "")) if best else ("", "")
 
 
 def section_text(idx: dict, sid: str) -> str:

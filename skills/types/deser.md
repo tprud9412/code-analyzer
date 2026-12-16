@@ -1,5 +1,7 @@
 # 역직렬화
 > 분류: DESER · CWE: 502, 915 · 요약: 외부 바이트가 임의 타입의 객체로 복원된다. 최근 권고는 대부분 "허용 목록이 있지만 샌다" 유형이다.
+> 방어 아님: 차단 클래스 목록; 받는 쪽 변수의 타입 선언; 서명 없는 '내부에서만 쓰는' 데이터; 압축·Base64 로 감싼 것; 허용 목록이 인터페이스·상위 타입만 보는 것
+> 방어: 데이터만 다루는 형식(JSON, 안전 로더); **구체 클래스** 허용 목록(하위 타입·제네릭 안쪽까지); 역직렬화 전에 서명 검증
 
 ## deser.native — 언어 기본 역직렬화에 외부 데이터가 들어간다
 > 키워드: ObjectInputStream, readObject, pickle, unserialize, Marshal, yaml.load, BinaryFormatter, 소켓, 쿠키, 캐시, 큐 메시지 · 규칙: java-deser, py-pickle, py-yaml-load, php-unserialize, sg-php-deser-, js-deserialize

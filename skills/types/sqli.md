@@ -1,5 +1,7 @@
 # SQL · 질의 주입
 > 분류: SQLI, NOSQLI, GRAPHQL, LDAP, XPATH · CWE: 89, 90, 564, 643, 943 · 요약: 외부 값이 질의의 구조(값이 아니라 문법)에 들어간다.
+> 방어 아님: 따옴표 이스케이프(식별자·숫자 자리에는 소용없음); 바인딩을 쓰지만 **열 이름·정렬 방향·LIMIT** 는 이어 붙임; 차단 낱말 목록; 길이 제한; ORM 을 쓰지만 `raw`·`extra`·문자열 조건
+> 방어: 값 자리는 바인딩; 식별자·정렬은 고정 목록과 전체 일치; 숫자 자리는 정수 변환; 질의 빌더의 매개변수 형태
 
 ## sqli.concat — 값을 문자열로 이어 붙인다
 > 키워드: 문자열 연결, sprintf, f-string, 템플릿 문자열, executeQuery, raw query, prepared statement, 바인딩 · CWE: 89 · 규칙: java-jdbc, py-sql, php-db-method, go-sql, js-sql-, go-orm-fragment

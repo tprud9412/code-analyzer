@@ -1,6 +1,17 @@
 {
  "inv": {
   "cat": {
+   "ASSUME": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1
+   },
    "AUTH": {
     "authn.identity-source": 1,
     "authn.recovery": 1,
@@ -328,6 +339,15 @@
     "memory.integer": 1
    },
    "20": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "logic.numeric-rules": 1,
     "redirect.host-header": 1,
     "redirect.local-check": 1,
@@ -391,6 +411,15 @@
     "validation.fail-open": 1
    },
    "284": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authz.scope-confusion": 1
    },
    "285": {
@@ -439,6 +468,15 @@
     "crypto.weak-random": 1
    },
    "345": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.signature": 1,
     "native.download-exec": 1
    },
@@ -518,6 +556,17 @@
     "validation.check-use-mismatch": 1,
     "xss.sanitizer-bypass": 1
    },
+   "440": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1
+   },
    "444": {
     "validation.partial-coverage": 1
    },
@@ -551,6 +600,17 @@
    },
    "565": {
     "logic.trust-of-client": 1
+   },
+   "573": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1
    },
    "59": {
     "path.symlink": 1,
@@ -627,6 +687,17 @@
    "697": {
     "validation.type-confusion": 1
    },
+   "703": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1
+   },
    "73": {
     "path.traversal": 1
    },
@@ -638,6 +709,17 @@
    },
    "749": {
     "config.debug-exposure": 1
+   },
+   "754": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1
    },
    "755": {
     "validation.fail-open": 1
@@ -705,6 +787,15 @@
     "dos.algorithmic": 1
    },
    "840": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "logic.numeric-rules": 1
    },
    "841": {
@@ -2105,6 +2196,7 @@
     "sqli.nosql-operator": 4
    },
    "0": {
+    "assume.value-meaning": 1,
     "config.debug-exposure": 12,
     "dos.algorithmic": 1,
     "logic.numeric-rules": 1,
@@ -2134,6 +2226,7 @@
     "ssrf.ip-encoding": 1
    },
    "1": {
+    "assume.procedure": 1,
     "authn.token-verify": 1,
     "deser.allowlist": 1,
     "dos.algorithmic": 3,
@@ -2215,6 +2308,7 @@
     "authn.recovery": 1
    },
    "2": {
+    "assume.procedure": 1,
     "authn.token-verify": 1,
     "deser.allowlist": 1,
     "path.zip-slip": 1,
@@ -2330,6 +2424,7 @@
     "sqli.second-order": 3
    },
    "3": {
+    "assume.procedure": 1,
     "authn.token-verify": 1,
     "deser.allowlist": 1,
     "validation.order-of-checks": 1,
@@ -2345,6 +2440,7 @@
     "ssrf.dns-rebinding": 1
    },
    "4": {
+    "assume.procedure": 1,
     "authn.token-verify": 1,
     "deser.allowlist": 1,
     "xxe.partial-hardening": 1
@@ -2370,6 +2466,7 @@
     "deser.native": 1
    },
    "5": {
+    "assume.procedure": 1,
     "authn.token-verify": 1
    },
    "51385": {
@@ -2524,6 +2621,7 @@
     "validation.partial-coverage": 1
    },
    "a": {
+    "assume.value-meaning": 1,
     "authz.scope-confusion": 1,
     "deser.allowlist": 1,
     "dos.redos": 3,
@@ -2551,6 +2649,9 @@
    },
    "access_external_stylesheet": {
     "xxe.default-parser": 1
+   },
+   "accountid": {
+    "assume.identifier-origin": 3
    },
    "act": {
     "race.check-then-act": 5
@@ -2585,6 +2686,15 @@
     "race.file-toctou": 1
    },
    "ai": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -2712,12 +2822,16 @@
     "validation.regex-anchor": 8
    },
    "and": {
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 5,
     "crypto.mode-and-key": 5
    },
    "api": {
+    "assume.caller-checked": 3,
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
     "authn.token-verify": 1,
     "authz.mass-assignment": 1,
     "authz.scope-confusion": 1,
@@ -2758,6 +2872,20 @@
    },
    "assignment": {
     "authz.mass-assignment": 8
+   },
+   "assume": {
+    "assume.caller-checked": 5,
+    "assume.identifier-origin": 5,
+    "assume.indistinguishable": 5,
+    "assume.order-state": 5,
+    "assume.permission-implies": 5,
+    "assume.procedure": 5,
+    "assume.scope-level": 5,
+    "assume.uniqueness": 5,
+    "assume.value-meaning": 5
+   },
+   "assumption": {
+    "assume.procedure": 3
    },
    "async": {
     "race.async-state": 5
@@ -2850,6 +2978,9 @@
    "bearer": {
     "authn.token-verify": 3
    },
+   "belief": {
+    "assume.procedure": 3
+   },
    "bin": {
     "path.symlink": 1
    },
@@ -2911,6 +3042,9 @@
    "call_user_func": {
     "code.reflection": 3
    },
+   "caller": {
+    "assume.caller-checked": 5
+   },
    "calloc": {
     "memory.integer": 1
    },
@@ -2947,6 +3081,9 @@
    "check_ajax_referer": {
     "config.csrf": 3
    },
+   "checked": {
+    "assume.caller-checked": 5
+   },
    "checkpoint": {
     "cmdi.argument": 1
    },
@@ -2976,6 +3113,9 @@
    },
    "cleanup": {
     "memory.lifetime": 3
+   },
+   "cli": {
+    "assume.caller-checked": 1
    },
    "client": {
     "logic.trust-of-client": 5
@@ -3180,6 +3320,8 @@
     "redirect.local-check": 1
    },
    "db": {
+    "assume.indistinguishable": 1,
+    "assume.uniqueness": 1,
     "authz.state-bypass": 1,
     "deser.native": 1,
     "logic.numeric-rules": 1,
@@ -3280,6 +3422,7 @@
     "memory.lifetime": 3
    },
    "download": {
+    "assume.permission-implies": 3,
     "native.download-exec": 5
    },
    "dozzle": {
@@ -3327,6 +3470,9 @@
    },
    "endswith": {
     "validation.prefix-suffix": 3
+   },
+   "enumeration": {
+    "assume.indistinguishable": 3
    },
    "env": {
     "cmdi.env-and-path": 5,
@@ -3398,6 +3544,10 @@
    },
    "exp": {
     "authn.token-verify": 1
+   },
+   "export": {
+    "assume.caller-checked": 4,
+    "assume.permission-implies": 3
    },
    "exposure": {
     "config.debug-exposure": 5,
@@ -3522,6 +3672,7 @@
     "code.reflection": 3
    },
    "forwarded": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 4,
     "redirect.host-header": 4
    },
@@ -3698,7 +3849,13 @@
     "redirect.local-check": 1,
     "xss.wrong-context": 1
    },
+   "i": {
+    "assume.scope-level": 1
+   },
    "id": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authn.session": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
@@ -3710,6 +3867,7 @@
     "xss.wrong-context": 1
    },
    "identifier": {
+    "assume.identifier-origin": 5,
     "sqli.identifier": 5
    },
    "identity": {
@@ -3734,7 +3892,11 @@
    "img": {
     "xss.sanitizer-bypass": 1
    },
+   "implies": {
+    "assume.permission-implies": 5
+   },
    "import": {
+    "assume.caller-checked": 1,
     "path.include": 4,
     "ssrf.no-guard": 3
    },
@@ -3751,6 +3913,9 @@
    },
    "indirect": {
     "xxe.indirect": 5
+   },
+   "indistinguishable": {
+    "assume.indistinguishable": 5
    },
    "info": {
     "logic.info-exposure": 5
@@ -3792,9 +3957,15 @@
    "integrity": {
     "crypto.weak-hash-integrity": 5
    },
+   "internal": {
+    "assume.caller-checked": 3
+   },
    "introspection": {
     "config.debug-exposure": 3,
     "logic.graphql": 3
+   },
+   "invariant": {
+    "assume.procedure": 3
    },
    "ip": {
     "authn.identity-source": 4,
@@ -3835,6 +4006,9 @@
    "iss": {
     "authn.token-verify": 4
    },
+   "items": {
+    "assume.scope-level": 1
+   },
    "iv": {
     "crypto.mode-and-key": 9
    },
@@ -3870,6 +4044,9 @@
    "join": {
     "path.traversal": 4
    },
+   "journal": {
+    "assume.uniqueness": 1
+   },
    "jpg": {
     "path.upload": 1
    },
@@ -3881,6 +4058,7 @@
     "validation.type-confusion": 1
    },
    "json": {
+    "assume.value-meaning": 1,
     "deser.native": 1,
     "deser.polymorphic": 6,
     "dos.unbounded-size": 1,
@@ -3943,6 +4121,9 @@
    "less": {
     "cmdi.argument": 1
    },
+   "level": {
+    "assume.scope-level": 8
+   },
    "lf": {
     "redirect.header-injection": 1
    },
@@ -3988,6 +4169,9 @@
    "location": {
     "redirect.open": 7,
     "xss.dom": 4
+   },
+   "lock": {
+    "assume.uniqueness": 1
    },
    "lodash": {
     "logic.prototype-pollution": 3
@@ -4073,6 +4257,9 @@
    },
    "me": {
     "authn.session": 3
+   },
+   "meaning": {
+    "assume.value-meaning": 5
    },
    "mediawiki": {
     "xss.wrong-context": 1
@@ -4235,6 +4422,7 @@
     "validation.check-use-mismatch": 1
    },
    "null": {
+    "assume.value-meaning": 3,
     "config.cors": 4,
     "logic.prototype-pollution": 1,
     "memory.lifetime": 1,
@@ -4250,6 +4438,7 @@
     "native.binary-hardening": 3
    },
    "o": {
+    "assume.scope-level": 1,
     "cmdi.argument": 4
    },
    "o_excl": {
@@ -4264,6 +4453,7 @@
     "redirect.open": 1
    },
    "object": {
+    "assume.scope-level": 3,
     "deser.allowlist": 1,
     "deser.polymorphic": 1,
     "logic.prototype-pollution": 1
@@ -4351,14 +4541,23 @@
     "ssrf.no-guard": 1
    },
    "order": {
+    "assume.order-state": 5,
     "sqli.identifier": 4,
     "sqli.second-order": 5,
     "validation.order-of-checks": 5
    },
    "org_id": {
+    "assume.scope-level": 1,
     "authz.scope-confusion": 1
    },
+   "orgid": {
+    "assume.identifier-origin": 3
+   },
+   "orgs": {
+    "assume.scope-level": 1
+   },
    "origin": {
+    "assume.identifier-origin": 5,
     "config.cors": 7,
     "config.csrf": 1,
     "xss.dom": 1
@@ -4382,6 +4581,7 @@
     "validation.partial-coverage": 1
    },
    "owner": {
+    "assume.identifier-origin": 3,
     "authz.idor": 3
    },
    "owner_id": {
@@ -4438,6 +4638,9 @@
    "pc": {
     "cmdi.env-and-path": 1
    },
+   "permission": {
+    "assume.permission-implies": 5
+   },
    "permission_callback": {
     "authz.missing-check": 4
    },
@@ -4490,6 +4693,9 @@
    "post": {
     "validation.partial-coverage": 1
    },
+   "postcondition": {
+    "assume.procedure": 3
+   },
    "postinstall": {
     "native.download-exec": 3
    },
@@ -4501,6 +4707,9 @@
    },
    "preauthorize": {
     "authz.missing-check": 3
+   },
+   "precondition": {
+    "assume.procedure": 3
    },
    "prefix": {
     "redirect.local-check": 1,
@@ -4524,6 +4733,9 @@
    "privileged": {
     "native.privileged-files": 5
    },
+   "procedure": {
+    "assume.procedure": 5
+   },
    "processing": {
     "xxe.partial-hardening": 3
    },
@@ -4532,6 +4744,9 @@
    },
    "proxycommand": {
     "cmdi.argument": 4
+   },
+   "public": {
+    "assume.caller-checked": 1
    },
    "pull_request_target": {
     "native.ci-pipeline": 4
@@ -4663,6 +4878,9 @@
    },
    "replace": {
     "validation.check-use-mismatch": 1
+   },
+   "replay": {
+    "assume.order-state": 3
    },
    "req": {
     "authz.mass-assignment": 3,
@@ -4806,6 +5024,8 @@
     "xxe.default-parser": 1
    },
    "scope": {
+    "assume.permission-implies": 3,
+    "assume.scope-level": 5,
     "authz.scope-confusion": 9
    },
    "script": {
@@ -4888,6 +5108,9 @@
    "shadow": {
     "path.zip-slip": 1
    },
+   "share": {
+    "assume.permission-implies": 3
+   },
    "shell": {
     "cmdi.shell-string": 9,
     "cmdi.template-to-shell": 5,
@@ -4912,6 +5135,9 @@
    "sink": {
     "validation.incomplete-fix": 1,
     "xss.dom": 1
+   },
+   "siteid": {
+    "assume.identifier-origin": 3
    },
    "size": {
     "dos.unbounded-size": 5,
@@ -5000,6 +5226,7 @@
     "race.file-toctou": 3
    },
    "state": {
+    "assume.order-state": 5,
     "authz.state-bypass": 5,
     "race.async-state": 5
    },
@@ -5087,6 +5314,9 @@
    "template": {
     "cmdi.template-to-shell": 5
    },
+   "tenantid": {
+    "assume.identifier-origin": 3
+   },
    "teredo": {
     "ssrf.ip-encoding": 4
    },
@@ -5108,6 +5338,7 @@
     "validation.fail-open": 3
    },
    "timing": {
+    "assume.indistinguishable": 3,
     "crypto.timing-compare": 5
    },
    "timingsafeequal": {
@@ -5169,6 +5400,7 @@
     "logic.trust-of-client": 5
    },
    "trusted": {
+    "assume.caller-checked": 3,
     "redirect.host-header": 1
    },
    "trustmanager": {
@@ -5214,6 +5446,9 @@
    },
    "uniqid": {
     "crypto.weak-random": 3
+   },
+   "uniqueness": {
+    "assume.uniqueness": 5
    },
    "unpack": {
     "path.zip-slip": 3
@@ -5267,10 +5502,14 @@
     "validation.check-use-mismatch": 5
    },
    "user": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 3
    },
    "user_id": {
     "authz.idor": 4
+   },
+   "userid": {
+    "assume.identifier-origin": 3
    },
    "userinfo": {
     "ssrf.url-parse-diff": 3
@@ -5297,6 +5536,9 @@
     "validation.prefix-suffix": 5,
     "validation.regex-anchor": 5,
     "validation.type-confusion": 5
+   },
+   "value": {
+    "assume.value-meaning": 5
    },
    "variant": {
     "validation.incomplete-fix": 3
@@ -5337,6 +5579,7 @@
     "deser.config-objects": 1
    },
    "where": {
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "race.check-then-act": 1
@@ -5369,6 +5612,7 @@
     "xss.wrong-context": 5
    },
    "x": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 7,
     "path.traversal": 1,
     "path.upload": 1,
@@ -5479,6 +5723,7 @@
     "deser.polymorphic": 1
    },
    "가": {
+    "assume.procedure": 1,
     "authn.identity-source": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
@@ -5511,10 +5756,14 @@
    "가격을": {
     "logic.numeric-rules": 1
    },
+   "가까운": {
+    "assume.permission-implies": 1
+   },
    "가깝다": {
     "dos.algorithmic": 1
    },
    "가는": {
+    "assume.indistinguishable": 1,
     "code.reflection": 1,
     "code.ssti": 1,
     "crypto.password-storage": 1,
@@ -5575,6 +5824,7 @@
     "authn.identity-source": 1
    },
    "가능한": {
+    "assume.uniqueness": 1,
     "authn.identity-source": 1,
     "authn.recovery": 3,
     "authn.token-verify": 1,
@@ -5634,6 +5884,9 @@
    "가리키게": {
     "race.file-toctou": 1
    },
+   "가리킨다고": {
+    "assume.uniqueness": 1
+   },
    "가변": {
     "memory.format-string": 1
    },
@@ -5652,7 +5905,11 @@
     "authz.missing-check": 1
    },
    "가장": {
+    "assume.procedure": 1,
     "code.eval": 1
+   },
+   "가정": {
+    "assume.procedure": 3
    },
    "가정을": {
     "authn.identity-source": 1
@@ -5673,6 +5930,7 @@
     "deser.allowlist": 1
    },
    "가져오기": {
+    "assume.caller-checked": 1,
     "deser.config-objects": 3,
     "native.binary-hardening": 9,
     "sqli.second-order": 3,
@@ -5691,9 +5949,11 @@
     "cmdi.argument": 1
    },
    "가지": {
+    "assume.value-meaning": 1,
     "dos.redos": 1
    },
    "가진": {
+    "assume.scope-level": 1,
     "deser.allowlist": 1,
     "sqli.second-order": 1
    },
@@ -5717,6 +5977,8 @@
     "xxe.indirect": 1
    },
    "각각": {
+    "assume.order-state": 1,
+    "assume.uniqueness": 1,
     "authn.recovery": 1,
     "authn.token-verify": 1,
     "authz.scope-confusion": 1,
@@ -5771,6 +6033,10 @@
     "dos.decompression": 1
    },
    "값": {
+    "assume.identifier-origin": 1,
+    "assume.order-state": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 4,
     "authn.session": 1,
     "authn.signature": 1,
     "authn.token-verify": 5,
@@ -5803,6 +6069,8 @@
     "xxe.default-parser": 1
    },
    "값과": {
+    "assume.identifier-origin": 1,
+    "assume.uniqueness": 1,
     "authz.scope-confusion": 1,
     "config.secrets": 1,
     "crypto.timing-compare": 1,
@@ -5812,6 +6080,8 @@
     "authz.idor": 1
    },
    "값마다": {
+    "assume.identifier-origin": 1,
+    "assume.value-meaning": 1,
     "sqli.concat": 1
    },
    "값만": {
@@ -5837,6 +6107,7 @@
     "redirect.open": 1
    },
    "값으로": {
+    "assume.identifier-origin": 1,
     "code.reflection": 1,
     "crypto.weak-random": 1,
     "redirect.open": 1,
@@ -5844,6 +6115,7 @@
     "xss.file-content": 1
    },
    "값은": {
+    "assume.procedure": 1,
     "logic.trust-of-client": 1,
     "race.async-state": 1,
     "redirect.local-check": 1,
@@ -5853,6 +6125,10 @@
     "xss.raw-output": 1
    },
    "값을": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
     "authn.identity-source": 1,
     "authn.session": 1,
     "authn.token-verify": 5,
@@ -5881,6 +6157,7 @@
     "xss.raw-output": 1
    },
    "값의": {
+    "assume.value-meaning": 5,
     "authn.identity-source": 1,
     "authn.session": 1,
     "config.secrets": 1,
@@ -5899,6 +6176,10 @@
     "xss.raw-output": 1
    },
    "값이": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 6,
+    "assume.procedure": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
@@ -5950,7 +6231,11 @@
    "값이나": {
     "cmdi.env-and-path": 1
    },
+   "값이라는": {
+    "assume.identifier-origin": 5
+   },
    "값이면": {
+    "assume.identifier-origin": 1,
     "authz.idor": 1,
     "cmdi.shell-string": 1,
     "path.traversal": 1,
@@ -5975,6 +6260,8 @@
     "sqli.nosql-operator": 1
    },
    "강제하면": {
+    "assume.order-state": 1,
+    "assume.value-meaning": 1,
     "redirect.host-header": 1,
     "validation.type-confusion": 1
    },
@@ -5991,7 +6278,17 @@
     "redirect.header-injection": 1,
     "sqli.identifier": 1
    },
+   "같으면": {
+    "assume.uniqueness": 1
+   },
    "같은": {
+    "assume.caller-checked": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 4,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.signature": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
@@ -6032,6 +6329,7 @@
     "xxe.partial-hardening": 1
    },
    "같은지": {
+    "assume.uniqueness": 1,
     "authn.signature": 1,
     "deser.config-objects": 1
    },
@@ -6056,6 +6354,8 @@
     "redirect.local-check": 4
    },
    "객체": {
+    "assume.scope-level": 3,
+    "assume.value-meaning": 1,
     "authz.idor": 4,
     "authz.mass-assignment": 4,
     "code.jndi-lookup": 1,
@@ -6073,6 +6373,7 @@
     "validation.type-confusion": 4
    },
    "객체가": {
+    "assume.value-meaning": 1,
     "authz.idor": 1,
     "logic.info-exposure": 1,
     "memory.lifetime": 1,
@@ -6158,6 +6459,15 @@
    "거슬러": {
     "xss.raw-output": 1
    },
+   "거절되는가": {
+    "assume.scope-level": 1
+   },
+   "거절되는지": {
+    "assume.identifier-origin": 1
+   },
+   "거절하는": {
+    "assume.identifier-origin": 1
+   },
    "거쳤지만": {
     "sqli.escape-insufficient": 1
    },
@@ -6185,12 +6495,21 @@
     "sqli.escape-insufficient": 1,
     "validation.check-use-mismatch": 1
    },
+   "건너뛰거나": {
+    "assume.order-state": 1
+   },
+   "건너뛰고": {
+    "assume.order-state": 1
+   },
    "건너뛰기": {
     "authz.state-bypass": 4
    },
    "건너뛰는": {
     "validation.order-of-checks": 1,
     "validation.partial-coverage": 1
+   },
+   "건너뛰어": {
+    "assume.indistinguishable": 1
    },
    "건너뛴다": {
     "authn.signature": 1,
@@ -6218,6 +6537,7 @@
     "authz.missing-check": 1
    },
    "검사": {
+    "assume.caller-checked": 1,
     "authn.identity-source": 4,
     "authz.missing-check": 1,
     "code.eval": 1,
@@ -6239,6 +6559,7 @@
     "validation.regex-anchor": 1
    },
    "검사가": {
+    "assume.caller-checked": 1,
     "authz.missing-check": 1,
     "cmdi.argument": 1,
     "config.cors": 6,
@@ -6267,6 +6588,7 @@
     "memory.bounds": 1
    },
    "검사를": {
+    "assume.caller-checked": 1,
     "authz.missing-check": 1,
     "memory.bounds": 1,
     "redirect.open": 1,
@@ -6304,6 +6626,7 @@
     "validation.partial-coverage": 1
    },
    "검사하는": {
+    "assume.caller-checked": 1,
     "ssrf.url-parse-diff": 5,
     "validation.check-use-mismatch": 1
    },
@@ -6320,8 +6643,15 @@
     "ssrf.ip-encoding": 1
    },
    "검사하면": {
+    "assume.caller-checked": 1,
     "dos.decompression": 1,
     "ssrf.dns-rebinding": 1
+   },
+   "검사하지": {
+    "assume.caller-checked": 1
+   },
+   "검사하지만": {
+    "assume.caller-checked": 1
    },
    "검사한": {
     "ssrf.dns-rebinding": 5,
@@ -6337,6 +6667,7 @@
     "ssrf.url-parse-diff": 1
    },
    "검색": {
+    "assume.caller-checked": 1,
     "authz.idor": 1,
     "validation.regex-anchor": 1
    },
@@ -6369,6 +6700,7 @@
     "native.download-exec": 1
    },
    "검증기가": {
+    "assume.value-meaning": 1,
     "authn.token-verify": 1
    },
    "검증기에": {
@@ -6381,10 +6713,14 @@
     "validation.order-of-checks": 1
    },
    "검증된": {
+    "assume.identifier-origin": 1,
     "code.eval": 1,
     "ssrf.path-injection": 1,
     "validation.order-of-checks": 1,
     "xss.sanitizer-bypass": 1
+   },
+   "검증됨": {
+    "assume.caller-checked": 3
    },
    "검증에": {
     "authn.signature": 1
@@ -6418,10 +6754,28 @@
    "검증하지": {
     "validation.order-of-checks": 1
    },
+   "검증한": {
+    "assume.identifier-origin": 1
+   },
    "검출": {
     "dos.algorithmic": 1
    },
+   "검출이": {
+    "assume.procedure": 1
+   },
+   "검토자가": {
+    "assume.procedure": 1
+   },
    "것": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -6516,6 +6870,9 @@
    "것과": {
     "code.eval": 1
    },
+   "것까지": {
+    "assume.order-state": 1
+   },
    "것까지만": {
     "deser.allowlist": 1,
     "ssrf.ip-encoding": 1
@@ -6524,6 +6881,7 @@
     "validation.incomplete-denylist": 1
    },
    "것으로": {
+    "assume.uniqueness": 1,
     "crypto.weak-hash-integrity": 1,
     "memory.unchecked-return": 1,
     "native.download-exec": 1,
@@ -6531,6 +6889,8 @@
     "xss.sanitizer-bypass": 1
    },
    "것은": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
     "authn.session": 1,
     "authz.scope-confusion": 1,
     "cmdi.argument": 1,
@@ -6550,6 +6910,7 @@
     "sqli.second-order": 1
    },
    "것이": {
+    "assume.indistinguishable": 1,
     "authn.session": 1,
     "code.ssti": 1,
     "native.privileged-files": 1,
@@ -6559,7 +6920,16 @@
     "xss.sanitizer-bypass": 1,
     "xxe.default-parser": 1
    },
+   "것이다": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1
+   },
+   "것인가": {
+    "assume.procedure": 1
+   },
    "것인지": {
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "memory.bounds": 1,
     "validation.order-of-checks": 1
@@ -6568,6 +6938,7 @@
     "xxe.indirect": 5
    },
    "게이트웨이가": {
+    "assume.identifier-origin": 1,
     "authn.token-verify": 1
    },
    "게이트웨이에서": {
@@ -6614,7 +6985,12 @@
     "ssrf.dns-rebinding": 1
    },
    "결제": {
+    "assume.order-state": 4,
+    "assume.procedure": 1,
     "authz.state-bypass": 4
+   },
+   "결제를": {
+    "assume.procedure": 1
    },
    "결제액": {
     "logic.numeric-rules": 1
@@ -6652,6 +7028,10 @@
     "native.binary-hardening": 1
    },
    "경로": {
+    "assume.caller-checked": 7,
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authn.identity-source": 1,
     "cmdi.env-and-path": 9,
     "config.cors": 1,
@@ -6702,6 +7082,7 @@
     "cmdi.env-and-path": 1
    },
    "경로는": {
+    "assume.caller-checked": 1,
     "authz.idor": 1,
     "code.ssti": 1,
     "dos.unbounded-size": 1,
@@ -6768,6 +7149,7 @@
     "validation.fail-open": 1
    },
    "경우": {
+    "assume.uniqueness": 1,
     "authn.signature": 1,
     "authz.idor": 1,
     "code.eval": 1,
@@ -6791,6 +7173,7 @@
     "sqli.identifier": 1
    },
    "경우를": {
+    "assume.uniqueness": 1,
     "authn.token-verify": 1,
     "memory.unchecked-return": 1,
     "ssrf.url-parse-diff": 1,
@@ -6804,6 +7187,9 @@
    },
    "계산으로": {
     "logic.numeric-rules": 1
+   },
+   "계산을": {
+    "assume.indistinguishable": 1
    },
    "계산이": {
     "logic.numeric-rules": 1,
@@ -6821,6 +7207,9 @@
    "계산하라": {
     "path.traversal": 1
    },
+   "계산한": {
+    "assume.procedure": 1
+   },
    "계속한다": {
     "memory.unchecked-return": 1
    },
@@ -6829,6 +7218,7 @@
     "redirect.host-header": 1
    },
    "계정": {
+    "assume.indistinguishable": 1,
     "authn.recovery": 1,
     "logic.info-exposure": 1
    },
@@ -6837,6 +7227,9 @@
    },
    "계정의": {
     "authn.recovery": 1
+   },
+   "계정이면": {
+    "assume.indistinguishable": 1
    },
    "계층에서": {
     "logic.graphql": 1
@@ -6896,6 +7289,8 @@
     "memory.integer": 4
    },
    "곳": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
     "config.secrets": 1,
     "deser.polymorphic": 1,
     "logic.prototype-pollution": 1,
@@ -6913,6 +7308,7 @@
     "path.upload": 1
    },
    "곳을": {
+    "assume.caller-checked": 1,
     "memory.format-string": 1,
     "redirect.host-header": 1,
     "sqli.identifier": 1,
@@ -6921,17 +7317,29 @@
    "곳의": {
     "crypto.mode-and-key": 1
    },
+   "곳이": {
+    "assume.procedure": 1
+   },
    "공간": {
     "dos.algorithmic": 1,
     "memory.bounds": 1
    },
    "공개": {
+    "assume.caller-checked": 4,
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
     "authz.missing-check": 1,
     "config.cors": 1,
     "config.secrets": 1,
     "crypto.timing-compare": 1,
     "native.download-exec": 1,
     "xxe.default-parser": 1
+   },
+   "공개되는지": {
+    "assume.caller-checked": 1
+   },
+   "공개된": {
+    "assume.indistinguishable": 1
    },
    "공격": {
     "authn.signature": 3,
@@ -6959,6 +7367,7 @@
     "validation.partial-coverage": 1
    },
    "공백": {
+    "assume.value-meaning": 1,
     "native.shell-quoting": 4,
     "path.upload": 1,
     "redirect.local-check": 1,
@@ -6969,11 +7378,16 @@
    "공백으로": {
     "xss.wrong-context": 1
    },
+   "공백을": {
+    "assume.value-meaning": 1
+   },
    "공용": {
     "authz.idor": 1,
     "xxe.default-parser": 1
    },
    "공유": {
+    "assume.permission-implies": 4,
+    "assume.procedure": 1,
     "deser.native": 1,
     "race.async-state": 9
    },
@@ -6987,6 +7401,9 @@
     "authz.idor": 1
    },
    "과": {
+    "assume.caller-checked": 1,
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
     "authn.signature": 1,
     "redirect.local-check": 1,
     "ssrf.dns-rebinding": 1,
@@ -7013,6 +7430,7 @@
     "authz.idor": 1
    },
    "관계를": {
+    "assume.scope-level": 1,
     "logic.info-exposure": 1,
     "path.traversal": 1
    },
@@ -7059,6 +7477,9 @@
    "관점이다": {
     "validation.incomplete-fix": 1
    },
+   "관행으로": {
+    "assume.procedure": 1
+   },
    "교차": {
     "authz.scope-confusion": 1
    },
@@ -7084,7 +7505,19 @@
     "validation.prefix-suffix": 1,
     "validation.regex-anchor": 1
    },
+   "구별되지": {
+    "assume.indistinguishable": 5
+   },
    "구분": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 4,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -7179,6 +7612,9 @@
    "구분되는": {
     "crypto.mode-and-key": 1
    },
+   "구분에": {
+    "assume.uniqueness": 1
+   },
    "구분은": {
     "config.secrets": 1
    },
@@ -7197,6 +7633,9 @@
    },
    "구분자로": {
     "validation.prefix-suffix": 1
+   },
+   "구분자만": {
+    "assume.uniqueness": 1
    },
    "구분하고": {
     "code.eval": 1
@@ -7245,6 +7684,9 @@
    "구체": {
     "deser.polymorphic": 1
    },
+   "구체적": {
+    "assume.procedure": 1
+   },
    "구체적으로": {
     "validation.check-use-mismatch": 1
    },
@@ -7254,6 +7696,9 @@
    "구현": {
     "config.tls-verify": 1,
     "xxe.partial-hardening": 4
+   },
+   "구현과": {
+    "assume.procedure": 1
    },
    "구현의": {
     "deser.polymorphic": 1
@@ -7267,7 +7712,14 @@
    "권고": {
     "validation.incomplete-fix": 1
    },
+   "권고의": {
+    "assume.procedure": 1
+   },
    "권한": {
+    "assume.indistinguishable": 1,
+    "assume.permission-implies": 4,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
     "authn.identity-source": 1,
     "authn.session": 1,
     "authz.idor": 3,
@@ -7294,7 +7746,11 @@
     "xss.raw-output": 1
    },
    "권한과": {
+    "assume.permission-implies": 1,
     "path.symlink": 1
+   },
+   "권한만으로": {
+    "assume.permission-implies": 1
    },
    "권한별": {
     "logic.info-exposure": 1
@@ -7303,6 +7759,7 @@
     "logic.prototype-pollution": 1
    },
    "권한으로": {
+    "assume.permission-implies": 1,
     "authz.scope-confusion": 1,
     "deser.config-objects": 1,
     "memory.unchecked-return": 1,
@@ -7315,6 +7772,8 @@
     "native.privileged-files": 1
    },
    "권한을": {
+    "assume.permission-implies": 1,
+    "assume.scope-level": 1,
     "authn.identity-source": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
@@ -7324,10 +7783,13 @@
     "sqli.second-order": 1
    },
    "권한의": {
+    "assume.permission-implies": 1,
     "authz.missing-check": 1,
     "path.symlink": 1
    },
    "권한이": {
+    "assume.permission-implies": 6,
+    "assume.uniqueness": 1,
     "code.jndi-lookup": 1,
     "logic.info-exposure": 1,
     "memory.unchecked-return": 1,
@@ -7346,10 +7808,20 @@
     "xxe.partial-hardening": 1
    },
    "규칙이": {
+    "assume.uniqueness": 1,
     "cmdi.shell-string": 1,
     "logic.numeric-rules": 5
    },
    "그": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.session": 1,
     "authn.signature": 1,
@@ -7406,13 +7878,17 @@
     "authz.missing-check": 1
    },
    "그것을": {
+    "assume.order-state": 1,
+    "assume.procedure": 1,
     "authz.state-bypass": 1
    },
    "그것이": {
+    "assume.identifier-origin": 1,
     "code.eval": 1,
     "code.reflection": 1
    },
    "그대로": {
+    "assume.procedure": 1,
     "authn.session": 1,
     "config.cors": 1,
     "config.secrets": 1,
@@ -7470,6 +7946,9 @@
     "authz.mass-assignment": 1,
     "logic.info-exposure": 1
    },
+   "그쪽이": {
+    "assume.permission-implies": 1
+   },
    "근거": {
     "authn.identity-source": 1,
     "logic.trust-of-client": 1,
@@ -7491,7 +7970,11 @@
    "글자를": {
     "validation.prefix-suffix": 1
    },
+   "글자씩인지": {
+    "assume.indistinguishable": 1
+   },
    "금액": {
+    "assume.value-meaning": 1,
     "authz.mass-assignment": 1,
     "logic.numeric-rules": 9,
     "logic.trust-of-client": 1
@@ -7500,10 +7983,14 @@
     "logic.numeric-rules": 1
    },
    "금지된": {
+    "assume.permission-implies": 1,
     "validation.check-use-mismatch": 1
    },
    "금지어가": {
     "validation.prefix-suffix": 1
+   },
+   "기계": {
+    "assume.order-state": 4
    },
    "기능": {
     "authz.idor": 1,
@@ -7529,7 +8016,11 @@
     "native.binary-hardening": 1,
     "xss.file-content": 1
    },
+   "기대하는": {
+    "assume.value-meaning": 1
+   },
    "기대한": {
+    "assume.value-meaning": 1,
     "sqli.nosql-operator": 1
    },
    "기록": {
@@ -7638,6 +8129,8 @@
     "dos.redos": 1
    },
    "길이": {
+    "assume.indistinguishable": 1,
+    "assume.value-meaning": 3,
     "authn.recovery": 1,
     "crypto.mode-and-key": 3,
     "crypto.weak-hash-integrity": 4,
@@ -7663,6 +8156,7 @@
     "memory.integer": 1
    },
    "길이에": {
+    "assume.value-meaning": 1,
     "dos.redos": 5
    },
    "길이와": {
@@ -7693,6 +8187,9 @@
    "까지의": {
     "xss.dom": 1
    },
+   "깨는": {
+    "assume.procedure": 1
+   },
    "깨는지는": {
     "validation.check-use-mismatch": 1
    },
@@ -7709,6 +8206,7 @@
     "ssrf.ip-encoding": 1
    },
    "꺼낸": {
+    "assume.identifier-origin": 1,
     "sqli.second-order": 1
    },
    "꺼져": {
@@ -7722,6 +8220,12 @@
    },
    "껐거나": {
     "config.csrf": 1
+   },
+   "꼴을": {
+    "assume.value-meaning": 1
+   },
+   "꼴이라고": {
+    "assume.value-meaning": 1
    },
    "끄고": {
     "xxe.partial-hardening": 1
@@ -7749,6 +8253,7 @@
     "authn.token-verify": 1
    },
    "끝": {
+    "assume.value-meaning": 1,
     "path.upload": 1
    },
    "끝까지": {
@@ -7756,11 +8261,15 @@
     "deser.native": 1,
     "dos.decompression": 1
    },
+   "끝나": {
+    "assume.order-state": 1
+   },
    "끝나고": {
     "memory.lifetime": 1,
     "validation.prefix-suffix": 1
    },
    "끝나는": {
+    "assume.indistinguishable": 1,
     "validation.fail-open": 1
    },
    "끝나는지": {
@@ -7770,9 +8279,21 @@
    "끝나지": {
     "dos.algorithmic": 1
    },
+   "끝난": {
+    "assume.order-state": 1
+   },
    "끝난다": {
     "validation.fail-open": 1,
     "validation.prefix-suffix": 1
+   },
+   "끝났는가": {
+    "assume.procedure": 1
+   },
+   "끝났다고": {
+    "assume.order-state": 1
+   },
+   "끝낸다": {
+    "assume.scope-level": 1
    },
    "끝의": {
     "ssrf.url-parse-diff": 4
@@ -7826,6 +8347,9 @@
     "race.check-then-act": 5
    },
    "나열하고": {
+    "assume.caller-checked": 1,
+    "assume.indistinguishable": 1,
+    "assume.scope-level": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
     "logic.graphql": 1,
@@ -7838,6 +8362,7 @@
     "xxe.partial-hardening": 1
    },
    "나열하라": {
+    "assume.procedure": 1,
     "authz.missing-check": 1,
     "deser.allowlist": 1,
     "deser.native": 1,
@@ -7859,6 +8384,9 @@
    },
    "나오면": {
     "validation.fail-open": 1
+   },
+   "나온다": {
+    "assume.procedure": 1
    },
    "나중에": {
     "code.ssti": 1,
@@ -7912,7 +8440,12 @@
     "memory.bounds": 1
    },
    "남의": {
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
     "authz.idor": 5
+   },
+   "남이": {
+    "assume.uniqueness": 1
    },
    "낮다": {
     "crypto.timing-compare": 1
@@ -7938,7 +8471,11 @@
     "xss.raw-output": 1
    },
    "내": {
+    "assume.scope-level": 1,
     "authn.recovery": 1
+   },
+   "내가": {
+    "assume.scope-level": 1
    },
    "내놓을": {
     "native.download-exec": 1
@@ -7953,6 +8490,12 @@
    "내려가지": {
     "memory.unchecked-return": 1
    },
+   "내려받기": {
+    "assume.permission-implies": 4
+   },
+   "내려받기가": {
+    "assume.permission-implies": 1
+   },
    "내려받는": {
     "native.download-exec": 1
    },
@@ -7961,6 +8504,9 @@
    },
    "내려받은": {
     "native.download-exec": 1
+   },
+   "내려받음": {
+    "assume.permission-implies": 1
    },
    "내려주거나": {
     "xss.file-content": 1
@@ -7977,6 +8523,7 @@
     "memory.unchecked-return": 1
    },
    "내보내기": {
+    "assume.permission-implies": 4,
     "authz.idor": 1
    },
    "내보내면": {
@@ -7987,6 +8534,8 @@
     "memory.lifetime": 1
    },
    "내부": {
+    "assume.caller-checked": 3,
+    "assume.identifier-origin": 1,
     "authn.identity-source": 1,
     "authn.token-verify": 1,
     "code.reflection": 1,
@@ -8061,6 +8610,7 @@
     "ssrf.url-parse-diff": 1
    },
    "넘기는": {
+    "assume.caller-checked": 1,
     "code.ssti": 1,
     "memory.format-string": 1,
     "sqli.identifier": 1
@@ -8070,6 +8620,7 @@
     "sqli.concat": 1
    },
    "넘긴다": {
+    "assume.procedure": 1,
     "cmdi.template-to-shell": 1,
     "memory.format-string": 1
    },
@@ -8116,6 +8667,9 @@
     "native.shell-quoting": 1,
     "xss.raw-output": 5
    },
+   "넣는다고": {
+    "assume.identifier-origin": 1
+   },
    "넣는지": {
     "sqli.concat": 1
    },
@@ -8126,6 +8680,7 @@
     "validation.incomplete-fix": 1
    },
    "넣었을": {
+    "assume.value-meaning": 1,
     "authn.recovery": 1,
     "authn.token-verify": 1,
     "authz.idor": 1,
@@ -8210,9 +8765,11 @@
     "authz.idor": 1
    },
    "놓친다": {
+    "assume.procedure": 1,
     "authz.missing-check": 1
    },
    "누가": {
+    "assume.procedure": 1,
     "native.shell-quoting": 1,
     "path.symlink": 1,
     "sqli.second-order": 1
@@ -8222,6 +8779,12 @@
    },
    "누구에게": {
     "memory.lifetime": 1
+   },
+   "누구의": {
+    "assume.procedure": 1
+   },
+   "누구인지": {
+    "assume.identifier-origin": 1
    },
    "누락": {
     "authn.session": 1,
@@ -8257,6 +8820,8 @@
     "validation.type-confusion": 1
    },
    "는": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "cmdi.shell-string": 1,
@@ -8276,6 +8841,9 @@
    "늘거나": {
     "native.shell-quoting": 1
    },
+   "늘어남": {
+    "assume.value-meaning": 1
+   },
    "능력": {
     "config.debug-exposure": 1
    },
@@ -8292,6 +8860,7 @@
     "validation.incomplete-denylist": 1
    },
    "다루는": {
+    "assume.permission-implies": 1,
     "authz.missing-check": 1,
     "path.symlink": 1,
     "sqli.escape-insufficient": 1,
@@ -8311,7 +8880,17 @@
     "validation.check-use-mismatch": 5,
     "xss.sanitizer-bypass": 1
    },
+   "다르면": {
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1
+   },
    "다른": {
+    "assume.caller-checked": 4,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.permission-implies": 6,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.recovery": 1,
     "authn.session": 1,
     "authn.token-verify": 1,
@@ -8396,6 +8975,7 @@
     "redirect.header-injection": 1
    },
    "다시": {
+    "assume.order-state": 1,
     "authn.signature": 1,
     "cmdi.template-to-shell": 1,
     "code.ssti": 1,
@@ -8421,6 +9001,9 @@
     "xss.sanitizer-bypass": 1,
     "xss.wrong-context": 1
    },
+   "다음을": {
+    "assume.value-meaning": 1
+   },
    "다이얼": {
     "ssrf.dns-rebinding": 1
    },
@@ -8442,11 +9025,13 @@
     "sqli.nosql-operator": 1
    },
    "단계": {
+    "assume.order-state": 3,
     "authz.state-bypass": 9,
     "logic.trust-of-client": 3,
     "validation.fail-open": 1
    },
    "단계가": {
+    "assume.order-state": 1,
     "authz.state-bypass": 1,
     "redirect.local-check": 1
    },
@@ -8454,6 +9039,8 @@
     "authz.state-bypass": 1
    },
    "단계를": {
+    "assume.order-state": 1,
+    "assume.procedure": 1,
     "authz.state-bypass": 1,
     "cmdi.template-to-shell": 1,
     "native.ci-pipeline": 1
@@ -8468,8 +9055,13 @@
     "native.shell-quoting": 4
    },
    "단위": {
+    "assume.procedure": 1,
+    "assume.value-meaning": 3,
     "authz.idor": 3,
     "logic.graphql": 4
+   },
+   "단위다": {
+    "assume.value-meaning": 1
    },
    "단위라": {
     "deser.allowlist": 1
@@ -8478,6 +9070,9 @@
     "logic.prototype-pollution": 1,
     "redirect.local-check": 1
    },
+   "단위에": {
+    "assume.value-meaning": 5
+   },
    "단위인지": {
     "logic.graphql": 1
    },
@@ -8485,8 +9080,14 @@
     "crypto.password-storage": 1,
     "native.privileged-files": 1
    },
+   "닫는다": {
+    "assume.procedure": 1
+   },
    "닫힘이다": {
     "validation.fail-open": 1
+   },
+   "달라지는지": {
+    "assume.value-meaning": 1
    },
    "달렸다": {
     "dos.algorithmic": 1
@@ -8571,6 +9172,7 @@
     "xss.dom": 1
    },
    "닿는지": {
+    "assume.caller-checked": 1,
     "dos.unbounded-size": 1
    },
    "닿는지는": {
@@ -8609,6 +9211,10 @@
     "memory.unchecked-return": 1
    },
    "대상": {
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
     "cmdi.template-to-shell": 1,
@@ -8627,15 +9233,33 @@
     "deser.config-objects": 1,
     "native.download-exec": 1
    },
+   "대상도": {
+    "assume.scope-level": 5
+   },
+   "대상만": {
+    "assume.uniqueness": 1
+   },
+   "대상에": {
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.scope-level": 1
+   },
    "대상에서": {
     "validation.order-of-checks": 1
    },
    "대상을": {
+    "assume.permission-implies": 1,
     "authn.token-verify": 1,
     "code.jndi-lookup": 1,
     "redirect.open": 5
    },
+   "대상의": {
+    "assume.procedure": 1
+   },
    "대상이": {
+    "assume.order-state": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
     "authz.idor": 1,
     "code.eval": 1,
     "config.csrf": 1,
@@ -8652,6 +9276,8 @@
     "validation.order-of-checks": 1
    },
    "대소문자": {
+    "assume.uniqueness": 4,
+    "assume.value-meaning": 4,
     "code.jndi-lookup": 1,
     "ssrf.url-parse-diff": 1,
     "validation.check-use-mismatch": 1,
@@ -8665,8 +9291,14 @@
    "대소문자를": {
     "validation.incomplete-denylist": 1
    },
+   "대소문자만": {
+    "assume.value-meaning": 1
+   },
    "대시로": {
     "cmdi.argument": 3
+   },
+   "대신": {
+    "assume.value-meaning": 1
    },
    "대안": {
     "dos.redos": 4,
@@ -8726,6 +9358,8 @@
     "authn.token-verify": 1
    },
    "대한": {
+    "assume.order-state": 5,
+    "assume.value-meaning": 5,
     "code.reflection": 1,
     "dos.algorithmic": 1,
     "memory.bounds": 1,
@@ -8745,6 +9379,7 @@
     "memory.lifetime": 3
    },
    "더": {
+    "assume.permission-implies": 1,
     "cmdi.shell-string": 1,
     "validation.incomplete-denylist": 1
    },
@@ -8762,6 +9397,9 @@
    },
    "덮는": {
     "authn.signature": 1
+   },
+   "덮는다는": {
+    "assume.permission-implies": 5
    },
    "덮는데": {
     "authn.signature": 1
@@ -8790,6 +9428,7 @@
     "redirect.local-check": 1
    },
    "데": {
+    "assume.identifier-origin": 1,
     "crypto.weak-random": 1
    },
    "데몬": {
@@ -8829,12 +9468,14 @@
     "code.eval": 1
    },
    "도구가": {
+    "assume.procedure": 1,
     "code.eval": 1
    },
    "도구는": {
     "native.binary-hardening": 1
    },
    "도는": {
+    "assume.indistinguishable": 1,
     "native.privileged-files": 1
    },
    "도는지": {
@@ -8899,6 +9540,7 @@
     "validation.incomplete-denylist": 1
    },
    "동작": {
+    "assume.procedure": 1,
     "config.csrf": 1,
     "config.tls-verify": 1,
     "logic.graphql": 1,
@@ -8907,13 +9549,22 @@
     "validation.fail-open": 1,
     "xxe.indirect": 1
    },
+   "동작과": {
+    "assume.procedure": 1
+   },
+   "동작까지": {
+    "assume.permission-implies": 5
+   },
    "동작마다": {
+    "assume.procedure": 1,
     "authz.scope-confusion": 1
    },
    "동작에": {
+    "assume.permission-implies": 1,
     "authz.missing-check": 1
    },
    "동작을": {
+    "assume.permission-implies": 1,
     "ssrf.path-injection": 1
    },
    "동작이": {
@@ -8944,11 +9595,15 @@
     "path.traversal": 1
    },
    "되는": {
+    "assume.uniqueness": 1,
     "authz.mass-assignment": 1,
     "path.zip-slip": 1,
     "validation.check-use-mismatch": 1,
     "validation.partial-coverage": 1,
     "validation.type-confusion": 1
+   },
+   "되는가": {
+    "assume.order-state": 1
    },
    "되는데": {
     "validation.prefix-suffix": 1
@@ -8989,10 +9644,15 @@
     "path.traversal": 1
    },
    "됨": {
+    "assume.value-meaning": 1,
     "memory.lifetime": 5,
     "memory.unchecked-return": 1
    },
    "두": {
+    "assume.caller-checked": 3,
+    "assume.order-state": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
     "authz.scope-confusion": 1,
     "cmdi.template-to-shell": 6,
     "dos.redos": 1,
@@ -9009,10 +9669,22 @@
     "race.async-state": 1,
     "xxe.partial-hardening": 1
    },
+   "둘": {
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1
+   },
+   "둘의": {
+    "assume.scope-level": 1
+   },
    "둘이": {
     "authz.scope-confusion": 1
    },
+   "둠": {
+    "assume.uniqueness": 1
+   },
    "뒤": {
+    "assume.order-state": 1,
+    "assume.scope-level": 1,
     "cmdi.template-to-shell": 1,
     "crypto.timing-compare": 1,
     "memory.lifetime": 1,
@@ -9024,6 +9696,7 @@
     "validation.type-confusion": 1
    },
    "뒤에": {
+    "assume.identifier-origin": 1,
     "authn.session": 1,
     "cmdi.argument": 1,
     "native.shell-quoting": 1,
@@ -9041,6 +9714,9 @@
    "뒤에도": {
     "authn.session": 1,
     "memory.lifetime": 1
+   },
+   "뒤에만": {
+    "assume.procedure": 1
    },
    "뒤에서만": {
     "authn.identity-source": 1
@@ -9076,14 +9752,20 @@
    "드라이브": {
     "path.traversal": 1
    },
+   "드러나는": {
+    "assume.indistinguishable": 1
+   },
    "드러나는지": {
+    "assume.indistinguishable": 1,
     "authn.recovery": 1
    },
    "드러난다": {
+    "assume.indistinguishable": 1,
     "crypto.timing-compare": 1,
     "validation.fail-open": 1
    },
    "든": {
+    "assume.scope-level": 1,
     "ssrf.ip-encoding": 1
    },
    "들어": {
@@ -9096,7 +9778,15 @@
     "redirect.header-injection": 6,
     "sqli.nosql-operator": 1
    },
+   "들어가거나": {
+    "assume.uniqueness": 1
+   },
+   "들어가고": {
+    "assume.uniqueness": 1
+   },
    "들어가는": {
+    "assume.identifier-origin": 1,
+    "assume.uniqueness": 1,
     "authz.mass-assignment": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
@@ -9110,6 +9800,7 @@
     "ssrf.path-injection": 1
    },
    "들어가는지": {
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "path.upload": 1,
@@ -9120,6 +9811,9 @@
    },
    "들어가면": {
     "code.eval": 1
+   },
+   "들어가지": {
+    "assume.uniqueness": 1
    },
    "들어간": {
     "validation.incomplete-fix": 1
@@ -9211,6 +9905,7 @@
     "ssrf.dns-rebinding": 1
    },
    "따라가라": {
+    "assume.caller-checked": 1,
     "authz.mass-assignment": 1,
     "config.cors": 1,
     "deser.polymorphic": 1,
@@ -9255,6 +9950,10 @@
     "sqli.escape-insufficient": 1
    },
    "때": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.token-verify": 1,
     "authz.idor": 1,
@@ -9311,11 +10010,16 @@
    "떠올린다": {
     "validation.incomplete-denylist": 1
    },
+   "떨어졌다": {
+    "assume.procedure": 1
+   },
    "또": {
     "cmdi.template-to-shell": 1,
     "sqli.escape-insufficient": 1
    },
    "또는": {
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
     "authn.recovery": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
@@ -9323,10 +10027,14 @@
     "validation.check-use-mismatch": 1,
     "xxe.default-parser": 1
    },
+   "뜻": {
+    "assume.value-meaning": 5
+   },
    "뜻으로": {
     "crypto.mode-and-key": 1
    },
    "뜻의": {
+    "assume.value-meaning": 1,
     "validation.incomplete-denylist": 1,
     "validation.partial-coverage": 1
    },
@@ -9341,17 +10049,21 @@
     "redirect.open": 1
    },
    "라우트에": {
+    "assume.caller-checked": 1,
     "authz.missing-check": 1
    },
    "라우팅": {
     "xss.dom": 4
    },
    "라이브러리": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
     "path.traversal": 1,
     "ssrf.ip-encoding": 1,
     "xxe.indirect": 1
    },
    "라이브러리가": {
+    "assume.uniqueness": 1,
     "xxe.indirect": 1
    },
    "라이브러리를": {
@@ -9402,6 +10114,7 @@
     "code.ssti": 1
    },
    "로": {
+    "assume.procedure": 1,
     "authn.signature": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
@@ -9461,6 +10174,7 @@
     "config.secrets": 3
    },
    "로그인": {
+    "assume.indistinguishable": 3,
     "authn.session": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
@@ -9523,6 +10237,9 @@
     "dos.decompression": 1
    },
    "를": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authn.identity-source": 1,
     "authn.session": 1,
     "authn.signature": 1,
@@ -9616,10 +10333,13 @@
     "redirect.host-header": 1
    },
    "링크로": {
+    "assume.uniqueness": 1,
     "path.symlink": 1,
     "race.file-toctou": 1
    },
    "링크를": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
     "path.symlink": 1,
     "path.zip-slip": 1
    },
@@ -9686,6 +10406,7 @@
     "xxe.partial-hardening": 1
    },
    "만드는": {
+    "assume.uniqueness": 1,
     "deser.polymorphic": 1,
     "path.zip-slip": 1,
     "redirect.host-header": 1,
@@ -9706,6 +10427,8 @@
     "xxe.default-parser": 1
    },
    "만든다": {
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
     "authn.recovery": 1,
     "crypto.weak-random": 1,
     "deser.config-objects": 5,
@@ -9728,6 +10451,8 @@
     "deser.polymorphic": 1
    },
    "만들어": {
+    "assume.permission-implies": 1,
+    "assume.uniqueness": 1,
     "crypto.weak-hash-integrity": 1,
     "redirect.local-check": 1,
     "validation.regex-anchor": 1
@@ -9751,6 +10476,9 @@
    },
    "만료와": {
     "authn.recovery": 1
+   },
+   "만으로": {
+    "assume.scope-level": 1
    },
    "많다": {
     "ssrf.ip-encoding": 1
@@ -9777,13 +10505,23 @@
     "validation.regex-anchor": 1
    },
    "맞는": {
+    "assume.permission-implies": 1,
     "sqli.escape-insufficient": 1
    },
    "맞는가": {
     "crypto.weak-hash-integrity": 1
    },
+   "맞다": {
+    "assume.procedure": 1
+   },
+   "맞으면": {
+    "assume.scope-level": 5
+   },
    "맞지": {
     "xss.wrong-context": 5
+   },
+   "맞추는지": {
+    "assume.value-meaning": 1
    },
    "맞출": {
     "dos.redos": 1
@@ -9793,6 +10531,9 @@
    },
    "맞춰야": {
     "validation.order-of-checks": 1
+   },
+   "맞히기": {
+    "assume.procedure": 1
    },
    "맞히는": {
     "crypto.weak-random": 1
@@ -9845,6 +10586,9 @@
     "code.reflection": 1
    },
    "먼저": {
+    "assume.order-state": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
     "crypto.timing-compare": 1,
     "path.zip-slip": 1
    },
@@ -9884,6 +10628,7 @@
     "validation.partial-coverage": 1
    },
    "메시지": {
+    "assume.indistinguishable": 3,
     "authn.signature": 1,
     "code.jndi-lookup": 3,
     "deser.native": 4,
@@ -9896,6 +10641,7 @@
     "logic.info-exposure": 1
    },
    "메시지는": {
+    "assume.indistinguishable": 1,
     "validation.order-of-checks": 1
    },
    "메시지를": {
@@ -9907,6 +10653,7 @@
     "xss.raw-output": 1
    },
    "메일": {
+    "assume.indistinguishable": 1,
     "redirect.header-injection": 4,
     "redirect.host-header": 1
    },
@@ -9926,7 +10673,11 @@
    "메타문자를": {
     "cmdi.template-to-shell": 1
    },
+   "멤버": {
+    "assume.scope-level": 3
+   },
    "멱등": {
+    "assume.order-state": 3,
     "race.check-then-act": 4
    },
    "면": {
@@ -9989,6 +10740,9 @@
     "ssrf.dns-rebinding": 1,
     "validation.incomplete-fix": 1,
     "xxe.partial-hardening": 1
+   },
+   "모두에게": {
+    "assume.uniqueness": 1
    },
    "모듈": {
     "code.eval": 1,
@@ -10085,6 +10839,9 @@
    "목록이나": {
     "validation.incomplete-denylist": 1
    },
+   "목적": {
+    "assume.procedure": 1
+   },
    "못": {
     "authn.identity-source": 1,
     "authn.signature": 1,
@@ -10093,6 +10850,9 @@
     "code.eval": 1,
     "native.binary-hardening": 1,
     "native.ci-pipeline": 1
+   },
+   "못하면": {
+    "assume.procedure": 1
    },
    "무결성": {
     "crypto.mode-and-key": 1,
@@ -10115,6 +10875,9 @@
    },
    "무력화된다": {
     "redirect.local-check": 1
+   },
+   "무리한": {
+    "assume.procedure": 1
    },
    "무방비가": {
     "xxe.partial-hardening": 1
@@ -10146,6 +10909,10 @@
     "memory.unchecked-return": 1
    },
    "무엇이": {
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "path.zip-slip": 1,
     "validation.order-of-checks": 1
    },
@@ -10171,6 +10938,9 @@
    "무효가": {
     "validation.check-use-mismatch": 1
    },
+   "무효로": {
+    "assume.order-state": 1
+   },
    "무효화": {
     "authn.session": 1
    },
@@ -10179,6 +10949,12 @@
    },
    "묶기": {
     "path.zip-slip": 1
+   },
+   "묶여": {
+    "assume.scope-level": 1
+   },
+   "묶음의": {
+    "assume.caller-checked": 1
    },
    "묶이지": {
     "authz.idor": 1
@@ -10223,6 +10999,7 @@
     "code.ssti": 1
    },
    "문서": {
+    "assume.permission-implies": 1,
     "authz.idor": 1,
     "config.secrets": 1,
     "xxe.default-parser": 1,
@@ -10252,6 +11029,7 @@
     "sqli.escape-insufficient": 4
    },
    "문자열": {
+    "assume.value-meaning": 1,
     "authn.token-verify": 1,
     "cmdi.shell-string": 4,
     "code.eval": 1,
@@ -10271,6 +11049,9 @@
     "validation.type-confusion": 7,
     "xss.raw-output": 1,
     "xss.sanitizer-bypass": 1
+   },
+   "문자열과": {
+    "assume.value-meaning": 1
    },
    "문자열로": {
     "redirect.local-check": 1,
@@ -10308,6 +11089,9 @@
     "ssrf.ip-encoding": 1,
     "xxe.partial-hardening": 1
    },
+   "문자열이다": {
+    "assume.value-meaning": 1
+   },
    "문자열이라": {
     "sqli.nosql-operator": 1
    },
@@ -10321,16 +11105,29 @@
    "문장": {
     "race.check-then-act": 1
    },
+   "문장씩": {
+    "assume.procedure": 1
+   },
+   "문장으로": {
+    "assume.permission-implies": 1
+   },
    "문제": {
     "code.ssti": 1,
     "logic.graphql": 5
    },
    "문제가": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.value-meaning": 1,
     "crypto.password-storage": 1,
     "ssrf.dns-rebinding": 1,
     "validation.incomplete-denylist": 1
    },
    "문제는": {
+    "assume.uniqueness": 1,
     "sqli.escape-insufficient": 1
    },
    "문제라": {
@@ -10382,11 +11179,18 @@
     "ssrf.path-injection": 1
    },
    "믿고": {
+    "assume.procedure": 1,
     "memory.bounds": 1,
     "sqli.second-order": 1,
     "validation.order-of-checks": 1
    },
+   "믿는": {
+    "assume.identifier-origin": 1
+   },
    "믿는다": {
+    "assume.order-state": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.session": 1,
     "authn.signature": 1,
     "crypto.mode-and-key": 1,
@@ -10397,10 +11201,44 @@
     "dos.decompression": 1,
     "path.upload": 1
    },
+   "믿은": {
+    "assume.identifier-origin": 1
+   },
+   "믿을": {
+    "assume.procedure": 1
+   },
+   "믿음": {
+    "assume.caller-checked": 5,
+    "assume.identifier-origin": 5,
+    "assume.indistinguishable": 5,
+    "assume.order-state": 5,
+    "assume.permission-implies": 5,
+    "assume.procedure": 4,
+    "assume.scope-level": 5,
+    "assume.uniqueness": 5,
+    "assume.value-meaning": 5
+   },
+   "믿음마다": {
+    "assume.procedure": 1
+   },
+   "믿음부터": {
+    "assume.procedure": 1
+   },
+   "믿음을": {
+    "assume.procedure": 6
+   },
+   "믿지": {
+    "assume.caller-checked": 1
+   },
    "바깥": {
     "validation.order-of-checks": 1
    },
+   "바꾸기": {
+    "assume.order-state": 1
+   },
    "바꾸는": {
+    "assume.identifier-origin": 1,
+    "assume.order-state": 1,
     "config.csrf": 1,
     "race.check-then-act": 1,
     "sqli.escape-insufficient": 1
@@ -10428,6 +11266,7 @@
     "xss.wrong-context": 1
    },
    "바꿔": {
+    "assume.identifier-origin": 1,
     "logic.trust-of-client": 1
    },
    "바뀌거나": {
@@ -10440,6 +11279,7 @@
     "path.symlink": 1
    },
    "바뀌지": {
+    "assume.uniqueness": 5,
     "config.secrets": 1
    },
    "바뀐다": {
@@ -10448,6 +11288,9 @@
     "memory.integer": 1,
     "race.async-state": 5,
     "ssrf.dns-rebinding": 1
+   },
+   "바로": {
+    "assume.order-state": 1
    },
    "바이너리": {
     "native.binary-hardening": 1
@@ -10508,7 +11351,11 @@
     "path.upload": 1,
     "path.zip-slip": 1
    },
+   "밖에서": {
+    "assume.indistinguishable": 5
+   },
    "밖으로": {
+    "assume.caller-checked": 1,
     "path.traversal": 5
    },
    "밖의": {
@@ -10578,6 +11425,7 @@
     "validation.order-of-checks": 1
    },
    "받는": {
+    "assume.value-meaning": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "logic.prototype-pollution": 1,
@@ -10592,6 +11440,9 @@
     "native.binary-hardening": 1,
     "path.symlink": 1
    },
+   "받아도": {
+    "assume.identifier-origin": 1
+   },
    "받아들인다": {
     "authn.token-verify": 5
    },
@@ -10602,6 +11453,9 @@
     "deser.config-objects": 1,
     "xxe.default-parser": 1,
     "xxe.indirect": 1
+   },
+   "받음": {
+    "assume.uniqueness": 1
    },
    "발급": {
     "authz.state-bypass": 1
@@ -10622,6 +11476,7 @@
     "authz.state-bypass": 1
    },
    "발송": {
+    "assume.indistinguishable": 1,
     "redirect.header-injection": 1
    },
    "밝혀라": {
@@ -10647,6 +11502,9 @@
    "방금": {
     "deser.config-objects": 1,
     "race.file-toctou": 1
+   },
+   "방법을": {
+    "assume.procedure": 1
    },
    "방식": {
     "authn.recovery": 1,
@@ -10699,6 +11557,7 @@
     "sqli.identifier": 5
    },
    "배열": {
+    "assume.value-meaning": 4,
     "cmdi.shell-string": 1,
     "code.eval": 1,
     "deser.allowlist": 4,
@@ -10718,6 +11577,7 @@
     "sqli.identifier": 1
    },
    "배열을": {
+    "assume.value-meaning": 1,
     "sqli.identifier": 1
    },
    "배열의": {
@@ -10797,6 +11657,7 @@
     "memory.bounds": 1
    },
    "번": {
+    "assume.order-state": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 6,
     "code.ssti": 1,
@@ -10804,6 +11665,9 @@
     "race.check-then-act": 1,
     "ssrf.dns-rebinding": 1,
     "validation.incomplete-denylist": 1
+   },
+   "번만": {
+    "assume.order-state": 4
    },
    "번에": {
     "cmdi.template-to-shell": 1
@@ -10815,19 +11679,32 @@
     "validation.check-use-mismatch": 1
    },
    "번째": {
+    "assume.caller-checked": 3,
     "redirect.local-check": 1
    },
    "번째만": {
     "validation.partial-coverage": 4
    },
+   "번호": {
+    "assume.procedure": 1
+   },
    "번호로": {
+    "assume.identifier-origin": 1,
     "authz.idor": 1,
     "validation.prefix-suffix": 1
    },
+   "번호를": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1
+   },
    "번호와": {
+    "assume.permission-implies": 1,
     "validation.order-of-checks": 1
    },
    "범위": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.value-meaning": 4,
     "authn.signature": 4,
     "authz.idor": 1,
     "authz.scope-confusion": 7,
@@ -10837,6 +11714,7 @@
     "validation.order-of-checks": 1
    },
    "범위가": {
+    "assume.scope-level": 5,
     "authz.scope-confusion": 5
    },
    "범위는": {
@@ -10859,6 +11737,7 @@
     "memory.integer": 1
    },
    "범위의": {
+    "assume.permission-implies": 1,
     "authz.scope-confusion": 1
    },
    "벗어나": {
@@ -10868,6 +11747,7 @@
     "path.traversal": 1
    },
    "변경": {
+    "assume.permission-implies": 1,
     "authn.session": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
@@ -10880,6 +11760,9 @@
    },
    "변경에서": {
     "authn.session": 1
+   },
+   "변경이": {
+    "assume.order-state": 1
    },
    "변수": {
     "code.reflection": 3,
@@ -11015,8 +11898,25 @@
     "sqli.second-order": 1,
     "ssrf.url-parse-diff": 1
    },
+   "보고하지": {
+    "assume.procedure": 1
+   },
+   "보고한다": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1
+   },
    "보관하는": {
     "memory.lifetime": 1
+   },
+   "보기": {
+    "assume.permission-implies": 4
+   },
+   "보내": {
+    "assume.scope-level": 1,
+    "assume.value-meaning": 1
+   },
+   "보내거나": {
+    "assume.order-state": 1
    },
    "보내는": {
     "authz.mass-assignment": 1,
@@ -11028,11 +11928,14 @@
     "authn.signature": 1
    },
    "보내면": {
+    "assume.order-state": 1,
+    "assume.scope-level": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1,
     "redirect.local-check": 1
    },
    "보낸": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 5,
     "authn.signature": 1,
     "logic.numeric-rules": 4,
@@ -11046,7 +11949,11 @@
    "보낼": {
     "dos.unbounded-size": 1
    },
+   "보냄": {
+    "assume.identifier-origin": 1
+   },
    "보냈을": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 1,
     "authz.scope-confusion": 1,
     "logic.trust-of-client": 1
@@ -11082,6 +11989,7 @@
     "validation.fail-open": 1
    },
    "보이는": {
+    "assume.order-state": 1,
     "deser.config-objects": 1,
     "xxe.indirect": 5
    },
@@ -11089,12 +11997,22 @@
     "xxe.indirect": 1
    },
    "보이지만": {
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
     "dos.algorithmic": 1
+   },
+   "보인다": {
+    "assume.caller-checked": 1,
+    "assume.indistinguishable": 1
+   },
+   "보장": {
+    "assume.procedure": 1
    },
    "보장을": {
     "sqli.nosql-operator": 1
    },
    "보장하는": {
+    "assume.procedure": 6,
     "dos.algorithmic": 1,
     "race.check-then-act": 1
    },
@@ -11102,6 +12020,7 @@
     "deser.native": 1
    },
    "보지": {
+    "assume.scope-level": 1,
     "sqli.second-order": 1,
     "ssrf.ip-encoding": 1,
     "validation.fail-open": 1
@@ -11166,6 +12085,7 @@
     "crypto.mode-and-key": 1
    },
    "본다": {
+    "assume.scope-level": 1,
     "authn.signature": 1,
     "authn.token-verify": 1,
     "cmdi.shell-string": 1,
@@ -11179,6 +12099,8 @@
     "xss.sanitizer-bypass": 1
    },
    "본문": {
+    "assume.identifier-origin": 4,
+    "assume.indistinguishable": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 3,
@@ -11190,10 +12112,12 @@
     "xss.wrong-context": 1
    },
    "본문에": {
+    "assume.scope-level": 1,
     "authz.missing-check": 1,
     "native.ci-pipeline": 1
    },
    "본문에서": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 1
    },
    "본문용": {
@@ -11217,6 +12141,15 @@
     "sqli.nosql-operator": 1
    },
    "볼": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -11314,6 +12247,9 @@
    "봉투만": {
     "validation.order-of-checks": 1
    },
+   "봐도": {
+    "assume.procedure": 1
+   },
    "봐야": {
     "crypto.mode-and-key": 1,
     "path.traversal": 1
@@ -11325,11 +12261,19 @@
     "logic.numeric-rules": 1
    },
    "부르는": {
+    "assume.caller-checked": 6,
+    "assume.procedure": 1,
     "native.binary-hardening": 1,
     "validation.incomplete-fix": 1
    },
    "부르는지": {
     "authz.idor": 1
+   },
+   "부르면": {
+    "assume.order-state": 1
+   },
+   "부름": {
+    "assume.caller-checked": 1
    },
    "부모": {
     "authz.idor": 1
@@ -11347,6 +12291,10 @@
     "validation.regex-anchor": 4
    },
    "부분만": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
     "authn.recovery": 1,
     "authn.session": 1,
     "authn.signature": 1,
@@ -11404,10 +12352,12 @@
     "validation.order-of-checks": 1
    },
    "부호": {
+    "assume.value-meaning": 3,
     "memory.bounds": 1,
     "memory.integer": 4
    },
    "분기": {
+    "assume.indistinguishable": 1,
     "authn.identity-source": 1,
     "logic.trust-of-client": 1,
     "validation.fail-open": 1
@@ -11415,8 +12365,20 @@
    "분기가": {
     "validation.order-of-checks": 1
    },
+   "분기를": {
+    "assume.indistinguishable": 1
+   },
+   "분기마다": {
+    "assume.indistinguishable": 1
+   },
+   "분기만": {
+    "assume.indistinguishable": 1
+   },
    "분기에": {
     "authn.identity-source": 1
+   },
+   "분기에서": {
+    "assume.indistinguishable": 1
    },
    "분기의": {
     "validation.fail-open": 1,
@@ -11472,6 +12434,11 @@
     "redirect.header-injection": 3
    },
    "불가": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "code.jndi-lookup": 1,
     "config.cors": 1,
     "crypto.weak-hash-integrity": 1,
@@ -11504,10 +12471,19 @@
    "불리언을": {
     "validation.type-confusion": 1
    },
+   "불린다": {
+    "assume.procedure": 1
+   },
+   "불린다고": {
+    "assume.order-state": 1
+   },
    "불변": {
     "deser.allowlist": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1
+   },
+   "불변식": {
+    "assume.procedure": 3
    },
    "불완전": {
     "config.secrets": 1,
@@ -11548,6 +12524,9 @@
    "붙인다": {
     "sqli.concat": 5
    },
+   "붙인다고": {
+    "assume.identifier-origin": 1
+   },
    "붙일": {
     "authn.session": 1
    },
@@ -11578,6 +12557,8 @@
     "xss.wrong-context": 4
    },
    "비교": {
+    "assume.identifier-origin": 1,
+    "assume.value-meaning": 1,
     "authn.signature": 9,
     "authz.idor": 1,
     "authz.missing-check": 1,
@@ -11595,6 +12576,8 @@
     "validation.type-confusion": 1
    },
    "비교가": {
+    "assume.indistinguishable": 1,
+    "assume.value-meaning": 1,
     "authz.idor": 1,
     "deser.allowlist": 1,
     "path.traversal": 1,
@@ -11602,6 +12585,9 @@
     "validation.incomplete-denylist": 1,
     "validation.partial-coverage": 1,
     "validation.prefix-suffix": 1
+   },
+   "비교나": {
+    "assume.identifier-origin": 1
    },
    "비교는": {
     "authn.signature": 1
@@ -11620,6 +12606,9 @@
     "validation.prefix-suffix": 1,
     "validation.type-confusion": 1
    },
+   "비교와": {
+    "assume.uniqueness": 1
+   },
    "비교의": {
     "crypto.timing-compare": 1
    },
@@ -11628,6 +12617,7 @@
     "validation.prefix-suffix": 1
    },
    "비교하라": {
+    "assume.permission-implies": 1,
     "authz.missing-check": 1,
     "ssrf.url-parse-diff": 1
    },
@@ -11637,7 +12627,11 @@
    "비교하지만": {
     "redirect.local-check": 1
    },
+   "비교한다": {
+    "assume.procedure": 1
+   },
    "비교해": {
+    "assume.identifier-origin": 1,
     "crypto.timing-compare": 1
    },
    "비대칭": {
@@ -11657,6 +12651,7 @@
     "crypto.weak-random": 1
    },
    "비밀값": {
+    "assume.indistinguishable": 1,
     "config.secrets": 1,
     "native.ci-pipeline": 4,
     "native.shell-quoting": 1
@@ -11664,12 +12659,17 @@
    "비밀값을": {
     "crypto.timing-compare": 5
    },
+   "비밀값의": {
+    "assume.indistinguishable": 1
+   },
    "비밀값이": {
     "config.secrets": 5,
     "native.ci-pipeline": 1,
     "validation.fail-open": 1
    },
    "비밀번호": {
+    "assume.indistinguishable": 4,
+    "assume.value-meaning": 1,
     "authn.recovery": 8,
     "authn.session": 1,
     "authz.state-bypass": 1,
@@ -11695,7 +12695,11 @@
    "비상수": {
     "authn.signature": 1
    },
+   "비싼": {
+    "assume.indistinguishable": 1
+   },
    "비어": {
+    "assume.value-meaning": 1,
     "authn.token-verify": 1,
     "config.csrf": 1,
     "validation.fail-open": 1
@@ -11733,6 +12737,7 @@
     "path.zip-slip": 1
    },
    "빈": {
+    "assume.value-meaning": 4,
     "authn.token-verify": 6,
     "native.shell-quoting": 1,
     "path.traversal": 1,
@@ -11752,6 +12757,9 @@
    "빠른": {
     "crypto.password-storage": 5
    },
+   "빠져": {
+    "assume.uniqueness": 1
+   },
    "빠져나오며": {
     "xss.wrong-context": 1
    },
@@ -11761,13 +12769,18 @@
    "빠져나왔을": {
     "redirect.header-injection": 1
    },
+   "빠지거나": {
+    "assume.uniqueness": 1
+   },
    "빠지는가": {
     "path.traversal": 1
    },
    "빠지는지": {
+    "assume.uniqueness": 1,
     "ssrf.ip-encoding": 1
    },
    "빠진": {
+    "assume.permission-implies": 1,
     "native.binary-hardening": 1,
     "xxe.default-parser": 1
    },
@@ -11786,6 +12799,9 @@
    "뺄셈": {
     "memory.integer": 1
    },
+   "뺐을": {
+    "assume.procedure": 1
+   },
    "뽑는": {
     "ssrf.url-parse-diff": 1
    },
@@ -11793,6 +12809,7 @@
     "ssrf.url-parse-diff": 1
    },
    "사람": {
+    "assume.identifier-origin": 1,
     "config.secrets": 1
    },
    "사람과": {
@@ -11803,6 +12820,15 @@
     "xss.raw-output": 1
    },
    "사례": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -11902,6 +12928,7 @@
     "crypto.password-storage": 1
    },
    "사용": {
+    "assume.order-state": 1,
     "authn.recovery": 1,
     "cmdi.shell-string": 1,
     "config.secrets": 1,
@@ -11942,6 +12969,9 @@
     "validation.check-use-mismatch": 1
    },
    "사용자": {
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 4,
+    "assume.uniqueness": 1,
     "authn.identity-source": 4,
     "authn.recovery": 3,
     "authz.idor": 1,
@@ -11963,6 +12993,7 @@
     "xss.sanitizer-bypass": 1
    },
    "사용자가": {
+    "assume.procedure": 1,
     "authz.mass-assignment": 1,
     "code.ssti": 1,
     "config.tls-verify": 1,
@@ -11988,6 +13019,7 @@
     "path.upload": 1
    },
    "사용자의": {
+    "assume.scope-level": 1,
     "authn.recovery": 1,
     "authz.idor": 1,
     "logic.info-exposure": 1,
@@ -12005,6 +13037,7 @@
     "ssrf.dns-rebinding": 1
    },
    "사이에": {
+    "assume.indistinguishable": 1,
     "path.symlink": 6,
     "race.async-state": 1,
     "race.check-then-act": 1,
@@ -12014,10 +13047,16 @@
     "sqli.concat": 1,
     "validation.check-use-mismatch": 1
    },
+   "사이트": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 4
+   },
    "사이트로": {
     "redirect.open": 1
    },
    "삭제": {
+    "assume.permission-implies": 1,
     "authz.missing-check": 1,
     "path.zip-slip": 1
    },
@@ -12063,6 +13102,12 @@
     "sqli.concat": 1,
     "xss.wrong-context": 3
    },
+   "상관없이": {
+    "assume.procedure": 1
+   },
+   "상당수는": {
+    "assume.procedure": 1
+   },
    "상대": {
     "cmdi.env-and-path": 4,
     "redirect.local-check": 3
@@ -12094,6 +13139,7 @@
     "sqli.second-order": 1
    },
    "상위": {
+    "assume.scope-level": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
     "code.reflection": 1,
@@ -12104,6 +13150,8 @@
     "validation.fail-open": 1
    },
    "상태": {
+    "assume.indistinguishable": 4,
+    "assume.order-state": 7,
     "authz.mass-assignment": 1,
     "authz.state-bypass": 9,
     "config.csrf": 8,
@@ -12116,11 +13164,21 @@
     "authz.state-bypass": 1,
     "race.async-state": 5
    },
+   "상태라고": {
+    "assume.order-state": 1
+   },
    "상태를": {
+    "assume.order-state": 1,
     "authz.state-bypass": 1,
     "config.csrf": 1,
     "memory.unchecked-return": 1,
     "race.check-then-act": 1
+   },
+   "상태만": {
+    "assume.procedure": 1
+   },
+   "상태에": {
+    "assume.order-state": 5
    },
    "상태에서": {
     "memory.unchecked-return": 1
@@ -12163,6 +13221,7 @@
     "validation.incomplete-fix": 1
    },
    "샌다": {
+    "assume.indistinguishable": 1,
     "deser.allowlist": 5
    },
    "샌드박스": {
@@ -12175,6 +13234,9 @@
    },
    "샌드박스나": {
     "code.eval": 1
+   },
+   "생기는": {
+    "assume.identifier-origin": 1
    },
    "생기지": {
     "ssrf.url-parse-diff": 1
@@ -12251,6 +13313,7 @@
     "authn.signature": 1
    },
    "서명을": {
+    "assume.identifier-origin": 1,
     "authn.token-verify": 1,
     "validation.order-of-checks": 1
    },
@@ -12262,6 +13325,7 @@
     "deser.native": 1
    },
    "서버": {
+    "assume.identifier-origin": 1,
     "authn.session": 1,
     "crypto.timing-compare": 1,
     "dos.redos": 1,
@@ -12278,6 +13342,8 @@
     "xxe.default-parser": 1
    },
    "서버가": {
+    "assume.identifier-origin": 5,
+    "assume.procedure": 1,
     "authn.identity-source": 1,
     "authz.mass-assignment": 1,
     "deser.native": 1,
@@ -12334,6 +13400,7 @@
     "authz.scope-confusion": 1
    },
    "섞이는지": {
+    "assume.identifier-origin": 1,
     "code.ssti": 1
    },
    "선언": {
@@ -12345,6 +13412,9 @@
    "선언한": {
     "dos.decompression": 1
    },
+   "선점": {
+    "assume.uniqueness": 3
+   },
    "선택": {
     "path.include": 1,
     "sqli.identifier": 1
@@ -12353,6 +13423,7 @@
     "dos.redos": 1
    },
    "설계상": {
+    "assume.permission-implies": 1,
     "authn.token-verify": 1
    },
    "설명하라": {
@@ -12363,6 +13434,7 @@
     "validation.check-use-mismatch": 1
    },
    "설정": {
+    "assume.procedure": 1,
     "authn.identity-source": 1,
     "authn.session": 1,
     "authz.missing-check": 1,
@@ -12420,6 +13492,7 @@
     "native.privileged-files": 1
    },
    "설정을": {
+    "assume.identifier-origin": 1,
     "cmdi.env-and-path": 1,
     "config.csrf": 1,
     "xss.sanitizer-bypass": 1,
@@ -12483,6 +13556,7 @@
     "validation.fail-open": 1
    },
    "세션": {
+    "assume.identifier-origin": 4,
     "authn.session": 9,
     "authz.state-bypass": 1,
     "config.secrets": 1,
@@ -12501,6 +13575,9 @@
    "세션으로": {
     "logic.trust-of-client": 1
    },
+   "세션의": {
+    "assume.identifier-origin": 1
+   },
    "세터": {
     "deser.polymorphic": 1
    },
@@ -12510,6 +13587,9 @@
    "섹션이": {
     "cmdi.shell-string": 1,
     "deser.native": 1
+   },
+   "센": {
+    "assume.permission-implies": 1
    },
    "셸": {
     "cmdi.argument": 1,
@@ -12556,6 +13636,7 @@
     "memory.lifetime": 1
    },
    "소유자": {
+    "assume.scope-level": 3,
     "authz.idor": 4,
     "authz.mass-assignment": 1,
     "native.privileged-files": 3,
@@ -12564,7 +13645,11 @@
     "path.zip-slip": 1
    },
    "소유자가": {
+    "assume.scope-level": 1,
     "native.privileged-files": 5
+   },
+   "소유자를": {
+    "assume.procedure": 1
    },
    "소유자와": {
     "native.privileged-files": 1
@@ -12609,6 +13694,12 @@
    "속성이면": {
     "xss.wrong-context": 1
    },
+   "속하는지는": {
+    "assume.scope-level": 1
+   },
+   "속한다": {
+    "assume.scope-level": 1
+   },
    "솔트": {
     "crypto.password-storage": 1
    },
@@ -12616,6 +13707,11 @@
     "crypto.password-storage": 1
    },
    "수": {
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -12682,7 +13778,11 @@
     "authn.signature": 1
    },
    "수량": {
+    "assume.value-meaning": 1,
     "logic.numeric-rules": 9
+   },
+   "수량에": {
+    "assume.value-meaning": 1
    },
    "수량자": {
     "dos.redos": 4
@@ -12725,11 +13825,15 @@
     "path.symlink": 1
    },
    "수준": {
+    "assume.scope-level": 3,
     "race.async-state": 1,
     "race.check-then-act": 1
    },
    "수준과": {
     "config.secrets": 1
+   },
+   "수준으로": {
+    "assume.procedure": 1
    },
    "순번": {
     "authn.recovery": 1
@@ -12738,6 +13842,7 @@
     "crypto.weak-random": 1
    },
    "순서": {
+    "assume.order-state": 8,
     "authz.state-bypass": 3,
     "crypto.mode-and-key": 1,
     "validation.order-of-checks": 8
@@ -12757,6 +13862,9 @@
    },
    "순서로": {
     "race.check-then-act": 1
+   },
+   "순서를": {
+    "assume.procedure": 1
    },
    "순환": {
     "dos.algorithmic": 1
@@ -12835,6 +13943,7 @@
     "native.ci-pipeline": 1
    },
    "스키마": {
+    "assume.value-meaning": 1,
     "logic.graphql": 1,
     "sqli.nosql-operator": 1,
     "xxe.indirect": 3
@@ -12913,6 +14022,7 @@
     "race.check-then-act": 1
    },
    "시간": {
+    "assume.indistinguishable": 4,
     "authn.recovery": 1,
     "authn.signature": 4,
     "crypto.timing-compare": 3,
@@ -12926,6 +14036,7 @@
     "crypto.timing-compare": 1
    },
    "시간으로": {
+    "assume.indistinguishable": 1,
     "crypto.password-storage": 1
    },
    "시간인지": {
@@ -12947,6 +14058,9 @@
    },
    "시드": {
     "crypto.weak-random": 1
+   },
+   "시스템": {
+    "assume.uniqueness": 1
    },
    "시스템에": {
     "path.zip-slip": 1
@@ -12988,6 +14102,8 @@
     "crypto.weak-hash-integrity": 5
    },
    "식별자": {
+    "assume.identifier-origin": 8,
+    "assume.scope-level": 1,
     "authz.idor": 4,
     "authz.scope-confusion": 1,
     "config.secrets": 1,
@@ -12995,6 +14111,7 @@
     "sqli.identifier": 4
    },
    "식별자가": {
+    "assume.scope-level": 1,
     "authn.session": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1
@@ -13004,7 +14121,13 @@
     "code.eval": 1
    },
    "식별자를": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authz.scope-confusion": 1
+   },
+   "식별자마다": {
+    "assume.identifier-origin": 1
    },
    "식별자만": {
     "logic.numeric-rules": 1
@@ -13047,10 +14170,17 @@
     "config.tls-verify": 1
    },
    "신원": {
+    "assume.identifier-origin": 8,
     "authn.identity-source": 1
+   },
+   "신원과": {
+    "assume.identifier-origin": 1
    },
    "신원을": {
     "authn.identity-source": 5
+   },
+   "신원인지는": {
+    "assume.identifier-origin": 1
    },
    "실리는지": {
     "redirect.open": 1
@@ -13062,6 +14192,7 @@
     "logic.graphql": 1
    },
    "실제": {
+    "assume.procedure": 1,
     "authz.scope-confusion": 1,
     "config.secrets": 1,
     "deser.config-objects": 1,
@@ -13076,6 +14207,7 @@
     "validation.check-use-mismatch": 1
    },
    "실제로": {
+    "assume.permission-implies": 1,
     "authn.session": 1,
     "authn.token-verify": 1,
     "authz.mass-assignment": 1,
@@ -13090,6 +14222,7 @@
     "crypto.timing-compare": 1
    },
    "실패": {
+    "assume.indistinguishable": 1,
     "authn.recovery": 1,
     "authn.token-verify": 1,
     "crypto.mode-and-key": 1,
@@ -13101,6 +14234,9 @@
    },
    "실패가": {
     "memory.unchecked-return": 1
+   },
+   "실패로": {
+    "assume.indistinguishable": 1
    },
    "실패를": {
     "memory.unchecked-return": 6
@@ -13117,7 +14253,11 @@
    "실패하면": {
     "validation.fail-open": 5
    },
+   "실패한": {
+    "assume.indistinguishable": 5
+   },
    "실행": {
+    "assume.procedure": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 12,
     "cmdi.shell-string": 1,
@@ -13198,6 +14338,7 @@
     "native.binary-hardening": 3
    },
    "심볼릭": {
+    "assume.uniqueness": 1,
     "path.symlink": 4,
     "path.zip-slip": 1,
     "race.file-toctou": 3,
@@ -13206,6 +14347,9 @@
    },
    "싱글턴": {
     "race.async-state": 4
+   },
+   "쌍마다": {
+    "assume.scope-level": 1
    },
    "쌍이나": {
     "crypto.weak-hash-integrity": 1
@@ -13226,6 +14370,7 @@
     "xss.sanitizer-bypass": 1
    },
    "쓰기": {
+    "assume.permission-implies": 1,
     "cmdi.argument": 1,
     "config.csrf": 1,
     "memory.bounds": 3,
@@ -13244,6 +14389,8 @@
     "race.check-then-act": 1
    },
    "쓰는": {
+    "assume.identifier-origin": 1,
+    "assume.order-state": 1,
     "authn.signature": 1,
     "authz.state-bypass": 1,
     "logic.prototype-pollution": 1,
@@ -13258,6 +14405,7 @@
     "xxe.indirect": 1
    },
    "쓰는데": {
+    "assume.identifier-origin": 1,
     "validation.incomplete-fix": 1
    },
    "쓰는지": {
@@ -13337,11 +14485,15 @@
     "xxe.partial-hardening": 1
    },
    "쓴": {
+    "assume.order-state": 1,
+    "assume.procedure": 1,
     "cmdi.env-and-path": 1,
     "deser.config-objects": 1,
     "ssrf.dns-rebinding": 1
    },
    "쓴다": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
     "authn.identity-source": 1,
     "deser.native": 1,
     "memory.bounds": 5,
@@ -13367,6 +14519,13 @@
     "authn.recovery": 1
    },
    "아니다": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "code.eval": 1,
     "config.csrf": 1,
     "crypto.password-storage": 1,
@@ -13374,6 +14533,9 @@
     "validation.incomplete-denylist": 1
    },
    "아니라": {
+    "assume.identifier-origin": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
     "cmdi.shell-string": 1,
     "code.ssti": 1,
     "crypto.password-storage": 1,
@@ -13408,6 +14570,7 @@
     "authn.signature": 1
    },
    "아주": {
+    "assume.value-meaning": 1,
     "logic.numeric-rules": 1
    },
    "아카이브": {
@@ -13430,6 +14593,10 @@
     "native.binary-hardening": 1
    },
    "안": {
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authn.signature": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
@@ -13450,6 +14617,8 @@
     "ssrf.ip-encoding": 1
    },
    "안에": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
     "authn.signature": 1,
     "authz.mass-assignment": 1,
     "code.ssti": 1,
@@ -13507,6 +14676,10 @@
     "sqli.identifier": 1,
     "ssrf.ip-encoding": 1
    },
+   "안전하려면": {
+    "assume.order-state": 1,
+    "assume.procedure": 1
+   },
    "안전하면": {
     "deser.native": 1
    },
@@ -13526,6 +14699,7 @@
     "deser.allowlist": 1
    },
    "않고": {
+    "assume.procedure": 1,
     "authn.token-verify": 1,
     "authz.state-bypass": 1,
     "memory.bounds": 5,
@@ -13533,6 +14707,7 @@
     "sqli.nosql-operator": 1
    },
    "않는": {
+    "assume.uniqueness": 1,
     "authn.token-verify": 1,
     "authz.state-bypass": 1,
     "deser.allowlist": 1,
@@ -13546,6 +14721,9 @@
     "xxe.partial-hardening": 1
    },
    "않는다": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authn.session": 1,
     "authn.token-verify": 1,
     "authz.idor": 1,
@@ -13561,10 +14739,16 @@
     "validation.order-of-checks": 1,
     "xxe.indirect": 1
    },
+   "않는다는": {
+    "assume.indistinguishable": 5,
+    "assume.uniqueness": 5
+   },
    "않는다면": {
     "redirect.header-injection": 1
    },
    "않다": {
+    "assume.procedure": 1,
+    "assume.value-meaning": 1,
     "validation.incomplete-denylist": 5
    },
    "않아": {
@@ -13593,11 +14777,14 @@
     "validation.prefix-suffix": 1
    },
    "않음": {
+    "assume.procedure": 1,
     "authz.idor": 1,
     "path.upload": 1,
     "validation.incomplete-fix": 1
    },
    "알": {
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
     "authn.signature": 1,
     "logic.info-exposure": 1,
     "validation.fail-open": 1,
@@ -13656,6 +14843,7 @@
     "dos.decompression": 3
    },
    "앞": {
+    "assume.order-state": 1,
     "path.traversal": 1,
     "validation.check-use-mismatch": 1,
     "validation.regex-anchor": 1
@@ -13670,6 +14858,7 @@
     "authz.state-bypass": 1
    },
    "앞뒤": {
+    "assume.value-meaning": 1,
     "validation.incomplete-denylist": 1
    },
    "앞뒤에": {
@@ -13685,6 +14874,9 @@
    "앞부분만": {
     "validation.type-confusion": 1
    },
+   "앞서": {
+    "assume.procedure": 1
+   },
    "앞선": {
     "memory.bounds": 1,
     "validation.order-of-checks": 1
@@ -13696,6 +14888,9 @@
    },
    "앞에서도": {
     "validation.regex-anchor": 1
+   },
+   "앞에서부터": {
+    "assume.indistinguishable": 1
    },
    "앞의": {
     "cmdi.shell-string": 1,
@@ -13721,12 +14916,18 @@
     "code.ssti": 1,
     "crypto.weak-hash-integrity": 1
    },
+   "약하면": {
+    "assume.permission-implies": 1
+   },
    "약한": {
     "authn.recovery": 1,
     "crypto.weak-random": 1
    },
    "약해": {
     "race.check-then-act": 1
+   },
+   "양수다": {
+    "assume.value-meaning": 1
    },
    "양수로": {
     "memory.bounds": 1,
@@ -13740,6 +14941,8 @@
     "crypto.weak-hash-integrity": 1
    },
    "어느": {
+    "assume.identifier-origin": 1,
+    "assume.value-meaning": 1,
     "authn.token-verify": 1,
     "path.include": 1,
     "sqli.escape-insufficient": 1,
@@ -13751,6 +14954,8 @@
     "redirect.local-check": 1
    },
    "어디서": {
+    "assume.identifier-origin": 1,
+    "assume.scope-level": 1,
     "authn.recovery": 1,
     "deser.native": 1,
     "xxe.default-parser": 1
@@ -13763,6 +14968,7 @@
     "authz.missing-check": 1
    },
    "어떤": {
+    "assume.permission-implies": 1,
     "config.tls-verify": 1,
     "deser.polymorphic": 1,
     "native.binary-hardening": 1,
@@ -13772,6 +14978,7 @@
     "validation.order-of-checks": 1
    },
    "어떻게": {
+    "assume.order-state": 1,
     "config.cors": 1,
     "config.debug-exposure": 1,
     "deser.polymorphic": 1,
@@ -13785,6 +14992,7 @@
     "xss.file-content": 1
    },
    "어렵다": {
+    "assume.procedure": 1,
     "sqli.identifier": 1
    },
    "언더플로": {
@@ -13805,6 +15013,7 @@
     "path.traversal": 1
    },
    "얻는": {
+    "assume.uniqueness": 1,
     "native.privileged-files": 1
    },
    "얻을": {
@@ -13846,6 +15055,8 @@
     "dos.unbounded-size": 1
    },
    "없는": {
+    "assume.caller-checked": 1,
+    "assume.indistinguishable": 1,
     "authn.session": 1,
     "authn.signature": 1,
     "authn.token-verify": 1,
@@ -13880,6 +15091,8 @@
     "validation.check-use-mismatch": 1
    },
    "없다": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
     "authn.recovery": 1,
     "authz.missing-check": 5,
     "code.jndi-lookup": 1,
@@ -13914,6 +15127,7 @@
     "xxe.partial-hardening": 1
    },
    "없으면": {
+    "assume.procedure": 1,
     "authn.signature": 1,
     "path.traversal": 1,
     "validation.check-use-mismatch": 1
@@ -13924,12 +15138,19 @@
     "validation.order-of-checks": 1
    },
    "없음": {
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
+    "assume.value-meaning": 1,
     "authn.signature": 1,
     "dos.redos": 1,
     "sqli.nosql-operator": 1,
     "validation.incomplete-denylist": 1
    },
+   "없음의": {
+    "assume.value-meaning": 1
+   },
    "없이": {
+    "assume.caller-checked": 1,
     "authz.missing-check": 1,
     "config.cors": 1,
     "config.csrf": 1,
@@ -13984,6 +15205,8 @@
     "validation.check-use-mismatch": 1
    },
    "에서": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
     "authn.signature": 1,
     "authz.state-bypass": 1,
     "config.debug-exposure": 1,
@@ -14026,6 +15249,9 @@
    "엔진의": {
     "code.ssti": 1,
     "xss.raw-output": 1
+   },
+   "엔진이": {
+    "assume.order-state": 1
    },
    "엔진인": {
     "dos.redos": 1
@@ -14071,7 +15297,11 @@
     "validation.fail-open": 1,
     "validation.partial-coverage": 1
    },
+   "여럿인": {
+    "assume.caller-checked": 1
+   },
    "여부": {
+    "assume.indistinguishable": 3,
     "authn.recovery": 1,
     "authn.token-verify": 1,
     "authz.mass-assignment": 1,
@@ -14082,6 +15312,9 @@
     "path.include": 1,
     "path.zip-slip": 1,
     "ssrf.path-injection": 1
+   },
+   "여부나": {
+    "assume.indistinguishable": 1
    },
    "여부는": {
     "code.ssti": 1,
@@ -14118,11 +15351,14 @@
     "dos.redos": 3
    },
    "역할": {
+    "assume.identifier-origin": 1,
+    "assume.permission-implies": 4,
     "authn.identity-source": 1,
     "authz.missing-check": 4,
     "logic.trust-of-client": 4
    },
    "연결": {
+    "assume.caller-checked": 1,
     "authz.missing-check": 1,
     "cmdi.shell-string": 3,
     "code.jndi-lookup": 1,
@@ -14163,18 +15399,28 @@
     "logic.graphql": 1,
     "logic.info-exposure": 1
    },
+   "연구에서": {
+    "assume.procedure": 1
+   },
    "연다": {
     "deser.config-objects": 1,
     "path.symlink": 1,
     "race.file-toctou": 1
    },
    "연산": {
+    "assume.indistinguishable": 1,
     "crypto.weak-random": 1,
     "memory.integer": 1,
     "validation.incomplete-fix": 1
    },
    "연산으로": {
     "ssrf.url-parse-diff": 1
+   },
+   "연산을": {
+    "assume.indistinguishable": 1
+   },
+   "연산이": {
+    "assume.indistinguishable": 1
    },
    "연산자": {
     "sqli.nosql-operator": 8,
@@ -14190,6 +15436,7 @@
     "sqli.identifier": 12
    },
    "열거": {
+    "assume.indistinguishable": 3,
     "authn.recovery": 3,
     "logic.info-exposure": 3
    },
@@ -14233,7 +15480,11 @@
    "영향이": {
     "validation.order-of-checks": 1
    },
+   "옆": {
+    "assume.uniqueness": 1
+   },
    "옆에": {
+    "assume.uniqueness": 1,
     "authn.signature": 1
    },
    "예": {
@@ -14242,6 +15493,10 @@
    },
    "예를": {
     "sqli.concat": 1
+   },
+   "예약": {
+    "assume.caller-checked": 1,
+    "assume.uniqueness": 3
    },
    "예외": {
     "logic.info-exposure": 1,
@@ -14263,6 +15518,7 @@
     "config.secrets": 1
    },
    "예측": {
+    "assume.uniqueness": 1,
     "authn.recovery": 1,
     "crypto.weak-random": 6,
     "path.symlink": 1,
@@ -14293,6 +15549,7 @@
     "native.download-exec": 1
    },
    "오류": {
+    "assume.indistinguishable": 3,
     "config.secrets": 4,
     "logic.info-exposure": 4,
     "memory.format-string": 1,
@@ -14335,6 +15592,15 @@
     "memory.bounds": 1
    },
    "오탐": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -14441,6 +15707,8 @@
     "redirect.host-header": 1
    },
    "올": {
+    "assume.procedure": 1,
+    "assume.value-meaning": 1,
     "authz.scope-confusion": 1,
     "memory.format-string": 1,
     "validation.partial-coverage": 1
@@ -14463,6 +15731,9 @@
    "올바른": {
     "sqli.escape-insufficient": 1
    },
+   "올바름": {
+    "assume.procedure": 3
+   },
    "옵션": {
     "authn.token-verify": 1,
     "cmdi.argument": 3,
@@ -14484,6 +15755,9 @@
     "cmdi.argument": 1
    },
    "와": {
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authz.state-bypass": 1,
     "cmdi.shell-string": 1,
     "config.csrf": 3,
@@ -14503,6 +15777,7 @@
     "native.shell-quoting": 1
    },
    "완료": {
+    "assume.order-state": 4,
     "authz.state-bypass": 3,
     "logic.trust-of-client": 1
    },
@@ -14512,6 +15787,9 @@
    "완화": {
     "native.binary-hardening": 1
    },
+   "왔다": {
+    "assume.identifier-origin": 1
+   },
    "왔다면": {
     "sqli.second-order": 1
    },
@@ -14519,6 +15797,7 @@
     "validation.check-use-mismatch": 1
    },
    "외부": {
+    "assume.caller-checked": 1,
     "authn.identity-source": 1,
     "authn.session": 1,
     "cmdi.argument": 1,
@@ -14578,6 +15857,7 @@
     "authn.token-verify": 1
    },
    "외부에서": {
+    "assume.identifier-origin": 1,
     "code.eval": 1,
     "memory.bounds": 1,
     "sqli.concat": 1,
@@ -14589,6 +15869,12 @@
    },
    "요구하고": {
     "authz.missing-check": 1
+   },
+   "요구하는": {
+    "assume.permission-implies": 1
+   },
+   "요구하는지": {
+    "assume.permission-implies": 1
    },
    "요구하면": {
     "authz.state-bypass": 1
@@ -14619,6 +15905,8 @@
     "authn.signature": 1
    },
    "요청": {
+    "assume.identifier-origin": 4,
+    "assume.procedure": 1,
     "authn.identity-source": 1,
     "authz.mass-assignment": 6,
     "cmdi.env-and-path": 1,
@@ -14660,12 +15948,14 @@
     "memory.unchecked-return": 1
    },
    "요청에": {
+    "assume.scope-level": 1,
     "authn.recovery": 1,
     "authz.mass-assignment": 1,
     "config.csrf": 5,
     "logic.graphql": 1
    },
    "요청에서": {
+    "assume.identifier-origin": 1,
     "authn.session": 1,
     "logic.numeric-rules": 1,
     "logic.trust-of-client": 1
@@ -14678,10 +15968,12 @@
     "ssrf.dns-rebinding": 1
    },
    "요청을": {
+    "assume.order-state": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1
    },
    "요청의": {
+    "assume.identifier-origin": 1,
     "authn.recovery": 1,
     "authz.idor": 1,
     "config.cors": 1,
@@ -14689,6 +15981,8 @@
     "redirect.host-header": 6
    },
    "요청이": {
+    "assume.identifier-origin": 1,
+    "assume.uniqueness": 1,
     "config.csrf": 1,
     "dos.unbounded-size": 1,
     "race.async-state": 1,
@@ -14734,6 +16028,7 @@
     "validation.partial-coverage": 1
    },
    "우회": {
+    "assume.caller-checked": 3,
     "authn.identity-source": 1,
     "code.jndi-lookup": 1,
     "logic.prototype-pollution": 1,
@@ -14762,15 +16057,18 @@
     "config.debug-exposure": 1
    },
    "워크스페이스": {
+    "assume.scope-level": 3,
     "authz.scope-confusion": 3
    },
    "워크플로": {
+    "assume.order-state": 1,
     "native.ci-pipeline": 3
    },
    "원격": {
     "code.jndi-lookup": 1
    },
    "원래": {
+    "assume.indistinguishable": 1,
     "authz.missing-check": 1,
     "memory.integer": 1
    },
@@ -14786,6 +16084,7 @@
     "code.ssti": 5
    },
    "원본": {
+    "assume.permission-implies": 1,
     "validation.check-use-mismatch": 1
    },
    "원시": {
@@ -14801,7 +16100,11 @@
     "race.check-then-act": 1
    },
    "웹": {
+    "assume.caller-checked": 1,
     "path.upload": 4
+   },
+   "웹소켓": {
+    "assume.caller-checked": 1
    },
    "웹에서": {
     "path.upload": 1
@@ -14868,6 +16171,7 @@
     "crypto.timing-compare": 1
    },
    "위험한": {
+    "assume.procedure": 1,
     "cmdi.argument": 1,
     "code.reflection": 1,
     "native.binary-hardening": 5,
@@ -14877,6 +16181,8 @@
     "ssrf.no-guard": 1
    },
    "유니코드": {
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 4,
     "validation.check-use-mismatch": 1
    },
    "유니크": {
@@ -14898,7 +16204,11 @@
     "race.check-then-act": 1
    },
    "유일": {
+    "assume.uniqueness": 3,
     "race.check-then-act": 1
+   },
+   "유일하고": {
+    "assume.uniqueness": 5
    },
    "유입": {
     "logic.prototype-pollution": 1
@@ -14966,6 +16276,7 @@
     "xss.file-content": 1
    },
    "은": {
+    "assume.procedure": 1,
     "authz.missing-check": 1,
     "cmdi.template-to-shell": 1,
     "code.eval": 1,
@@ -14982,6 +16293,10 @@
     "xxe.indirect": 1
    },
    "을": {
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
     "cmdi.env-and-path": 1,
     "code.jndi-lookup": 5,
     "config.cors": 1,
@@ -15011,6 +16326,7 @@
     "xxe.partial-hardening": 1
    },
    "음수": {
+    "assume.value-meaning": 4,
     "dos.unbounded-size": 1,
     "logic.numeric-rules": 4
    },
@@ -15018,7 +16334,14 @@
     "memory.bounds": 1,
     "memory.integer": 1
    },
+   "음수를": {
+    "assume.value-meaning": 1
+   },
+   "음수와": {
+    "assume.value-meaning": 1
+   },
    "응답": {
+    "assume.indistinguishable": 4,
     "authn.recovery": 1,
     "authn.signature": 1,
     "config.secrets": 4,
@@ -15045,6 +16368,7 @@
     "xss.file-content": 1
    },
    "응답을": {
+    "assume.uniqueness": 1,
     "config.tls-verify": 1,
     "crypto.mode-and-key": 1,
     "redirect.header-injection": 1
@@ -15054,15 +16378,20 @@
     "ssrf.no-guard": 1
    },
    "응답이": {
+    "assume.uniqueness": 1,
     "logic.info-exposure": 5,
     "ssrf.dns-rebinding": 1,
     "ssrf.no-guard": 1,
     "xss.raw-output": 1
    },
+   "응답이나": {
+    "assume.indistinguishable": 1
+   },
    "응답해": {
     "logic.info-exposure": 1
    },
    "의": {
+    "assume.uniqueness": 1,
     "authn.recovery": 1,
     "authz.missing-check": 1,
     "cmdi.env-and-path": 1,
@@ -15106,6 +16435,15 @@
     "config.csrf": 1
    },
    "이": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.token-verify": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
@@ -15162,6 +16500,9 @@
    "이거나": {
     "logic.prototype-pollution": 1
    },
+   "이것이": {
+    "assume.procedure": 1
+   },
    "이나": {
     "authn.token-verify": 1,
     "memory.unchecked-return": 1,
@@ -15182,6 +16523,9 @@
    "이동하는지": {
     "redirect.local-check": 1
    },
+   "이라고": {
+    "assume.procedure": 1
+   },
    "이루는": {
     "path.traversal": 1
    },
@@ -15199,6 +16543,7 @@
     "xxe.default-parser": 1
    },
    "이름": {
+    "assume.uniqueness": 15,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
     "code.jndi-lookup": 5,
@@ -15216,6 +16561,9 @@
     "redirect.header-injection": 4,
     "sqli.identifier": 12,
     "validation.prefix-suffix": 1
+   },
+   "이름과": {
+    "assume.permission-implies": 1
    },
    "이름도": {
     "redirect.header-injection": 1
@@ -15240,6 +16588,9 @@
     "path.traversal": 1
    },
    "이름을": {
+    "assume.caller-checked": 1,
+    "assume.permission-implies": 1,
+    "assume.uniqueness": 1,
     "code.reflection": 5,
     "path.upload": 1,
     "path.zip-slip": 6,
@@ -15256,6 +16607,7 @@
     "validation.partial-coverage": 1
    },
    "이름이": {
+    "assume.uniqueness": 1,
     "code.reflection": 1,
     "deser.allowlist": 1,
     "path.upload": 1,
@@ -15282,6 +16634,9 @@
     "validation.incomplete-fix": 1
    },
    "이미": {
+    "assume.caller-checked": 8,
+    "assume.order-state": 1,
+    "assume.value-meaning": 1,
     "authn.token-verify": 1,
     "code.jndi-lookup": 1,
     "sqli.second-order": 1
@@ -15307,7 +16662,19 @@
    "이상을": {
     "logic.info-exposure": 5
    },
+   "이상일": {
+    "assume.scope-level": 1
+   },
    "이슈": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -15455,6 +16822,12 @@
    "이용한": {
     "authn.recovery": 1
    },
+   "이웃": {
+    "assume.uniqueness": 1
+   },
+   "이유가": {
+    "assume.indistinguishable": 5
+   },
    "이전": {
     "crypto.password-storage": 1,
     "memory.unchecked-return": 1,
@@ -15471,6 +16844,9 @@
     "validation.check-use-mismatch": 3,
     "xss.dom": 1
    },
+   "이쪽이": {
+    "assume.permission-implies": 1
+   },
    "이차": {
     "dos.algorithmic": 3
    },
@@ -15485,6 +16861,7 @@
     "xss.sanitizer-bypass": 1
    },
    "인": {
+    "assume.procedure": 1,
     "redirect.local-check": 1
    },
    "인가": {
@@ -15492,6 +16869,7 @@
     "redirect.local-check": 5
    },
    "인덱스": {
+    "assume.value-meaning": 1,
     "memory.bounds": 4
    },
    "인덱스로": {
@@ -15560,6 +16938,7 @@
     "dos.redos": 1
    },
    "인증": {
+    "assume.uniqueness": 1,
     "authn.identity-source": 1,
     "authn.recovery": 4,
     "authz.missing-check": 1,
@@ -15608,6 +16987,7 @@
     "validation.order-of-checks": 1
    },
    "인코딩": {
+    "assume.value-meaning": 3,
     "code.jndi-lookup": 1,
     "ssrf.path-injection": 1,
     "validation.incomplete-denylist": 1,
@@ -15634,10 +17014,16 @@
     "deser.polymorphic": 1
    },
    "일": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
     "config.csrf": 1,
     "path.traversal": 1
    },
+   "일과": {
+    "assume.order-state": 1
+   },
    "일괄": {
+    "assume.caller-checked": 1,
     "authz.missing-check": 1,
     "logic.graphql": 1
    },
@@ -15657,6 +17043,9 @@
     "validation.fail-open": 1,
     "validation.partial-coverage": 6,
     "xxe.partial-hardening": 3
+   },
+   "일부가": {
+    "assume.indistinguishable": 1
    },
    "일부라면": {
     "redirect.open": 1
@@ -15697,12 +17086,15 @@
     "validation.fail-open": 1
    },
    "일을": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
     "validation.incomplete-fix": 1
    },
    "일이": {
     "authz.idor": 1
    },
    "일치": {
+    "assume.indistinguishable": 1,
     "config.cors": 1,
     "deser.allowlist": 1,
     "validation.regex-anchor": 3
@@ -15725,6 +17117,7 @@
     "ssrf.url-parse-diff": 1
    },
    "읽기": {
+    "assume.permission-implies": 4,
     "cmdi.argument": 1,
     "code.jndi-lookup": 1,
     "dos.unbounded-size": 1,
@@ -15747,6 +17140,7 @@
     "xss.dom": 1
    },
    "읽는다": {
+    "assume.procedure": 1,
     "authn.identity-source": 5,
     "authn.token-verify": 1,
     "cmdi.argument": 1,
@@ -15758,6 +17152,8 @@
     "xxe.default-parser": 5
    },
    "읽어": {
+    "assume.identifier-origin": 1,
+    "assume.order-state": 1,
     "authn.identity-source": 1,
     "deser.polymorphic": 1,
     "logic.prototype-pollution": 1,
@@ -15787,9 +17183,13 @@
     "native.binary-hardening": 1
    },
    "임시": {
+    "assume.uniqueness": 4,
     "path.symlink": 3,
     "path.upload": 1,
     "race.file-toctou": 4
+   },
+   "임을": {
+    "assume.scope-level": 1
    },
    "임의": {
     "authn.token-verify": 6,
@@ -15803,6 +17203,7 @@
     "validation.regex-anchor": 1
    },
    "입력": {
+    "assume.procedure": 1,
     "crypto.weak-hash-integrity": 1,
     "deser.native": 1,
     "dos.algorithmic": 1,
@@ -15875,12 +17276,20 @@
     "deser.polymorphic": 1
    },
    "있고": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
     "authn.session": 1,
     "memory.bounds": 1,
     "validation.check-use-mismatch": 1,
     "xxe.default-parser": 1
    },
+   "있긴": {
+    "assume.scope-level": 1
+   },
    "있는": {
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
     "authn.identity-source": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
@@ -15976,6 +17385,9 @@
     "validation.partial-coverage": 1
    },
    "있다": {
+    "assume.permission-implies": 1,
+    "assume.scope-level": 1,
+    "assume.value-meaning": 1,
     "authn.recovery": 1,
     "authn.session": 1,
     "authn.token-verify": 1,
@@ -16020,12 +17432,20 @@
    "있어": {
     "path.zip-slip": 1
    },
+   "있어야": {
+    "assume.order-state": 1,
+    "assume.procedure": 1
+   },
    "있으나": {
     "authz.scope-confusion": 1,
     "validation.check-use-mismatch": 1,
     "validation.order-of-checks": 1
    },
    "있으면": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.permission-implies": 1,
+    "assume.scope-level": 1,
     "code.jndi-lookup": 1,
     "deser.polymorphic": 1,
     "dos.algorithmic": 1,
@@ -16048,7 +17468,12 @@
    "있을": {
     "authn.signature": 1
    },
+   "있음": {
+    "assume.indistinguishable": 1
+   },
    "있지": {
+    "assume.procedure": 1,
+    "assume.value-meaning": 1,
     "authn.token-verify": 1
    },
    "있지만": {
@@ -16104,6 +17529,7 @@
     "validation.regex-anchor": 1
    },
    "자리에": {
+    "assume.value-meaning": 1,
     "cmdi.argument": 1,
     "memory.format-string": 1,
     "sqli.nosql-operator": 6
@@ -16136,20 +17562,28 @@
     "native.binary-hardening": 1
    },
    "자원": {
+    "assume.scope-level": 4,
     "authz.scope-confusion": 4,
     "validation.incomplete-fix": 1
    },
    "자원과": {
     "authz.idor": 1
    },
+   "자원에": {
+    "assume.scope-level": 1
+   },
    "자원에서": {
     "authz.idor": 1
    },
    "자원을": {
+    "assume.scope-level": 1,
     "authz.missing-check": 1
    },
    "자원의": {
     "authz.idor": 1
+   },
+   "자원이": {
+    "assume.scope-level": 1
    },
    "자원이면": {
     "xxe.default-parser": 1
@@ -16166,6 +17600,7 @@
     "xss.sanitizer-bypass": 1
    },
    "자체가": {
+    "assume.scope-level": 1,
     "validation.fail-open": 1
    },
    "자체를": {
@@ -16176,6 +17611,7 @@
     "path.zip-slip": 1
    },
    "작업": {
+    "assume.caller-checked": 1,
     "cmdi.env-and-path": 6,
     "cmdi.template-to-shell": 3,
     "native.ci-pipeline": 5
@@ -16199,7 +17635,11 @@
    "잔액": {
     "race.check-then-act": 9
    },
+   "잔액이": {
+    "assume.value-meaning": 1
+   },
    "잠금": {
+    "assume.uniqueness": 1,
     "race.check-then-act": 4
    },
    "잡는다": {
@@ -16251,6 +17691,8 @@
     "authn.session": 4
    },
    "재사용": {
+    "assume.order-state": 3,
+    "assume.uniqueness": 3,
     "authn.recovery": 1,
     "crypto.mode-and-key": 4
    },
@@ -16258,6 +17700,8 @@
     "authn.signature": 3
    },
    "재설정": {
+    "assume.indistinguishable": 3,
+    "assume.order-state": 1,
     "authn.recovery": 12,
     "authz.state-bypass": 1,
     "crypto.weak-random": 4,
@@ -16296,6 +17740,12 @@
    "재확장": {
     "cmdi.template-to-shell": 4
    },
+   "저": {
+    "assume.procedure": 1
+   },
+   "저널": {
+    "assume.uniqueness": 1
+   },
    "저우선": {
     "race.check-then-act": 1
    },
@@ -16332,6 +17782,9 @@
     "xss.raw-output": 1
    },
    "저장소": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
     "cmdi.env-and-path": 1,
     "deser.native": 1,
     "logic.trust-of-client": 3,
@@ -16375,6 +17828,10 @@
     "memory.unchecked-return": 1
    },
    "적고": {
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 5,
+    "assume.value-meaning": 1,
     "cmdi.template-to-shell": 1,
     "crypto.weak-random": 1,
     "dos.algorithmic": 1,
@@ -16383,7 +17840,22 @@
     "race.check-then-act": 1,
     "validation.type-confusion": 1
    },
+   "적는다": {
+    "assume.caller-checked": 1,
+    "assume.order-state": 1,
+    "assume.procedure": 1,
+    "assume.value-meaning": 1
+   },
    "적어라": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "cmdi.shell-string": 1,
     "code.jndi-lookup": 1,
     "crypto.password-storage": 1,
@@ -16451,6 +17923,13 @@
    "적이": {
     "xss.raw-output": 1
    },
+   "적지": {
+    "assume.procedure": 1
+   },
+   "적혀": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1
+   },
    "전": {
     "code.reflection": 1,
     "crypto.password-storage": 1,
@@ -16476,6 +17955,11 @@
     "code.ssti": 1
    },
    "전부": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authz.missing-check": 1,
     "path.traversal": 1,
     "validation.incomplete-fix": 1,
@@ -16490,6 +17974,8 @@
     "config.tls-verify": 1
    },
    "전에": {
+    "assume.order-state": 1,
+    "assume.value-meaning": 1,
     "crypto.mode-and-key": 1,
     "crypto.timing-compare": 1,
     "dos.unbounded-size": 1,
@@ -16508,6 +17994,7 @@
     "race.async-state": 4
    },
    "전용": {
+    "assume.permission-implies": 3,
     "authz.idor": 1,
     "config.cors": 1,
     "config.debug-exposure": 1,
@@ -16524,14 +18011,27 @@
    "전이": {
     "logic.numeric-rules": 1
    },
+   "전이를": {
+    "assume.order-state": 1
+   },
    "전인가": {
     "code.reflection": 1,
     "crypto.mode-and-key": 1
+   },
+   "전제": {
+    "assume.procedure": 4
+   },
+   "전제는": {
+    "assume.procedure": 1
+   },
+   "전제를": {
+    "assume.procedure": 1
    },
    "전처리": {
     "xxe.default-parser": 1
    },
    "전체": {
+    "assume.procedure": 1,
     "logic.info-exposure": 3,
     "ssrf.no-guard": 1,
     "validation.regex-anchor": 1,
@@ -16550,6 +18050,9 @@
     "deser.config-objects": 1,
     "dos.unbounded-size": 1,
     "memory.unchecked-return": 1
+   },
+   "전체의": {
+    "assume.procedure": 1
    },
    "전체인가": {
     "validation.order-of-checks": 1
@@ -16577,6 +18080,7 @@
     "redirect.open": 1
    },
    "절차": {
+    "assume.procedure": 5,
     "authz.state-bypass": 1
    },
    "절차의": {
@@ -16593,6 +18097,7 @@
     "validation.regex-anchor": 1
    },
    "접근": {
+    "assume.permission-implies": 1,
     "authn.identity-source": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
@@ -16685,6 +18190,8 @@
     "config.cors": 1
    },
    "정규화": {
+    "assume.uniqueness": 3,
+    "assume.value-meaning": 4,
     "path.zip-slip": 1,
     "validation.check-use-mismatch": 4,
     "validation.prefix-suffix": 1
@@ -16694,6 +18201,9 @@
    },
    "정규화돼": {
     "validation.prefix-suffix": 1
+   },
+   "정규화됐다": {
+    "assume.value-meaning": 1
    },
    "정규화된": {
     "path.traversal": 1
@@ -16711,6 +18221,9 @@
    "정리하라": {
     "validation.fail-open": 1
    },
+   "정말": {
+    "assume.scope-level": 1
+   },
    "정보": {
     "config.debug-exposure": 1,
     "logic.info-exposure": 1,
@@ -16719,6 +18232,9 @@
    "정보가": {
     "deser.native": 1,
     "deser.polymorphic": 1
+   },
+   "정보면": {
+    "assume.indistinguishable": 1
    },
    "정보와": {
     "config.tls-verify": 1
@@ -16758,6 +18274,9 @@
     "dos.redos": 3,
     "xss.sanitizer-bypass": 1
    },
+   "정의를": {
+    "assume.order-state": 1
+   },
    "정의와": {
     "logic.info-exposure": 1
    },
@@ -16768,6 +18287,15 @@
     "validation.incomplete-denylist": 1
    },
    "정적": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -16860,6 +18388,7 @@
     "xxe.partial-hardening": 1
    },
    "정책": {
+    "assume.permission-implies": 1,
     "authz.idor": 1
    },
    "정하게": {
@@ -16870,6 +18399,7 @@
     "code.jndi-lookup": 1
    },
    "정하는": {
+    "assume.identifier-origin": 1,
     "cmdi.template-to-shell": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
@@ -16887,6 +18417,8 @@
     "ssrf.no-guard": 1
    },
    "정한": {
+    "assume.identifier-origin": 5,
+    "assume.procedure": 1,
     "logic.prototype-pollution": 1,
     "path.upload": 1
    },
@@ -16920,6 +18452,9 @@
     "native.privileged-files": 1,
     "path.upload": 1,
     "xss.file-content": 1
+   },
+   "정했는가": {
+    "assume.procedure": 1
    },
    "정확": {
     "deser.allowlist": 1
@@ -17110,6 +18645,8 @@
     "race.check-then-act": 1
    },
    "조건에": {
+    "assume.identifier-origin": 1,
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "sqli.nosql-operator": 1
@@ -17161,16 +18698,25 @@
     "xss.sanitizer-bypass": 1
    },
    "조직": {
+    "assume.identifier-origin": 1,
+    "assume.scope-level": 4,
     "authz.idor": 1,
     "authz.scope-confusion": 4
    },
    "조직의": {
+    "assume.identifier-origin": 1,
     "authz.scope-confusion": 1
+   },
+   "조직인지": {
+    "assume.identifier-origin": 1
    },
    "조합": {
     "config.cors": 1
    },
    "조회": {
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
@@ -17186,17 +18732,24 @@
    "조회수": {
     "race.check-then-act": 1
    },
+   "조회에": {
+    "assume.identifier-origin": 1
+   },
    "조회에서": {
     "sqli.nosql-operator": 1
    },
    "조회에서는": {
     "logic.graphql": 1
    },
+   "조회하는지": {
+    "assume.scope-level": 1
+   },
    "조회한": {
     "authz.idor": 1,
     "path.traversal": 1
    },
    "존재": {
+    "assume.indistinguishable": 4,
     "path.symlink": 1,
     "race.file-toctou": 1
    },
@@ -17205,6 +18758,7 @@
     "native.binary-hardening": 1
    },
    "존재를": {
+    "assume.indistinguishable": 1,
     "logic.info-exposure": 1
    },
    "종료": {
@@ -17220,6 +18774,7 @@
     "memory.unchecked-return": 1
    },
    "종류": {
+    "assume.permission-implies": 3,
     "crypto.weak-random": 1,
     "native.ci-pipeline": 1,
     "path.upload": 5,
@@ -17238,6 +18793,7 @@
     "authz.missing-check": 1
    },
    "종류의": {
+    "assume.permission-implies": 1,
     "native.binary-hardening": 1
    },
    "종류인지": {
@@ -17247,11 +18803,17 @@
     "config.cors": 1,
     "config.debug-exposure": 1
    },
+   "주된": {
+    "assume.caller-checked": 1
+   },
    "주로": {
     "memory.lifetime": 1
    },
    "주면서": {
     "config.cors": 1
+   },
+   "주문": {
+    "assume.order-state": 1
    },
    "주변": {
     "authz.idor": 1,
@@ -17327,6 +18889,12 @@
     "native.privileged-files": 1
    },
    "줄": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "logic.prototype-pollution": 1,
     "race.check-then-act": 1,
@@ -17355,16 +18923,28 @@
    "줄어든다": {
     "memory.integer": 5
    },
+   "줄에": {
+    "assume.uniqueness": 1
+   },
    "줄에서": {
+    "assume.value-meaning": 1,
     "authn.token-verify": 1,
     "ssrf.ip-encoding": 1
    },
    "줄을": {
+    "assume.caller-checked": 1,
+    "assume.order-state": 1,
+    "assume.procedure": 5,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "race.check-then-act": 1,
     "sqli.concat": 1,
     "validation.incomplete-denylist": 1
    },
    "줄이": {
+    "assume.identifier-origin": 1,
+    "assume.procedure": 1,
     "authz.missing-check": 1,
     "validation.type-confusion": 1
    },
@@ -17414,6 +18994,7 @@
     "validation.fail-open": 1
    },
    "중복": {
+    "assume.order-state": 3,
     "crypto.weak-hash-integrity": 4,
     "dos.algorithmic": 3,
     "logic.numeric-rules": 1,
@@ -17453,6 +19034,7 @@
     "memory.lifetime": 1
    },
    "증명": {
+    "assume.procedure": 3,
     "config.cors": 1,
     "config.secrets": 3,
     "config.tls-verify": 1,
@@ -17481,6 +19063,15 @@
     "dos.redos": 6
    },
    "지시": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -17592,6 +19183,9 @@
     "native.shell-quoting": 1,
     "xss.sanitizer-bypass": 1
    },
+   "지움": {
+    "assume.scope-level": 1
+   },
    "지워": {
     "redirect.local-check": 1
    },
@@ -17681,6 +19275,9 @@
     "validation.prefix-suffix": 1
    },
    "직접": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.order-state": 1,
     "authn.identity-source": 1,
     "authn.token-verify": 1,
     "authz.mass-assignment": 1,
@@ -17696,6 +19293,7 @@
     "memory.lifetime": 1
    },
    "진입점": {
+    "assume.caller-checked": 4,
     "authz.idor": 1,
     "authz.missing-check": 1,
     "validation.incomplete-fix": 1
@@ -17704,13 +19302,22 @@
     "authz.missing-check": 1
    },
    "진입점에": {
+    "assume.order-state": 1,
     "authz.missing-check": 6,
     "deser.allowlist": 1
    },
    "진입점에는": {
     "authz.missing-check": 1
    },
+   "진입점에서": {
+    "assume.value-meaning": 1
+   },
+   "진입점은": {
+    "assume.permission-implies": 1
+   },
    "진입점을": {
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
     "authz.state-bypass": 1
    },
    "진입점의": {
@@ -17718,6 +19325,7 @@
     "validation.partial-coverage": 1
    },
    "진입점이": {
+    "assume.permission-implies": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
     "authz.state-bypass": 1
@@ -17738,6 +19346,7 @@
     "memory.unchecked-return": 5
    },
    "질의": {
+    "assume.scope-level": 1,
     "dos.unbounded-size": 1,
     "logic.graphql": 1,
     "logic.info-exposure": 1,
@@ -17797,6 +19406,7 @@
     "xss.dom": 5
    },
    "쪽이": {
+    "assume.caller-checked": 5,
     "sqli.identifier": 1,
     "ssrf.url-parse-diff": 5
    },
@@ -17820,6 +19430,7 @@
     "ssrf.ip-encoding": 1
    },
    "차이": {
+    "assume.value-meaning": 1,
     "authz.mass-assignment": 1,
     "crypto.mode-and-key": 1,
     "logic.info-exposure": 1,
@@ -17834,6 +19445,7 @@
     "ssrf.url-parse-diff": 1
    },
    "차이는": {
+    "assume.indistinguishable": 1,
     "memory.integer": 1,
     "validation.partial-coverage": 1
    },
@@ -17846,7 +19458,11 @@
     "ssrf.url-parse-diff": 1
    },
    "참이": {
+    "assume.value-meaning": 1,
     "sqli.nosql-operator": 1
+   },
+   "참이어야": {
+    "assume.procedure": 1
    },
    "참조": {
     "authz.scope-confusion": 3,
@@ -17873,6 +19489,9 @@
     "redirect.header-injection": 1,
     "sqli.identifier": 1
    },
+   "찾는": {
+    "assume.procedure": 5
+   },
    "찾는다": {
     "deser.allowlist": 1,
     "ssrf.ip-encoding": 1,
@@ -17880,6 +19499,9 @@
     "xxe.partial-hardening": 1
    },
    "찾아": {
+    "assume.identifier-origin": 1,
+    "assume.permission-implies": 1,
+    "assume.uniqueness": 1,
     "authn.session": 1,
     "dos.unbounded-size": 1,
     "logic.prototype-pollution": 1,
@@ -17908,6 +19530,9 @@
     "validation.type-confusion": 1,
     "xxe.indirect": 1
    },
+   "찾으면": {
+    "assume.procedure": 1
+   },
    "채": {
     "memory.unchecked-return": 1
    },
@@ -17921,10 +19546,13 @@
     "dos.decompression": 1
    },
    "처럼": {
+    "assume.scope-level": 1,
     "deser.native": 1,
     "validation.type-confusion": 1
    },
    "처리": {
+    "assume.caller-checked": 1,
+    "assume.procedure": 1,
     "authn.signature": 1,
     "crypto.password-storage": 1,
     "deser.allowlist": 1,
@@ -17941,6 +19569,7 @@
     "xxe.indirect": 1
    },
    "처리기": {
+    "assume.procedure": 1,
     "authz.missing-check": 1,
     "logic.info-exposure": 1
    },
@@ -17972,6 +19601,9 @@
    },
    "처리한다": {
     "memory.unchecked-return": 1
+   },
+   "처음": {
+    "assume.identifier-origin": 1
    },
    "첨부": {
     "authz.idor": 1,
@@ -18030,6 +19662,7 @@
     "race.async-state": 1
    },
    "초기화": {
+    "assume.order-state": 3,
     "code.reflection": 1,
     "memory.lifetime": 9,
     "memory.unchecked-return": 1
@@ -18149,6 +19782,7 @@
     "authn.identity-source": 1
    },
    "출처": {
+    "assume.identifier-origin": 3,
     "authn.session": 1,
     "config.cors": 9,
     "config.csrf": 1,
@@ -18161,6 +19795,7 @@
     "xss.dom": 1
    },
    "출처를": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 1,
     "cmdi.env-and-path": 1,
     "config.cors": 1,
@@ -18190,6 +19825,7 @@
     "xss.raw-output": 1
    },
    "충돌": {
+    "assume.uniqueness": 9,
     "crypto.weak-hash-integrity": 6,
     "dos.algorithmic": 3
    },
@@ -18198,6 +19834,9 @@
    },
    "충분성은": {
     "native.download-exec": 1
+   },
+   "충분하다": {
+    "assume.procedure": 1
    },
    "충분한지": {
     "xss.wrong-context": 1
@@ -18208,13 +19847,26 @@
    "충분히": {
     "authn.recovery": 1
    },
+   "취급되거나": {
+    "assume.uniqueness": 1
+   },
    "취급을": {
     "xss.sanitizer-bypass": 1
    },
    "취소": {
+    "assume.order-state": 3,
     "logic.numeric-rules": 1,
     "race.async-state": 4,
     "validation.fail-open": 1
+   },
+   "취소가": {
+    "assume.procedure": 1
+   },
+   "취소된": {
+    "assume.order-state": 1
+   },
+   "취소한다": {
+    "assume.procedure": 1
    },
    "취약점의": {
     "native.binary-hardening": 1
@@ -18266,6 +19918,7 @@
     "sqli.nosql-operator": 1
    },
    "캐시": {
+    "assume.uniqueness": 4,
     "crypto.password-storage": 1,
     "crypto.weak-hash-integrity": 1,
     "crypto.weak-random": 1,
@@ -18333,6 +19986,8 @@
     "ssrf.dns-rebinding": 1
    },
    "코드": {
+    "assume.indistinguishable": 4,
+    "assume.order-state": 1,
     "cmdi.env-and-path": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
@@ -18349,6 +20004,7 @@
     "validation.incomplete-fix": 3
    },
    "코드가": {
+    "assume.value-meaning": 1,
     "authn.session": 1,
     "authn.signature": 1,
     "deser.config-objects": 1,
@@ -18362,6 +20018,9 @@
     "xss.file-content": 1,
     "xxe.indirect": 1
    },
+   "코드나": {
+    "assume.uniqueness": 1
+   },
    "코드는": {
     "ssrf.url-parse-diff": 1
    },
@@ -18371,6 +20030,7 @@
     "ssrf.ip-encoding": 1
    },
    "코드를": {
+    "assume.order-state": 1,
     "authn.recovery": 1,
     "authn.session": 1,
     "authz.idor": 1,
@@ -18383,6 +20043,8 @@
     "authn.identity-source": 1
    },
    "코드에": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
     "authn.identity-source": 1,
     "crypto.mode-and-key": 1
    },
@@ -18414,6 +20076,9 @@
    "콘솔인가": {
     "config.debug-exposure": 1
    },
+   "콜레이션": {
+    "assume.uniqueness": 1
+   },
    "콜백": {
     "memory.lifetime": 4,
     "race.async-state": 3,
@@ -18444,10 +20109,13 @@
     "config.cors": 1
    },
    "쿠폰": {
+    "assume.order-state": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 4
    },
    "쿼리": {
+    "assume.identifier-origin": 1,
+    "assume.value-meaning": 1,
     "logic.prototype-pollution": 4,
     "sqli.nosql-operator": 1,
     "ssrf.no-guard": 1,
@@ -18463,6 +20131,9 @@
    },
    "큐처럼": {
     "deser.native": 1
+   },
+   "크게": {
+    "assume.procedure": 1
    },
    "크기": {
     "dos.algorithmic": 1,
@@ -18495,6 +20166,7 @@
     "dos.unbounded-size": 1
    },
    "큰": {
+    "assume.value-meaning": 1,
     "dos.decompression": 1,
     "logic.numeric-rules": 1,
     "memory.bounds": 1,
@@ -18511,6 +20183,7 @@
     "xss.file-content": 1
    },
    "클라이언트가": {
+    "assume.procedure": 1,
     "authn.identity-source": 6,
     "logic.numeric-rules": 4,
     "logic.trust-of-client": 5,
@@ -18560,6 +20233,7 @@
     "validation.incomplete-fix": 1
    },
    "키": {
+    "assume.uniqueness": 4,
     "authn.token-verify": 1,
     "authz.state-bypass": 1,
     "config.secrets": 4,
@@ -18575,6 +20249,7 @@
     "validation.partial-coverage": 1
    },
    "키가": {
+    "assume.uniqueness": 6,
     "authn.signature": 1,
     "config.secrets": 1,
     "deser.native": 1,
@@ -18593,12 +20268,14 @@
     "path.include": 1
    },
    "키를": {
+    "assume.uniqueness": 1,
     "code.eval": 1,
     "crypto.timing-compare": 1,
     "logic.prototype-pollution": 1,
     "sqli.identifier": 1
    },
    "키에": {
+    "assume.uniqueness": 1,
     "race.async-state": 1
    },
    "키의": {
@@ -18616,6 +20293,7 @@
     "authn.signature": 1
    },
    "타입": {
+    "assume.value-meaning": 4,
     "code.reflection": 1,
     "deser.allowlist": 4,
     "deser.native": 1,
@@ -18648,6 +20326,15 @@
     "redirect.open": 1
    },
    "탐지": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -18761,10 +20448,12 @@
     "ssrf.url-parse-diff": 1
    },
    "테넌트": {
+    "assume.scope-level": 3,
     "authz.idor": 3,
     "authz.scope-confusion": 4
    },
    "테넌트가": {
+    "assume.uniqueness": 1,
     "race.async-state": 1
    },
    "테마": {
@@ -18802,6 +20491,9 @@
     "xss.raw-output": 1
    },
    "토큰": {
+    "assume.identifier-origin": 4,
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
     "authn.recovery": 7,
     "authn.token-verify": 9,
     "authz.scope-confusion": 4,
@@ -18826,6 +20518,12 @@
    "토큰만으로": {
     "config.csrf": 1
    },
+   "토큰에서": {
+    "assume.identifier-origin": 1
+   },
+   "토큰으로": {
+    "assume.permission-implies": 1
+   },
    "토큰을": {
     "authn.recovery": 1,
     "authn.token-verify": 1,
@@ -18838,6 +20536,7 @@
     "authz.scope-confusion": 1
    },
    "토큰이": {
+    "assume.identifier-origin": 1,
     "authn.recovery": 1,
     "authn.session": 1,
     "authn.token-verify": 1,
@@ -18931,6 +20630,9 @@
     "race.check-then-act": 4,
     "validation.order-of-checks": 1
    },
+   "트랜잭션인지": {
+    "assume.order-state": 1
+   },
    "트레이스": {
     "config.debug-exposure": 3,
     "logic.info-exposure": 3
@@ -18945,12 +20647,17 @@
     "validation.check-use-mismatch": 1
    },
    "특정": {
+    "assume.order-state": 1,
     "authz.missing-check": 1,
     "dos.algorithmic": 1
    },
    "틀렸다": {
     "crypto.mode-and-key": 5,
     "validation.order-of-checks": 5
+   },
+   "틀린": {
+    "assume.indistinguishable": 1,
+    "assume.procedure": 1
    },
    "파서": {
     "dos.algorithmic": 3,
@@ -19020,6 +20727,9 @@
     "sqli.nosql-operator": 1
    },
    "파일": {
+    "assume.caller-checked": 1,
+    "assume.scope-level": 1,
+    "assume.uniqueness": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 9,
     "code.jndi-lookup": 1,
@@ -19057,7 +20767,11 @@
     "cmdi.env-and-path": 1,
     "xxe.default-parser": 1
    },
+   "파일은": {
+    "assume.procedure": 1
+   },
    "파일을": {
+    "assume.scope-level": 1,
     "authn.session": 1,
     "deser.config-objects": 1,
     "native.privileged-files": 6,
@@ -19068,6 +20782,7 @@
     "race.file-toctou": 1
    },
    "파일의": {
+    "assume.permission-implies": 1,
     "code.eval": 1,
     "deser.config-objects": 1,
     "path.upload": 6
@@ -19109,6 +20824,9 @@
    },
    "판단하고": {
     "xss.wrong-context": 1
+   },
+   "판단하는": {
+    "assume.uniqueness": 1
    },
    "판단하는지": {
     "validation.prefix-suffix": 1
@@ -19223,6 +20941,9 @@
     "validation.incomplete-fix": 1,
     "xss.dom": 1
    },
+   "편집": {
+    "assume.permission-implies": 4
+   },
    "편집하는": {
     "code.ssti": 1
    },
@@ -19304,6 +21025,9 @@
    "포함하면": {
     "authz.scope-confusion": 1
    },
+   "포함한다고": {
+    "assume.permission-implies": 1
+   },
    "폭": {
     "memory.bounds": 1,
     "memory.integer": 1
@@ -19348,6 +21072,7 @@
     "path.include": 1
    },
    "폴더의": {
+    "assume.procedure": 1,
     "cmdi.env-and-path": 1,
     "path.symlink": 1
    },
@@ -19355,6 +21080,7 @@
     "native.binary-hardening": 1
    },
    "표기": {
+    "assume.value-meaning": 1,
     "config.csrf": 1,
     "deser.allowlist": 1,
     "race.check-then-act": 1,
@@ -19375,6 +21101,10 @@
    "표기를": {
     "deser.allowlist": 1,
     "ssrf.ip-encoding": 1
+   },
+   "표기만": {
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1
    },
    "표로": {
     "authz.state-bypass": 1,
@@ -19406,6 +21136,7 @@
     "logic.numeric-rules": 1
    },
    "표준": {
+    "assume.procedure": 1,
     "ssrf.ip-encoding": 1,
     "ssrf.url-parse-diff": 1
    },
@@ -19488,6 +21219,7 @@
     "logic.prototype-pollution": 1
    },
    "프로젝트": {
+    "assume.scope-level": 4,
     "authz.idor": 1,
     "deser.config-objects": 4,
     "path.traversal": 1
@@ -19511,6 +21243,9 @@
     "authz.mass-assignment": 1,
     "sqli.second-order": 3
    },
+   "프로필의": {
+    "assume.indistinguishable": 1
+   },
    "프록시": {
     "authn.identity-source": 4,
     "deser.allowlist": 1,
@@ -19518,6 +21253,7 @@
     "ssrf.path-injection": 3
    },
    "프록시가": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 1,
     "dos.unbounded-size": 1
    },
@@ -19638,6 +21374,7 @@
     "validation.fail-open": 1
    },
    "필요한": {
+    "assume.uniqueness": 1,
     "authz.missing-check": 1,
     "config.debug-exposure": 1,
     "crypto.mode-and-key": 1,
@@ -19663,6 +21400,8 @@
     "validation.check-use-mismatch": 1
    },
    "하나": {
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
     "redirect.local-check": 1,
     "validation.check-use-mismatch": 1
    },
@@ -19670,6 +21409,7 @@
     "path.zip-slip": 1
    },
    "하나라도": {
+    "assume.caller-checked": 1,
     "xxe.partial-hardening": 1
    },
    "하나로": {
@@ -19681,7 +21421,16 @@
    "하나에만": {
     "validation.incomplete-fix": 1
    },
+   "하나의": {
+    "assume.uniqueness": 1
+   },
+   "하나하나가": {
+    "assume.scope-level": 1
+   },
    "하는": {
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.procedure": 1,
     "authz.idor": 1,
     "config.csrf": 1,
     "config.tls-verify": 1,
@@ -19689,9 +21438,12 @@
     "validation.incomplete-fix": 1
    },
    "하는가": {
+    "assume.procedure": 1,
     "path.traversal": 1
    },
    "하는지": {
+    "assume.caller-checked": 1,
+    "assume.indistinguishable": 1,
     "native.binary-hardening": 1,
     "race.file-toctou": 1,
     "validation.prefix-suffix": 1
@@ -19711,6 +21463,7 @@
     "authn.identity-source": 1
    },
    "하위": {
+    "assume.scope-level": 4,
     "authz.scope-confusion": 4,
     "config.cors": 3,
     "config.csrf": 1
@@ -19722,6 +21475,11 @@
     "logic.numeric-rules": 1
    },
    "한": {
+    "assume.indistinguishable": 1,
+    "assume.order-state": 4,
+    "assume.permission-implies": 6,
+    "assume.procedure": 1,
+    "assume.value-meaning": 1,
     "authz.scope-confusion": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
@@ -19739,6 +21497,7 @@
     "validation.prefix-suffix": 1
    },
    "한다": {
+    "assume.procedure": 1,
     "authz.scope-confusion": 1,
     "config.csrf": 1,
     "crypto.mode-and-key": 1,
@@ -19761,6 +21520,9 @@
    },
    "한도의": {
     "logic.numeric-rules": 5
+   },
+   "한쪽": {
+    "assume.indistinguishable": 1
    },
    "한해": {
     "validation.prefix-suffix": 1
@@ -19787,6 +21549,8 @@
     "logic.numeric-rules": 4
    },
    "함께": {
+    "assume.permission-implies": 1,
+    "assume.scope-level": 1,
     "authn.recovery": 1,
     "authz.scope-confusion": 1,
     "config.cors": 1,
@@ -19796,6 +21560,8 @@
     "validation.order-of-checks": 1
    },
    "함수": {
+    "assume.caller-checked": 4,
+    "assume.procedure": 1,
     "authn.signature": 1,
     "code.eval": 1,
     "code.ssti": 1,
@@ -19811,6 +21577,13 @@
     "validation.incomplete-fix": 1
    },
    "함수가": {
+    "assume.caller-checked": 1,
+    "assume.identifier-origin": 1,
+    "assume.indistinguishable": 1,
+    "assume.order-state": 1,
+    "assume.procedure": 1,
+    "assume.uniqueness": 1,
+    "assume.value-meaning": 1,
     "authn.token-verify": 1,
     "cmdi.shell-string": 1,
     "crypto.password-storage": 1,
@@ -19826,6 +21599,7 @@
     "validation.check-use-mismatch": 1
    },
    "함수는": {
+    "assume.procedure": 1,
     "path.traversal": 1
    },
    "함수들을": {
@@ -19839,12 +21613,18 @@
     "crypto.password-storage": 1
    },
    "함수를": {
+    "assume.caller-checked": 1,
+    "assume.order-state": 1,
+    "assume.procedure": 1,
     "memory.unchecked-return": 1,
     "native.binary-hardening": 1,
     "sqli.escape-insufficient": 1,
     "ssrf.url-parse-diff": 1,
     "validation.incomplete-fix": 1,
     "xxe.partial-hardening": 1
+   },
+   "함수면": {
+    "assume.caller-checked": 1
    },
    "함수에": {
     "authn.session": 1,
@@ -19967,6 +21747,8 @@
     "path.traversal": 1
    },
    "해시": {
+    "assume.indistinguishable": 1,
+    "assume.uniqueness": 3,
     "authn.recovery": 1,
     "crypto.mode-and-key": 1,
     "crypto.password-storage": 1,
@@ -20064,6 +21846,9 @@
     "code.ssti": 1,
     "deser.allowlist": 1
    },
+   "허용된다는": {
+    "assume.scope-level": 5
+   },
    "허용으로": {
     "validation.fail-open": 1
    },
@@ -20094,6 +21879,8 @@
     "deser.polymorphic": 5
    },
    "헤더": {
+    "assume.identifier-origin": 4,
+    "assume.uniqueness": 1,
     "authn.identity-source": 7,
     "authn.recovery": 3,
     "config.csrf": 1,
@@ -20105,6 +21892,7 @@
     "validation.partial-coverage": 4
    },
    "헤더가": {
+    "assume.uniqueness": 1,
     "config.csrf": 1,
     "redirect.header-injection": 5
    },
@@ -20118,6 +21906,7 @@
     "authn.recovery": 1
    },
    "헤더를": {
+    "assume.identifier-origin": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1
    },
@@ -20127,14 +21916,21 @@
    "헤더에서": {
     "redirect.host-header": 1
    },
+   "헬퍼": {
+    "assume.caller-checked": 3
+   },
    "헬퍼를": {
+    "assume.caller-checked": 1,
     "validation.incomplete-fix": 1
    },
    "현재": {
+    "assume.order-state": 1,
     "cmdi.env-and-path": 1,
     "race.async-state": 1
    },
    "형식": {
+    "assume.procedure": 1,
+    "assume.value-meaning": 8,
     "deser.allowlist": 1,
     "memory.bounds": 1,
     "memory.format-string": 9,
@@ -20170,6 +21966,9 @@
     "authz.missing-check": 1,
     "validation.incomplete-fix": 4,
     "validation.partial-coverage": 1
+   },
+   "형제가": {
+    "assume.permission-implies": 1
    },
    "형태": {
     "cmdi.shell-string": 1,
@@ -20228,6 +22027,9 @@
     "ssrf.url-parse-diff": 1
    },
    "호출": {
+    "assume.caller-checked": 1,
+    "assume.order-state": 9,
+    "assume.procedure": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
     "code.reflection": 3,
@@ -20284,6 +22086,9 @@
    "호출에서의": {
     "ssrf.path-injection": 1
    },
+   "호출은": {
+    "assume.permission-implies": 1
+   },
    "호출을": {
     "memory.format-string": 1,
     "race.file-toctou": 1,
@@ -20294,6 +22099,7 @@
     "memory.unchecked-return": 1
    },
    "호출이": {
+    "assume.procedure": 1,
     "authn.session": 1,
     "memory.unchecked-return": 1,
     "path.traversal": 1,
@@ -20303,15 +22109,33 @@
     "xxe.default-parser": 1
    },
    "호출자": {
+    "assume.caller-checked": 1,
     "memory.format-string": 1,
     "memory.lifetime": 1,
     "sqli.identifier": 1
    },
    "호출자가": {
+    "assume.caller-checked": 1,
     "validation.fail-open": 1
    },
+   "호출자는": {
+    "assume.caller-checked": 1
+   },
    "호출자를": {
+    "assume.procedure": 1,
     "ssrf.path-injection": 1
+   },
+   "호출자마다": {
+    "assume.caller-checked": 1
+   },
+   "호출자별": {
+    "assume.caller-checked": 1
+   },
+   "호출자에": {
+    "assume.caller-checked": 1
+   },
+   "호출자에게": {
+    "assume.indistinguishable": 1
    },
    "호출하게": {
     "ssrf.path-injection": 1
@@ -20322,11 +22146,15 @@
    "호출하는지": {
     "deser.polymorphic": 1
    },
+   "호출한다": {
+    "assume.order-state": 1
+   },
    "호출했을": {
     "authz.missing-check": 1,
     "authz.state-bypass": 1
    },
    "혼동": {
+    "assume.value-meaning": 3,
     "authn.token-verify": 1,
     "authz.scope-confusion": 3,
     "validation.type-confusion": 3
@@ -20338,6 +22166,7 @@
     "sqli.nosql-operator": 1
    },
    "화면": {
+    "assume.caller-checked": 1,
     "authn.identity-source": 1,
     "crypto.weak-random": 1,
     "logic.trust-of-client": 1
@@ -20353,6 +22182,9 @@
     "xss.sanitizer-bypass": 3
    },
    "확인": {
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.scope-level": 1,
     "authn.session": 1,
     "authn.signature": 1,
     "authn.token-verify": 1,
@@ -20377,6 +22209,7 @@
     "xxe.default-parser": 1
    },
    "확인과": {
+    "assume.order-state": 1,
     "race.file-toctou": 5
    },
    "확인되는지": {
@@ -20391,13 +22224,20 @@
     "validation.prefix-suffix": 1
    },
    "확인이": {
+    "assume.order-state": 1,
+    "assume.scope-level": 1,
     "authz.missing-check": 5,
     "logic.graphql": 1,
     "path.traversal": 1,
     "redirect.header-injection": 1,
     "xss.dom": 1
    },
+   "확인이면": {
+    "assume.procedure": 1
+   },
    "확인하고": {
+    "assume.procedure": 1,
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "config.cors": 1,
@@ -20413,6 +22253,9 @@
     "validation.order-of-checks": 1
    },
    "확인하는": {
+    "assume.order-state": 1,
+    "assume.permission-implies": 1,
+    "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.state-bypass": 1,
     "memory.unchecked-return": 1,
@@ -20429,6 +22272,7 @@
     "validation.type-confusion": 1
    },
    "확인하라": {
+    "assume.uniqueness": 1,
     "authn.recovery": 1,
     "authn.session": 1,
     "cmdi.template-to-shell": 1,
@@ -20457,7 +22301,11 @@
     "xss.raw-output": 1,
     "xss.sanitizer-bypass": 1
    },
+   "확인하면": {
+    "assume.procedure": 1
+   },
    "확인하지": {
+    "assume.procedure": 1,
     "authn.token-verify": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
@@ -20470,11 +22318,15 @@
     "race.file-toctou": 1
    },
    "확인한다": {
+    "assume.permission-implies": 1,
     "authn.identity-source": 1,
     "authz.scope-confusion": 1
    },
    "확인해": {
     "xxe.indirect": 1
+   },
+   "확인했다는": {
+    "assume.caller-checked": 5
    },
    "확장": {
     "cmdi.template-to-shell": 1,
@@ -20653,6 +22505,314 @@
   }
  },
  "sections": {
+  "assume.caller-checked": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "내부 함수",
+    "헬퍼",
+    "공개 API",
+    "export",
+    "다른 진입점",
+    "이미 검증됨",
+    "trusted",
+    "internal",
+    "우회 경로",
+    "두 번째 경로"
+   ],
+   "line": 69,
+   "rules": [],
+   "signals": [],
+   "title": "부르는 쪽이 이미 확인했다는 믿음",
+   "type": "assume"
+  },
+  "assume.identifier-origin": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "siteId",
+    "tenantId",
+    "orgId",
+    "userId",
+    "accountId",
+    "owner",
+    "식별자 출처",
+    "요청 본문",
+    "헤더",
+    "세션",
+    "토큰",
+    "신원"
+   ],
+   "line": 15,
+   "rules": [],
+   "signals": [],
+   "title": "식별자·신원 값이 서버가 정한 값이라는 믿음",
+   "type": "assume"
+  },
+  "assume.indistinguishable": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "사용자 열거",
+    "enumeration",
+    "오류 메시지",
+    "응답 시간",
+    "timing",
+    "상태 코드",
+    "존재 여부",
+    "로그인",
+    "비밀번호 재설정"
+   ],
+   "line": 42,
+   "rules": [],
+   "signals": [],
+   "title": "실패한 이유가 밖에서 구별되지 않는다는 믿음",
+   "type": "assume"
+  },
+  "assume.order-state": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "순서",
+    "단계",
+    "상태",
+    "초기화",
+    "한 번만",
+    "재사용",
+    "replay",
+    "중복 호출",
+    "완료",
+    "취소",
+    "결제",
+    "상태 기계",
+    "멱등"
+   ],
+   "line": 60,
+   "rules": [],
+   "signals": [],
+   "title": "호출 순서·상태에 대한 믿음",
+   "type": "assume"
+  },
+  "assume.permission-implies": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "공유",
+    "내려받기",
+    "보기",
+    "편집",
+    "내보내기",
+    "export",
+    "share",
+    "download",
+    "권한 종류",
+    "역할",
+    "scope",
+    "읽기 전용"
+   ],
+   "line": 33,
+   "rules": [],
+   "signals": [],
+   "title": "한 권한이 다른 동작까지 덮는다는 믿음",
+   "type": "assume"
+  },
+  "assume.procedure": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "가정",
+    "믿음",
+    "전제",
+    "불변식",
+    "invariant",
+    "assumption",
+    "belief",
+    "증명",
+    "올바름",
+    "precondition",
+    "postcondition"
+   ],
+   "line": 6,
+   "rules": [],
+   "signals": [],
+   "title": "믿음을 적고 보장하는 줄을 찾는 절차",
+   "type": "assume"
+  },
+  "assume.scope-level": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "테넌트",
+    "조직",
+    "프로젝트",
+    "워크스페이스",
+    "같은 사이트",
+    "객체 수준",
+    "object-level",
+    "소유자",
+    "멤버",
+    "하위 자원"
+   ],
+   "line": 24,
+   "rules": [],
+   "signals": [],
+   "title": "범위가 맞으면 대상도 허용된다는 믿음",
+   "type": "assume"
+  },
+  "assume.uniqueness": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "유일",
+    "충돌",
+    "이름 선점",
+    "대소문자 구분",
+    "정규화 충돌",
+    "캐시 키",
+    "해시 충돌",
+    "재사용",
+    "임시 이름",
+    "예약 이름"
+   ],
+   "line": 78,
+   "rules": [],
+   "signals": [],
+   "title": "이름·키가 유일하고 바뀌지 않는다는 믿음",
+   "type": "assume"
+  },
+  "assume.value-meaning": {
+   "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "file": "types/assume.md",
+   "keywords": [
+    "형식",
+    "단위",
+    "부호",
+    "음수",
+    "빈 값",
+    "null",
+    "배열",
+    "타입 혼동",
+    "정규화",
+    "대소문자",
+    "유니코드",
+    "길이",
+    "범위",
+    "인코딩"
+   ],
+   "line": 51,
+   "rules": [],
+   "signals": [],
+   "title": "값의 뜻·형식·단위에 대한 믿음",
+   "type": "assume"
+  },
   "authn.identity-source": {
    "cats": [
     "AUTH",
@@ -20675,7 +22835,7 @@
     "프록시 헤더",
     "IP 허용"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [
     "auth-path-parsed-identity",
     "client-token-check"
@@ -20710,7 +22870,7 @@
     "추측 가능한 토큰",
     "사용자 열거"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [],
    "signals": [
     "verifyotp",
@@ -20744,7 +22904,7 @@
     "Secure",
     "SameSite"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "java-cookie-insecure",
     "php-session-",
@@ -20778,7 +22938,7 @@
     "서명 범위",
     "재생"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "py-hmac-compare",
     "js-timing-compare",
@@ -20821,7 +22981,7 @@
     "opaque token",
     "bearer"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "py-jwt-noverify",
     "js-jwt-decode",
@@ -20860,7 +23020,7 @@
     "객체 단위 권한",
     "테넌트"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "php-missing-owner-check"
    ],
@@ -20893,7 +23053,7 @@
     "update(req.body)",
     "객체 복사"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [],
    "signals": [],
    "title": "요청 객체를 통째로 저장한다",
@@ -20922,7 +23082,7 @@
     "permission_callback",
     "미들웨어"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "wp-ajax-missing-capability",
     "decl-sibling-missing-authz",
@@ -20963,7 +23123,7 @@
     "토큰 범위",
     "scope"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [],
    "signals": [
     "checkscope",
@@ -20996,7 +23156,7 @@
     "승인",
     "순서"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [],
    "signals": [
     "checkstate",
@@ -21031,7 +23191,7 @@
     "ProxyCommand",
     "대시로 시작"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "go-exec",
     "py-subprocess",
@@ -21066,7 +23226,7 @@
     "설정에서 명령",
     "플러그인 경로"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "sh-path-unsafe",
     "c-exec-relative",
@@ -21096,7 +23256,7 @@
     "Runtime.exec",
     "문자열 연결"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "java-runtime-exec",
     "py-subprocess",
@@ -21129,7 +23289,7 @@
     "치환 후 실행",
     "작업 정의"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [],
    "signals": [],
    "title": "값이 두 번 해석된다",
@@ -21158,7 +23318,7 @@
     "create_function",
     "compile"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "py-eval",
     "js-eval",
@@ -21189,7 +23349,7 @@
     "JDBC URL",
     "드라이버 속성"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "java-jndi-lookup",
     "java-jdbc-url"
@@ -21221,7 +23381,7 @@
     "플러그인 로딩",
     "메서드 이름"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "java-class-forname",
     "php-dyn-new",
@@ -21254,7 +23414,7 @@
     "식 언어",
     "사용자 정의 템플릿"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "py-ssti",
     "java-spel",
@@ -21287,7 +23447,7 @@
     "정규식 출처",
     "하위 도메인"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "js-cors-reflect",
     "py-cors-wildcard",
@@ -21323,7 +23483,7 @@
     "GET 으로 상태 변경",
     "CORS 와 쿠키"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "py-csrf-exempt",
     "java-csrf-disable",
@@ -21362,7 +23522,7 @@
     "디렉터리 목록",
     "0.0.0.0 바인딩"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [
     "py-flask-debug",
     "java-actuator-expose",
@@ -21395,7 +23555,7 @@
     "디버그 출력",
     ".env"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "java-hardcoded-compare",
     "python-log-sensitive",
@@ -21427,7 +23587,7 @@
     "CURLOPT_SSL_VERIFYPEER",
     "자체 서명"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "py-requests-noverify",
     "go-tls-skip-verify",
@@ -21464,7 +23624,7 @@
     "키 길이",
     "암호화된 쿠키"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "java-ecb-mode",
     "py-aes-static-iv",
@@ -21498,7 +23658,7 @@
     "평문 비밀번호",
     "가역 암호화"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "py-hashlib-password",
     "java-md5-password",
@@ -21532,7 +23692,7 @@
     "서명 비교",
     "API 키 비교"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "py-hmac-compare",
     "js-timing-compare",
@@ -21568,7 +23728,7 @@
     "길이 확장",
     "접두어 MAC"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [
     "py-md5",
     "java-weak-hash",
@@ -21603,7 +23763,7 @@
     "uniqid",
     "시간 기반"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "js-math-random-token",
     "py-random-token",
@@ -21634,7 +23794,7 @@
     "배열 타입",
     "가젯"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [],
    "signals": [
     "resolveclass",
@@ -21671,7 +23831,7 @@
     "백업 복원",
     "플러그인 매니페스트"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "py-torch-load",
     "py-joblib-load",
@@ -21705,7 +23865,7 @@
     "캐시",
     "큐 메시지"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "java-deser",
     "py-pickle",
@@ -21738,7 +23898,7 @@
     "SnakeYAML",
     "타입 필드"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "java-jackson-default-typing",
     "java-xstream",
@@ -21772,7 +23932,7 @@
     "무한 루프",
     "종료 조건"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [],
    "signals": [],
    "title": "최악 입력에서 느려지는 처리",
@@ -21798,7 +23958,7 @@
     "이미지 픽셀 수",
     "엔티티 확장"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "go-gzip-unbounded",
     "py-zip-extractall",
@@ -21826,7 +23986,7 @@
     "정규식 입력",
     "사용자 정의 패턴"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "redos-",
     "js-regexp-user",
@@ -21860,7 +24020,7 @@
     "할당 크기",
     "반복 횟수"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "go-readall-body",
     "py-read-unbounded",
@@ -21896,7 +24056,7 @@
     "mutation",
     "노드 인터페이스"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "gql-resolver-noauth",
     "gql-depth-unlimited"
@@ -21927,7 +24087,7 @@
     "직렬화",
     "toJSON"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "js-res-json-model",
     "py-return-model",
@@ -21961,7 +24121,7 @@
     "소수점",
     "오버플로"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [],
    "signals": [
     "applydiscount",
@@ -21990,7 +24150,7 @@
     "lodash",
     "쿼리 파서"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "js-proto-merge",
     "js-proto-set-path",
@@ -22021,7 +24181,7 @@
     "로컬 저장소",
     "단계 표시"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [
     "client-token-check",
     "js-trust-hidden-field"
@@ -22054,7 +24214,7 @@
     "스택 버퍼",
     "off-by-one"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "c-unbounded-copy",
     "c-memcpy-user-len",
@@ -22085,7 +24245,7 @@
     "snprintf",
     "로그 메시지"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "c-format-string"
    ],
@@ -22119,7 +24279,7 @@
     "언더플로",
     "길이 빼기"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "c-alloc-mul-overflow",
     "c-int-trunc-len",
@@ -22153,7 +24313,7 @@
     "콜백 중 해제",
     "초기화 안 된 메모리"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "c-uaf-pattern",
     "c-double-free",
@@ -22184,7 +24344,7 @@
     "오류 무시",
     "setuid 실패"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [
     "c-deviant-unchecked-return",
     "c-unchecked-malloc",
@@ -22220,7 +24380,7 @@
     "문자열 속 자격 증명",
     "디버그 심볼"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "bin-no-pie",
     "bin-no-nx",
@@ -22256,7 +24416,7 @@
     "서드파티 액션",
     "태그 고정"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "gha-script-injection",
     "gha-pr-target-checkout",
@@ -22288,7 +24448,7 @@
     "패키지 스크립트",
     "postinstall"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "sh-curl-pipe-sh",
     "sh-http-download-exec",
@@ -22325,7 +24485,7 @@
     "소유자",
     "소켓 권한"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [
     "sh-chmod-world",
     "sh-sudo-nopasswd",
@@ -22359,7 +24519,7 @@
     "xargs",
     "파일 이름 공백"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "sh-eval",
     "sh-unquoted-cmd",
@@ -22390,7 +24550,7 @@
     "테마",
     "모듈 이름"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [
     "php-include",
     "js-dyn-require",
@@ -22426,7 +24586,7 @@
     "/tmp",
     "권한 상승"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "c-toctou",
     "sh-tmp-predictable"
@@ -22462,7 +24622,7 @@
     "readFile",
     "open"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "go-file",
     "py-open",
@@ -22510,7 +24670,7 @@
     ".htaccess",
     "청크"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "php-upload",
     "java-multipart-name",
@@ -22547,7 +24707,7 @@
     "권한 비트",
     "setuid"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "java-zip-entry",
     "py-tarfile",
@@ -22581,7 +24741,7 @@
     "컨텍스트 취소",
     "시간 초과"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [],
    "signals": [],
    "title": "비동기 처리 중 공유 상태가 바뀐다",
@@ -22609,7 +24769,7 @@
     "잠금",
     "멱등"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [],
    "signals": [],
    "title": "확인하고 나서 쓴다 (한도·잔액·재고·1회용)",
@@ -22636,7 +24796,7 @@
     "권한 변경",
     "원자적 rename"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "c-toctou",
     "py-tempfile-mktemp",
@@ -22665,7 +24825,7 @@
     "메일 헤더",
     "\\r\\n"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "py-header-set",
     "php-header",
@@ -22699,7 +24859,7 @@
     "캐시 오염",
     "base URL"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [],
    "signals": [],
    "title": "요청의 Host 로 URL 을 만든다",
@@ -22730,7 +24890,7 @@
     "isLocalUrl",
     "제어 문자"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "redirect-weak-prefix"
    ],
@@ -22770,7 +24930,7 @@
     "header Location",
     "router.push"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "java-redirect",
     "py-redirect",
@@ -22807,7 +24967,7 @@
     "prepared statement",
     "바인딩"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "java-jdbc",
     "py-sql",
@@ -22845,7 +25005,7 @@
     "따옴표 종류",
     "백슬래시"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [],
    "signals": [
     "escapestring",
@@ -22883,7 +25043,7 @@
     "질의 빌더",
     "array_keys"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "php-db-method",
     "js-qb-concat",
@@ -22919,7 +25079,7 @@
     "객체 주입",
     "findOne"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "js-mongo-input",
     "js-mongo-where",
@@ -22953,7 +25113,7 @@
     "배치",
     "config"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [],
    "signals": [],
    "title": "저장된 값·설정값이 나중에 질의에 들어간다",
@@ -22979,7 +25139,7 @@
     "리다이렉트 추적",
     "follow redirect"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [],
    "signals": [
     "resolvehost",
@@ -23016,7 +25176,7 @@
     "isPrivate",
     "loopback"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [],
    "signals": [
     "checkip",
@@ -23053,7 +25213,7 @@
     "가져오기",
     "import url"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "go-http-get",
     "py-requests",
@@ -23085,7 +25245,7 @@
     "서비스 간 호출",
     "프록시"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [],
    "signals": [],
    "title": "호스트는 고정인데 경로·쿼리를 외부가 정한다",
@@ -23113,7 +25273,7 @@
     "끝의 점",
     "대문자"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [],
    "signals": [
     "extracthost",
@@ -23147,7 +25307,7 @@
     "TOCTOU",
     "parser differential"
    ],
-   "line": 6,
+   "line": 8,
    "rules": [],
    "signals": [
     "sanitize",
@@ -23180,7 +25340,7 @@
     "null",
     "catch"
    ],
-   "line": 42,
+   "line": 44,
    "rules": [],
    "signals": [
     "isallowed",
@@ -23212,7 +25372,7 @@
     "대소문자",
     "누락"
    ],
-   "line": 15,
+   "line": 17,
    "rules": [],
    "signals": [
     "isblocked",
@@ -23246,7 +25406,7 @@
     "재발",
     "variant"
    ],
-   "line": 60,
+   "line": 62,
    "rules": [],
    "signals": [],
    "title": "이전 패치가 한 군데만 고쳤다",
@@ -23270,7 +25430,7 @@
     "early return",
     "우선순위"
    ],
-   "line": 51,
+   "line": 53,
    "rules": [],
    "signals": [
     "verifysignature",
@@ -23304,7 +25464,7 @@
     "마지막만",
     "중복 매개변수"
    ],
-   "line": 78,
+   "line": 80,
    "rules": [],
    "signals": [],
    "title": "일부 필드·경로·메서드만 검사한다",
@@ -23330,7 +25490,7 @@
     "접미어",
     "포함 검사"
    ],
-   "line": 33,
+   "line": 35,
    "rules": [],
    "signals": [
     "isunder",
@@ -23365,7 +25525,7 @@
     "multiline",
     "점 이스케이프"
    ],
-   "line": 24,
+   "line": 26,
    "rules": [],
    "signals": [
     "ispattern",
@@ -23398,7 +25558,7 @@
     "type juggling",
     "parseInt"
    ],
-   "line": 69,
+   "line": 71,
    "rules": [],
    "signals": [
     "assertstring"
@@ -23426,7 +25586,7 @@
     "jQuery html",
     "템플릿 리터럴"
    ],
-   "line": 31,
+   "line": 33,
    "rules": [
     "js-innerhtml",
     "js-dom-",
@@ -23457,7 +25617,7 @@
     "미리보기",
     "blob URL"
    ],
-   "line": 40,
+   "line": 42,
    "rules": [],
    "signals": [],
    "title": "올린 파일·첨부가 같은 출처에서 열린다",
@@ -23486,7 +25646,7 @@
     "자동 이스케이프 끔",
     "document.write"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "html-build-response",
     "php-echo",
@@ -23524,7 +25684,7 @@
     "주석",
     "재직렬화"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [],
    "signals": [
     "sanitizehtml",
@@ -23561,7 +25721,7 @@
     "URL 문맥",
     "htmlspecialchars"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [
     "php-url-attr-escaped",
     "js-href-user",
@@ -23600,7 +25760,7 @@
     "엔티티",
     "DOCTYPE"
    ],
-   "line": 4,
+   "line": 6,
    "rules": [
     "java-xxe-dom",
     "java-xxe-stax",
@@ -23636,7 +25796,7 @@
     "서식 변환",
     "이미지 메타데이터"
    ],
-   "line": 22,
+   "line": 24,
    "rules": [
     "java-xxe-jaxb",
     "java-xxe-transform",
@@ -23668,7 +25828,7 @@
     "파서 구현 차이",
     "XInclude"
    ],
-   "line": 13,
+   "line": 15,
    "rules": [],
    "signals": [
     "securefactory",
@@ -23686,6 +25846,38 @@
  "types": [
   {
    "cats": [
+    "ASSUME"
+   ],
+   "cwe": [
+    "20",
+    "284",
+    "345",
+    "440",
+    "573",
+    "703",
+    "754",
+    "840"
+   ],
+   "defense": "믿음을 **이 경로에서** 확인하는 줄(같은 함수, 또는 이 함수를 부르는 모든 곳); 타입·구조상 다른 값이 올 수 없음(상수, 닫힌 열거형, 서버가 만든 값); 실패하면 거절하는 확인",
+   "file": "types/assume.md",
+   "id": "assume",
+   "not_defense": "주석·이름·문서에 적힌 전제(\"내부에서만 호출\", \"이미 검증됨\"); 다른 진입점에서 하는 검사; 화면이 그렇게 보낸다는 사실; 지금 있는 호출자가 우연히 지키는 순서; 타입 선언만 있고 값 범위는 안 보는 것",
+   "sections": [
+    "assume.procedure",
+    "assume.identifier-origin",
+    "assume.scope-level",
+    "assume.permission-implies",
+    "assume.indistinguishable",
+    "assume.value-meaning",
+    "assume.order-state",
+    "assume.caller-checked",
+    "assume.uniqueness"
+   ],
+   "summary": "위험한 호출이나 틀린 검사가 눈에 안 보여도, 코드가 **믿고 넘어간 것**이 깨지면 취약점이다. 규칙으로 적을 수 없는 권고(전체의 넷 중 하나 이상)가 여기에 속한다. 함수가 하는 일을 적고 → 그 일이 기대는 믿음을 적고 → 믿음마다 보장하는 줄을 찾는다.",
+   "title": "개발자 가정 (코드가 참이라고 믿고 쓰는 것)"
+  },
+  {
+   "cats": [
     "AUTH",
     "TRUST",
     "CONFIG"
@@ -23700,8 +25892,10 @@
     "384",
     "613"
    ],
+   "defense": "서명·만료·발급자·대상을 **전부** 확인하고 실패하면 요청을 끝냄; 서버 쪽 세션 조회; 고정 시간 비교; 알고리즘을 서버가 고정",
    "file": "types/authn.md",
    "id": "authn",
+   "not_defense": "토큰·서명을 **해석만** 하는 호출(`decode`, `parse`, 검증 끈 옵션); 값이 있는지만 보는 검사; 클라이언트가 보낸 헤더·쿠키의 사용자 이름; 실패해도 `return` 이 없는 검사; `==` 로 하는 비밀값 비교; 서명이 있을 때만 하는 검증",
    "sections": [
     "authn.token-verify",
     "authn.signature",
@@ -23726,8 +25920,10 @@
     "863",
     "915"
    ],
+   "defense": "세션·토큰에서 꺼낸 신원과 **이 대상**의 소유자·역할을 비교해 실패하면 거절; 조회 조건에 소유자를 넣은 질의; 진입점 전체에 걸린 정책·미들웨어(이 경로가 실제로 그 아래인지 확인)",
    "file": "types/authz.md",
    "id": "authz",
+   "not_defense": "로그인 여부만 확인; 화면에서 버튼을 숨김; 요청이 보낸 역할·조직·소유자 값을 그대로 믿음; 같은 조직·테넌트인지만 확인(대상 하나하나의 소유자는 아님); 다른 동작의 권한으로 대신함(읽기 권한으로 쓰기·공유·내려받기); 목록 화면에서만 거름; 추측하기 어려운 id",
    "sections": [
     "authz.missing-check",
     "authz.idor",
@@ -23747,8 +25943,10 @@
     "78",
     "88"
    ],
+   "defense": "셸 없이 배열로 넘기고 값 앞에 `--` 를 두거나 값이 `-` 로 시작하지 않음을 확인; 고정된 값 목록과 **전체 일치**; 정수 변환; 언어가 주는 셸 인용 함수(셸을 꼭 써야 할 때)",
    "file": "types/cmdi.md",
    "id": "cmdi",
+   "not_defense": "따옴표로 감싸기; 공백·세미콜론만 지우기; 셸을 안 쓰는 배열 인자(값이 `-` 로 시작하면 옵션이 된다); 확장자·길이 검사; 차단 낱말 목록",
    "sections": [
     "cmdi.shell-string",
     "cmdi.argument",
@@ -23772,8 +25970,10 @@
     "917",
     "1336"
    ],
+   "defense": "값을 코드가 아니라 **데이터**로 넘김(템플릿 변수, 바인딩); 고정된 이름 목록과 전체 일치; 리터럴만 읽는 파서(`literal_eval`, JSON)",
    "file": "types/code.md",
    "id": "code",
+   "not_defense": "위험한 낱말·밑줄 이름 차단 목록; 길이 제한; 샌드박스라고 이름 붙인 `eval`; `{}` 만 지우기; 클래스 이름 접두어 검사",
    "sections": [
     "code.eval",
     "code.ssti",
@@ -23797,8 +25997,10 @@
     "798",
     "942"
    ],
+   "defense": "코드에서 켠 것이 확인되는 검증(TLS·CSRF·출처 전체 일치); 비밀값을 환경·비밀 저장소에서 읽고 없으면 시작을 멈춤",
    "file": "types/config.md",
    "id": "config",
+   "not_defense": "주석·문서로만 적은 주의; 개발 모드에서만이라는 가정(그 분기를 무엇이 정하는지 본다); 기본값이 안전하다는 가정(기본값을 실제로 확인)",
    "sections": [
     "config.csrf",
     "config.cors",
@@ -23823,8 +26025,10 @@
     "208",
     "323"
    ],
+   "defense": "용도에 맞는 것: 비밀번호는 느린 해시(bcrypt·scrypt·argon2), 토큰은 암호용 난수, 암호화는 인증 포함(GCM 등)과 매번 새 nonce, 비교는 고정 시간",
    "file": "types/crypto.md",
    "id": "crypto",
+   "not_defense": "해시를 한 번 돌린 비밀번호; 고정·예측 가능한 IV·솔트·난수 씨앗; 인증 없는 암호화(CBC·CTR 만); Base64·XOR; 시각·일반 난수로 만든 토큰",
    "sections": [
     "crypto.weak-random",
     "crypto.password-storage",
@@ -23843,8 +26047,10 @@
     "502",
     "915"
    ],
+   "defense": "데이터만 다루는 형식(JSON, 안전 로더); **구체 클래스** 허용 목록(하위 타입·제네릭 안쪽까지); 역직렬화 전에 서명 검증",
    "file": "types/deser.md",
    "id": "deser",
+   "not_defense": "차단 클래스 목록; 받는 쪽 변수의 타입 선언; 서명 없는 '내부에서만 쓰는' 데이터; 압축·Base64 로 감싼 것; 허용 목록이 인터페이스·상위 타입만 보는 것",
    "sections": [
     "deser.native",
     "deser.allowlist",
@@ -23867,8 +26073,10 @@
     "674",
     "835"
    ],
+   "defense": "읽기 **전에** 크기·개수·깊이 상한; 풀린 크기 상한; 선형 시간 정규식이나 입력 길이 제한; 타임아웃",
    "file": "types/dos.md",
    "id": "dos",
+   "not_defense": "클라이언트 쪽 제한; 요청 수 제한만 있음(한 요청의 크기·깊이는 아님); 압축된 크기만 검사; 타임아웃 없이 재시도",
    "sections": [
     "dos.redos",
     "dos.unbounded-size",
@@ -23894,8 +26102,10 @@
     "1321",
     "915"
    ],
+   "defense": "서버가 상태·순서·금액을 다시 계산하고 확인; 한 번만 쓰이는 토큰; 키가 `__proto__`·`constructor`·`prototype` 이면 거절하거나 `Map`·`Object.create(null)`",
    "file": "types/logic.md",
    "id": "logic",
+   "not_defense": "화면 흐름이 순서를 강제한다는 가정; 클라이언트가 계산한 금액·수량·상태; 숨긴 필드; 한 번만 호출된다는 가정; `hasOwnProperty` 검사(프로토타입 오염)",
    "sections": [
     "logic.numeric-rules",
     "logic.prototype-pollution",
@@ -23925,8 +26135,10 @@
     "476",
     "134"
    ],
+   "defense": "복사 **직전에** 같은 변수로 하는 상·하한 검사; 넘침을 확인하는 산술; 해제 뒤 포인터를 비움; 크기를 받는 안전 함수와 반환값 확인",
    "file": "types/memory.md",
    "id": "memory",
+   "not_defense": "`assert`(릴리스 빌드에서 사라짐); 길이를 검사한 뒤 다른 값으로 복사; 부호 있는 값으로 하는 상한 검사; `strncpy`(끝 문자 없음); 곱셈 뒤에 하는 넘침 검사",
    "sections": [
     "memory.bounds",
     "memory.integer",
@@ -23953,8 +26165,10 @@
     "732",
     "829"
    ],
+   "defense": "변수 인용과 `--`; 절대 경로 실행; `mktemp`; 체크섬·서명 확인 뒤 실행; 최소 권한 파일 모드",
    "file": "types/native.md",
    "id": "native",
+   "not_defense": "경로를 따옴표로 감싸지 않은 변수; `PATH` 에 기대는 프로그램 이름; 예측 가능한 임시 파일 이름; 내려받은 스크립트를 검증 없이 실행",
    "sections": [
     "native.shell-quoting",
     "native.ci-pipeline",
@@ -23979,8 +26193,10 @@
     "73",
     "434"
    ],
+   "defense": "정규화(실제 경로)한 **뒤** 기준 폴더 + 구분자로 시작하는지 확인; 심볼릭 링크를 풀거나 따라가지 않게 열기; 이름을 서버가 정함(id → 경로 표); 구분자·`..` 가 든 이름 거절",
    "file": "types/path.md",
    "id": "path",
+   "not_defense": "`../` 를 한 번만 지움; 접두어 비교(`startsWith(base)` — `base-evil` 통과); 정규화 **전에** 하는 검사; 확장자 검사; URL 디코딩 전에 하는 검사; 기준 폴더 옵션이 비어 있을 때 건너뜀; 파일 이름만 정리하고 폴더 부분은 그대로",
    "sections": [
     "path.traversal",
     "path.zip-slip",
@@ -24001,8 +26217,10 @@
     "366",
     "841"
    ],
+   "defense": "원자적 연산(조건을 넣은 UPDATE, 유일 제약, `O_EXCL`·`O_NOFOLLOW`); 트랜잭션과 행 잠금; 연 파일 핸들로 다시 확인",
    "file": "types/race.md",
    "id": "race",
+   "not_defense": "확인하고 나서 쓰는 두 단계; 프로세스 하나 안의 잠금(인스턴스가 여럿이면 소용없음); 파일이 있는지 본 뒤 열기",
    "sections": [
     "race.check-then-act",
     "race.file-toctou",
@@ -24021,8 +26239,10 @@
     "113",
     "644"
    ],
+   "defense": "파싱한 뒤 호스트를 허용 목록과 **전체 일치**; 경로만 받고 `//`·역슬래시·제어문자 거절; 서버가 가진 목적지 표에서 고름",
    "file": "types/redirect.md",
    "id": "redirect",
+   "not_defense": "`/` 로 시작하는지만 확인(`//evil`, `/\\evil` 통과); 호스트 문자열 포함·접미어 검사; 스킴 차단 목록; URL 디코딩 전 검사; 줄바꿈을 지우지 않은 헤더 값",
    "sections": [
     "redirect.open",
     "redirect.local-check",
@@ -24047,8 +26267,10 @@
     "643",
     "943"
    ],
+   "defense": "값 자리는 바인딩; 식별자·정렬은 고정 목록과 전체 일치; 숫자 자리는 정수 변환; 질의 빌더의 매개변수 형태",
    "file": "types/sqli.md",
    "id": "sqli",
+   "not_defense": "따옴표 이스케이프(식별자·숫자 자리에는 소용없음); 바인딩을 쓰지만 **열 이름·정렬 방향·LIMIT** 는 이어 붙임; 차단 낱말 목록; 길이 제한; ORM 을 쓰지만 `raw`·`extra`·문자열 조건",
    "sections": [
     "sqli.concat",
     "sqli.identifier",
@@ -24067,8 +26289,10 @@
    "cwe": [
     "918"
    ],
+   "defense": "풀린 IP 를 검사하고 **그 IP 로** 접속(연결 직전 검사); 리다이렉트마다 다시 검사하거나 끔; 스킴·포트 허용 목록; 호스트 허용 목록 전체 일치",
    "file": "types/ssrf.md",
    "id": "ssrf",
+   "not_defense": "문자열로 하는 호스트 검사(`@`, `#`, 역슬래시, 끝의 점); 사설 대역 목록이 IPv4 점 표기만 봄(10진·16진·IPv6 변환 주소 통과); 이름을 풀어 검사한 뒤 다시 풀어 접속; 첫 요청만 검사하고 리다이렉트는 따라감; 스킴 검사 없음",
    "sections": [
     "ssrf.no-guard",
     "ssrf.ip-encoding",
@@ -24091,8 +26315,10 @@
     "436",
     "693"
    ],
+   "defense": "정규화(디코딩·소문자·경로 정리)한 뒤 허용 목록과 전체 일치; 검사한 **바로 그 값**을 사용; 실패하면 거절(고쳐 쓰지 않음)",
    "file": "types/validation.md",
    "id": "validation",
+   "not_defense": "부분 일치·접두어·접미어 비교; 끝을 고정하지 않은 정규식(`^`·`$` 없음, 여러 줄); 대소문자·인코딩을 맞추기 **전에** 하는 비교; 차단 목록; 검사 결과를 쓰지 않음; 값이 있을 때만 하는 검사; 검사한 값과 쓰는 값이 다름(다시 파싱·디코딩)",
    "sections": [
     "validation.check-use-mismatch",
     "validation.incomplete-denylist",
@@ -24118,8 +26344,10 @@
     "83",
     "116"
    ],
+   "defense": "그 **문맥**에 맞는 인코딩(본문·속성·JS 문자열·URL 각각); 템플릿 자동 이스케이프가 켜져 있고 `raw`·`safe` 를 안 씀; `textContent`; 검증된 정화기(허용 태그·속성 목록)를 마지막에 적용; URL 은 스킴 허용 목록",
    "file": "types/xss.md",
    "id": "xss",
+   "not_defense": "HTML 이스케이프를 스크립트·속성(따옴표 없는)·URL·CSS 문맥에 씀; 태그 지우기(`strip_tags`)·`<script>` 만 지우기; `javascript:` 를 한 번만·대소문자 구분해 지우기; JSON 으로 만들어 `<script>` 안에 넣기(`</script>` 통과); 정화한 뒤 다시 조립·디코딩",
    "sections": [
     "xss.raw-output",
     "xss.wrong-context",
@@ -24139,8 +26367,10 @@
     "776",
     "827"
    ],
+   "defense": "DOCTYPE 자체를 금지; 외부 일반·매개변수 엔티티와 외부 DTD 를 모두 끔; 그 설정을 한 **같은 파서 객체**로 파싱",
    "file": "types/xxe.md",
    "id": "xxe",
+   "not_defense": "DTD 를 막지 않고 엔티티 확장만 끔(파서마다 옵션이 다름); 검증기·변환기는 다른 파서를 씀(XSLT, 스키마, XInclude); 입력에서 `<!DOCTYPE` 문자열 찾기",
    "sections": [
     "xxe.default-parser",
     "xxe.partial-hardening",

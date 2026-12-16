@@ -1,5 +1,7 @@
 # 경로 조작 · 파일 접근
 > 분류: PATH, LFI, UPLOAD · CWE: 22, 23, 36, 59, 73, 434 · 요약: 외부 값이 파일 경로를 정한다. 읽기·쓰기·삭제·압축 해제·업로드가 모두 해당한다.
+> 방어 아님: `../` 를 한 번만 지움; 접두어 비교(`startsWith(base)` — `base-evil` 통과); 정규화 **전에** 하는 검사; 확장자 검사; URL 디코딩 전에 하는 검사; 기준 폴더 옵션이 비어 있을 때 건너뜀; 파일 이름만 정리하고 폴더 부분은 그대로
+> 방어: 정규화(실제 경로)한 **뒤** 기준 폴더 + 구분자로 시작하는지 확인; 심볼릭 링크를 풀거나 따라가지 않게 열기; 이름을 서버가 정함(id → 경로 표); 구분자·`..` 가 든 이름 거절
 
 ## path.traversal — 기준 폴더 밖으로 나간다
 > 키워드: ../, path traversal, 디렉터리 이동, join, resolve, basename, 절대 경로, 파일 다운로드, readFile, open · 규칙: go-file, py-open, js-fs, java-files, php-file, java-file-new, go-servefile · 신호: safepath, securepath, safejoin, resolvepath, checkpath, validatepath, sanitizepath, sanitizefilename, cleanpath, isinside, iswithin, issubpath

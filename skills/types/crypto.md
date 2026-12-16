@@ -1,5 +1,7 @@
 # 암호 사용
 > 분류: CONFIG, AUTH · CWE: 327, 328, 330, 338, 916, 208, 323 · 요약: 알고리즘 이름보다 "무엇을 지키려고 쓰는가" 가 중요하다. 같은 MD5 호출도 용도에 따라 취약점이기도 하고 아니기도 하다.
+> 방어 아님: 해시를 한 번 돌린 비밀번호; 고정·예측 가능한 IV·솔트·난수 씨앗; 인증 없는 암호화(CBC·CTR 만); Base64·XOR; 시각·일반 난수로 만든 토큰
+> 방어: 용도에 맞는 것: 비밀번호는 느린 해시(bcrypt·scrypt·argon2), 토큰은 암호용 난수, 암호화는 인증 포함(GCM 등)과 매번 새 nonce, 비교는 고정 시간
 
 ## crypto.weak-random — 보안 값에 예측 가능한 난수
 > 키워드: Math.random, rand, mt_rand, random.random, java.util.Random, 토큰 생성, 세션 id, 재설정 코드, uniqid, 시간 기반 · CWE: 330, 338 · 규칙: js-math-random-token, py-random-token, php-rand-token, java-random-token

@@ -1,5 +1,7 @@
 # 명령 주입
 > 분류: CMDI · CWE: 77, 78, 88 · 요약: 외부 값이 셸 명령이나 프로그램 인자가 된다. 셸을 거치지 않아도 인자 주입은 남는다.
+> 방어 아님: 따옴표로 감싸기; 공백·세미콜론만 지우기; 셸을 안 쓰는 배열 인자(값이 `-` 로 시작하면 옵션이 된다); 확장자·길이 검사; 차단 낱말 목록
+> 방어: 셸 없이 배열로 넘기고 값 앞에 `--` 를 두거나 값이 `-` 로 시작하지 않음을 확인; 고정된 값 목록과 **전체 일치**; 정수 변환; 언어가 주는 셸 인용 함수(셸을 꼭 써야 할 때)
 
 ## cmdi.shell-string — 셸 문자열에 값을 넣는다
 > 키워드: system, exec, popen, shell=True, sh -c, bash -c, 백틱, child_process.exec, Runtime.exec, 문자열 연결 · CWE: 78 · 규칙: java-runtime-exec, py-subprocess, py-os-system, js-child-exec, php-exec, go-exec, c-system, sh-eval

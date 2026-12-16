@@ -1,5 +1,7 @@
 # 인가 (권한·소유자 확인)
 > 분류: AUTHZ, AUTH, IDOR, MASS_ASSIGN · CWE: 285, 639, 862, 863, 915 · 요약: 로그인은 했지만 그 사람이 그 대상에 그 동작을 해도 되는지 확인하지 않는다.
+> 방어 아님: 로그인 여부만 확인; 화면에서 버튼을 숨김; 요청이 보낸 역할·조직·소유자 값을 그대로 믿음; 같은 조직·테넌트인지만 확인(대상 하나하나의 소유자는 아님); 다른 동작의 권한으로 대신함(읽기 권한으로 쓰기·공유·내려받기); 목록 화면에서만 거름; 추측하기 어려운 id
+> 방어: 세션·토큰에서 꺼낸 신원과 **이 대상**의 소유자·역할을 비교해 실패하면 거절; 조회 조건에 소유자를 넣은 질의; 진입점 전체에 걸린 정책·미들웨어(이 경로가 실제로 그 아래인지 확인)
 
 ## authz.missing-check — 진입점에 권한 확인이 없다
 > 키워드: 권한 확인 누락, missing authorization, 관리 기능, 역할, role, capability, current_user_can, PreAuthorize, permission_callback, 미들웨어 · CWE: 862 · 규칙: wp-ajax-missing-capability, decl-sibling-missing-authz, dup-route-missing-authz · 신호: haspermission, checkpermission, isadmin, requireadmin, canaccess, checkaccess, isallowed

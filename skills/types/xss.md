@@ -1,5 +1,7 @@
 # XSS (출력 시 스크립트 주입)
 > 분류: XSS, TEMPLATE · CWE: 79, 80, 83, 116 · 요약: 외부 값이 HTML·JS·URL 문맥에 그 문맥에 맞는 인코딩 없이 출력된다. "이스케이프했다" 와 "그 문맥에 맞게 이스케이프했다" 는 다르다.
+> 방어 아님: HTML 이스케이프를 스크립트·속성(따옴표 없는)·URL·CSS 문맥에 씀; 태그 지우기(`strip_tags`)·`<script>` 만 지우기; `javascript:` 를 한 번만·대소문자 구분해 지우기; JSON 으로 만들어 `<script>` 안에 넣기(`</script>` 통과); 정화한 뒤 다시 조립·디코딩
+> 방어: 그 **문맥**에 맞는 인코딩(본문·속성·JS 문자열·URL 각각); 템플릿 자동 이스케이프가 켜져 있고 `raw`·`safe` 를 안 씀; `textContent`; 검증된 정화기(허용 태그·속성 목록)를 마지막에 적용; URL 은 스킴 허용 목록
 
 ## xss.raw-output — 인코딩 없이 HTML 에 넣는다
 > 키워드: innerHTML, echo, raw, safe, v-html, dangerouslySetInnerHTML, html_safe, 자동 이스케이프 끔, document.write · 규칙: html-build-response, php-echo, js-innerhtml, jinja-safe, go-write-w, js-res-send

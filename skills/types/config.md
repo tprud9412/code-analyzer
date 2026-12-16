@@ -1,5 +1,7 @@
 # 보안 설정 (CSRF · CORS · TLS · 디버그 · 비밀값)
 > 분류: CONFIG, LOG · CWE: 16, 295, 352, 489, 532, 798, 942 · 요약: 코드 한 줄의 설정이 보호 전체를 끈다. 값 추적이 없어 건수가 많고, 실제 영향은 배포 맥락에 달렸다.
+> 방어 아님: 주석·문서로만 적은 주의; 개발 모드에서만이라는 가정(그 분기를 무엇이 정하는지 본다); 기본값이 안전하다는 가정(기본값을 실제로 확인)
+> 방어: 코드에서 켠 것이 확인되는 검증(TLS·CSRF·출처 전체 일치); 비밀값을 환경·비밀 저장소에서 읽고 없으면 시작을 멈춤
 
 ## config.csrf — 상태 변경 요청에 CSRF 방어가 없다
 > 키워드: CSRF, csrf_exempt, 토큰, SameSite, nonce, check_ajax_referer, GET 으로 상태 변경, CORS 와 쿠키 · CWE: 352 · 규칙: py-csrf-exempt, java-csrf-disable, sg-php-config-, js-csurf-missing · 신호: verifycsrf, checkcsrf, validatecsrftoken, verifynonce, checkreferer, checkorigin

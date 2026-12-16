@@ -1,5 +1,7 @@
 # SSRF (서버가 대신 보내는 요청)
 > 분류: SSRF, REQ_PATH · CWE: 918 · 요약: 외부 값이 요청 대상(URL·호스트·경로)을 정한다. 요즘 권고의 대부분은 "차단이 없다" 가 아니라 "차단을 우회했다" 다.
+> 방어 아님: 문자열로 하는 호스트 검사(`@`, `#`, 역슬래시, 끝의 점); 사설 대역 목록이 IPv4 점 표기만 봄(10진·16진·IPv6 변환 주소 통과); 이름을 풀어 검사한 뒤 다시 풀어 접속; 첫 요청만 검사하고 리다이렉트는 따라감; 스킴 검사 없음
+> 방어: 풀린 IP 를 검사하고 **그 IP 로** 접속(연결 직전 검사); 리다이렉트마다 다시 검사하거나 끔; 스킴·포트 허용 목록; 호스트 허용 목록 전체 일치
 
 ## ssrf.no-guard — 대상 URL 을 외부 값이 그대로 정한다
 > 키워드: fetch, http.Get, requests.get, curl, file_get_contents, webhook, 미리보기, 가져오기, import url · 규칙: go-http-get, py-requests, java-url-open, js-fetch, php-curl, php-fgc-url, go-net-dial, java-socket-addr

@@ -1,5 +1,7 @@
 # 코드 실행 (eval · 템플릿 · 리플렉션 · JNDI)
 > 분류: CODE, SSTI, REFLECT, JNDI · CWE: 94, 95, 470, 917, 1336 · 요약: 외부 값이 코드·식·템플릿·클래스 이름으로 해석된다.
+> 방어 아님: 위험한 낱말·밑줄 이름 차단 목록; 길이 제한; 샌드박스라고 이름 붙인 `eval`; `{}` 만 지우기; 클래스 이름 접두어 검사
+> 방어: 값을 코드가 아니라 **데이터**로 넘김(템플릿 변수, 바인딩); 고정된 이름 목록과 전체 일치; 리터럴만 읽는 파서(`literal_eval`, JSON)
 
 ## code.eval — 문자열을 코드로 실행한다
 > 키워드: eval, exec, Function, vm, 스크립트 엔진, 식 평가, assert, create_function, compile · CWE: 94, 95 · 규칙: py-eval, js-eval, php-eval, java-script-engine, js-vm-

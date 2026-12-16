@@ -1,5 +1,7 @@
 # 리다이렉트 · 응답 헤더 조작
 > 분류: REDIRECT, HEADER · CWE: 601, 113, 644 · 요약: 외부 값이 이동 대상 URL 이나 응답 헤더가 된다. 리다이렉트 권고는 거의 전부 "로컬 URL 인지 검사하는 함수의 우회" 다.
+> 방어 아님: `/` 로 시작하는지만 확인(`//evil`, `/\evil` 통과); 호스트 문자열 포함·접미어 검사; 스킴 차단 목록; URL 디코딩 전 검사; 줄바꿈을 지우지 않은 헤더 값
+> 방어: 파싱한 뒤 호스트를 허용 목록과 **전체 일치**; 경로만 받고 `//`·역슬래시·제어문자 거절; 서버가 가진 목적지 표에서 고름
 
 ## redirect.open — 이동 대상을 외부가 정한다
 > 키워드: redirect, Location, next, returnUrl, return_to, 로그인 후 이동, sendRedirect, header Location, router.push · 규칙: java-redirect, py-redirect, php-header-location, go-header-location, js-res-redirect, sg-php-redirect- · 신호: safenext

@@ -1,5 +1,7 @@
 # XML 외부 엔티티 (XXE)
 > 분류: XXE · CWE: 611, 776, 827 · 요약: XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 꺼야 할 옵션이 다르고, 기본값이 안전하지 않은 언어가 많다.
+> 방어 아님: DTD 를 막지 않고 엔티티 확장만 끔(파서마다 옵션이 다름); 검증기·변환기는 다른 파서를 씀(XSLT, 스키마, XInclude); 입력에서 `<!DOCTYPE` 문자열 찾기
+> 방어: DOCTYPE 자체를 금지; 외부 일반·매개변수 엔티티와 외부 DTD 를 모두 끔; 그 설정을 한 **같은 파서 객체**로 파싱
 
 ## xxe.default-parser — 기본 설정 파서로 외부 XML 을 읽는다
 > 키워드: DocumentBuilderFactory, SAXParser, XMLReader, XMLInputFactory, SAXBuilder, lxml, simplexml, libxml, 엔티티, DOCTYPE · 규칙: java-xxe-dom, java-xxe-stax, java-xxe-dom4j, java-xxe-jdom, java-xxe-, php-xxe, py-lxml, py-xxe-sax

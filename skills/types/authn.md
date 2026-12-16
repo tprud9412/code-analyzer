@@ -1,5 +1,7 @@
 # 인증 (신원 확인 · 세션 · 토큰 · 서명)
 > 분류: AUTH, TRUST, CONFIG · CWE: 287, 290, 294, 306, 345, 347, 384, 613 · 요약: 누구인지 확인하는 과정 자체의 결함. 토큰·서명 검증 코드는 "있다" 와 "맞다" 의 차이가 크다.
+> 방어 아님: 토큰·서명을 **해석만** 하는 호출(`decode`, `parse`, 검증 끈 옵션); 값이 있는지만 보는 검사; 클라이언트가 보낸 헤더·쿠키의 사용자 이름; 실패해도 `return` 이 없는 검사; `==` 로 하는 비밀값 비교; 서명이 있을 때만 하는 검증
+> 방어: 서명·만료·발급자·대상을 **전부** 확인하고 실패하면 요청을 끝냄; 서버 쪽 세션 조회; 고정 시간 비교; 알고리즘을 서버가 고정
 
 ## authn.token-verify — 토큰 검증이 빈 값·임의 값을 받아들인다
 > 키워드: JWT, 토큰 검증, alg none, 서명 미확인, decode, verify=False, 만료, aud, iss, opaque token, bearer · CWE: 347, 287 · 규칙: py-jwt-noverify, js-jwt-decode, java-jwt-parse-unsigned, client-token-check · 신호: verifytoken, validatetoken, checktoken, verifyjwt, tokenverifier

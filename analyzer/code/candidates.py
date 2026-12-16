@@ -241,11 +241,27 @@ def _relative_update(g, c: dict) -> bool:
     return False
 
 
+_TEST_DIRS = frozenset(("test", "tests", "__tests__", "spec", "specs", "testdata", "test_data", "fixtures", "mocks", "__mocks__", "e2e"))
+_TEST_STEM_END = ("_test", ".test", ".spec", "_spec", ".e2e", "_bench")
+
+
+def _test_code(path: str) -> bool:
+    """테스트 코드 파일인가: 테스트 폴더 안이거나 이름이 `x_test.go`, `x.spec.ts`, `test_x.py`, `XTest.java`, `XTests.cs` 꼴."""
+    parts = str(path or "").replace(chr(92), "/").split("/")
+    if any(d.lower() in _TEST_DIRS for d in parts[:-1]):
+        return True
+    stem = parts[-1].rsplit(".", 1)[0]
+    return stem.lower().endswith(_TEST_STEM_END) or stem.lower().startswith("test_") or stem.endswith(("Test", "Tests")) and stem[:1].isupper()
+
+
 def _low_tier(c: dict, g=None) -> str:
     """검토 대기열에서 빼 candidates_low.json 으로 보낼 이유(없으면 빈 문자열). 지우는 게 아니라 뒤로 미룬다.
     세 검증 세트(163개 저장소)에서 후보만으로 채점했을 때 이 분류를 빼도 잃는 정답이 없었고, 후보는 30~40% 줄었다.
+    테스트 코드 분류는 뒤에 더했다: 네 CVE 세트 후보 12,888개 중 729개, 그 안의 정답 겹침은 테스트 파일이 패치에 함께 든 것뿐이었다.
     RACE·설정 위생은 정답표에 해당 유형이 없어 측정되지 않은 판단이다 (표본을 읽어 보고 정함)."""
     t, f = c.get("type"), c.get("facts") or {}
+    if _test_code(c.get("file")):
+        return "테스트 코드 안의 후보 — 제품에 실려 나가지 않고, 값은 테스트가 직접 넣는다"
     if t == "RACE":
         if g is not None and _relative_update(g, c):
             return ""

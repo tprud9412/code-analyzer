@@ -1642,12 +1642,31 @@ class Graph:
         if any(s in low for s in ("/vendor/", "/tests/", "/test/", "config", "/migrations/", "/database/",
                                   "/resources/views/", "/routes/")) or low.endswith(".blade.php"):
             return
+        if self._php_needs_object(fn):
+            return                             # 최상위에서 $this 를 쓰는 파일은 객체 메서드 안에서 include 되는 뷰 조각이다 — 직접 열면 첫 $this 에서 죽는다
         uses_input = any(a["sources"] for c in self._calls_by_caller.get(fid, []) for a in c["args"]) or \
             any(v["sources"] for vs in fn["assigns"].values() for v in vs)
         path = "/" + re.sub(r"^(public|www|htdocs|web|html|public_html)/", "", fn["file"])
         self._add_entry(fid, "ANY", path, "php-file", fn["file"], 1, "(파일 최상위 실행 코드)",
                         "medium" if uses_input else "low",
                         "웹 루트 안에 있으면 URL로 직접 접근 가능" + (" / 외부 입력($_GET 등) 사용" if uses_input else ""))
+
+    def _php_needs_object(self, fn: dict) -> bool:
+        """클래스 선언이 없는 PHP 파일이 `$this->` 를 쓰는가 (문자열 로직). 프레임워크의 뷰·템플릿·엘리먼트 파일이 이 꼴이다."""
+        try:
+            p = self.root / fn["repo"] / fn["file"]
+            if p.stat().st_size > 400_000:
+                return False
+            txt = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        if "$this->" not in txt:
+            return False
+        for line in txt.split("\n"):
+            t = line.lstrip().lower()
+            if t.startswith(("class ", "abstract class ", "final class ", "trait ", "interface ", "readonly class ")) or "new class" in t:
+                return False
+        return True
 
     @staticmethod
     def _anno_path(a: dict | None) -> str:

@@ -17,7 +17,32 @@ SKILLS = {
     "ROUTE": ["authz.missing-check"],
     "LOOKUP": ["validation.type-confusion", "code.reflection"],
     "QCONCAT": ["sqli.concat", "sqli.nosql-operator"],
+    "CFGFILE": ["path.symlink", "cmdi.env-and-path"],
 }
+CFG_JOIN = (" / ", "join(", "joinpath(", "resolve(")
+CFG_END = (".toml", ".ini", ".cfg", ".conf", ".env")
+CFG_DOT = ("env", "rc", "config", "conf", "toml", "yaml", "yml", "ini", "json", "settings", "netrc", "credentials")
+CFG_NOT = (".venv", ".json", ".jsonl", ".ndjson", ".yml", ".yaml", ".toml", ".ini", ".conf", ".cfg", ".env.example")
+CFG_CONST = ("ENV_FILE", "ENVFILE", "CONFIG_FILE", "CONFIG_NAME", "CONFIGFILE", "RC_FILE", "SETTINGS_FILE", "DOTENV")
+CFG_HOME = ("home", "expanduser", "appdata", "xdg", "userconfig", "user_config", "__dirname", "__file__", "tmp", "temp", "import.meta", "site_packages",
+            "os.environ", "process.env", "getenv", "print", "log", "glob", "ignore", "exclude", "watch", "test")
+
+
+def _cfg_name(st: str) -> str:
+    """줄에서 설정 파일 이름을 찾는다: 따옴표 안의 점 파일(`.env`, `.npmrc`)·설정 확장자, 또는 이름으로 드러나는 상수."""
+    for q in ('"', "'"):
+        p = st.find(q)
+        while p != -1:
+            e = st.find(q, p + 1)
+            if e == -1:
+                break
+            lit = st[p + 1:e]
+            if 3 < len(lit) < 40 and lit.lower() not in CFG_NOT and "/" not in lit and " " not in lit and "*" not in lit and                     ((lit[0] == "." and lit[1:2].isalpha() and any(k in lit.lower() for k in CFG_DOT)) or lit.lower().endswith(CFG_END)):
+                return lit
+            p = st.find(q, e + 1)
+    up = st.upper()
+    return next((c for c in CFG_CONST if c in st and c in up), "")
+
 IP_CALL = (".isloopback()", ".isprivate()", ".islinklocalunicast()", ".is_private", ".is_loopback", ".is_link_local", "isprivate(", "isloopback(",
            ".issitelocaladdress()", ".isloopbackaddress()", ".isanylocaladdress()", "ipaddress.ip_address(", "net.parseip(")
 PFX_CALL = ("hasprefix(", "hassuffix(", ".startswith(", ".endswith(", "str_starts_with(", "str_ends_with(", "strpos(", "stripos(")
@@ -98,6 +123,11 @@ def scan_lines(text: str, lang: str) -> list:
             continue
         low = st.lower()
         ns = low.replace(" ", "")
+        if any(j in st for j in CFG_JOIN) and not any(h in low for h in CFG_HOME):
+            cn = _cfg_name(st)
+            if cn:
+                out.append((n, "CFGFILE", "넘겨받은 폴더에서 설정 파일을 읽음", cn))
+                continue
         if ("if" in low or "return" in low or "&&" in low or "||" in low or " and " in low or " or " in low) and any(c in ns for c in IP_CALL[:11]):
             out.append((n, "IPCHK", "주소 종류로 판단", st[:80]))
             continue

@@ -40,5 +40,15 @@ def main() -> int:
     return 0
 
 
+def _cfgfile_cases():
+    import find_checks as FC2
+    hit = FC2.scan_lines('    path = directory / ENV_FILENAME\n    cfg = Config(self.root / "pdm.toml")\n    p = os.path.join(base, ".npmrc")\n', "python")
+    assert [c for _n, c, _w, _p in hit].count("CFGFILE") == 3, hit
+    miss = FC2.scan_lines('    p = os.path.join(os.path.expanduser("~"), ".npmrc")\n    v = root / ".venv"\n    q = a / "data.bin"\n', "python")
+    assert not [c for _n, c, _w, _p in miss if c == "CFGFILE"], miss
+
+
 if __name__ == "__main__":
+    _cfgfile_cases()
+    print("OK find_checks 설정 파일 규칙 (자리 3개, 제외 확인 3개)")
     sys.exit(main())

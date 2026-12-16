@@ -365,6 +365,8 @@ def path_write(code: str) -> bool:
     return any(w in low for w in PATH_WRITE) or ("open(" in low and any(m in low for m in OPEN_WRITE))
 
 
+DB_WORDS = ("query", "exec", "raw(", "where", "select", "prepare", "cursor", "sql", "order", "group", "join", "having", "find(", "update",
+            "insert", "delete", "scan(", "rows", "like", "expr", "builder", "qb")
 URL_READERS = ("file_get_contents(", "fopen(", "readfile(", "simplexml_load_file(", "copy(", "getimagesize(")
 
 
@@ -491,6 +493,10 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
             if d.get("cat") == "PATH" and not url_reader(str(d.get("code") or ""))                     and not (path_write(str(d.get("code") or "")) and uses_param(src, f, int(d.get("line") or 0))):
                 b3s = STAGES.setdefault("B3", {})
                 b3s["경로 자리인데 쓰기 동작이 아니거나 함수의 매개변수를 쓰지 않음"] = b3s.get("경로 자리인데 쓰기 동작이 아니거나 함수의 매개변수를 쓰지 않음", 0) + 1
+                continue
+            if d.get("cat") == "SQLI" and not any(w in str(d.get("code") or "").lower() for w in DB_WORDS):
+                b3s = STAGES.setdefault("B3", {})
+                b3s["SQL 자리라는데 줄에 DB 호출이 없음 (출력·문자열 쓰기)"] = b3s.get("SQL 자리라는데 줄에 DB 호출이 없음 (출력·문자열 쓰기)", 0) + 1
                 continue
             low_f = f.lower()
             if any(("/" + x + "/") in ("/" + low_f) for x in FV.SKIP_DIR) or (f, int(d.get("line") or 0)) in taken:

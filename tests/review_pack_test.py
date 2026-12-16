@@ -97,6 +97,7 @@ def helpers() -> None:
     assert not RP.is_test_file("src/latest.py") and not RP.is_test_file("src/contest.go") and not RP.is_test_file("src/Attest.java")
     assert RP.list_kind({"kind": "A", "cat": "CONFIG", "title": "하드코딩된 비밀번호"}) == "SECRET"
     assert RP.list_kind({"kind": "A", "cat": "XSS", "title": "Jinja |safe 출력"}) == "RAWOUT"
+    assert RP.list_kind({"kind": "A", "cat": "XSS", "title": "XSS — 인라인 스크립트의 DOM sink / 위치 값 사용"}) == "DOMSINK"
     assert RP.list_kind({"kind": "A", "cat": "XSS", "title": "innerHTML 대입"}) == "" and RP.list_kind({"kind": "B2", "cat": "CONFIG", "title": "하드코딩"}) == ""
     with tempfile.TemporaryDirectory() as d:
         root = Path(d) / "repo"

@@ -18,7 +18,7 @@
 --model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
   호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
 --without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
-  B3 6,456묶음에 21건 · B2 9,444묶음에 49건 · B1 2,899묶음에 16건. B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
+  B3 4,512묶음에 18건 · B2 9,573묶음에 49건 · B1 2,896묶음에 13건. B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
 매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
@@ -594,7 +594,14 @@ LIST_KINDS = {
                ["줄마다 내보내는 값이 무엇인지 적는다: 고정 문자열·번역문·서버가 만든 HTML(폼, 페이지 번호, CSRF 필드)·이미 정화한 값이면 아니다.",
                 "사용자·다른 사용자·저장된 글·요청 값에서 오는 값이면, 같은 파일 안에서 그 값을 정화하는 줄이 있는지 찾는다. 줄만으로 알 수 없으면 파일을 연다."],
                "외부 값이 정화 없이 나가는 줄의 후보 key 를 `keys` 에 적는다. 하나라도 있으면 `TP`, 없으면 `FP`. 값의 출처를 끝내 못 찾은 줄은 `keys` 에 넣고 이유를 적는다."),
+    "DOMSINK": ("페이지 안 스크립트가 값을 HTML·코드로 쓰는 줄",
+                ("인라인 스크립트의 DOM sink",),
+                ["줄마다 `innerHTML`·`document.write`·`eval` 에 들어가는 값, 또는 `location.hash`·`location.search` 에서 읽은 값이 가는 곳을 적는다.",
+                 "그 값이 고정 문자열·숫자·코드가 만든 값뿐이면 아니다. 주소(`location`), 입력 칸, `postMessage`, 서버·다른 사용자가 준 데이터(응답 JSON, 파일 이름, 저장된 글)에서 "
+                 "오면, 그 사이에 이스케이프·정화하는 줄이 있는지 찾는다. 붙인 줄만으로 알 수 없으면 파일을 연다."],
+                "외부 값이 이스케이프 없이 HTML·코드로 쓰이는 줄의 후보 key 를 `keys` 에 적는다. 하나라도 있으면 `TP`, 없으면 `FP`. 값의 출처를 끝내 못 찾은 줄은 `keys` 에 넣고 이유를 적는다."),
 }
+LIST_CTX = {"DOMSINK": 4}       # 목록에서 줄 앞뒤로 붙이는 줄 수 (기본 1)
 
 
 def list_kind(it: dict) -> str:
@@ -605,6 +612,8 @@ def list_kind(it: dict) -> str:
         return "SECRET"
     if it["cat"] == "XSS" and any(w in t for w in LIST_KINDS["RAWOUT"][1]):
         return "RAWOUT"
+    if it["cat"] == "XSS" and any(w in t for w in LIST_KINDS["DOMSINK"][1]):
+        return "DOMSINK"
     return ""
 
 
@@ -643,7 +652,7 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
             chunk = its[n:n + LIST_SIZE]
             packs.append({"file": chunk[0]["file"], "start": chunk[0]["line"], "end": chunk[0]["line"], "name": f"<목록: {LIST_KINDS[lk][0]}>",
                           "items": chunk, "kind": "A", "rank": min(i.get("rank", 0) for i in chunk), "nkind": 1, "shown": [],
-                          "cost": 3 * len(chunk), "list": lk})
+                          "cost": (2 * LIST_CTX.get(lk, 1) + 1) * len(chunk), "list": lk})
     # A 는 우선순위 순으로 max_a 까지. B 는 줄 예산을 종류별 몫으로 나눠 채우고, 남는 몫은 다른 종류가 쓴다.
     a = sorted((g for g in packs if g["kind"] == "A"), key=lambda g: (g["rank"], g["file"], g["start"]))
     # B1 은 find_sinks 의 순서(바인딩 안 되는 자리 먼저)를 지키고, 나머지는 이유가 여럿 겹친 함수를 먼저 싣는다
@@ -909,12 +918,13 @@ def render(src: Src, g: dict, call: list, idx: dict, seen: dict | None = None) -
     if g.get("list"):
         label, _w, todo, rule = LIST_KINDS[g["list"]]
         out = [f"# {g['id']} · A 후보 판정 (목록) · {label} {len(g['items'])}건", "",
-               "한 줄씩 보고 판정한다. 줄 앞뒤를 한 줄씩 붙였다. 그것만으로 모자라면 파일을 연다.", ""]
+               "한 줄씩 보고 판정한다. 줄 앞뒤를 조금 붙였다. 그것만으로 모자라면 파일을 연다.", ""]
+        ctx = LIST_CTX.get(g["list"], 1)
         for it in g["items"]:
             fl = src.lines(it["file"])
             out.append(f"- `{it['key']}` · `{it['file']}:{it['line']}`")
             out.append("```")
-            for n in range(max(1, it["line"] - 1), min(len(fl), it["line"] + 1) + 1):
+            for n in range(max(1, it["line"] - ctx), min(len(fl), it["line"] + ctx) + 1):
                 out.append(f"{n:>5}{'>' if n == it['line'] else ' '} {fl[n - 1][:200]}")
             out.append("```")
         out += ["", "## 할 일 (줄마다)"] + [f"{n}. {t}" for n, t in enumerate(todo, 1)]

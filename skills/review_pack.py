@@ -1,7 +1,7 @@
 """검토 팩 만들기 — AI 가 저장소 전체를 읽지 않도록, 볼 함수만 잘라 지시와 함께 묶는다.
 
   python skills/review_pack.py <소스 폴더> --analysis <분석기 결과 폴더> --out <팩 폴더>
-         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B] [--wide] [--model small|large]
+         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B] [--wide] [--model small|large] [--without B3,B2]
 
 왜: "저장소를 보고 놓친 것을 찾아라" 고 시키면 Sonnet 급 모델은 큰 저장소에서 문제의 줄까지 가지 못하고, 후보를 걸러내라고 시키면
 함수 일부만 읽고 닫는다. 그래서 읽을 코드를 결정적으로 줄이고(함수 단위 발췌), 묶음마다 무엇을 넣어 볼지 지시를 붙인다.
@@ -17,6 +17,8 @@
      B5 (--wide 일 때만) 위 어디에도 걸리지 않았지만 파일·요청·명령·역직렬화·인증을 다루는 함수. 근거가 약하고 양이 많아 기본값에서 뺐다.
 --model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
   호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
+--without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
+  B3 6,456묶음에 21건 · B2 9,444묶음에 49건 · B1 2,899묶음에 16건. B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
 매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
@@ -891,10 +893,10 @@ def all_files(root: Path) -> list:
 
 
 def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget: int = 6000, max_lines: int = 110, only: str = "",
-         batch_lines: int = 700, wide: bool = False, share: bool = False) -> dict:
+         batch_lines: int = 700, wide: bool = False, share: bool = False, without: tuple = ()) -> dict:
     idx = L.load()
     src = Src(root)
-    items = collect(src, analysis, idx, only, wide)
+    items = [i for i in collect(src, analysis, idx, only, wide) if i["kind"] not in without]
     miss = STAGES.get("경로", {}).get("분석 결과의 경로를 소스 폴더에서 못 찾음", 0)
     if miss:
         print(f"[review_pack] 경고: 분석 결과의 경로 {miss}개를 소스 폴더 {root} 에서 찾지 못했다 — 소스 폴더가 분석한 폴더와 같은 레포인지 확인할 것",
@@ -939,7 +941,8 @@ def main() -> int:
 
     bl, share = TIERS.get(opt("--model", "small"), TIERS["small"])
     ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--max-a", 300)), int(opt("--budget", 6000)),
-              int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", bl)), "--wide" in a, share)
+              int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", bl)), "--wide" in a, share,
+              tuple(x.strip().upper() for x in opt("--without", "").split(",") if x.strip()))
     n = {}
     for p in ix["packets"]:
         n[p["kind"]] = n.get(p["kind"], 0) + 1

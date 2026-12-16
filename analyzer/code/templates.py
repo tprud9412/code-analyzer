@@ -208,6 +208,22 @@ SRC_RULES = [
      "설정 파일에 하드코딩된 비밀번호/키"),
 ]
 SRC_RULE_IDS = {r[2] for r in SRC_RULES}
+_LANGS = frozenset("ar bg bn ca cs da de el en es et eu fa fi fr gl he hi hr hu is it ja ka kk km kn ko lt lv mk ml mn mr ms nb nl nn no pa pl pt "
+                   "ro ru si sk sl sq sr sv sw ta te th tr uk ur uz vi zh".split())
+_I18N_DIR = ("i18n", "l10n", "locale", "locales", "lang", "langs", "translations", "translation", "nls")
+
+
+def _i18n_bundle(rel: str) -> bool:
+    """`.properties` 가 번역 묶음인가: 이름이 `_da`, `_pt_BR` 같은 언어 꼬리로 끝나거나, 번역 폴더 안이거나, `messages*` 다."""
+    parts = rel.replace(chr(92), "/").lower().split("/")
+    stem = rel.replace(chr(92), "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    if any(d in _I18N_DIR for d in parts[:-1]) or stem.lower().startswith(("messages", "message_", "strings", "labels")):
+        return True
+    seg = stem.split("_")
+    if len(seg) >= 3 and len(seg[-1]) == 2 and seg[-1].isupper() and seg[-2] in _LANGS:
+        return True                                        # x_pt_BR
+    return len(seg) >= 2 and seg[-1] in _LANGS             # x_da
+
 _TEST_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|mocks?|__mocks__|testdata|test_data)/|"
                         r"\.(test|spec|e2e|cy)\.(js|ts|mjs|cjs|jsx|tsx)$|(^|/)test_\w+\.py$|_tests?\.py$|(^|/)conftest\.py$")
 
@@ -751,11 +767,14 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
                     break
         return out
     is_php = ext in (".php", ".phtml")
+    i18n = ext == ".properties" and _i18n_bundle(rel)
     for no, line in enumerate(text.splitlines(), 1):
         if len(line) > 4000 or SKIP_LINE.match(line):
             continue
         for exts, cat, rid, rx, desc in TEMPLATE_RULES:
             e2 = ".ts" if ext == ".component.ts" else ext
+            if i18n and rid in ("properties-password", "hardcoded-secret"):
+                continue                # 번역 묶음의 화면 문구(`Password=Adgangskode`)는 설정값이 아니다
             if ext == ".component.ts" and rid != "angular-innerhtml":
                 continue
             if exts is not None and e2 not in exts and not (e2 in (".jsp", ".jspx", ".jspf", ".tag") and ".java" in exts):

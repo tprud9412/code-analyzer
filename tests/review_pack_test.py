@@ -66,6 +66,64 @@ function make_dir( $p_name ) {
 }
 """
 
+PY = """def save(root, name, data):
+    target = root + "/" + name
+    with open(target, "w") as f:
+        f.write(data)
+
+
+def stamp():
+    out = BASE + "/stamp"
+    with open(out, "w") as f:
+        f.write("x")
+
+
+def fetch(items):
+    for it in items:
+        dest = it.path
+        os.remove(dest)
+"""
+
+
+def helpers() -> None:
+    """탈락 자리를 좁히는 도우미와 경로 맞춤, 목록 묶음."""
+    assert RP.path_write("os.remove(p)") and RP.path_write("f = open(p, 'w')") and RP.path_write("file_put_contents($a, $b)")
+    assert not RP.path_write("f = open(p)") and not RP.path_write("return os.path.join(a, b)")
+    assert RP.url_reader("$x = file_get_contents( $p_url );") and RP.url_reader("copy($src, $dst)")
+    assert not RP.url_reader("file_get_contents('/etc/app.conf')") and not RP.url_reader("readfile(DIR . $n)")
+    assert RP.names_in("$t_path = a.b(c1, 2x)") == {"t_path", "a", "b", "c1"}
+    assert RP.is_test_file("pkg/api_test.go") and RP.is_test_file("src/UserTest.java") and RP.is_test_file("web/a.spec.ts")
+    assert RP.is_test_file("test_x.py") and RP.is_test_file("conftest.py")
+    assert not RP.is_test_file("src/latest.py") and not RP.is_test_file("src/contest.go") and not RP.is_test_file("src/Attest.java")
+    assert RP.list_kind({"kind": "A", "cat": "CONFIG", "title": "하드코딩된 비밀번호"}) == "SECRET"
+    assert RP.list_kind({"kind": "A", "cat": "XSS", "title": "Jinja |safe 출력"}) == "RAWOUT"
+    assert RP.list_kind({"kind": "A", "cat": "XSS", "title": "innerHTML 대입"}) == "" and RP.list_kind({"kind": "B2", "cat": "CONFIG", "title": "하드코딩"}) == ""
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "repo"
+        (root / "app" / "lib").mkdir(parents=True)
+        (root / "app" / "lib" / "io.py").write_text(PY, encoding="utf-8")
+        src = RP.Src(root)
+        assert src.resolve("app/lib/io.py") == "app/lib/io.py"                       # 그대로
+        assert src.resolve("grp/repo/app/lib/io.py") == "app/lib/io.py"              # 분석한 폴더가 더 위였다
+        assert src.resolve("./app/lib/io.py") == "app/lib/io.py"
+        assert src.resolve("lib/io.py", "app") == "app/lib/io.py"                    # 분석한 폴더가 더 아래였다
+        assert src.resolve("x/y/none.py") == "" and src.resolve("") == ""            # 없는 파일은 빈 문자열 (호출자가 센다)
+        assert RP.uses_param(src, "app/lib/io.py", 3)                                # 매개변수에서 대입으로 이어진 값
+        assert not RP.uses_param(src, "app/lib/io.py", 9)                            # 매개변수가 없는 함수
+        assert RP.uses_param(src, "app/lib/io.py", 16)                               # 반복문으로 이어진 값
+        assert not RP.uses_param(src, "app/lib/io.py", 99)
+        many = [{"key": f"s{i}", "type": "CONFIG", "cat": "CONFIG", "priority": "P2", "score": 5, "file": "app/lib/io.py", "line": 1 + i % 16,
+                 "title": "하드코딩된 비밀값", "evidence": []} for i in range(30)]
+        an = Path(d) / "an"
+        an.mkdir()
+        (an / "candidates.json").write_text(json.dumps(many), encoding="utf-8")
+        (an / "candidates_low.json").write_text("[]", encoding="utf-8")
+        ix = RP.make(root, an, None)
+        lists = [p for p in ix["packets"] if p.get("list")]
+        assert lists and sum(len(p["list"]) for p in lists) == len(many), ix["packets"]           # 후보 하나에 줄 하나
+        assert all(len(p["list"]) <= RP.LIST_SIZE for p in lists)
+        assert {k for p in lists for k in p["keys"]} == {c["key"] for c in many}      # 후보 key 는 하나도 빠지지 않는다
+
 
 def main() -> int:
     with tempfile.TemporaryDirectory() as d:
@@ -106,4 +164,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    helpers()
     sys.exit(main())

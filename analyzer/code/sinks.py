@@ -1706,11 +1706,18 @@ _LIB_GATES = {
     "sg-py-xss-6": r"markupsafe|\bMarkup\b",
     "sg-cs-xpath-1": r"System\.Xml",
 }
-for _r in _R:
+_SQL_TEXT = (r"(?i)\b(select\s|insert\s+into\b|update\s+\w+\s+set\b|delete\s+from\b|create\s+table\b|alter\s+table\b|"
+             r"drop\s+table\b|where\s|order\s+by\b|values\s*\()")
+for _r in list(_R):
     if _r["id"] in _LIB_GATES and not _r.get("if_file"):
         _r["if_file"] = _LIB_GATES[_r["id"]]
     if _r["id"] == "sg-go-sqli-14":
         _r["args"], _r["concat"] = [0], True         # 바인딩 인자($1, ?)까지 보던 변환 결과 → 쿼리 문자열 조립만
+        if "WriteString" in _r["names"]:             # 원본은 'SQL 문이 든 문자열' 조건이 있다 (변환 때 누락) — 없으면 모든 버퍼 쓰기가 걸린다
+            _r["names"] = set(_r["names"]) - {"WriteString"}
+            _R.append({**_r, "id": "sg-go-sqli-14-ws", "names": {"WriteString"}, "ctx": _SQL_TEXT})
+    if _r["id"] == "sg-go-sqli-16" and not _r.get("ctx"):
+        _r["ctx"] = _SQL_TEXT                        # 원본(string-formatted-query)의 SQL 문 조건. 없으면 fmt.Fprintf 가 전부 SQL 자리가 된다
     if _r["id"].startswith("sg-go-sqli") and not _r["id"].endswith("-ctx") and list(_r.get("args") or []) in ([0], [0, 1]):
         # database/sql 의 ...Context(ctx, query, args...) 는 쿼리가 1번 인자 (0번 ctx 를 쿼리로 보던 오탐)
         _ctxn = {n for n in _r["names"] if n.endswith("Context")}

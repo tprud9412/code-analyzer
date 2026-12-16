@@ -339,6 +339,80 @@ def load_json(p: Path, default):
 STAGES: dict = {}
 
 
+PATH_WRITE = ("write", "create", "mkdir", "makedirs", "remove", "unlink", "rmtree", "rmdir", "rename", "move", "copy", "extract",
+              "put_contents", "mkdtemp", "save", "chmod", "symlink", "truncate", "unzip", "untar")
+OPEN_WRITE = ('"w', "'w", '"a', "'a", '"x', "'x")
+NOT_PARAM = frozenset(("self", "this", "cls", "ctx", "context", "err", "error", "req", "res", "request", "response", "string", "int", "bool",
+                       "str", "any", "func", "function", "def", "async", "public", "private", "protected", "static", "const", "let", "var",
+                       "return", "await", "new", "if", "for", "foreach", "in", "of", "nil", "null", "None", "true", "false", "final"))
+
+
+def names_in(text: str) -> set:
+    """줄에 나오는 이름들 (문자열 로직. `$x` 의 `$` 는 뗀다)."""
+    out, cur = set(), []
+    for ch in text + " ":
+        if ch.isalnum() or ch == "_":
+            cur.append(ch)
+        else:
+            if cur and not cur[0].isdigit():
+                out.add("".join(cur))
+            cur = []
+    return out
+
+
+def path_write(code: str) -> bool:
+    low = code.lower()
+    return any(w in low for w in PATH_WRITE) or ("open(" in low and any(m in low for m in OPEN_WRITE))
+
+
+URL_READERS = ("file_get_contents(", "fopen(", "readfile(", "simplexml_load_file(", "copy(", "getimagesize(")
+
+
+def url_reader(code: str) -> bool:
+    """PHP 에서 경로 자리에 주소(`http://`, `php://`, `phar://`)도 받는 읽기 함수에 변수를 그대로 넘기는가 — 파일 읽기이면서 바깥 요청이다."""
+    for fn in URL_READERS:
+        p = code.find(fn)
+        if p != -1 and code[p + len(fn):].lstrip()[:1] == "$":
+            return True
+    return False
+
+
+def uses_param(src: Src, rel: str, line: int) -> bool:
+    """그 줄이 자기 함수의 매개변수(또는 매개변수에서 대입으로 이어진 값)를 쓰는가. 함수 안만, 문자열 로직."""
+    ls = src.lines(rel)
+    if not ls or not 1 <= line <= len(ls):
+        return False
+    s0, e0, nm = src.enclosing(rel, line)
+    if nm.startswith("<"):
+        return False
+    head = " ".join(ls[s0 - 1:min(e0, s0 + 6)])
+    a = head.find("(")
+    b = head.find("{") if "{" in head else head.find("):") if "):" in head else len(head)
+    known = {w for w in names_in(head[a + 1:b if b > a else len(head)]) if w not in NOT_PARAM and len(w) > 1 and not w[0].isupper()}
+    if not known:
+        return False
+    sink = names_in(" ".join(ls[line - 1:line + 2]))
+    if sink & known:
+        return True
+    body = ls[s0:line - 1]
+    for _ in range(3):
+        for l in body:
+            t = l.strip()
+            if t.startswith(("for ", "for(", "foreach")):
+                ws = names_in(t)
+                if ws & known:
+                    known |= ws - NOT_PARAM
+                continue
+            q = t.find("=")
+            if q <= 0 or t[q + 1:q + 2] in ("=", ">") or t[q - 1] in "!<>=":
+                continue
+            lhs = t[:q].rstrip(":+-*/|&. ")
+            names = [w for w in lhs.replace("$", " ").replace(",", " ").split() if w]
+            if names and names_in(t[q + 1:]) & known:
+                known |= names_in(names[-1]) - NOT_PARAM
+    return bool(sink & known)
+
+
 def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = False) -> list:
     STAGES.clear()
     items = []
@@ -413,6 +487,10 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 continue
             f = rel_of(d)
             if not f:
+                continue
+            if d.get("cat") == "PATH" and not url_reader(str(d.get("code") or ""))                     and not (path_write(str(d.get("code") or "")) and uses_param(src, f, int(d.get("line") or 0))):
+                b3s = STAGES.setdefault("B3", {})
+                b3s["경로 자리인데 쓰기 동작이 아니거나 함수의 매개변수를 쓰지 않음"] = b3s.get("경로 자리인데 쓰기 동작이 아니거나 함수의 매개변수를 쓰지 않음", 0) + 1
                 continue
             low_f = f.lower()
             if any(("/" + x + "/") in ("/" + low_f) for x in FV.SKIP_DIR) or (f, int(d.get("line") or 0)) in taken:

@@ -435,7 +435,15 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
     low = load_json(analysis / "candidates_low.json", [])
     low = low if isinstance(low, list) else low.get("candidates", [])
     if only != "B":
+        sa = STAGES.setdefault("A", {"후보": 0, "예제·테스트 폴더의 인가 검토(흐름 없음)": 0})
         for c in cands:
+            sa["후보"] += 1
+            # 값의 흐름 없이 '이 진입점에 인가가 있는가' 만 묻는 후보는 예제·샘플·테스트 스크립트에서는 물을 것이 없다 (흐름이 있는 후보는 남긴다)
+            if not wide and "인가 검토" in str(c.get("title") or ""):
+                f0 = str(c.get("file") or "").replace(chr(92), "/")
+                if is_dev_path(f0) or is_test_file(f0):
+                    sa["예제·테스트 폴더의 인가 검토(흐름 없음)"] += 1
+                    continue
             ev = next((e.get("detail", "") for e in c.get("evidence") or [] if e.get("kind") == "sink"), "") or \
                 next((e.get("detail", "") for e in c.get("evidence") or []), "")
             items.append({"kind": "A", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",

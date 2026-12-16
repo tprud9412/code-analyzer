@@ -118,7 +118,18 @@ def helpers() -> None:
         an.mkdir()
         (an / "candidates.json").write_text(json.dumps(many), encoding="utf-8")
         (an / "candidates_low.json").write_text("[]", encoding="utf-8")
+        (root / "samples").mkdir()
+        (root / "samples" / "page.py").write_text(PY, encoding="utf-8")
+        many += [{"key": "z1", "type": "AUTHZ", "cat": "AUTHZ", "file": "samples/page.py", "line": 1, "title": "ANY samples/page.py — 인가 검토"},
+                 {"key": "z2", "type": "AUTHZ", "cat": "AUTHZ", "file": "app/lib/io.py", "line": 1, "title": "ANY app/lib/io.py — 인가 검토"},
+                 {"key": "z3", "type": "INJECTION", "cat": "PATH", "file": "samples/page.py", "line": 3, "title": "PATH — save"}]
+        (an / "candidates.json").write_text(json.dumps(many), encoding="utf-8")
         ix = RP.make(root, an, None)
+        got = {k for p in ix["packets"] for k in p["keys"]}
+        assert "z1" not in got and {"z2", "z3"} <= got, got                           # 샘플 폴더: 인가 검토만 빠지고 흐름 후보는 남는다
+        assert ix["stages"]["A"]["예제·테스트 폴더의 인가 검토(흐름 없음)"] == 1
+        assert "z1" in {k for p in RP.make(root, an, None, wide=True)["packets"] for k in p["keys"]}
+        many = many[:30]
         lists = [p for p in ix["packets"] if p.get("list")]
         assert lists and sum(len(p["list"]) for p in lists) == len(many), ix["packets"]           # 후보 하나에 줄 하나
         assert all(len(p["list"]) <= RP.LIST_SIZE for p in lists)

@@ -18,7 +18,7 @@
 --model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
   호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
 --without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
-  B3 4,574묶음 · B2 7,820묶음 · B1 2,920묶음 (검증 함수를 본문 모양으로 거른 뒤. 정답이 팩에 실린 사례 156건은 그대로). B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
+  B3 4,388묶음 · B2 7,820묶음 · B1 2,920묶음 (검증 함수를 본문 모양으로 거른 뒤. 정답이 팩에 실린 사례 156건은 그대로). B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
 매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
@@ -574,6 +574,11 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 b3s = STAGES.setdefault("B3", {})
                 b3s["SQL 자리라는데 줄에 DB 호출이 없음 (출력·문자열 쓰기)"] = b3s.get("SQL 자리라는데 줄에 DB 호출이 없음 (출력·문자열 쓰기)", 0) + 1
                 continue
+            not_sink = "" if wide else not_a_sink(str(d.get("cat")), f, str(d.get("code") or ""))
+            if not_sink:
+                b3s = STAGES.setdefault("B3", {})
+                b3s[not_sink] = b3s.get(not_sink, 0) + 1
+                continue
             low_f = f.lower()
             if any(("/" + x + "/") in ("/" + low_f) for x in FV.SKIP_DIR) or (f, int(d.get("line") or 0)) in taken:
                 continue
@@ -640,6 +645,48 @@ def is_test_file(rel: str) -> bool:
     stem = base.rsplit(".", 1)[0]
     low = stem.lower()
     return low.endswith(TEST_END) or low.startswith(TEST_START) or stem.endswith("Test") or base.lower() in BUILD_FILE
+
+
+TIMER_CALLS = ("setTimeout(", "setInterval(", "setImmediate(")
+GO_HTTP_CALLS = (".Get(", ".Post(", ".Head(", ".PostForm(")
+GO_CTX_FIRST = ("ctx", "context.")
+
+
+def first_arg(code: str, at: int) -> str:
+    """`code[at]` 가 여는 괄호 바로 다음일 때 첫 인자의 글 (최상위 쉼표나 닫는 괄호까지)."""
+    depth, out = 0, []
+    for ch in code[at:]:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch == "," and depth == 0:
+            break
+        out.append(ch)
+    return "".join(out).strip()
+
+
+def not_a_sink(cat: str, rel: str, code: str) -> str:
+    """분석기가 위험 호출로 본 줄이 실제로는 그 동작이 아닌 경우의 이유 (아니면 ""). 문자열 로직.
+    - Go `x.Get(ctx, …)`: net/http 의 Get/Post/Head 는 첫 인자가 URL 이다. 첫 인자가 context 면 저장소·RPC 클라이언트의 조회다.
+    - JS `setTimeout(fn, ms)`: 문자열을 넘길 때만 코드 실행이다. 첫 인자에 따옴표·백틱이 없으면 함수를 넘기는 것이다."""
+    if cat == "SSRF" and rel.endswith(".go"):
+        for name in GO_HTTP_CALLS:
+            i = code.find(name)
+            if i != -1:
+                fa = first_arg(code, i + len(name))
+                if fa.startswith(GO_CTX_FIRST) or fa.endswith(".Context()"):
+                    return "Go 조회 호출의 첫 인자가 context (HTTP 요청이 아님)"
+    if cat == "CODE":
+        for name in TIMER_CALLS:
+            i = code.find(name)
+            if i != -1:
+                fa = first_arg(code, i + len(name))
+                if fa and not any(q in fa for q in ("'", '"', "`")):
+                    return "타이머에 문자열이 아니라 함수를 넘김 (코드 실행이 아님)"
+    return ""
 
 
 def is_test_code(rel: str) -> bool:

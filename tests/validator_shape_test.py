@@ -48,6 +48,18 @@ def main():
     for f, want in (("a/x_test.go", True), ("src/a.test.ts", True), ("t/FooTest.java", True), ("t/test_x.py", True), ("spec/a_spec.rb", True),
                     ("src/core/test-suggester.ts", False), ("lib/proxyTest.js", False), ("p/design_spec.py", False), ("app/Contest.java", False)):
         assert RP.is_test_code(f) == want, f
+    for cat, f, code, want in (
+            ("SSRF", "a.go", "err := k8sClient.Get(ctx, types.NamespacedName{Name: n}, obj)", True),
+            ("SSRF", "a.go", "err := c.Get(context.Background(), key, u)", True),
+            ("SSRF", "a.go", "resp, err := http.Get(endpoint)", False),
+            ("SSRF", "a.go", "resp, err := client.Post(url, ct, body)", False),
+            ("SSRF", "a.py", "r = client.Get(ctx, url)", False),
+            ("CODE", "a.js", "await new Promise((r) => setTimeout(r, 400));", True),
+            ("CODE", "a.js", "setInterval(ping, 1000)", True),
+            ("CODE", "a.js", "setTimeout('run(' + x + ')', 0)", False),
+            ("CODE", "a.js", "setTimeout(`go(${x})`, 0)", False),
+            ("CODE", "a.js", "eval(x)", False)):
+        assert bool(RP.not_a_sink(cat, f, code)) == want, code
     print(f"OK validator_shape ({len(WANT)}건)")
 
 

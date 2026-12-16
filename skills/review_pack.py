@@ -18,7 +18,7 @@
 --model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
   호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
 --without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
-  B3 4,512묶음에 18건 · B2 9,573묶음에 49건 · B1 2,896묶음에 13건. B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
+  B3 4,597묶음 · B2 7,392묶음 · B1 2,925묶음 (검증 함수를 본문 모양으로 거른 뒤. 정답이 팩에 실린 사례 156건은 그대로). B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
 매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
@@ -415,6 +415,65 @@ def uses_param(src: Src, rel: str, line: int) -> bool:
     return bool(sink & known)
 
 
+# 이름으로 고른 검증 함수 가운데 **본문에 볼 것이 없는 것**을 코드로 걸러낸다 (묶음 수 = AI 비용).
+# 본문에 아래 낱말이 하나도 없으면 비교·치환·경로·주소·비밀값·권한을 다루지 않는 함수다.
+SHAPES = {
+    "partial": ("startswith", "endswith", "hasprefix", "hassuffix", "includes(", "indexof", "strpos", "stripos", "contains(", "str_contains",
+                "str_starts", "str_ends", " in ", "substr", "strstr", "trimprefix", "trimsuffix"),
+    "regex": ("regex", "preg_", "re.", ".test(", ".match(", "matches(", "pattern", "regexp"),
+    "rewrite": ("replace", "str_replace", ".sub(", "strip", "trim", "escape", "quote", "encode", "decode", "unescape", "htmlspecialchars",
+                "sanitize", "filter", "clean"),
+    "url": ("url", "host", "origin", "scheme", "protocol", "parse_url", "urlparse", "redirect", "location", "domain"),
+    "path": ("path", "join(", "resolve", "normalize", "realpath", "abspath", "clean(", "dirname", "basename", "filename", ".."),
+    "secret": ("token", "secret", "signature", "hmac", "jwt", "hash", "password", "expire", "exp", "nonce", "session", "cookie", "verify",
+               "credential", "apikey", "api_key", "bearer"),
+    "type": ("typeof", "instanceof", "isinstance", "is_array", "is_string", "is_numeric", "array.isarray", "reflect.", "gettype"),
+    "key": ("[key]", "[k]", "[name]", "[prop]", "__proto__", "prototype", "constructor", "hasownproperty", "object.keys", "setattr", "getattr", "$$"),
+    "perm": ("permission", "role", "owner", "admin", "allow", "deny", "forbidden", "unauthorized", "authorize", "can(", "has_perm", "scope",
+             "acl", "policy", "tenant", "organization", "member"),
+    "ip": ("ip", "loopback", "private", "localhost", "127.", "cidr", "subnet"),
+    "sql": ("select ", "insert ", "update ", "delete ", "where", "query", "sql"),
+    "cmd": ("exec", "spawn", "system(", "popen", "shell", "command", "argv", "args"),
+    "xml": ("xml", "entity", "doctype", "dtd"),
+    "class": ("class", "unserialize", "deserial", "pickle", "loads(", "unmarshal", "readobject"),
+}
+SHAPE_STRONG = ("partial", "regex", "rewrite")
+STUB_VALUES = ("true", "nil", "null", "none", "0", "1")
+BRACE_ONLY = ("}", "{", ")", "end", "};", "});", "*/")
+DOCQ = (chr(34) * 3, chr(39) * 3)
+
+
+def validator_shape(src: Src, rel: str, line: int) -> tuple:
+    """검증 함수 본문의 꼴 → (거르는 이유 또는 "", 통과만 시키는 함수인가). 문자열 로직.
+    거르는 것: 받는 값이 없고 세 문장 이하(상태를 읽는 접근자) / 본문에 SHAPES 낱말이 하나도 없음 / 한 문장뿐이고 비교·정규식·치환이 없음(다른 함수에 넘기기만 함).
+    통과만 시키는 함수(`return true`, 받은 값을 그대로 돌려줌)는 거르지 않는다 — 검사가 있다고 믿는 호출자가 있으면 그것이 문제다."""
+    s0, e0, nm = src.enclosing(rel, line or 1)
+    if nm.startswith("<"):
+        return "", False
+    body = src.lines(rel)[s0 - 1:e0]
+    if not body:
+        return "", False
+    head = body[0]
+    params = head[head.find("(") + 1:].split(")")[0].strip() if "(" in head else ""
+    stm = [t for t in (l.strip() for l in body[1:]) if t and t not in BRACE_ONLY and not t.startswith(("#", "//", "*", "/*", DOCQ[0], DOCQ[1]))]
+    inner = "\n".join(body[1:]).lower()
+    shapes = [k for k, ws in SHAPES.items() if any(w in inner for w in ws)]
+    if len(stm) == 1:
+        t = stm[0].rstrip(";").strip().lower()
+        if t.startswith("return"):
+            val = t[6:].strip().lstrip("$")
+            names = {w.lstrip("$").lower() for w in names_in(params)}
+            if val in STUB_VALUES or (val and val in names):
+                return "", True
+    if (not params or params in ("self", "this", "cls")) and len(stm) <= 3:
+        return "받는 값이 없는 세 문장 이하 함수", False
+    if not shapes:
+        return "본문에 비교·치환·경로·주소·비밀값·권한을 다루는 것이 없음", False
+    if len(stm) <= 1 and not any(k in shapes for k in SHAPE_STRONG):
+        return "한 문장으로 다른 함수에 넘기기만 함", False
+    return "", False
+
+
 def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = False) -> list:
     STAGES.clear()
     items = []
@@ -482,9 +541,17 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                       "rank": n + (0 if verdict == "external" else 100000),
                       "why": f"{r['cat']} 자리({r['where']})에 `{r['piece']}` 를 끼워 넣음 — 분석기 후보에 없음. 출처: {note}. "
                              "이 값을 누가 바꿀 수 있는지 따라갈 것"})
+    sv = STAGES.setdefault("B2", {"검증 함수 목록": 0})
     for r in FV.scan(src.root, idx):
+        sv["검증 함수 목록"] += 1
+        why, stub = ("", False) if wide else validator_shape(src, r["file"], r["line"])
+        if why:
+            sv[why] = sv.get(why, 0) + 1
+            continue
+        note = "**본문이 아무것도 검사하지 않고 통과시킨다** — 이 함수가 막아 준다고 믿고 부르는 곳이 있는지 볼 것" if stub else \
+            "통과시키면 안 되는 입력이 통과하는지 볼 것"
         items.append({"kind": "B2", "file": r["file"], "line": r["line"], "cat": "VALIDATION", "skills": r["skills"][:2],
-                      "why": f"검증·차단 판단 함수 `{r['name']}` — 통과시키면 안 되는 입력이 통과하는지 볼 것"})
+                      "why": f"검증·차단 판단 함수 `{r['name']}` — {note}"})
     drops = {}
     dp = analysis / "dropped.jsonl"
     if dp.exists():
@@ -780,7 +847,9 @@ DB·캐시에 저장됐다가 다시 읽히는 값, 다른 사용자가 바꿀 �
    - 그 호출이 정말 그 일을 하는가: 이 저장소가 정의한 함수면 본문을 열어 본다(이름이 `query`·`exec`·`render` 여도 안에서 바인딩·이스케이프할 수 있다).
    - 묶음에 적힌 `이 함수를 부르는 곳` 이 전부 저장소 안에 있고 **전부** 그 값을 막으면 닫는다(호출자별 줄 번호). 공개 함수·요청 처리기는 이렇게 닫지 않는다.
    - 얻는 것이 있는가: 공격자가 이것으로 **전에는 못 하던 무엇**을 하게 되는지 한 문장으로 적는다(남의 데이터를 읽는다, 남의 권한으로 실행한다, 서버 밖으로 나간다, 서비스를 멈춘다).
-     자기 자신에게만 닿는 것(자기 화면, 자기 데이터), 이미 가진 권한으로 할 수 있는 일, 상대가 연결을 끊는 것만으로도 낼 수 있는 실패, 문서에 적힌 기능 그대로이면 닫는다.
+     닫는 경우는 둘뿐이다: 결과가 **그 값을 넣은 사람 자신에게만** 닿는다(자기 화면, 자기 데이터), 또는 문서에 적힌 기능 그대로다.
+     "값을 넘기는 쪽이 이미 권한을 가졌다" 로는 닫지 않는다 — 라이브러리 함수·도구에 값을 넘기는 프로그램은 그 값을 **다른 곳에서 받아 온 것**일 수 있다
+     (처리 대상 저장소·파일의 내용, 요청, 다른 서버의 응답). 얻는 것을 적지 못했으면 닫지 말고 `UNSURE`.
 6. 결론은 묶음 끝의 `결론 규칙` 대로만 낸다. 권한이 필요해도(관리자만 바꿀 수 있는 설정 등) 규칙대로 내고, 필요한 권한은 `why` 에 적는다.
 
 ## 답 — 이 폴더에 `answers_NN.json` (NN = 받은 batch 번호). 묶음마다 한 항목, 빠짐없이.

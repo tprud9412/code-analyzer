@@ -2,10 +2,11 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 20개 · 섹션 99개
+유형 21개 · 섹션 105개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
+| [AI 에이전트 · MCP 도구 서버](types/agent.md) | AGENT | 6 |
 | [개발자 가정 (코드가 참이라고 믿고 쓰는 것)](types/assume.md) | ASSUME | 9 |
 | [인증 (신원 확인 · 세션 · 토큰 · 서명)](types/authn.md) | AUTH, TRUST, CONFIG | 5 |
 | [인가 (권한·소유자 확인)](types/authz.md) | AUTHZ, AUTH, IDOR, MASS_ASSIGN | 5 |
@@ -26,6 +27,17 @@
 | [검증 로직 결함 (방어가 있긴 한데 틀린 경우)](types/validation.md) | VALIDATION | 9 |
 | [XSS (출력 시 스크립트 주입)](types/xss.md) | XSS, TEMPLATE | 5 |
 | [XML 외부 엔티티 (XXE)](types/xxe.md) | XXE | 3 |
+
+## AI 에이전트 · MCP 도구 서버
+
+도구의 인자는 모델이 채운다. 모델은 자기가 읽은 문서·웹 페이지·이슈·파일에 든 지시를 따를 수 있으므로 도구 인자는 **외부 입력**이다. 공개된 MCP 서버 취약점의 절반이 명령 주입, 그다음이 경로 조작·인증 없는 접근·DNS 리바인딩·SSRF 다(53건 집계: 27·9·6·4·3). 넷 중 셋은 도구를 부를 때, 나머지는 등록·시작할 때 터진다.
+
+- `agent.tool-arg-sink` — 도구 인자가 명령·파일·요청·질의에 그대로 닿는다  (types/agent.md:6)
+- `agent.arg-flag` — 인자가 옵션으로 읽힌다 (셸을 안 써도)  (types/agent.md:15)
+- `agent.confinement` — 약속한 범위를 모든 도구가 지키지 않는다  (types/agent.md:24)
+- `agent.transport` — 네트워크로 여는 도구 서버의 인증·출처 확인  (types/agent.md:33)
+- `agent.generated-output` — 읽어 온 값으로 코드·설정·프롬프트를 만든다  (types/agent.md:42)
+- `agent.implicit-trust` — 확인 없이 설치·실행·승인한다  (types/agent.md:51)
 
 ## 개발자 가정 (코드가 참이라고 믿고 쓰는 것)
 

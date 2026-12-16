@@ -45,6 +45,9 @@ def main():
                 why, stub = RP.validator_shape(src, "m.py", i)
                 assert why.startswith(WANT[nm]) and bool(why) == bool(WANT[nm]), (nm, why)
                 assert stub == (nm == "is_allowed"), (nm, stub)
+    for f, want in (("a/x_test.go", True), ("src/a.test.ts", True), ("t/FooTest.java", True), ("t/test_x.py", True), ("spec/a_spec.rb", True),
+                    ("src/core/test-suggester.ts", False), ("lib/proxyTest.js", False), ("p/design_spec.py", False), ("app/Contest.java", False)):
+        assert RP.is_test_code(f) == want, f
     print(f"OK validator_shape ({len(WANT)}건)")
 
 

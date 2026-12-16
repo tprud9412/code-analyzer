@@ -501,6 +501,9 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 if is_dev_path(f0) or is_test_file(f0):
                     sa["예제·테스트 폴더의 인가 검토(흐름 없음)"] += 1
                     continue
+            if not wide and is_test_code(str(c.get("file") or "").replace(chr(92), "/")):
+                sa["테스트 코드 파일의 후보"] = sa.get("테스트 코드 파일의 후보", 0) + 1
+                continue                                    # 테스트 러너가 돌리는 파일은 제품에 실리지 않는다 (이름 규약이 분명한 것만)
             ev = next((e.get("detail", "") for e in c.get("evidence") or [] if e.get("kind") == "sink"), "") or \
                 next((e.get("detail", "") for e in c.get("evidence") or []), "")
             items.append({"kind": "A", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",
@@ -637,6 +640,25 @@ def is_test_file(rel: str) -> bool:
     stem = base.rsplit(".", 1)[0]
     low = stem.lower()
     return low.endswith(TEST_END) or low.startswith(TEST_START) or stem.endswith("Test") or base.lower() in BUILD_FILE
+
+
+def is_test_code(rel: str) -> bool:
+    """테스트 러너의 이름 규약에 맞는 파일인가 — `is_test_file` 보다 좁다 (`test-suggester.ts`, `proxyTest.js`, `design_spec.py` 는 제품 코드).
+    `x_test.go` `x.test.ts` `x.spec.js` `x_spec.rb` `test_x.py` `x_test.py` `XTest.java` `XTest.php` `XTests.cs`"""
+    base = rel.rsplit("/", 1)[-1]
+    stem, _, ext = base.rpartition(".")
+    low, ext = stem.lower(), ext.lower()
+    if low.endswith((".test", ".spec", ".e2e", ".integ")) and ext in ("js", "ts", "jsx", "tsx", "mjs", "cjs", "mts", "cts"):
+        return True
+    if ext == "go":
+        return low.endswith("_test")
+    if ext == "py":
+        return low.startswith("test_") or low.endswith("_test") or base == "conftest.py"
+    if ext == "rb":
+        return low.endswith(("_spec", "_test"))
+    if ext in ("java", "kt", "php", "cs", "scala", "groovy"):
+        return stem[:1].isupper() and stem.endswith(("Test", "Tests", "TestCase"))
+    return False
 
 
 def is_dev_path(rel: str) -> bool:

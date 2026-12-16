@@ -249,6 +249,7 @@ C = [
     ("php", 'echo $x', "XSS"),
     ("php", 'print "<b>" . $x . "</b>"', "XSS"),
     ("go", 'fmt.Fprintf(w, "<b>%s</b>", x)', "XSS"),
+    ("go", 'fmt.Fprint(w, "Running!")', None),                # 0번 인자(w)는 출력 대상이지 내보내는 값이 아니다
     ("go", 'w.Write([]byte(x))', "XSS"),
     ("go", 'template.HTML(x)', "XSS"),
     # ---------------- SQLI 변형

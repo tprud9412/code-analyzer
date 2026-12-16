@@ -1511,7 +1511,8 @@ rule("go-header-location", "REDIRECT", "medium", "go", ["Set", "Add"], recv=r"He
      code=r"""(?i)\(\s*["`]location["`]\s*,""")
 rule("go-ldap-filter", "LDAP", "high", "go", ["NewSearchRequest"], recv=r"^ldap$", args=[6], concat=True)
 rule("go-net-dial", "SSRF", "high", "go", ["Dial", "DialTimeout", "DialContext"], recv=r"^net$", args=[1, 2], require_source=True)
-rule("go-fprintf-w", "XSS", "high", "go", ["Fprintf", "Fprint", "Fprintln"], recv=r"^fmt$", args="all",
+# 0번 인자는 출력 대상(w)이다 — 내보내는 값은 1번부터
+rule("go-fprintf-w", "XSS", "high", "go", ["Fprintf", "Fprint", "Fprintln"], recv=r"^fmt$", args=list(range(1, 12)),
      code=r"Fprint\w*\(\s*(w|rw|writer|resp|res|response)\s*,")
 rule("go-write-w", "XSS", "high", "go", ["Write", "WriteString"], recv=r"^(w|rw|writer|resp|res|response|c\.Writer)$", args=[0])
 rule("go-io-writestring", "XSS", "high", "go", ["WriteString"], recv=r"^io$", args=[1])

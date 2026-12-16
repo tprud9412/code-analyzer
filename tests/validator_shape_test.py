@@ -1,5 +1,6 @@
 """검증 함수 묶음을 본문 모양으로 거르는 규칙 (skills/review_pack.validator_shape)."""
 import sys, tempfile
+NL = chr(10)
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills"))
 import review_pack as RP
@@ -60,6 +61,12 @@ def main():
             ("CODE", "a.js", "setTimeout(`go(${x})`, 0)", False),
             ("CODE", "a.js", "eval(x)", False)):
         assert bool(RP.not_a_sink(cat, f, code)) == want, code
+    php = "<?php" + NL + "class M {" + NL + "  function handle($request, Closure $next) {" + NL + "    return $next($request);" + NL + "  }" + NL +           "  function run($name, callable $cb) {" + NL + "    $mk = function ($x) { return $x; };" + NL + "    $a = $mk(1);" + NL +           "    $b = $cb(2);" + NL + "    return $name($a);" + NL + "  }" + NL + "}" + NL
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "m.php").write_text(php, encoding="utf-8")
+        src = RP.Src(Path(d))
+        for line, code, want in ((4, "return $next($request);", True), (8, "$a = $mk(1);", True), (9, "$b = $cb(2);", False), (10, "return $name($a);", False)):
+            assert bool(RP.php_closure_call(src, "CODE", "m.php", line, code)) == want, code
     print(f"OK validator_shape ({len(WANT)}건)")
 
 

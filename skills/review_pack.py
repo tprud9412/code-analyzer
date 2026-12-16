@@ -18,7 +18,7 @@
 --model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
   호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
 --without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
-  B3 4,388묶음 · B2 7,820묶음 · B1 2,920묶음 (검증 함수를 본문 모양으로 거른 뒤. 정답이 팩에 실린 사례 156건은 그대로). B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
+  B3 4,315묶음 · B2 7,820묶음 · B1 2,920묶음 (검증 함수를 본문 모양으로 거른 뒤. 정답이 팩에 실린 사례 156건은 그대로). B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
 매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
@@ -574,7 +574,8 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 b3s = STAGES.setdefault("B3", {})
                 b3s["SQL 자리라는데 줄에 DB 호출이 없음 (출력·문자열 쓰기)"] = b3s.get("SQL 자리라는데 줄에 DB 호출이 없음 (출력·문자열 쓰기)", 0) + 1
                 continue
-            not_sink = "" if wide else not_a_sink(str(d.get("cat")), f, str(d.get("code") or ""))
+            not_sink = "" if wide else (not_a_sink(str(d.get("cat")), f, str(d.get("code") or ""))
+                                        or php_closure_call(src, str(d.get("cat")), f, int(d.get("line") or 0), str(d.get("code") or "")))
             if not_sink:
                 b3s = STAGES.setdefault("B3", {})
                 b3s[not_sink] = b3s.get(not_sink, 0) + 1
@@ -686,6 +687,41 @@ def not_a_sink(cat: str, rel: str, code: str) -> str:
                 fa = first_arg(code, i + len(name))
                 if fa and not any(q in fa for q in ("'", '"', "`")):
                     return "타이머에 문자열이 아니라 함수를 넘김 (코드 실행이 아님)"
+    return ""
+
+
+def php_closure_call(src: Src, cat: str, rel: str, line: int, code: str) -> str:
+    """PHP 의 변수 호출 `$f(...)` 에서 `$f` 가 함수 값임이 코드에 적혀 있으면 이유를 돌려준다 (문자열 이름으로 부르는 호출이 아님).
+    - 둘러싼 함수의 선언에 `Closure $f` 로 받음 (`callable` 은 문자열 이름도 받으므로 남긴다)
+    - 같은 함수 안에서 `$f = function (...)` / `$f = fn (...)` 로 만듦"""
+    if cat != "CODE" or not rel.endswith(".php"):
+        return ""
+    i = code.find("$")
+    while i != -1:
+        j = i + 1
+        while j < len(code) and (code[j].isalnum() or code[j] == "_"):
+            j += 1
+        if j > i + 1 and code[j:].lstrip().startswith("(") and (i == 0 or code[i - 1] not in ">:$"):
+            break
+        i = code.find("$", j)
+    if i == -1:
+        return ""
+    var = code[i:j]
+    s0, e0, nm = src.enclosing(rel, line or 1)
+    if nm.startswith("<"):
+        return ""
+    body = src.lines(rel)[s0 - 1:e0]
+    head = " ".join(body[:12]).split("{")[0]
+    for hint in ("Closure " + var, "Closure ..." + var):
+        k = head.find(hint)
+        if k != -1 and not (head[k + len(hint):k + len(hint) + 1].isalnum() or head[k + len(hint):k + len(hint) + 1] == "_"):
+            return "PHP 변수 호출인데 그 변수는 Closure 로 받은 함수 값"
+    for ln in body:
+        t = ln.replace(" ", "")
+        for made in (var + "=function", var + "=staticfunction", var + "=fn(", var + "=staticfn("):
+            k = t.find(made)
+            if k != -1 and (k == 0 or not (t[k - 1].isalnum() or t[k - 1] in "_>$")):
+                return "PHP 변수 호출인데 그 변수는 같은 함수 안에서 만든 익명 함수"
     return ""
 
 

@@ -616,7 +616,7 @@ def register(rule, sanitizer) -> None:
     # src: php/wordpress-plugins/security/audit/wp-open-redirect-audit.yaml#wp-open-redirect-audit
     rule('sg-php-redirect-1', 'REDIRECT', 'medium', 'php', ['wp_redirect'], recv=r'', kind='call', args='all', require_source=True, sg_src='php/wordpress-plugins/security/audit/wp-open-redirect-audit.yaml#wp-open-redirect-audit')
     # src: php/lang/security/injection/tainted-sql-string.yaml#tainted-sql-string
-    rule('sg-php-sqli-1', 'SQLI', 'critical', 'php', ['sprintf'], recv=r'', kind='call', args=(0,), ctx=r'(?is:.*\b(select|delete|insert|create|update|alter|drop)\b.*)', sg_src='php/lang/security/injection/tainted-sql-string.yaml#tainted-sql-string')
+    rule('sg-php-sqli-1', 'SQLI', 'critical', 'php', ['sprintf'], recv=r'', kind='call', args='all', ctx=r'(?is:.*\b(select|delete|insert|create|update|alter|drop)\b.*)', sg_src='php/lang/security/injection/tainted-sql-string.yaml#tainted-sql-string')
     # src: php/laravel/security/laravel-sql-injection.yaml#laravel-sql-injection
     rule('sg-php-sqli-2', 'SQLI', 'medium', 'php', ['addSelect', 'count'], recv=r'(^|[.\\])DB::table\(.*\)$', kind='call', args=(0,), sg_src='php/laravel/security/laravel-sql-injection.yaml#laravel-sql-injection')
     # src: php/laravel/security/laravel-unsafe-validator.yaml#laravel-unsafe-validator

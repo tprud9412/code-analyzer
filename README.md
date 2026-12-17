@@ -167,6 +167,7 @@ sh run.sh ~/work/repos        # 시작하면서 바로 분석
 python cli.py app 앱.apk --get-tools            # jadx 가 없으면 받아 온다 (처음 한 번, ~/.code-analyzer/tools)
 python cli.py app a.apk b.ipa --out ./output    # 여러 개 한꺼번에. 푼 소스는 <out>/app_src/<이름>/
 python cli.py app 앱.apk --unpack-only          # 풀기만
+python cli.py app ./apps폴더 --out ./output     # 폴더 안의 앱 파일 전부
 ```
 
 | | 하는 일 | 못 하는 일 |

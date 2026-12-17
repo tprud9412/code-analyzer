@@ -70,7 +70,7 @@ def main() -> None:
     add_scan(p)
     p.add_argument("locations", nargs="+")
     p = sub.add_parser("app", help="모바일 앱 파일(.apk .xapk .aab .ipa)을 풀어서(디컴파일) 분석")
-    p.add_argument("files", nargs="+", type=Path, help="앱 파일 (여러 개 가능)")
+    p.add_argument("files", nargs="+", type=Path, help="앱 파일 또는 앱 파일이 든 폴더 (여러 개 가능)")
     p.add_argument("--out", default="./output", type=Path)
     p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
     p.add_argument("--src", type=Path, help="푼 소스를 둘 폴더 (기본: <out>/app_src)")
@@ -101,7 +101,10 @@ def main() -> None:
         src = (args.src or (args.out / "app_src")).resolve()
         src.mkdir(parents=True, exist_ok=True)
         done = 0
-        for f in args.files:
+        files = []
+        for f in args.files:        # 폴더를 주면 그 안의 앱 파일 전부
+            files += sorted(x for x in f.iterdir() if x.suffix.lower() in (".apk", ".xapk", ".apks", ".aab", ".ipa")) if f.is_dir() else [f]
+        for f in files:
             try:
                 dest, info = appunpack.unpack(f, src, args.workers, args.get_tools)
             except appunpack.UnpackError as e:

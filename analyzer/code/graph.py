@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "174"
+CACHE_VERSION = "176"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -251,6 +251,16 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
         # 같은 것을 글 규칙이 한 번 더 내지 않게 + 서버 쪽 개념(요청 객체로 내부 필드 설정)은 클라이언트 앱에 해당 없음
         replaced = {"android-exported", "android-deeplink", "ios-url-scheme", "java-internal-field-from-request"}
         templates = [{"repo": rel, **f} for f in appsurface.findings(surf)] + [t for t in templates if t.get("rule") not in replaced]
+        # 앱에 함께 실린 네이티브 라이브러리(.so)는 대부분 남이 빌드한 것 — 내장 비밀값이 없는 것은 파일마다 한 건이 아니라 한 건으로 묶는다
+        plain = [t for t in templates if t.get("rule") == "binary-hardening" and str(t.get("file") or "").endswith(".so")
+                 and not (t.get("binary") or {}).get("secrets")]
+        if len(plain) > 1:
+            ids = {id(t) for t in plain}
+            lines = [f"{t['file'].rsplit('/', 1)[-1]}: {t.get('code') or ''}" for t in plain]
+            fold = {"repo": rel, "file": plain[0]["file"], "line": 1, "cat": "BINARY", "rule": "binary-hardening", "prio": "P3",
+                    "desc": f"앱에 실린 네이티브 라이브러리 {len(plain)}개의 보호 기법·위험 함수 요약 (내장 비밀값 없음)",
+                    "code": " || ".join(lines)[:3000], "binaries": [t["file"] for t in plain]}
+            templates = [t for t in templates if id(t) not in ids] + [fold]
         facts["app_surface"] = {c["file"]: {"name": c["name"], "type": c["type"], "exported": c["exported"], "strength": c.get("perm_strength", "none"),
                                             "grant": bool(c.get("grant_uri_permissions")),
                                             "uris": [d.get("example") or d["uri"] for d in c.get("deeplinks", [])][:6]}

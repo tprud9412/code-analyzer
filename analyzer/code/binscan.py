@@ -442,11 +442,15 @@ def scan_bytes(data: bytes) -> dict | None:
     return res
 
 
+_ABI_DIRS = frozenset(("arm64-v8a", "armeabi-v7a", "armeabi", "x86", "x86_64", "mips", "mips64", "riscv64"))
+
+
 def scan_repo(repo: str, repo_dir: Path, limit: int = 30) -> tuple[list[dict], int]:
     """레포 안의 바이너리를 찾아 요약을 만든다 → (요약 목록, 상한 때문에 뺀 개수).
     소스 순회와 달리 빌드 산출물 폴더(bin/, build/, dist/ …)도 본다. node_modules·vendor·.git·테스트 픽스처는 제외."""
     import os
     out, over = [], 0
+    abi_seen: set[str] = set()
     try:
         for dirpath, dirnames, filenames in os.walk(repo_dir):
             dirnames[:] = sorted(d for d in dirnames if d.lower() not in _SKIP_PARTS and not d.startswith(".")
@@ -459,6 +463,13 @@ def scan_repo(repo: str, repo_dir: Path, limit: int = 30) -> tuple[list[dict], i
                     rel = p.relative_to(repo_dir).as_posix()
                 except ValueError:
                     continue
+                # 같은 라이브러리를 CPU 종류별로 넣어 둔 사본(lib/arm64-v8a/x.so, lib/armeabi-v7a/x.so)은 처음 것만 본다
+                segs = rel.split("/")
+                if len(segs) >= 2 and segs[-2].lower() in _ABI_DIRS:
+                    k = "/".join(segs[:-2]) + "/*/" + segs[-1]
+                    if k in abi_seen:
+                        continue
+                    abi_seen.add(k)
                 if len(out) >= limit:                 # 상한을 넘으면 개수만 센다 (내용은 읽지 않음)
                     try:
                         with open(p, "rb") as fh:

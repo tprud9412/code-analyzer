@@ -515,6 +515,9 @@ def _not_secret_value(line: str, rel: str = "") -> bool:
         return False
     if any(ch.isspace() for ch in v) or any(ord(ch) > 127 for ch in v):
         return True
+    # 객체 식별자(OID, "1.2.840.113549.1.12.10.1.5"): 숫자와 점뿐
+    if v.count(".") >= 2 and v.replace(".", "").isdigit():
+        return True
     # 주소 경로 ("{ApiVersion}/member/cusJoin/password"): / 로 나뉘고 글자·{}-_ 뿐이며 소문자 낱말 마디가 있다
     if "/" in v and all(ch.isalpha() or ch in "/{}-_.:" for ch in v) and             any(len(sg) >= 3 and sg.replace("-", "").isalpha() and sg.islower() for sg in v.split("/")):
         return True
@@ -530,6 +533,9 @@ def _not_secret_value(line: str, rel: str = "") -> bool:
             k -= 1
         name = line[k:j]
         if len(name) >= 6 and name.lower().replace("_", "") == v.lower().replace("_", "").replace("-", "").replace(".", ""):
+            return True
+        # 이름이 KEY_/EXTRA_/ARG_ 로 시작하고 값이 짧은 소문자 낱말 (KEY_CERTPASSWD = "certpasswd") — 필드·파라미터 '이름' 상수
+        if name.upper().startswith(("KEY_", "EXTRA_", "ARG_", "PARAM_")) and len(v) <= 20 and v.replace("_", "").isalpha() and v.islower():
             return True
     segs = v.split(".")
     if len(segs) >= 3 and all(s and s[0].isalpha() and s.islower() and s.replace("_", "").replace("-", "").isalnum() and
@@ -813,6 +819,12 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
                     b_ = line.find("</string>", a_)
                     val = line[a_ + 1:b_].strip() if 0 <= a_ < b_ else ""
                     if not val or any(ch.isspace() for ch in val) or any(ord(ch) > 127 for ch in val) or "%" in val:
+                        continue
+                    # 값이 이름과 같다 (name="alp_pkey_display_max_retry" → alp.pkey.display.max_retry): 설정 키 '이름'
+                    n0 = line.find('name="')
+                    n1 = line.find('"', n0 + 6) if n0 >= 0 else -1
+                    nm = line[n0 + 6:n1] if n1 > 0 else ""
+                    if nm and "".join(ch for ch in nm.lower() if ch.isalnum()) == "".join(ch for ch in val.lower() if ch.isalnum()):
                         continue
                 if rid == "hardcoded-secret" and ext in NEW_SHELL_EXT and _not_secret_value(line, rel):
                     continue

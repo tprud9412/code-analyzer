@@ -51,6 +51,19 @@ def main():
         assert (d / "j/sources/com/android/bank/Login.java").exists() and (d / "j/sources/kr/co/shop/Main.java").exists()
         assert (d / "j/vendor/java/com/google/gson/Gson.java").exists() and not (d / "j/sources/android").exists()
         assert A.split_locale_resources(d / "j") == 1 and (d / "j/resources/res/values").exists() and (d / "j/vendor/res/values-ko").exists()
+        # 제3자 패키지 분리: 앱을 참조하면 앱의 것, jadx 출처 주석·합성 클래스 참조는 근거가 아니다
+        t = d / "t/sources"
+        for rel, body in (("com/acme/bank/Main.java", "class Main {}"),
+                          ("com/helper/ui/A.java", "import com.acme.bank.Main; class A { Main m; }"),
+                          ("com/helper/ui/B.java", "class B { com.acme.bank.Main m; }"),
+                          ("signlib/core/X.java", "/* loaded from: com.acme.bank.apk:assets/s.jar:signlib/core/X.class */ class X {}"),
+                          ("signlib/core/Y.java", "/* loaded from: com.acme.bank.apk:assets/s.jar:signlib/core/Y.class */ class Y {}"),
+                          ("com/cloudsdk/api/P.java", "class P { void f() { com.acme.bank.Main$$ExternalSyntheticApiModelOutline0.m(1); } }"),
+                          ("com/cloudsdk/api/Q.java", "class Q { void f() { com.acme.bank.Main$$ExternalSyntheticApiModelOutline0.m(2); } }")):
+            (t / rel).parent.mkdir(parents=True, exist_ok=True); (t / rel).write_text(body, encoding="utf-8")
+        moved = A.split_third_party(d / "t", "com.acme.bank")
+        assert set(moved) == {"signlib.core", "com.cloudsdk"}, moved
+        assert (t / "com/helper/ui/A.java").exists() and (d / "t/vendor/java/signlib/core/X.java").exists()
         # 앱 파일이 아니면 오류로 알린다
         try:
             A.unpack(txt, root); raise AssertionError("오류가 나야 함")

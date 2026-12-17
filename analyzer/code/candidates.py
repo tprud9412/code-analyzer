@@ -254,6 +254,14 @@ def _test_code(path: str) -> bool:
     return stem.lower().endswith(_TEST_STEM_END) or stem.lower().startswith("test_") or stem.endswith(("Test", "Tests")) and stem[:1].isupper()
 
 
+def _hashed_bundle(path) -> bool:
+    """내용 해시가 이름에 붙은 빌드 산출물인가 (widgetbar.10d04c0fb606f5b980e3.js)."""
+    for part in str(path or "").replace(chr(92), "/").rsplit("/", 1)[-1].split("."):
+        if len(part) >= 16 and all(ch in "0123456789abcdef" for ch in part):
+            return True
+    return False
+
+
 def _low_tier(c: dict, g=None) -> str:
     """검토 대기열에서 빼 candidates_low.json 으로 보낼 이유(없으면 빈 문자열). 지우는 게 아니라 뒤로 미룬다.
     세 검증 세트(163개 저장소)에서 후보만으로 채점했을 때 이 분류를 빼도 잃는 정답이 없었고, 후보는 30~40% 줄었다.
@@ -272,6 +280,11 @@ def _low_tier(c: dict, g=None) -> str:
             (f.get("rule") or "").startswith(("android-", "java-hardcoded-key", "java-static-iv", "java-trust", "java-weak-tls"))
         if c.get("cat") == "REFLECT" and f.get("verdict") == "NO_CALLER" and g is not None and                 c.get("repo") in (getattr(g, "app_surface", None) or {}):
             return "푼 모바일 앱에서 바깥 입력이 닿지 않는 리플렉션 — 보호 솔루션이 API 호출을 리플렉션 뒤에 숨긴 흔적이 대부분이다"
+        if g is not None and c.get("repo") in (getattr(g, "app_surface", None) or {}) and                 str(c.get("file") or "").lower().endswith((".js", ".mjs", ".cjs", ".ts")):
+            if c.get("cat") == "NOSQLI":
+                return "푼 모바일 앱 안의 웹 자산 — 웹뷰에서 도는 화면 코드라 NoSQL 질의가 없다 (.find() 는 배열·모델 조회)"
+            if f.get("verdict") == "NO_CALLER" and _hashed_bundle(c.get("file")):
+                return "푼 모바일 앱 안의 압축된 빌드 묶음(내용 해시 이름)에서 호출자를 못 찾은 항목 — 한 줄로 합쳐진 라이브러리 코드"
         if f.get("sev") == "low" and not mobile:
             if "weak-random" in (f.get("rule") or "") and _secret_statement(c):
                 return ""

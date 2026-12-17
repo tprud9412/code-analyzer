@@ -312,8 +312,9 @@ def split_third_party(dest: Path, package: str) -> dict[str, int]:
                 while i != -1 and not hit:
                     tail = txt[i + len(m):i + len(m) + 80]
                     cls = tail.split("(")[0].split(" ")[0].split(";")[0]
-                    if not (cls.startswith(("R.", "R$", "BuildConfig")) or ".R." in cls or cls.endswith(".R")):
-                        hit = True
+                    if not (cls.startswith(("R.", "R$", "BuildConfig")) or ".R." in cls or cls.endswith(".R")
+                            or "$$ExternalSynthetic" in cls or ".apk:" in cls or cls.endswith(".apk")):
+                        hit = True                      # (x.apk:assets/y.jar:… 는 jadx 의 출처 주석, $$ExternalSynthetic… 은 빌드가 묶어 둔 합성 클래스)
                     i = txt.find(m, i + 1)
                 if hit:
                     break

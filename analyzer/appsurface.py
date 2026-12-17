@@ -186,6 +186,14 @@ def parse_manifest(text: str, strings: dict | None = None) -> dict:
         root = ET.fromstring(text)
     except ET.ParseError:
         return {}
+    # 속성 이름에서 android: 를 지워 둔 매니페스트 (도구를 속이는 보호 기법 — 안드로이드는 속성을 리소스 번호로 읽어서 앱은 그대로 돈다):
+    # 접두어 없는 속성을 android: 속성으로도 읽히게 한다
+    stripped = 0
+    for el in root.iter():
+        for k, v in list(el.attrib.items()):
+            if not k.startswith("{") and A + k not in el.attrib:
+                el.set(A + k, v)
+                stripped += el.tag in ("activity", "service", "receiver", "provider", "activity-alias") and k == "name"
     package = root.get("package") or ""
     sdk = root.find("uses-sdk")
     try:
@@ -200,7 +208,8 @@ def parse_manifest(text: str, strings: dict | None = None) -> dict:
     app = root.find("application")
     out = {"package": package, "target_sdk": target, "min_sdk": min_sdk, "defined_permissions": perms,
            "uses_permissions": [u.get(A + "name") for u in root.iter() if u.tag.startswith("uses-permission") and u.get(A + "name")],
-           "shared_user_id": root.get(A + "sharedUserId") or "", "components": [], "application": {}}
+           "shared_user_id": root.get(A + "sharedUserId") or "", "components": [], "application": {},
+           "stripped_attrs": stripped}
     if app is None:
         return out
     app_perm = app.get(A + "permission") or ""
@@ -576,6 +585,25 @@ def numeric_arg_calls(text: str, counts: dict) -> None:
         i = text.find("(", i + 1)
 
 
+_PRIMS = ("byte", "short", "int", "char", "long")
+
+
+def class_decryptor(text: str) -> str:
+    """클래스마다 넣어 둔 문자열 복호화 메서드의 이름: `private static String 이름(숫자형 2~4개)` — 없으면 ''.
+    (클래스의 바이트 배열에서 숫자 인자로 글자를 꺼내 문자열을 만드는 보호 기법)"""
+    for key in ("private static java.lang.String ", "private static String "):
+        i = text.find(key)
+        while i != -1:
+            j = text.find("(", i)
+            k = text.find(")", j)
+            if j != -1 and k != -1 and j - i - len(key) <= 40:
+                params = [x.strip().split(" ")[0] for x in text[j + 1:k].split(",")]
+                if 2 <= len(params) <= 4 and all(x in _PRIMS for x in params):
+                    return text[i + len(key):j].strip()
+            i = text.find(key, i + 1)
+    return ""
+
+
 def android_surface(dest: Path) -> dict:
     """푼 apk 폴더 → 표면 목록. 매니페스트가 없으면 {}."""
     mp = dest / "resources" / "AndroidManifest.xml"
@@ -609,6 +637,7 @@ def android_surface(dest: Path) -> dict:
     # 코드 전체: 동적 리시버, JS 인터페이스
     dyn, jsi, imp = [], [], []
     numcalls: dict[str, int] = {}
+    decs: dict[str, int] = {}
     nfiles = 0
     src = dest / "sources"
     if src.is_dir():
@@ -619,6 +648,9 @@ def android_surface(dest: Path) -> dict:
             rel = p.relative_to(dest).as_posix()
             numeric_arg_calls(txt, numcalls)
             nfiles += 1
+            dn = class_decryptor(txt)
+            if dn:
+                decs[dn] = decs.get(dn, 0) + 1
             if "registerReceiver(" in txt:
                 for r in dynamic_receivers(txt):
                     dyn.append({"file": rel, **r})
@@ -638,7 +670,7 @@ def android_surface(dest: Path) -> dict:
         if (vend.joinpath(*parts[:-1]) / (parts[-1] + ".java")).exists():
             return True
         return any(vend.joinpath(*parts[:k]).is_dir() for k in (2, 3) if len(parts) > k) or             any(vend.joinpath("_obf", *parts[:k]).is_dir() for k in (1, 2) if len(parts) > k)
-    man["missing_classes"] = sorted(c["name"] for c in man["components"] if not c["file"] and c["enabled"] and not _in_vendor(c["name"]))
+    man["missing_classes"] = sorted(c["name"] for c in man["components"] if not c["file"] and c["enabled"] and "." in c["name"] and not _in_vendor(c["name"]))
     man["js_interfaces"] = jsi
     man["implicit_intents"] = imp
     # 문자열 암호화: 한 클래스의 `메서드(숫자)` 호출이 앱 전체에 깔려 있으면 (파일당 평균 1회 이상, 500회 이상)
@@ -650,6 +682,10 @@ def android_surface(dest: Path) -> dict:
             src_txt = read_src(f) if f else ""
             man["string_encryption"] = {"class": cls, "calls": n, "files": nfiles, "file": f.relative_to(dest).as_posix() if f else "",
                                         "native": " native " in src_txt or "loadLibrary" in src_txt}
+    if decs and not man["string_encryption"]:
+        name, n = max(decs.items(), key=lambda kv: kv[1])
+        if n >= 50 and n >= nfiles * 0.01:
+            man["string_encryption"] = {"class": "", "per_class": name, "calls": n, "files": nfiles, "file": "", "native": False}
     man["nav_deeplinks"] = nav_deeplinks(dest)
     man["network"] = network_config(dest, man["application"].get("network_security_config", ""))
     return man
@@ -1041,7 +1077,9 @@ def to_markdown(s: dict) -> str:
         se = s.get("string_encryption") or {}
         if se:
             L.append("\n## 분석이 닿지 못하는 부분")
-            L.append(f"- 문자열 암호화: `{se['class']}` 의 `메서드(숫자)` 호출 {se['calls']:,}곳 (소스 {se['files']:,}개). "
+            L.append((f"- 문자열 암호화: 클래스마다 복호화 메서드 `{se['per_class']}(숫자…)` 를 넣어 둔 클래스 {se['calls']:,}개 (소스 {se['files']:,}개). "
+                      if se.get("per_class") else
+                      f"- 문자열 암호화: `{se['class']}` 의 `메서드(숫자)` 호출 {se['calls']:,}곳 (소스 {se['files']:,}개). ") +
                      f"{'복호화가 네이티브 라이브러리 안에서 이뤄진다 — ' if se.get('native') else ''}"
                      "주소·파라미터 이름·키 같은 문자열 값이 소스에 보이지 않는다. 값이 어디서 어디로 흐르는지(호출 관계)는 그대로 분석된다.")
         if s.get("missing_classes"):
@@ -1127,9 +1165,12 @@ def summary_lines(s: dict) -> list[str]:
         out = [f"  표면: 컴포넌트 {len(comps)}개 중 공개 {len(exp)}개 · 딥링크 {len(dl)}개 · 코드 등록 리시버 {len(s.get('dynamic_receivers', []))}개 · "
                f"JS 인터페이스 {len(s.get('js_interfaces', []))}곳"]
         out += [f"    딥링크 {u}" for u in dl[:40]]
+        if s.get("stripped_attrs"):
+            out.append(f"  매니페스트 속성 이름에서 android: 를 지워 둠 (도구를 속이는 보호 기법) — 컴포넌트 {s['stripped_attrs']}개, 값은 그대로 읽었습니다")
         se = s.get("string_encryption") or {}
         if se:
-            out.append(f"  문자열 암호화됨: {se['class']} 호출 {se['calls']:,}곳" + (" (복호화는 네이티브 코드)" if se.get("native") else "") +
+            out.append((f"  문자열 암호화됨: 클래스마다 넣어 둔 복호화 메서드 {se['per_class']}() — {se['calls']:,}개 클래스" if se.get("per_class") else
+                        f"  문자열 암호화됨: {se['class']} 호출 {se['calls']:,}곳") + (" (복호화는 네이티브 코드)" if se.get("native") else "") +
                        " — 문자열 값(주소·파라미터 이름·키)은 보이지 않고, 호출 관계와 값의 흐름만 분석됩니다")
         if s.get("missing_classes"):
             out.append(f"  매니페스트에 있지만 복원되지 않은 클래스 {len(s['missing_classes'])}개 (보호 솔루션이 숨겼거나 디컴파일 실패): "

@@ -219,6 +219,7 @@ PACKERS = (
     ("libdroidx", "Droid-X (NSHC)"), ("libdxbase", "DxShield (NSHC)"), ("libdxshield", "DxShield (NSHC)"), ("libixshield", "IxShield (NSHC)"), ("libarxan", "Arxan"), ("libshield.so", "Promon Shield"),
     ("libpromon", "Promon Shield"), ("libmfsec", "Fasoo/mVaccine"), ("libexsecure", "Everspin"), ("libeversafe", "Everspin Eversafe"),
     ("libapkprotect", "APKProtect"), ("libkonyjsvm", "Kony"), ("libtosprotection", "Tencent"), ("libnesec", "NetEase"), ("libkwscmm", "Kiwi"),
+    ("libcodeguard", "CodeGuard"), ("libvguard", "V-Guard"), ("libaegis", "Aegis"), ("libnprotect", "nProtect"),
 )
 
 
@@ -456,19 +457,25 @@ def fetch_jadx(log=print) -> str:
 
 
 def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 7200, log=print, deobf: bool = False, extra=(),
-             names: Path | None = None, names_mode: str = "overwrite", no_res: bool = False, heap_mb: int = 4096) -> None:
+             names: Path | None = None, names_mode: str = "overwrite", no_res: bool = False, heap_mb: int = 4096, no_src: bool = False) -> None:
     """apk → dest/sources(Java), dest/resources(AndroidManifest.xml·res·assets·lib). 일부 메서드 복원 실패는 정상이다(종료 코드 무시).
     deobf: 난독화로 짧아진 이름(a, b, c …)을 앱 전체에서 겹치지 않는 이름으로 바꾼다 (C0123a, m45a, f67b — 원래 이름은 주석으로 남음).
            같은 이름이 수백 번 겹치면 호출 관계를 이름으로 이을 수 없기 때문이다. 소스 파일 이름·Kotlin 메타데이터에 남은 진짜 이름이 있으면 그것을 쓴다."""
     # verify-checksum=no: 도구를 막으려고 dex 머리의 체크섬을 일부러 틀리게 해 둔 파일도 읽는다 (실행 환경은 이 값을 보지 않는다)
     cmd = [jadx, "-d", str(dest), "-j", str(max(1, workers)), "--show-bad-code", "--no-imports", "--log-level", "ERROR",
-           "-Pdex-input.verify-checksum=no"]
+           "-Pdex-input.verify-checksum=no",
+           # 숫자·문자열을 "값이 같은 아무 상수 필드"로 바꿔 적지 않게 한다: 라이브러리 코드에 앱의 상수 이름이 박혀서
+           # (38 → CustomAlertDialog.TYPE_NO_DOT38) 없는 참조가 생기고, 읽는 사람도 틀린 뜻으로 읽는다
+           "--no-replace-consts"]
     if deobf:
+        cmd.append("-Pkotlin-smap.class-alias-source-dbg=yes")      # Kotlin 디버그 정보에 남은 원래 클래스 이름을 쓴다
         # names: 풀어 준 이름의 대응표 파일 — 같은 앱을 나눠서 다시 풀 때 같은 이름이 나오게 한다
         cmd += ["--deobf", "--use-source-name-as-class-name-alias", "if-better"]
         cmd += ["--deobf-cfg-file", str(names), "--deobf-cfg-file-mode", names_mode] if names else ["--deobf-cfg-file-mode", "ignore"]
     if no_res:
         cmd.append("--no-res")
+    if no_src:
+        cmd.append("--no-src")
     cmd.append(str(apk))
     cmd += [str(x) for x in extra]
     if os.name == "nt" and jadx.lower().endswith(".bat"):
@@ -525,6 +532,58 @@ def jadx_heap_mb(apk: Path) -> tuple[int, int]:
         pass
     dex_mb = total // (1024 * 1024)
     return min(max(4096, dex_mb * 70), max(2048, ram_mb() * 6 // 10)), dex_mb
+
+
+def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra=(), log=print) -> int:
+    """dex 가 너무 커서 한 번에 풀 힙이 없을 때: 리소스는 한 번에 풀고, dex 는 힙에 들어가는 묶음으로 나눠 풀어 합친다. → 묶음 수
+    이름을 바꾸지 않는 복원에만 쓴다 (묶음마다 풀어 준 이름이 달라지면 같은 클래스가 두 이름으로 생긴다)."""
+    def num(n: str) -> int:
+        d = "".join(ch for ch in n if ch.isdigit())
+        return int(d) if d else 1
+    tmp = dest / "_dex"
+    tmp.mkdir(parents=True, exist_ok=True)
+    files = []
+    with zipfile.ZipFile(apk) as z:
+        for i in sorted(z.infolist(), key=lambda i: num(i.filename)):
+            n = i.filename
+            if "/" in n or not n.lower().startswith("classes") or not n.lower().endswith(".dex") or i.file_size > MAX_MEMBER:
+                continue
+            with z.open(i) as src, open(tmp / n, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+            files.append((tmp / n, i.file_size))
+    limit = max(1, heap // 70) * 1024 * 1024
+    groups, cur, size = [], [], 0
+    for f, sz in files:
+        if cur and size + sz > limit:
+            groups.append(cur)
+            cur, size = [], 0
+        cur.append(f)
+        size += sz
+    if cur:
+        groups.append(cur)
+    if extra and groups:
+        groups[-1] += [Path(x) for x in extra]
+    log(f"[app]   dex 가 커서({sum(sz for _, sz in files) // (1024 * 1024)}MB) 한 번에 풀 메모리가 없습니다 — {len(groups)}묶음으로 나눠 풉니다")
+    run_jadx(apk, dest, jadx, workers, log=log, heap_mb=heap, no_src=True)
+    (dest / "sources").mkdir(parents=True, exist_ok=True)
+    for gi, g in enumerate(groups):
+        work = dest / "_grp" / str(gi)
+        try:
+            run_jadx(g[0], work, jadx, workers, log=log, extra=g[1:], heap_mb=heap, no_res=True)
+        except UnpackError as e:
+            log(f"[app]   묶음 {gi + 1} 실패: {e}")
+            continue
+        base = work / "sources"
+        if base.is_dir():
+            for p in base.rglob("*.java"):
+                to = dest / "sources" / p.relative_to(base)
+                if not to.exists():
+                    to.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(p), str(to))
+        shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(dest / "_grp", ignore_errors=True)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return len(groups)
 
 
 def jadx_progress(dest: Path) -> tuple[int, int]:
@@ -622,6 +681,16 @@ def lost_classes(dest: Path, where: dict) -> list[str]:
     return sorted(c for c in wanted if c and c in where and c not in idx)
 
 
+def absent_classes(dest: Path, where: dict) -> list[str]:
+    """매니페스트에 적힌 앱 클래스 중 dex 에 정의 자체가 없는 것. 보호 솔루션이 클래스 본문을 빼서 암호화해 두고
+    실행 중에 올리는 방식(클래스 암호화)이면 이렇게 보인다 — 디컴파일 실패와 다르고, 이 코드는 정적으로 볼 수 없다."""
+    from . import appsurface
+    man = dest / "resources" / "AndroidManifest.xml"
+    parsed = appsurface.parse_manifest(man.read_text(encoding="utf-8", errors="replace")) if man.exists() else {}
+    wanted = {c.get("target") or c["name"] for c in parsed.get("components", []) if c.get("enabled", True)} |         {parsed.get("application", {}).get("name", "")}
+    return sorted(c for c in wanted if c and c not in where) if where else []
+
+
 def recover_missing(apk: Path, dest: Path, jadx: str, workers: int, deobf: bool, names: Path | None, where: dict, log=print) -> int:
     """힙이 모자라 jadx 가 클래스를 빠뜨렸을 때의 마지막 수단: dex 를 하나씩 다시 풀어 빠진 파일만 채운다. → 채운 파일 수
     이름을 푼 복원(deobf)에는 쓰지 않는다 — 나눠 풀면 풀어 준 이름이 서로 달라져 같은 클래스가 두 이름으로 생긴다.
@@ -684,7 +753,10 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dic
     if deobf:
         # 난독화된 앱: 이름을 겹치지 않게 풀어서 복원하고, 이름이 바뀐 라이브러리를 패키지 단위로 갈라낸다
         log(f"[app]   난독화됨 (라이브러리를 뺀 클래스 {total:,}개 중 {ratio:.0%} 가 두 글자 이하 이름) — 이름을 풀어서 복원합니다")
-    run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, names=names, heap_mb=heap)
+    if not deobf and dex_mb * 70 > heap:
+        run_grouped(apk, dest, jadx, workers, heap, extra, log)
+    else:
+        run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, names=names, heap_mb=heap)
     done, all_ = jadx_progress(dest)
     lost = lost_classes(dest, where)
     short = bool(lost)
@@ -712,6 +784,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dic
     info["refilled_files"] = refilled
     info["jadx_progress"] = [done, all_]
     info["incomplete"] = short
+    info["absent_classes"] = absent_classes(dest, where)
     info["lost_classes"] = lost[:50]
     if deobf:
         info["deobfuscated"] = True
@@ -750,9 +823,11 @@ def unpack_bundle(path: Path, dest: Path, jadx: str, workers: int, log=print) ->
     with zipfile.ZipFile(path) as z:
         safe_extract(z, tmp, [i for i in z.infolist() if i.filename.lower().endswith(".apk") and "/" not in i.filename])
     infos = []
+    all_classes: set = set()
     for apk in sorted(tmp.glob("*.apk"), key=lambda p: (-p.stat().st_size, p.name)):
         if kind_of(apk) != "apk":
             continue
+        all_classes |= set(apk_dex_classes(apk))
         sub = dest / apk.stem
         try:
             infos.append({"apk": apk.name, **unpack_apk(apk, sub, jadx, workers, log)})
@@ -761,9 +836,17 @@ def unpack_bundle(path: Path, dest: Path, jadx: str, workers: int, log=print) ->
     shutil.rmtree(tmp, ignore_errors=True)
     if not infos:
         raise UnpackError("묶음 안에서 풀 수 있는 apk 를 찾지 못했습니다")
-    return {"kind": "bundle", "parts": infos, "package": next((i.get("package") for i in infos if i.get("package")), ""),
-            "java_files": sum(i.get("java_files", 0) for i in infos),
-            "library_files": sum(i.get("library_files", 0) for i in infos), "frameworks": sorted({f for i in infos for f in i.get("frameworks", [])})}
+    main = max(infos, key=lambda i: i.get("dex_classes", 0))      # 코드가 든 조각의 정보(난독화·빠진 클래스 등)를 요약에 그대로 쓴다
+    if main.get("absent_classes"):                                 # 다른 조각(기능 모듈)의 dex 에 있는 것은 빠진 것이 아니다
+        main["absent_classes"] = [c for c in main["absent_classes"] if c not in all_classes]
+    out = {k: v for k, v in main.items() if k not in ("apk", "kind")}
+    out.update({"kind": "bundle", "parts": infos, "package": next((i.get("package") for i in infos if i.get("package")), ""),
+                "java_files": sum(i.get("java_files", 0) for i in infos),
+                "library_files": sum(i.get("library_files", 0) for i in infos),
+                "frameworks": sorted({f for i in infos for f in i.get("frameworks", [])}),
+                # 보호 솔루션의 라이브러리는 기기별 조각(config.arm64_v8a.apk)에 들어 있다 → 모든 조각에서 모은다
+                "packers": sorted({pk for i in infos for pk in i.get("packers") or []})})
+    return out
 
 
 # ----------------------------------------------------------------------------- iOS
@@ -937,6 +1020,10 @@ def describe(info: dict) -> list[str]:
                        f"{info.get('obf_library_files', 0):,}개를 패키지 단위로 갈라내고(vendor/java/_obf), 앱 쪽 {info.get('obf_app_files', 0):,}개는 남겼습니다")
         for pk in info.get("packers") or []:
             out.append(f"  패커/보호 솔루션 흔적: {pk} — dex 가 암호화돼 있으면 보이는 코드는 껍데기뿐입니다(실행 중 메모리에서 꺼낸 dex 가 필요)")
+        ab = info.get("absent_classes") or []
+        if ab:
+            out.append(f"  ⚠ 매니페스트의 클래스 {len(ab)}개는 dex 에 정의 자체가 없습니다 — 보호 솔루션이 코드를 빼서 암호화해 두고 실행 중에 올리는 방식입니다. "
+                       f"이 코드는 분석되지 않습니다: {', '.join(x.rsplit('.', 1)[-1] for x in ab[:8])}" + (" …" if len(ab) > 8 else ""))
         if info.get("incomplete"):
             lc = info.get("lost_classes") or []
             out.append(f"  ⚠ 복원이 끝까지 되지 않았습니다: 매니페스트의 클래스 {len(lc)}개가 빠졌습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in lc[:4])}) — "

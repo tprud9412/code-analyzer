@@ -270,6 +270,8 @@ def _low_tier(c: dict, g=None) -> str:
         # 푼 모바일 앱: 저장·로그·웹뷰 설정·인증서 검증 같은 "설정" 항목이 곧 점검 대상이다 (서버 코드의 설정 위생과 다르다) → 미루지 않는다
         mobile = g is not None and c.get("repo") in (getattr(g, "app_surface", None) or {}) and \
             (f.get("rule") or "").startswith(("android-", "java-hardcoded-key", "java-static-iv", "java-trust", "java-weak-tls"))
+        if c.get("cat") == "REFLECT" and f.get("verdict") == "NO_CALLER" and g is not None and                 c.get("repo") in (getattr(g, "app_surface", None) or {}):
+            return "푼 모바일 앱에서 바깥 입력이 닿지 않는 리플렉션 — 보호 솔루션이 API 호출을 리플렉션 뒤에 숨긴 흔적이 대부분이다"
         if f.get("sev") == "low" and not mobile:
             if "weak-random" in (f.get("rule") or "") and _secret_statement(c):
                 return ""

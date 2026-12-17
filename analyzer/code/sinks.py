@@ -574,7 +574,7 @@ rule("android-prefs-secret", "CONFIG", "medium", "java", ["putString", "putStrin
 rule("android-webview-dom-xss", "XSS", "medium", "java", ["loadData", "loadDataWithBaseURL"],
      ctx=r"document\.write\s*\(|\.innerHTML\s*=|\beval\s*\(|location\.(hash|search)", always=True)
 rule("android-dynamic-code", "CODE", "high", "java", ["DexClassLoader", "PathClassLoader", "InMemoryDexClassLoader", "createPackageContext"],
-     kind=None, ctx=r"(?i)sdcard|getExternal|Environment\.|CONTEXT_IGNORE_SECURITY|\.apk|\.dex|\.jar", always=True)
+     kind=None, ctx=r"(?i)sdcard|getExternal|Environment\.|CONTEXT_IGNORE_SECURITY|\.apk|\.dex|\.jar", always=True, local_proof=True)
 rule("android-client-compare", "CONFIG", "low", "java", ["equals", "equalsIgnoreCase", "contentEquals"],
      code=r"(\.text|getText\(\))\.toString\(\)(\.trim\(\))?\.equals", always=True)
 rule("android-temp-external", "CONFIG", "low", "java", ["createTempFile", "getExternalStorageDirectory", "getExternalStoragePublicDirectory",
@@ -1023,7 +1023,25 @@ rule("android-parse-uri", "REDIRECT", "medium", "java", ["parseUri", "getIntent"
 rule("android-fragment-injection", "REFLECT", "medium", "java", ["instantiate", "add", "replace", "attach"], recv=r"(?i)Fragment|transaction|ft$|beginTransaction\(\)", args="all", require_source=True)
 rule("android-webview-debug", "CONFIG", "medium", "java", ["setWebContentsDebuggingEnabled"], code=r"\(\s*true\s*\)", always=True)
 rule("android-mixed-content", "CONFIG", "medium", "java", ["setMixedContentMode"], code=r"MIXED_CONTENT_ALWAYS_ALLOW", always=True)
-rule("android-pendingintent-mutable", "CONFIG", "medium", "java", ["getActivity", "getActivities", "getBroadcast", "getService", "getForegroundService"], recv=r"^PendingIntent$", nocode=r"FLAG_IMMUTABLE", always=True)
+rule("android-pendingintent-mutable", "CONFIG", "medium", "java", ["getActivity", "getActivities", "getBroadcast", "getService", "getForegroundService"], recv=r"(^|\.)PendingIntent$", nocode=r"FLAG_IMMUTABLE|\b(67108864|201326592|335544320|1140850688|603979776)\b", always=True)
+# ---- 디컴파일된 앱(apk → jadx): 플랫폼 상수가 숫자로 나온다 (MODE_WORLD_READABLE=1, WRITEABLE=2, MIXED_CONTENT_ALWAYS_ALLOW=0,
+#      CONTEXT_INCLUDE_CODE|CONTEXT_IGNORE_SECURITY=3). 이름으로 쓴 소스에는 위의 규칙이, 숫자에는 아래 규칙이 맞는다.
+rule("android-world-mode-num", "CONFIG", "medium", "java", ["openFileOutput", "getSharedPreferences", "openOrCreateDatabase"],
+     code=r",\s*[123]\s*[,)]", always=True)
+rule("android-mixed-content-num", "CONFIG", "medium", "java", ["setMixedContentMode"], code=r"\(\s*0\s*\)", always=True)
+rule("android-pkg-context-code", "CODE", "high", "java", ["createPackageContext"], code=r",\s*[13]\s*\)|CONTEXT_INCLUDE_CODE", always=True, local_proof=True,
+     detail="다른 앱 패키지의 코드를 불러와 실행 (createPackageContext + INCLUDE_CODE) — 패키지 이름·서명 확인이 없으면 같은 이름 규칙을 만족하는 아무 앱의 코드가 이 앱 권한으로 돈다")
+rule("android-dex-load", "CODE", "medium", "java", ["DexClassLoader", "PathClassLoader", "InMemoryDexClassLoader", "DexFile", "loadDex"],
+     kind=None, always=True, local_proof=True,
+     detail="실행 중에 dex/apk 를 불러와 실행 — 불러오는 경로가 다른 앱이 쓸 수 있는 곳(외부 저장소·공개 프로바이더가 쓰는 폴더)인지 확인")
+# ---- 다른 앱이 준 URI·Intent 를 그대로 쓰는 곳 (값이 외부에서 온 것이 확인될 때만)
+rule("android-open-uri", "PATH", "high", "java", ["openInputStream", "openOutputStream", "openFileDescriptor", "openAssetFileDescriptor",
+                                                  "openTypedAssetFileDescriptor"],
+     recv=r"(?i)resolver", args=[0], require_source=True)
+rule("android-setresult-intent", "REDIRECT", "medium", "java", ["setResult"], args=[1], require_source=True)
+rule("android-prefs-tainted", "CONFIG", "medium", "java", ["putString"], recv=r"(?i)edit|pref|shared", args=[1], require_source=True)
+rule("android-log-secret2", "CONFIG", "low", "java", ["d", "i", "v", "w", "e"], recv=r"(^|\.)Log$",
+     code=r"(?i)credential|creds|logindata|userdata|session|cookie|jwt|api_?key|\botp\b", always=True)
 rule("java-rsa-nopadding", "CONFIG", "medium", "java", ["getInstance"], recv=r"(^|\.)Cipher$", ctx=r"(?i)rsa/[^\"']{1,23}/nopadding|[\"']RSA[\"']", always=True)
 rule("java-static-iv", "CONFIG", "medium", "java", ["IvParameterSpec", "GCMParameterSpec"], recv="new", kind="new", ctx=r"new\s+byte\[\]\s*\{|\"[^\"]*\"\.getBytes\(", always=True)
 rule("java-weak-tls", "CONFIG", "medium", "java", ["getInstance"], recv=r"(^|\.)SSLContext$", code=r"[\"'](SSL|SSLv2|SSLv3|TLS|TLSv1|TLSv1\.1)[\"']", always=True)

@@ -17,6 +17,7 @@ MARKERS = {
     "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "package.json", "composer.json", "go.mod",
     "requirements.txt", "pyproject.toml", "setup.py", "Pipfile", "Dockerfile", ".gitlab-ci.yml", "Jenkinsfile",
     "Chart.yaml", "Cargo.toml", "Gemfile", "index.php", "artisan", "manage.py",
+    "APP_UNPACK.json",          # cli app 이 푼 모바일 앱 폴더 (안의 assets/package.json 따위로 쪼개지지 않게)
 }
 
 

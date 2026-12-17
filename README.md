@@ -171,10 +171,13 @@ python cli.py app 앱.apk --unpack-only          # 풀기만
 
 | | 하는 일 | 못 하는 일 |
 |---|---|---|
-| Android | jadx 로 dex → Java 복원, AndroidManifest·리소스 복원, `lib/*.so` 보호 기법 점검, assets 의 웹 페이지·JS 번들 분석. 함께 묶인 라이브러리 패키지(androidx, com.google 등)와 번역 리소스는 `vendor/` 로 옮겨 분석에서 뺀다 | 난독화된 이름은 그대로 나온다. 패커로 dex 를 숨긴 앱은 Java 가 복원되지 않는다. Flutter(Dart)·Xamarin·Hermes 바이트코드는 읽지 못한다(그 사실을 출력한다) |
-| iOS | 압축 풀기, 바이너리 plist → XML, 코드 서명에서 entitlements 추출, Info.plist(ATS·URL 스킴) 점검, Mach-O 보호 기법, 내장 웹 번들 분석 | **실행 파일(기계어)은 디컴파일하지 않는다** — Swift/Objective-C 로직의 취약점은 찾지 못한다. App Store 원본은 암호화돼 있어 복호화된 ipa 가 필요하다 |
+| Android | jadx 로 dex → Java 복원, AndroidManifest·리소스 복원, `lib/*.so` 보호 기법 점검, assets 의 웹 페이지·JS 번들 분석. 라이브러리(androidx 등 알려진 패키지 + 앱을 참조하지 않는 제3자 패키지)와 번역 리소스는 `vendor/` 로 옮겨 분석에서 뺀다. **난독화된 앱**은 짧은 이름을 겹치지 않는 이름으로 풀어 복원하고(원래 이름은 주석), 이름이 바뀐 라이브러리를 패키지 단위로 갈라낸다. **공격 표면 목록**(`APP_SURFACE.md`): 공개 컴포넌트와 보호 권한, 딥링크(스킴×호스트×경로 조합, 열어 보는 adb 명령), 코드로 등록한 리시버, 암묵 Intent, JS 인터페이스, 네트워크 보안 설정. 매니페스트의 공개 여부가 진입점의 외부/내부 판정에 쓰인다 | 문자열을 암호화해 둔 앱(DexGuard·DxShield 류)은 주소·파라미터 이름·키 값이 보이지 않는다 — 호출 관계와 값의 흐름만 분석되고, 그 사실과 호출 수를 출력한다. 패커로 dex 를 숨긴 앱은 Java 가 복원되지 않는다(매니페스트에 있는데 복원되지 않은 클래스를 출력). Flutter(Dart)·Xamarin·Hermes 바이트코드는 읽지 못한다(그 사실을 출력한다) |
+| iOS | 압축 풀기, 바이너리 plist → XML, 코드 서명에서 entitlements 추출, Info.plist(ATS·URL 스킴·유니버설 링크) 점검, Mach-O 보호 기법, 실행 파일의 문자열·셀렉터에서 입력 처리 메서드·위험 함수·평문 주소·내장 키 추출, 내장 웹 번들 분석 | **실행 파일(기계어)은 디컴파일하지 않는다** — Swift/Objective-C 로직의 취약점은 찾지 못한다. App Store 원본은 암호화돼 있어 복호화된 ipa 가 필요하다 |
 
 필요한 것: Android 는 Java 11 이상과 jadx(외부 도구, Apache-2.0). iOS 는 추가 도구 없음. 앱 안의 코드는 실행하지 않는다.
+
+큰 앱: jadx 는 힙이 모자라면 **오류 없이 클래스를 빠뜨린다**. dex 크기에 맞춰 힙을 잡고(dex 1MB 당 70MB, 최소 4GB, 메모리의 60% 까지),
+매니페스트에 적힌 클래스가 dex 에는 있는데 복원 결과에 없으면 경고와 함께 `JAVA_OPTS=-Xmx<값>` 을 안내한다. dex 100MB 급 앱은 풀기 약 10분, 분석 약 15분.
 
 ### 3) 회차 비교 — 신규 취약점만 보기
 

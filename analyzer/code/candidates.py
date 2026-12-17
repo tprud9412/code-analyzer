@@ -267,11 +267,14 @@ def _low_tier(c: dict, g=None) -> str:
             return ""
         return "동시성 추정 (잠금이 안 보인다는 것 외에 근거 없음)"
     if t == "INJECTION":
-        if f.get("sev") == "low":
+        # 푼 모바일 앱: 저장·로그·웹뷰 설정·인증서 검증 같은 "설정" 항목이 곧 점검 대상이다 (서버 코드의 설정 위생과 다르다) → 미루지 않는다
+        mobile = g is not None and c.get("repo") in (getattr(g, "app_surface", None) or {}) and \
+            (f.get("rule") or "").startswith(("android-", "java-hardcoded-key", "java-static-iv", "java-trust", "java-weak-tls"))
+        if f.get("sev") == "low" and not mobile:
             if "weak-random" in (f.get("rule") or "") and _secret_statement(c):
                 return ""
             return "영향이 낮은 유형 (존재 확인·반복 횟수 등)"
-        if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG"):
+        if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG") and not mobile:
             return "설정 위생 점검 (약한 해시·쿠키 속성·로그 등, 값 추적 없음)"
         if c.get("cat") == "NOSQLI" and _flow_sources(c) and all(t.startswith(("req.params", "request.params", "ctx.params"))
                                                                  for t in _flow_sources(c)):

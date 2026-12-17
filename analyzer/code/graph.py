@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "171"
+CACHE_VERSION = "174"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -244,6 +244,17 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
         templates = bins + templates
     if bins_over:
         facts["blind"]["binaries_over_limit"] = bins_over
+    # 푼 모바일 앱(cli app): 매니페스트·plist 를 구조로 읽은 표면 목록 → 점검 항목과 진입점 판정에 쓴다
+    from .. import appsurface
+    surf = appsurface.load(repo_dir_p)
+    if surf:
+        # 같은 것을 글 규칙이 한 번 더 내지 않게 + 서버 쪽 개념(요청 객체로 내부 필드 설정)은 클라이언트 앱에 해당 없음
+        replaced = {"android-exported", "android-deeplink", "ios-url-scheme", "java-internal-field-from-request"}
+        templates = [{"repo": rel, **f} for f in appsurface.findings(surf)] + [t for t in templates if t.get("rule") not in replaced]
+        facts["app_surface"] = {c["file"]: {"name": c["name"], "type": c["type"], "exported": c["exported"], "strength": c.get("perm_strength", "none"),
+                                            "grant": bool(c.get("grant_uri_permissions")),
+                                            "uris": [d.get("example") or d["uri"] for d in c.get("deeplinks", [])][:6]}
+                                for c in surf.get("components", []) if c.get("file") and c.get("enabled", True)}
     facts["templates"] = templates[:5000]
     config = load_repo_config(repo_dir_p)
     facts["meta"] = {"repo": rel, "commit": commit, "v": CACHE_VERSION}
@@ -463,6 +474,8 @@ class Graph:
         self.exposure: dict[str, dict] = {}
         self.blind: dict[str, dict] = {}          # repo -> 건너뛴/지원 안 되는 파일
         self.templates: list[dict] = []           # 템플릿 출력 sink 후보
+        self.app_surface: dict[str, dict] = {}    # 푼 모바일 앱: 레포 → {소스 파일: 매니페스트 컴포넌트}
+        self.app_internal: set[str] = set()       # 매니페스트상 공개되지 않은 컴포넌트의 진입점
         self.http_unlinked: list[dict] = []       # 대상 서비스를 못 찾은 HTTP 호출
 
     # ------------------------------------------------------------- load
@@ -519,6 +532,8 @@ class Graph:
                 self.deploy_env.append({**d, "repo": repo})
             self.blind[repo] = facts.get("blind", {})
             self.templates.extend(facts.get("templates", []))
+            if facts.get("app_surface"):
+                self.app_surface[repo] = facts["app_surface"]
         self._load_manual_aliases()
         self._merge_deploy_env()
         print(f"[graph] 함수 {len(self.funcs):,} / 호출 {len(self.calls):,} / 클래스 {sum(map(len, self.classes.values())):,}")
@@ -802,6 +817,11 @@ class Graph:
     _ANDROID_METHODS = {"onCreate", "onNewIntent", "onReceive", "onStartCommand", "onHandleIntent", "onBind", "handleIntent",
                         "query", "insert", "update", "delete", "openFile", "call", "onMessageReceived", "shouldOverrideUrlLoading",
                         "onActivityResult", "handleDeepLink", "onJsPrompt"}
+    _ANDROID_COMPONENT_METHODS = {
+        "activity": {"onCreate", "onNewIntent", "onActivityResult", "onResume", "onStart", "handleIntent", "handleDeepLink"},
+        "service": {"onStartCommand", "onBind", "onHandleIntent", "onHandleWork", "onStart", "handleMessage"},
+        "receiver": {"onReceive"},
+        "provider": {"query", "insert", "update", "delete", "openFile", "openAssetFile", "call", "bulkInsert", "openTypedAssetFile", "applyBatch"}}
     _IOS_METHODS = re.compile(r"^(application|scene|userContentController|webView|handleDeepLink\w*|handleUniversalLink\w*|"
                               r"handleURL|handleOpenURL|open|onOpenURL|didReceiveRemoteNotification|userNotificationCenter)$")
     _IOS_PARAMS = {"url", "URLContexts", "userActivity", "options", "message", "navigationAction", "userInfo", "response", "launchOptions"}
@@ -814,16 +834,68 @@ class Graph:
                 for m in c["methods"]:
                     cls_of[m] = c
         n = 0
+        # 공개 컴포넌트의 조상 클래스(BaseActivity, Hilt_MainActivity …): 그 onCreate 도 바깥 Intent 로 돈다
+        open_anc: dict[str, set] = {}
+        for repo, comps in self.app_surface.items():
+            names = {comp["name"].rsplit(".", 1)[-1].rsplit("$", 1)[-1] for comp in comps.values()
+                     if comp["exported"] and comp["strength"] != "strong" or comp["grant"]}
+            seen, todo = set(), list(names)
+            while todo:
+                nm = todo.pop()
+                for c0 in self.classes.get((repo, nm), []):
+                    for b in c0.get("bases") or []:
+                        b = (b or "").split("<")[0].rsplit(".", 1)[-1]
+                        if b and b not in seen:
+                            seen.add(b)
+                            todo.append(b)
+            open_anc[repo] = seen
         for fid, fn in self.funcs.items():
             if fid in self.entries or fn["kind"] == "file":
                 continue
             c = cls_of.get(fid)
+            comp = (self.app_surface.get(fn["repo"]) or {}).get(fn["file"])
+            if comp and c and c["name"] in (comp["name"].rsplit(".", 1)[-1].rsplit("$", 1)[-1], fn["file"].rsplit("/", 1)[-1].rsplit(".", 1)[0]):
+                # 매니페스트에 선언된 컴포넌트: 부모 클래스 이름이 난독화돼 있어도(extends b.b.k.h) 시스템이 부르는 메서드는 그대로다
+                if fn["name"] in self._ANDROID_COMPONENT_METHODS[comp["type"]]:
+                    kind = "PROVIDER" if comp["type"] == "provider" else ("DEEPLINK" if comp["uris"] else "INTENT")
+                    open_ = comp["exported"] and comp["strength"] != "strong"
+                    how = ("exported — 다른 앱이 직접 부름" if open_ else
+                           "강한 권한(서명)으로 보호됨" if comp["exported"] else
+                           "exported=false 지만 grantUriPermissions — 앱이 넘겨준 Intent 로 접근" if comp["grant"] else
+                           "exported=false — 앱 안에서만 띄움 (Intent 를 넘겨받아 다시 띄우는 곳이 있으면 거기서 도달)")
+                    self._add_entry(fid, kind, f"(android) {c['name']}.{fn['name']}" + (f" ← {comp['uris'][0]}" if comp["uris"] else ""),
+                                    "android", fn["file"], fn["line"], f"{comp['type']} {comp['name']} → {fn['name']}()", "high",
+                                    note=f"AndroidManifest: {how}" + (f"; 딥링크 {', '.join(comp['uris'][:3])}" if comp["uris"] else ""))
+                    if not open_ and not comp["grant"]:
+                        self.app_internal.add(fid)
+                    n += 1
+                continue
+            if fn["repo"] in self.app_surface and fn["lang"] == "java":
+                annos = " ".join(str(x.get("name") or "") if isinstance(x, dict) else str(x) for x in fn.get("annotations") or [])
+                if "JavascriptInterface" in annos:
+                    # 웹뷰에 실린 페이지의 스크립트가 부르는 메서드 — 인자는 그 페이지가 정한다
+                    self._add_entry(fid, "JSBRIDGE", f"(android) JS → {(c['name'] + '.') if c else ''}{fn['name']}", "android", fn["file"], fn["line"],
+                                    f"@JavascriptInterface {fn['name']}()", "high", note="웹뷰가 연 페이지의 스크립트가 부르는 메서드 (addJavascriptInterface)")
+                    n += 1
+                    continue
+                pt = " ".join(str(v) for v in (fn.get("param_types") or {}).values())
+                if fn["name"] == "readObject" and "ObjectInputStream" in pt and c:
+                    # 공개 컴포넌트가 Intent extra 를 읽는 순간 앱 안의 Serializable 클래스가 역직렬화된다 → readObject 가 공격자 데이터로 돈다
+                    self._add_entry(fid, "INTENT", f"(android) {c['name']}.readObject ← Intent extra 역직렬화", "android", fn["file"], fn["line"],
+                                    f"{c['name']} implements Serializable → readObject()", "medium",
+                                    note="다른 앱이 보낸 Intent 의 Serializable extra 로 이 클래스를 넣으면 실행된다 (공개 컴포넌트가 extra 를 읽을 때)")
+                    n += 1
+                    continue
             if fn["lang"] in ("java", "kotlin") and c and fn["name"] in self._ANDROID_METHODS and \
                     any(self._ANDROID_BASES.match(b or "") for b in c.get("bases", [])):
                 kind = "INTENT" if fn["name"] not in ("query", "insert", "update", "delete", "openFile", "call") else "PROVIDER"
                 self._add_entry(fid, kind, f"(android) {c['name']}.{fn['name']}", "android", fn["file"], fn["line"],
                                 f"{c['name']} extends {', '.join(c['bases'][:2])} → {fn['name']}()", "medium",
                                 note="다른 앱/딥링크/푸시가 보낸 Intent·데이터를 받는 진입점 (exported 여부는 AndroidManifest 확인)")
+                # 매니페스트를 읽은 앱: 매니페스트에 없는 화면·프래그먼트·서비스는 앱이 직접 띄운다 → 내부.
+                # 공개 컴포넌트의 조상 클래스와 웹뷰 콜백(페이지가 값을 정함)은 그대로 외부
+                if fn["repo"] in self.app_surface and c["name"] not in open_anc.get(fn["repo"], ()) and                         not any((b or "").rsplit(".", 1)[-1] in ("WebViewClient", "WebChromeClient") for b in c.get("bases", [])) and                         fn["name"] not in ("shouldOverrideUrlLoading", "onJsPrompt"):
+                    self.app_internal.add(fid)
                 n += 1
             elif fn["lang"] == "swift" and self._IOS_METHODS.match(fn["name"]) and set(fn["params"]) & self._IOS_PARAMS:
                 self._add_entry(fid, "DEEPLINK", f"(ios) {(c['name'] + '.') if c else ''}{fn['name']}({', '.join(fn['params'][:3])})",
@@ -1939,7 +2011,8 @@ class Graph:
             elif e["framework"] in ("php-file", "jsp-file"):
                 status = "DIRECT_FILE"
             elif e["framework"] in ("android", "ios"):
-                status = "EXTERNAL"     # 모바일: 다른 앱/웹 페이지/푸시가 보낸 값이 그대로 들어옴
+                # 모바일: 다른 앱/웹 페이지/푸시가 보낸 값이 그대로 들어옴 — 매니페스트상 공개되지 않은 컴포넌트는 앱 내부
+                status = "INTERNAL" if fid in self.app_internal else "EXTERNAL"
             elif fe_callers:
                 status = "FRONTEND_CALLED"
             elif routes_by_target.get(repo):
@@ -2250,6 +2323,20 @@ class Graph:
         self.dropped += [self._drop_rec(s, "sink", "테스트/벤치마크/예제 경로") for s in self.sinks
                          if self._NONPROD_PATH.search(s.get("file") or "")]
         self.sinks = [s for s in self.sinks if not self._NONPROD_PATH.search(s.get("file") or "")]
+        if self.app_surface:
+            # 푼 모바일 앱(클라이언트): 서버의 권한 검사 누락 추정은 해당 없음. 내용 해시가 붙은 빌드 산출물(1277.44ac6d3b….js)의
+            # 프로토타입 오염은 한 줄로 압축된 남의 묶음이라 검토할 수 없다
+            def _app_noise(s) -> bool:
+                if s.get("repo") not in self.app_surface:
+                    return False
+                if "sibling-missing-authz" in (s.get("rule") or ""):
+                    return True
+                if s.get("cat") == "PROTO":
+                    for part in (s.get("file") or "").rsplit("/", 1)[-1].split("."):
+                        if len(part) >= 16 and all(ch in "0123456789abcdef" for ch in part):
+                            return True
+                return False
+            self.sinks = [s for s in self.sinks if not _app_noise(s)]
         if before != len(self.sinks):
             print(f"[graph] 테스트/벤치마크/예제 경로 sink {before - len(self.sinks):,}개 제외")
         print(f"[graph] 비상수 인자 sink {len(self.sinks):,}개 (호출 {len(self.calls):,}개 중 "

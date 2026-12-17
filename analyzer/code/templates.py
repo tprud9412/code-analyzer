@@ -300,6 +300,9 @@ TEMPLATE_RULES = [
      re.compile(r"(?i)<string\s+name=\"\w*(key|secret|token|password|passwd|api|credential)\w*\"[^>]*>[^<@]{8,}</string>|"
                 r"<string[^>]*>[a-z][a-z0-9+.-]*://[^/\s:@<]+:[^/\s@<]{3,}@"),
      "리소스 문자열에 하드코딩된 키/자격증명"),
+    ({".xml", ".plist", ".json"}, "CONFIG", "aws-cognito-pool-id",
+     re.compile(r"\b(?:us|eu|ap|sa|ca|me|af|cn)-[a-z]{4,9}-\d:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"),
+     "AWS Cognito 자격 증명 풀 ID — 인증 없는(게스트) 역할에 붙은 권한으로 S3 등을 쓸 수 있는지 확인"),
     ({".xml"}, "CONFIG", "fileprovider-broad",
      re.compile(r"<root-path\b|^\s*(<(files|external|cache|external-files)-path\b[^>]*)?\s*path\s*=\s*\"(\.|/)?\"\s*/?>"),
      "FileProvider 가 앱 저장소 전체를 공유 (임의 파일 노출)"),
@@ -476,7 +479,8 @@ def _blade_benign(expr: str) -> bool:
 # 값 모양만으로 비밀값이 아님을 알 수 있는 경우를 거르는 규칙 (하드코딩 비밀값 리터럴 규칙 공통)
 _SECRET_LITERAL_RULES = frozenset((
     "php-config-secret", "py-secret-literal", "py-secret-literal-lower", "json-secret", "dict-literal-password",
-    "secret-literal-go-cs-rb", "hardcoded-secret-const", "hardcoded-cred-map", "rb-hardcoded-secret", "js-secret-default"))
+    "secret-literal-go-cs-rb", "hardcoded-secret-const", "hardcoded-cred-map", "rb-hardcoded-secret", "js-secret-default",
+    "hardcoded-password-attr"))
 _I18N_DIRS = frozenset(("lang", "lng", "langs", "language", "languages", "locale", "locales", "i18n", "l10n", "translations", "translation"))
 _ENVNAME_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASS", "PWD", "CREDENTIAL", "CREDENTIALS")
 
@@ -511,6 +515,22 @@ def _not_secret_value(line: str, rel: str = "") -> bool:
         return False
     if any(ch.isspace() for ch in v) or any(ord(ch) > 127 for ch in v):
         return True
+    # 주소 경로 ("{ApiVersion}/member/cusJoin/password"): / 로 나뉘고 글자·{}-_ 뿐이며 소문자 낱말 마디가 있다
+    if "/" in v and all(ch.isalpha() or ch in "/{}-_.:" for ch in v) and             any(len(sg) >= 3 and sg.replace("-", "").isalpha() and sg.islower() for sg in v.split("/")):
+        return True
+    # 값이 상수 이름과 같다 (LOGIN_USE_TRADEPASSWORD_STATUS = "login_use_tradepassword_status") — 키 '이름' 상수
+    q = line.rfind('"' + v + '"')
+    eq = line.rfind("=", 0, q) if q > 0 else -1
+    if eq > 0:
+        j = eq
+        while j > 0 and line[j - 1] == " ":
+            j -= 1
+        k = j
+        while k > 0 and (line[k - 1].isalnum() or line[k - 1] == "_"):
+            k -= 1
+        name = line[k:j]
+        if len(name) >= 6 and name.lower().replace("_", "") == v.lower().replace("_", "").replace("-", "").replace(".", ""):
+            return True
     segs = v.split(".")
     if len(segs) >= 3 and all(s and s[0].isalpha() and s.islower() and s.replace("_", "").replace("-", "").isalnum() and
                               not any(ch.isdigit() for ch in s[:1]) for s in segs) and sum(ch.isdigit() for ch in v) <= 4:
@@ -787,6 +807,13 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
                     continue
                 if (rid in _SECRET_LITERAL_RULES or rid.startswith("sg-secret-")) and _not_secret_value(line, rel):
                     continue
+                if rid == "android-strings-secret" and "://" not in line:
+                    # 화면 문구 (<string name="signuppass_password_hint">Enter password</string>): 공백이나 비ASCII 가 든 값은 키가 아니다
+                    a_ = line.find(">", line.find("<string"))
+                    b_ = line.find("</string>", a_)
+                    val = line[a_ + 1:b_].strip() if 0 <= a_ < b_ else ""
+                    if not val or any(ch.isspace() for ch in val) or any(ord(ch) > 127 for ch in val) or "%" in val:
+                        continue
                 if rid == "hardcoded-secret" and ext in NEW_SHELL_EXT and _not_secret_value(line, rel):
                     continue
                 out.append({"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,

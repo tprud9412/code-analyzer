@@ -57,13 +57,18 @@ def main():
                           ("com/helper/ui/A.java", "import com.acme.bank.Main; class A { Main m; }"),
                           ("com/helper/ui/B.java", "class B { com.acme.bank.Main m; }"),
                           ("signlib/core/X.java", "/* loaded from: com.acme.bank.apk:assets/s.jar:signlib/core/X.class */ class X {}"),
-                          ("signlib/core/Y.java", "/* loaded from: com.acme.bank.apk:assets/s.jar:signlib/core/Y.class */ class Y {}"),
+                          ("signlib/core/Y.java", "/* JADX INFO: loaded from: C:/out/app/com.acme.bank/_dex/classes8.dex */" + chr(10) + "class Y {}"),
                           ("com/cloudsdk/api/P.java", "class P { void f() { com.acme.bank.Main$$ExternalSyntheticApiModelOutline0.m(1); } }"),
                           ("com/cloudsdk/api/Q.java", "class Q { void f() { com.acme.bank.Main$$ExternalSyntheticApiModelOutline0.m(2); } }")):
             (t / rel).parent.mkdir(parents=True, exist_ok=True); (t / rel).write_text(body, encoding="utf-8")
         moved = A.split_third_party(d / "t", "com.acme.bank")
         assert set(moved) == {"signlib.core", "com.cloudsdk"}, moved
         assert (t / "com/helper/ui/A.java").exists() and (d / "t/vendor/java/signlib/core/X.java").exists()
+        # 본문이 뒤섞인 메서드 (jadx 가 명령을 읽지 못함)
+        (t / "com/acme/bank/Broken.java").write_text("class Broken { /* JADX ERROR: Method load error" + chr(10) +
+            "jadx.core.utils.exceptions.DecodeException: Load method exception: JadxRuntimeException: Failed to decode insn: 0x0002: UNKNOWN(0x9900) */ }", encoding="utf-8")
+        sc = A.scrambled_methods(d / "t")
+        assert sc["files"] == 1 and sc["methods"] == 1 and sc["of"] >= 3, sc
         # 앱 파일이 아니면 오류로 알린다
         try:
             A.unpack(txt, root); raise AssertionError("오류가 나야 함")

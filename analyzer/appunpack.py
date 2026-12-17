@@ -313,7 +313,8 @@ def split_third_party(dest: Path, package: str) -> dict[str, int]:
                     tail = txt[i + len(m):i + len(m) + 80]
                     cls = tail.split("(")[0].split(" ")[0].split(";")[0]
                     if not (cls.startswith(("R.", "R$", "BuildConfig")) or ".R." in cls or cls.endswith(".R")
-                            or "$$ExternalSynthetic" in cls or ".apk:" in cls or cls.endswith(".apk")):
+                            or "$$ExternalSynthetic" in cls or ".apk:" in cls or cls.endswith(".apk")
+                            or (i > 0 and txt[i - 1] in "/" + chr(92))):
                         hit = True                      # (x.apk:assets/y.jar:… 는 jadx 의 출처 주석, $$ExternalSynthetic… 은 빌드가 묶어 둔 합성 클래스)
                     i = txt.find(m, i + 1)
                 if hit:
@@ -684,6 +685,26 @@ def lost_classes(dest: Path, where: dict) -> list[str]:
     return sorted(c for c in wanted if c and c in where and c not in idx)
 
 
+def scrambled_methods(dest: Path) -> dict:
+    """메서드 본문(바이트코드)이 dex 안에서 뒤섞여 jadx 가 명령을 읽지 못한 앱 코드. → {files, of, methods}
+    보호 솔루션이 메서드 본문을 깨 두고 실행 중에 되돌리는 방식 — 클래스와 메서드 이름은 보이지만 본문(로직)이 없다.
+    (실제 앱에서 확인: 앱 파일 7,695개 중 6,948개, 메서드 5만 개가 이 상태였다)"""
+    src = dest / "sources"
+    files = total = methods = 0
+    if src.is_dir():
+        for p in src.rglob("*.java"):
+            total += 1
+            try:
+                txt = p.read_text(encoding="utf-8", errors="replace") if p.stat().st_size < 8_000_000 else ""
+            except OSError:
+                continue
+            n = txt.count("DecodeException: Load method exception")
+            if n:
+                files += 1
+                methods += n
+    return {"files": files, "of": total, "methods": methods}
+
+
 def absent_classes(dest: Path, where: dict) -> list[str]:
     """매니페스트에 적힌 앱 클래스 중 dex 에 정의 자체가 없는 것. 보호 솔루션이 클래스 본문을 빼서 암호화해 두고
     실행 중에 올리는 방식(클래스 암호화)이면 이렇게 보인다 — 디컴파일 실패와 다르고, 이 코드는 정적으로 볼 수 없다."""
@@ -789,6 +810,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dic
     info["incomplete"] = short
     info["absent_classes"] = absent_classes(dest, where)
     info["lost_classes"] = lost[:50]
+    info["scrambled"] = scrambled_methods(dest)
     if deobf:
         info["deobfuscated"] = True
     if ratio >= 0.05:
@@ -1027,6 +1049,10 @@ def describe(info: dict) -> list[str]:
         if ab:
             out.append(f"  ⚠ 매니페스트의 클래스 {len(ab)}개는 dex 에 정의 자체가 없습니다 — 보호 솔루션이 코드를 빼서 암호화해 두고 실행 중에 올리는 방식입니다. "
                        f"이 코드는 분석되지 않습니다: {', '.join(x.rsplit('.', 1)[-1] for x in ab[:8])}" + (" …" if len(ab) > 8 else ""))
+        sc = info.get("scrambled") or {}
+        if sc.get("files"):
+            out.append(f"  ⚠ 앱 Java 파일 {sc.get('of', 0):,}개 중 {sc['files']:,}개에서 메서드 {sc.get('methods', 0):,}개의 본문을 읽지 못했습니다 — dex 안의 "
+                       "바이트코드가 뒤섞여 있습니다(보호 솔루션이 본문을 깨 두고 실행 중에 되돌리는 방식). 이름과 구조만 보이고 그 메서드의 로직은 분석되지 않습니다")
         if info.get("incomplete"):
             lc = info.get("lost_classes") or []
             out.append(f"  ⚠ 복원이 끝까지 되지 않았습니다: 매니페스트의 클래스 {len(lc)}개가 빠졌습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in lc[:4])}) — "

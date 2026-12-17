@@ -501,8 +501,8 @@ def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 
 
 
 # ----------------------------------------------------------------------------- Android
-def ram_mb() -> int:
-    """이 컴퓨터의 전체 메모리(MB). 알 수 없으면 8192."""
+def ram_mb(free: bool = False) -> int:
+    """이 컴퓨터의 전체 메모리(MB), free=True 면 지금 비어 있는 메모리. 알 수 없으면 8192."""
     try:
         if os.name == "nt":
             import ctypes
@@ -514,9 +514,9 @@ def ram_mb() -> int:
             m = MS()
             m.dwLength = ctypes.sizeof(MS)
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
-                return int(m.ullTotalPhys // (1024 * 1024))
+                return int((m.ullAvailPhys if free else m.ullTotalPhys) // (1024 * 1024))
         else:
-            return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // (1024 * 1024))
+            return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES" if free else "SC_PHYS_PAGES") // (1024 * 1024))
     except (OSError, ValueError, AttributeError):
         pass
     return 8192
@@ -524,7 +524,8 @@ def ram_mb() -> int:
 
 def jadx_heap_mb(apk: Path) -> tuple[int, int]:
     """jadx 에 줄 힙 크기(MB)와 dex 크기 합(MB). 힙이 모자라면 jadx 는 오류 없이 클래스를 빠뜨린다
-    (실제 앱에서 확인: dex 101MB 를 3.5GB 로 풀면 15% 가 빠지고 6GB 면 전부 나온다) → dex 1MB 에 70MB, 최소 4GB, 전체 메모리의 60% 까지."""
+    (실제 앱에서 확인: dex 101MB 를 3.5GB 로 풀면 15% 가 빠지고 6GB 면 전부 나온다) → dex 1MB 에 70MB, 최소 4GB, 전체 메모리의 60% 까지.
+    지금 비어 있는 메모리에서 1.5GB 를 남긴 값도 넘지 않는다 (전체의 60% 를 잡았다가 다른 프로그램과 겹쳐 기기 메모리가 바닥난 적이 있다)."""
     total = 0
     try:
         with zipfile.ZipFile(apk) as z:
@@ -532,7 +533,8 @@ def jadx_heap_mb(apk: Path) -> tuple[int, int]:
     except (zipfile.BadZipFile, OSError):
         pass
     dex_mb = total // (1024 * 1024)
-    return min(max(4096, dex_mb * 70), max(2048, ram_mb() * 6 // 10)), dex_mb
+    cap = max(2048, min(ram_mb() * 6 // 10, ram_mb(free=True) - 1536))
+    return min(max(4096, dex_mb * 70), cap), dex_mb
 
 
 def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra=(), log=print) -> int:

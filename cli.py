@@ -69,6 +69,13 @@ def main() -> None:
     p = sub.add_parser("trace", help="지정 위치(repo/file:line)를 sink로 보고 역추적")
     add_scan(p)
     p.add_argument("locations", nargs="+")
+    p = sub.add_parser("app", help="모바일 앱 파일(.apk .xapk .aab .ipa)을 풀어서(디컴파일) 분석")
+    p.add_argument("files", nargs="+", type=Path, help="앱 파일 (여러 개 가능)")
+    p.add_argument("--out", default="./output", type=Path)
+    p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
+    p.add_argument("--src", type=Path, help="푼 소스를 둘 폴더 (기본: <out>/app_src)")
+    p.add_argument("--get-tools", action="store_true", help="jadx 가 없으면 공식 배포본을 ~/.code-analyzer/tools 에 받는다")
+    p.add_argument("--unpack-only", action="store_true", help="풀기만 하고 분석은 하지 않는다")
     p = sub.add_parser("all", help="fetch + inventory + gateway + analyze")
     add_fetch(p)
     add_scan(p, root_arg=False)
@@ -88,6 +95,27 @@ def main() -> None:
         s = write_delta(args.base, args.current, args.out, args.mode)
         print(f"[diff] 이전 {s['base_total']:,} → 현재 {s['total']:,} : 신규 {s['new']:,} · 코드 변경 {s['changed']:,} · "
               f"동일 {s['same']:,} · 해소 {s['gone']:,}  → {args.out} 에 {s['exported']:,}건 내보냄")
+        return
+    if args.cmd == "app":
+        from analyzer import appunpack
+        src = (args.src or (args.out / "app_src")).resolve()
+        src.mkdir(parents=True, exist_ok=True)
+        done = 0
+        for f in args.files:
+            try:
+                dest, info = appunpack.unpack(f, src, args.workers, args.get_tools)
+            except appunpack.UnpackError as e:
+                print(f"[app] {f.name}: {e}")
+                continue
+            done += 1
+            print(f"[app] {f.name} → {dest}")
+            for ln in appunpack.describe(info):
+                print("[app]   " + ln)
+        if not done:
+            sys.exit(1)
+        if not args.unpack_only:
+            from analyzer.code.run import analyze
+            analyze(src, args.out, args.workers, None)
         return
     if args.cmd == "serve":
         from analyzer.server import serve

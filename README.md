@@ -159,6 +159,23 @@ sh run.sh ~/work/repos        # 시작하면서 바로 분석
 그리고 그 형제 폴더(SQL 만 있는 레포, 설정만 있는 레포 등). zip 으로 받은 폴더도 된다.
 레포 하나가 아니라 **레포들이 들어 있는 상위 폴더**를 지정한다.
 
+### 2-1) 모바일 앱 파일 분석 (.apk .xapk .aab .ipa)
+
+소스가 없고 앱 파일만 있을 때, 풀어서(디컴파일) 같은 분석을 돌린다.
+
+```bash
+python cli.py app 앱.apk --get-tools            # jadx 가 없으면 받아 온다 (처음 한 번, ~/.code-analyzer/tools)
+python cli.py app a.apk b.ipa --out ./output    # 여러 개 한꺼번에. 푼 소스는 <out>/app_src/<이름>/
+python cli.py app 앱.apk --unpack-only          # 풀기만
+```
+
+| | 하는 일 | 못 하는 일 |
+|---|---|---|
+| Android | jadx 로 dex → Java 복원, AndroidManifest·리소스 복원, `lib/*.so` 보호 기법 점검, assets 의 웹 페이지·JS 번들 분석. 함께 묶인 라이브러리 패키지(androidx, com.google 등)와 번역 리소스는 `vendor/` 로 옮겨 분석에서 뺀다 | 난독화된 이름은 그대로 나온다. 패커로 dex 를 숨긴 앱은 Java 가 복원되지 않는다. Flutter(Dart)·Xamarin·Hermes 바이트코드는 읽지 못한다(그 사실을 출력한다) |
+| iOS | 압축 풀기, 바이너리 plist → XML, 코드 서명에서 entitlements 추출, Info.plist(ATS·URL 스킴) 점검, Mach-O 보호 기법, 내장 웹 번들 분석 | **실행 파일(기계어)은 디컴파일하지 않는다** — Swift/Objective-C 로직의 취약점은 찾지 못한다. App Store 원본은 암호화돼 있어 복호화된 ipa 가 필요하다 |
+
+필요한 것: Android 는 Java 11 이상과 jadx(외부 도구, Apache-2.0). iOS 는 추가 도구 없음. 앱 안의 코드는 실행하지 않는다.
+
 ### 3) 회차 비교 — 신규 취약점만 보기
 
 같은 레포를 다시 분석하면(코드에 기능이 추가되었거나 분석기가 고도화된 뒤) 이미 본 취약점까지 전부 다시 나온다.

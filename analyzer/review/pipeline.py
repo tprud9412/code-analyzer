@@ -29,7 +29,7 @@ FAMILY = {
                   "REDIRECT", "HEADER", "JNDI", "REFLECT", "INJECTION", "TEMPLATE"},
     "authz": {"AUTHZ", "IDOR", "MASS_ASSIGN", "AUTH", "CLIENT_STATE", "BOLA", "BFLA"},
     "config": {"CONFIG", "CRYPTO", "JWT", "COOKIE", "CORS", "CSRF", "SECRET"},
-    "logic": {"STATE", "STATE_SKIP", "STATE_FLOW", "RACE", "DOS", "LOGIC", "BUSINESS"},
+    "logic": {"STATE", "STATE_SKIP", "STATE_FLOW", "RACE", "ABUSE", "DOS", "LOGIC", "BUSINESS"},
 }
 SPECIALIST_LABEL = {"injection": "인젝션", "authz": "인증·인가", "config": "설정·암호", "logic": "로직·동시성·DoS"}
 
@@ -146,6 +146,8 @@ CHECKLIST = {
     "AUTHZ": ["인증이 실제로 강제되는 계층(필터/미들웨어/게이트웨이)과 범위", "역할/권한 검사 위치", "같은 기능의 다른 진입점 보호 수준"],
     "IDOR": ["조회/수정 조건에 로그인 사용자(소유자)가 들어가는가", "식별자만으로 남의 리소스 접근 가능 여부"],
     "MASS_ASSIGN": ["요청 객체를 엔티티로 통째 복사/저장하는가", "권한/가격/상태 필드가 바인딩 가능한가 ($fillable/$guarded, DTO 필드)"],
+    "ABUSE": ["수신자별·계정별·IP별 횟수 제한과 재발송 대기 시간", "실패 횟수 제한과 인증값 폐기", "참여·사용 여부 확인과 기록 사이의 잠금·유일 조건",
+              "쿠폰·코드의 사용 처리(1회 제한)와 소유자·기간 확인"],
     "RACE": ["읽기-계산-쓰기 사이 잠금/조건부 UPDATE/원자 연산", "트랜잭션 격리 수준", "중복 요청 방지 키"],
     "DOS": ["외부 값이 크기/반복/정규식/대기에 쓰이는가", "상한 검사"],
     "CONFIG": ["운영 경로에서 쓰이는 설정인가 (테스트/로컬 전용이면 제외)", "실제 영향 (TLS 검증 끄기, 디버그, 약한 암호)"],

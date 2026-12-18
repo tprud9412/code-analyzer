@@ -2,10 +2,11 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 21개 · 섹션 105개
+유형 22개 · 섹션 109개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
+| [남용 · 횟수 제한 · 혜택 중복](types/abuse.md) | ABUSE | 4 |
 | [AI 에이전트 · MCP 도구 서버](types/agent.md) | AGENT | 6 |
 | [개발자 가정 (코드가 참이라고 믿고 쓰는 것)](types/assume.md) | ASSUME | 9 |
 | [인증 (신원 확인 · 세션 · 토큰 · 서명)](types/authn.md) | AUTH, TRUST, CONFIG | 5 |
@@ -27,6 +28,15 @@
 | [검증 로직 결함 (방어가 있긴 한데 틀린 경우)](types/validation.md) | VALIDATION | 9 |
 | [XSS (출력 시 스크립트 주입)](types/xss.md) | XSS, TEMPLATE | 5 |
 | [XML 외부 엔티티 (XXE)](types/xxe.md) | XXE | 3 |
+
+## 남용 · 횟수 제한 · 혜택 중복
+
+기능은 설계대로 동작하지만 횟수·대상·1회 제한이 없어 고객이나 회사에 피해를 주는 결함. 위험한 함수 호출이 없어 주입 규칙에는 걸리지 않는다. 서비스에서는 최고 위험으로 다룬다.
+
+- `abuse.send-flood` — 문자·메일·푸시·인증 요청을 제한 없이 반복 발송한다  (types/abuse.md:6)
+- `abuse.guess-limit` — 인증번호·PIN·비밀번호 확인에 시도 횟수 제한이 없다  (types/abuse.md:15)
+- `abuse.duplicate-benefit` — 쿠폰·이벤트·포인트를 동시 요청으로 여러 번 받는다  (types/abuse.md:24)
+- `abuse.unlimited-use` — 쿠폰·코드를 사용 처리 없이 적용한다  (types/abuse.md:33)
 
 ## AI 에이전트 · MCP 도구 서버
 

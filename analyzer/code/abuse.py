@@ -1,0 +1,284 @@
+"""고객에게 영향을 주는 동작의 남용 후보 (진입점 단위).
+
+위험한 함수 호출이 없어 주입 규칙에는 걸리지 않지만 서비스에서는 고위험인 결함:
+  1. 발송·인증 요청 남용  — 문자·메일·푸시·음성·FIDO/MFA 인증 요청을 횟수 제한 없이 반복 (SMS 폭탄, 메일 폭탄, 인증 요청 폭주)
+  2. 인증값 대입          — 인증번호·PIN·비밀번호 확인에 시도 횟수 제한이 없다
+  3. 혜택 중복 처리       — 쿠폰·이벤트·포인트: 참여/사용 여부를 확인한 뒤 처리하는데 잠금·유일 조건이 없어 동시 요청으로 여러 번
+  4. 혜택 무제한 사용     — 쿠폰·상품권을 적용하면서 사용 처리(1회 제한)를 하지 않는다
+(CWE-799 상호작용 빈도 제어 누락 · CWE-770 · CWE-837 · CWE-362, OWASP API6 민감한 업무 흐름의 무제한 접근)
+
+보는 것: 진입점 경로·처리 함수 이름, 진입점에서 닿는 함수(깊이 3)의 본문과 호출, 미들웨어·어노테이션·데코레이터.
+모르는 것: 게이트웨이·WAF·통신사 쪽 제한, 다른 저장소(메시지 큐 뒤)의 발송, DB 스키마의 유일 조건 → 후보에 "코드에서 확인되지 않음"으로 적는다.
+정규식을 쓰지 않는다 (낱말 집합과 문자열 검사만).
+"""
+from __future__ import annotations
+
+# 경로·이름에 나오는 낱말 (소문자, 경로는 / - _ . 과 대소문자 경계로 나눈다)
+SEND_WORDS = frozenset(("sms", "mms", "lms", "otp", "email", "mail", "mails", "emails", "push", "notify", "notification", "notifications",
+                        "invite", "invitation", "invitations", "alimtalk", "kakaotalk", "ars", "voice", "fax", "newsletter",
+                        "authcode", "sendcode", "verifycode", "verification", "resend", "certification", "authnum", "certnum"))
+AUTHREQ_WORDS = frozenset(("fido", "fido2", "webauthn", "passkey", "mfa", "2fa", "twofactor", "totp", "biometric", "pin", "simpleauth"))
+VERIFY_WORDS = frozenset(("verify", "verification", "confirm", "check", "validate", "auth", "authenticate", "login", "signin", "certify"))
+VERIFY_STRONG = frozenset(("verify", "verification", "confirm", "authenticate", "login", "signin", "certify"))     # 이름만으로 확인 기능
+SECRET_WORDS = frozenset(("otp", "code", "pin", "sms", "token", "fido", "mfa", "2fa", "totp", "passcode", "password", "passwd", "authcode",
+                          "authnum", "certnum", "login", "signin"))
+BENEFIT_WORDS = frozenset(("coupon", "coupons", "voucher", "vouchers", "promo", "promotion", "promotions", "giftcard", "gift", "gifts",
+                           "event", "events", "participate", "participation", "participant", "redeem", "claim", "reward", "rewards",
+                           "point", "points", "mileage", "attendance", "checkin", "lottery", "draw", "roulette", "raffle", "giveaway",
+                           "vote", "votes", "referral", "referrals", "bonus", "cashback", "stamp", "stamps", "benefit", "benefits",
+                           "apply", "enter", "entry", "join"))
+# 한 번만이어야 하는 코드 (사용 처리가 있어야 한다)
+ONCE_WORDS = frozenset(("coupon", "coupons", "voucher", "vouchers", "promo", "giftcard"))
+WEAK_BENEFIT = frozenset(("apply", "enter", "entry", "join", "event", "events", "check", "gift", "gifts", "point", "points"))   # 혼자서는 근거가 약한 낱말
+
+RECIP_WORDS = frozenset(("phone", "mobile", "tel", "hp", "cell", "msisdn", "email", "mail", "to", "recipient", "receiver", "address",
+                         "phonenumber", "cellphone", "handphone"))
+# sendMessage · sendText · sendCode 는 내부 메시지 큐·채팅에도 쓰는 이름이라 넣지 않는다 (수신 채널이 드러나는 낱말만)
+SEND_KINDS = ("sms", "mms", "lms", "mail", "email", "otp", "push", "notification", "alimtalk", "kakao", "verificationcode", "authcode",
+              "verification", "invite", "invitation", "fax", "voice", "authnum", "certnum")
+SEND_RECV = ("twilio", "messages", "sns", "ses", "mailer", "mail", "smtp", "sms", "fcm", "apns", "messaging", "aligo", "coolsms", "nurigo",
+             "sens", "kakao", "mailgun", "sendgrid", "mailsender", "notifier", "notification", "pusher", "vonage", "nexmo", "postmark")
+SEND_VERBS = frozenset(("create", "send", "publish", "sendmessage", "send_message", "sendmail", "send_mail", "send_email", "sendemail",
+                        "deliver", "deliver_now", "deliver_later", "sendasync", "send_async", "sendtext", "notify", "push", "dispatch"))
+
+LIMIT_TOKENS = ("ratelimit", "rate_limit", "rate-limit", "throttl", "limiter", "captcha", "turnstile", "cooldown", "cool_down", "bucket4j",
+                "slowdown", "toomanyrequests", "too many", "too_many", "retry-after", "retry_after", "resend_interval", "resendinterval",
+                "last_sent", "lastsent", "sent_at", "sentat", "daily_limit", "dailylimit", "send_count", "sendcount", "sent_count",
+                "request_count", "requestcount", "per_minute", "perminute", "per_day", "perday", "setnx", "quota")
+ATTEMPT_TOKENS = LIMIT_TOKENS + ("attempt", "fail_count", "failcount", "failed_count", "failedcount", "try_count", "trycount", "retry_count",
+                                 "retrycount", "lockout", "locked", "lock_until", "lockuntil", "max_tries", "maxtries", "wrong_count",
+                                 "error_count", "errorcount", "login_fail", "loginfail", ".incr(", "increment(")
+QUERY_TOKENS = ("existsby", ".exists(", "exists(", ".count(", "countby", "ispresent(", "findone(", "find_one(", ".first(", "findfirst(",
+                "findby", "get_or_none(", "filter_by(", ".filter(", ".where(", "selectone(", "select_one(", "fetchone(", "queryforobject(",
+                "findunique(", ".get(", "find(")
+WRITE_TOKENS = (".add(", ".save(", "insert", ".create(", ".update(", " += ", " -= ", ".persist(", ".merge(", ".put(", "execute(", ".set",
+                ".give(", ".grant(", ".issue(", ".increment(", ".decrement(", "push(", ".commit(", ".flush(")
+ONCE_GUARD = ("integrityerror", "duplicatekey", "duplicate key", "duplicateentry", "uniqueviolation", "constraintviolation", "on conflict",
+              "insert ignore", "on duplicate", "upsert", "setnx", "nx=true", "redlock", "synchronized", "idempot", "serializable",
+              "for update", "select_for_update", "with_for_update", "lockforupdate", "@lock", "pessimistic", "@version", "advisory",
+              ".lock(", "trylock(", "acquire(", "getlock(", "mutex", "unique")
+USED_TOKENS = ("used", "is_use", "isuse", "use_count", "usecount", "usage", "consumed", "redeemed", "redeem_at", "redeemedat", "couponuse",
+               "coupon_use", "couponhistory", "coupon_history", "issued", "expire", "disabled", "invalidate", ".delete(", ".remove(",
+               "status", "state", "spent", "applied", "claimed", "remaining", "quantity", "stock", "max_use", "maxuse", "limit")
+
+
+def words_of(s: str) -> set:
+    """경로·이름을 낱말로 (send-code / sendCode / send_code → send, code + 붙인 꼴 sendcode)"""
+    s = (s or "").replace("e-mail", "email").replace("E-mail", "email").replace("2FA", "2fa")
+    out, cur, parts = set(), "", []
+    for seg in s.replace("-", "/").replace("_", "/").replace(".", "/").replace(":", "/").replace("{", "/").replace("}", "/") \
+            .replace("<", "/").replace(">", "/").replace(" ", "/").replace("#", "/").split("/"):
+        if not seg:
+            continue
+        sub, cur = [], ""
+        for ch in seg:
+            if ch.isupper() and cur and not cur[-1].isupper():
+                sub.append(cur)
+                cur = ch
+            else:
+                cur += ch
+        if cur:
+            sub.append(cur)
+        sub = [x.lower() for x in sub]
+        out.update(sub)
+        out.add("".join(sub))
+        parts.append(sub)
+    flat = [w for sub in parts for w in sub]
+    for a, b in zip(flat, flat[1:]):
+        out.add(a + b)
+    return out
+
+
+def _has(text: str, tokens) -> str:
+    for t in tokens:
+        if t in text:
+            return t
+    return ""
+
+
+def send_call(c: dict) -> str:
+    """발송 호출이면 무엇을 보내는지 적은 문자열"""
+    n = (c.get("name") or "").split(".")[-1].lower()
+    r = (c.get("recv") or "").lower()
+    if n.startswith("send") or n.startswith("deliver") or n.startswith("notify") or n.startswith("dispatch") or n.startswith("publish"):
+        k = _has(n, SEND_KINDS)
+        if k:
+            return k
+    if n in SEND_VERBS:
+        k = sorted(words_of(c.get("recv") or "") & set(SEND_RECV))       # 낱말 단위 (releaseService 의 'ses' 는 아님)
+        if k:
+            return k[0]
+        code = (c.get("code") or "").lower()
+        if n in ("post", "create", "send", "publish") and ("http" in code or "url" in code):
+            return _has(code, ("sms", "alimtalk", "sendmail", "/mail", "/push", "/message"))
+    if n in ("post", "request", "fetch") or r in ("requests", "axios", "http", "resttemplate", "webclient"):
+        code = (c.get("code") or "").lower()
+        if "http" in code:
+            return _has(code, ("sms", "alimtalk", "sendmail", "/mail/send", "/push/send"))
+    return ""
+
+
+def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
+    from .logic import _ev, _key
+    g, fn, e = L.g, L.g.funcs[fid], p["entry"]
+    path, method = str(e.get("path") or ""), str(e.get("method") or "").upper()
+    if method in ("OPTIONS", "HEAD", "EVENT", "MCP"):
+        return []
+    label = L.label(fid)
+    pw = words_of(path)
+    nw = pw | words_of(label.split(".")[-1])
+    reach = [rf for rf, d, _ in L.reach(fid) if d <= 3 and rf in g.funcs and g.funcs[rf].get("kind") != "mybatis"]
+    verifyish = bool(nw & VERIFY_STRONG) or bool(nw & VERIFY_WORDS and nw & SECRET_WORDS)
+    interesting = verifyish or nw & (SEND_WORDS | AUTHREQ_WORDS | BENEFIT_WORDS)
+    sends = []
+    for rf in reach:
+        for c in g._calls_by_caller.get(rf, []):
+            k = send_call(c)
+            if k:
+                sends.append((rf, c, k))
+    if not interesting and not sends:
+        return []
+    bodies = {rf: L.src.body(g.funcs[rf]) for rf in reach}
+    head = " ".join(str(a.get("name")) + " " + " ".join(map(str, a.get("args", []))) for a in fn.get("annotations", []) or [])
+    fl, above, i = L.src.lines(fn["repo"], fn["file"]), [], fn["line"] - 1
+    if 0 < i <= len(fl):
+        above.append(fl[i - 1])                      # 선언 줄 (라우트 등록과 같은 줄에 미들웨어가 온다)
+    while i - 1 > 0 and fl[i - 2].strip().startswith(("@", "#[", "[")) and len(above) < 12:      # 바로 위에 붙은 데코레이터·어노테이션만
+        i -= 1
+        above.append(fl[i - 1])
+    ctx = (str(e.get("note") or "") + " " + head + " " + " ".join(above) + " " + str(e.get("code") or "")).lower()
+    text = ctx + "\n" + "\n".join(l for b in bodies.values() for _n, l in b).lower()
+    # 진입점 파일의 전역 미들웨어 (app.use(limiter))
+    for ln in L.src.lines(fn["repo"], e.get("file") or fn["file"]):
+        low = ln.lower()
+        if ".use(" in low and _has(low, LIMIT_TOKENS):
+            text += "\n" + low
+    auth = (p.get("auth") or {}).get("status")
+    open_ = auth in ("PUBLIC", "UNKNOWN")
+    inputs = {str(i.get("name") or "").lower().replace("_", "") for i in p.get("inputs") or []}
+    recip = sorted(i for i in inputs if i in RECIP_WORDS or any(i.endswith(w) for w in ("phone", "email", "mobile", "phonenumber")))
+    changing = method in ("POST", "PUT", "PATCH", "DELETE", "ANY", "")
+    out = []
+
+    seen = L.__dict__.setdefault("_abuse_seen", set())
+
+    def cand(sub, prio, score, title, file, line, flags, evidence, questions, how):
+        if (fn["repo"], file, line, sub) in seen:        # 같은 자리를 여러 진입점이 지나면 처음 한 건만
+            return
+        seen.add((fn["repo"], file, line, sub))
+        out.append({"key": _key("ABUSE", fn["repo"], fn["file"], label, method, path, sub), "type": "ABUSE", "cat": "ABUSE", "priority": prio,
+                    "score": score, "title": f"{method} {path} — {title}", "repo": fn["repo"], "file": file, "line": line, "fid": fid,
+                    "fn": label, "entry": L._entry_info(fid, p), "flags": flags, "evidence": evidence[:8],
+                    "facts": {"abuse": sub, "auth": auth, "recipient_inputs": recip},
+                    "questions": questions, "request_template": L._request(fid, p, mode="plain") + "\n\n# DAST: " + how})
+
+    limit = _has(text, LIMIT_TOKENS)
+    unseen = "게이트웨이·WAF·전역 설정의 제한은 코드에서 확인되지 않음 — 운영 설정을 확인"
+
+    # 1. 발송·인증 요청 남용
+    send_path = pw & SEND_WORDS
+    authreq = pw & AUTHREQ_WORDS
+    if (sends or ((send_path or authreq) and changing)) and not limit:
+        if sends:
+            rf, c, kind = sends[0]
+            rfn = g.funcs[rf]
+            file, line = rfn["file"], c.get("line") or rfn["line"]
+            ev = [_ev("send", f"발송 호출 ({kind})", rfn["repo"], rfn["file"], x.get("line") or 0, x.get("code") or "") for _r, x, _k in sends[:4]]
+            what = f"발송 호출({kind})까지 도달"
+        else:
+            file, line, ev = fn["file"], fn["line"], []
+            what = "경로 이름이 발송·인증 요청 기능 (" + ", ".join(sorted(send_path | authreq)) + ")"
+        flags = [what, "횟수 제한(요청 제한 미들웨어·캡차·재발송 대기 시간·발송 횟수 카운터)이 보이지 않음"]
+        if open_:
+            flags.append("인증 " + ("없이" if auth == "PUBLIC" else "여부 미확인 상태로") + " 호출 가능")
+        if recip:
+            flags.append("수신자를 요청이 정함: " + ", ".join(recip[:4]) + " → 임의의 번호·주소로 반복 발송 가능")
+        flags.append(unseen)
+        strong = bool(sends) and (open_ or bool(recip))
+        cand("send", "P1" if strong else "P2", 8 + (2 if open_ else 0) + (1 if recip else 0) if sends else 5,
+             "횟수 제한 없는 발송·인증 요청 (문자·메일 폭탄, 인증 요청 폭주)", file, line, flags, ev,
+             ["같은 수신자에게 연속으로 요청하면 매번 발송되는가? (수신자별·계정별·IP별 제한, 재발송 대기 시간, 일일 상한)",
+              "수신자를 요청 값으로 바꿀 수 있는가? 가입하지 않은 번호·주소로도 발송되는가?",
+              "발송 한 건당 과금되는 채널인가? (문자·음성·알림톡)"],
+             "같은 수신자로 30회 연속 전송해 모두 발송되는지, 수신자만 바꿔 반복되는지 확인")
+
+    # 2. 인증값 대입: 확인 기능인데 시도 횟수 제한이 없다
+    if verifyish and changing and not sends and not _has(text, ATTEMPT_TOKENS):
+        cmp_line = None
+        for rf, b in bodies.items():
+            for no, l in b:
+                low = l.lower()
+                if ("==" in low or "!=" in low or "equals(" in low or "compare" in low or "verify" in low or "check" in low or
+                        "matches(" in low) and _has(low, ("otp", "code", "pin", "token", "password", "passwd", "secret")):
+                    cmp_line = (rf, no, l.strip())
+                    break
+            if cmp_line:
+                break
+        if cmp_line:
+            rf, no, l = cmp_line
+            rfn = g.funcs[rf]
+            cand("guess", "P1" if open_ else "P2", 7 + (2 if open_ else 0),
+                 "시도 횟수 제한 없는 인증값 확인 (인증번호·비밀번호 대입)", rfn["file"], no,
+                 ["인증값을 비교하는데 실패 횟수 카운터·잠금·요청 제한이 보이지 않음", unseen],
+                 [_ev("compare", "인증값 비교", rfn["repo"], rfn["file"], no, l)],
+                 ["틀린 값을 계속 보내도 차단되지 않는가? (6자리 인증번호는 최대 100만 번이면 맞는다)",
+                  "실패 후 인증값이 폐기·재발급되는가? 유효 시간은?",
+                  "반대로, 실패 횟수로 계정을 잠근다면 남의 계정을 일부러 잠글 수 있는가?"],
+                 "틀린 인증값으로 100회 이상 시도해 차단·지연이 생기는지 확인")
+
+    # 3·4. 혜택 중복 처리 / 무제한 사용
+    ben = nw & BENEFIT_WORDS
+    if ben and changing and (ben - WEAK_BENEFIT or len(ben) >= 2 or any(w in text for w in ("coupon", "reward", "point", "event"))):
+        guard = _has(text, ONCE_GUARD)
+        check = None
+        for rf, b in bodies.items():
+            qvars = set()
+            for no, l in b:
+                low = l.lower().strip()
+                if low.startswith(("#", "//", "*")):
+                    continue
+                isq = bool(_has(low, QUERY_TOKENS))
+                if isq and "=" in low and not low.startswith(("if", "elif", "} else if", "return", "while")):
+                    v = low.split("=", 1)[0].strip().split(" ")[-1].strip("$@:")
+                    if v.isidentifier():
+                        qvars.add(v)
+                if not low.startswith(("if", "elif", "} else if", "unless")):
+                    continue
+                cond = low.split("if", 1)[1]
+                tested = isq or any(v in cond.replace("(", " ").replace(")", " ").replace("!", " ").replace(".", " ").replace(":", " ").split()
+                                    for v in qvars)
+                if not tested:
+                    continue
+                later = [(n2, l2) for n2, l2 in b if n2 > no and _has(l2.lower(), WRITE_TOKENS)]
+                if later:
+                    check = (rf, no, l.strip(), later[0])
+                    break
+            if check:
+                break
+        if check and not guard:
+            rf, no, l, (wn, wl) = check
+            rfn = g.funcs[rf]
+            cand("dup", "P1", 9 + (1 if open_ else 0),
+                 "참여·사용 여부를 확인한 뒤 처리 — 동시 요청으로 여러 번 참여·사용 (" + ", ".join(sorted(ben)[:3]) + ")", rfn["file"], no,
+                 ["이미 참여·사용했는지 조회로 확인한 뒤 기록·지급하는데, 그 사이를 막는 잠금·유일 조건 처리·원자적 갱신이 보이지 않음",
+                  "트랜잭션만으로는 막지 못한다 (기본 격리 수준에서는 동시에 들어온 요청이 모두 '아직 없음'을 본다)",
+                  "DB 스키마의 유일 조건(사용자 + 이벤트/쿠폰)은 코드에서 확인되지 않음 — 있으면 중복 기록은 막히지만 지급이 먼저 일어나는지 확인"],
+                 [_ev("check", "참여·사용 여부 확인", rfn["repo"], rfn["file"], no, l),
+                  _ev("write", "기록·지급", rfn["repo"], rfn["file"], wn, wl.strip())],
+                 ["같은 요청을 동시에 20~50개 보내면 확인을 모두 통과해 여러 번 참여·지급되는가?",
+                  "유일 조건 위반이 나면 이미 지급한 포인트·쿠폰이 되돌려지는가?"],
+                 "같은 요청을 동시에 20~50개 전송 (HTTP/2 단일 패킷 또는 병렬 클라이언트)")
+        elif not check and not guard and ben & ONCE_WORDS and not _has(text, USED_TOKENS):
+            wr = next(((rf, no, l.strip()) for rf, b in bodies.items() for no, l in b if _has(l.lower(), WRITE_TOKENS)), None)
+            if wr:
+                rf, no, l = wr
+                rfn = g.funcs[rf]
+                cand("unlimited", "P1", 9,
+                     "사용 처리 없는 혜택 적용 — 같은 쿠폰·코드를 계속 사용 (" + ", ".join(sorted(ben & ONCE_WORDS)) + ")", rfn["file"], no,
+                     ["쿠폰·코드를 조회해 적용하는데 사용 여부 확인도, 사용 기록(사용 표시·수량 차감·삭제)도 보이지 않음",
+                      "같은 주문·같은 사용자에 반복 적용하거나 여러 주문에 재사용할 수 있는지 확인"],
+                     [_ev("write", "혜택 적용", rfn["repo"], rfn["file"], no, l)],
+                     ["같은 쿠폰 코드로 요청을 두 번 보내면 두 번 다 할인·지급되는가?",
+                      "쿠폰의 소유자·유효 기간·최소 금액·대상 상품을 서버가 확인하는가?", "금액이 0 미만으로 내려갈 수 있는가?"],
+                     "같은 요청을 순서대로 여러 번 전송해 할인·지급이 누적되는지 확인")
+    return out

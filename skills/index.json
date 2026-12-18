@@ -1,6 +1,12 @@
 {
  "inv": {
   "cat": {
+   "ABUSE": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1
+   },
    "AGENT": {
     "agent.arg-flag": 1,
     "agent.confinement": 1,
@@ -458,6 +464,9 @@
     "agent.tool-arg-sink": 1,
     "agent.transport": 1
    },
+   "307": {
+    "abuse.guess-limit": 1
+   },
    "312": {
     "config.secrets": 1
    },
@@ -521,6 +530,7 @@
     "path.traversal": 1
    },
    "362": {
+    "abuse.duplicate-benefit": 1,
     "race.async-state": 1,
     "race.check-then-act": 1
    },
@@ -759,6 +769,7 @@
     "agent.tool-arg-sink": 1
    },
    "770": {
+    "abuse.send-flood": 1,
     "dos.unbounded-size": 1
    },
    "776": {
@@ -793,6 +804,11 @@
     "config.secrets": 1,
     "native.binary-hardening": 1
    },
+   "799": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1
+   },
    "80": {
     "xss.raw-output": 1
    },
@@ -819,6 +835,10 @@
    "835": {
     "dos.algorithmic": 1
    },
+   "837": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1
+   },
    "840": {
     "assume.caller-checked": 1,
     "assume.identifier-origin": 1,
@@ -832,6 +852,8 @@
     "logic.numeric-rules": 1
    },
    "841": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "authz.state-bypass": 1
    },
    "843": {
@@ -1583,6 +1605,36 @@
    }
   },
   "signal": {
+   "/auth": {
+    "abuse.guess-limit": 1
+   },
+   "/confirm": {
+    "abuse.guess-limit": 1
+   },
+   "/e-mail": {
+    "abuse.send-flood": 1
+   },
+   "/email": {
+    "abuse.send-flood": 1
+   },
+   "/fido": {
+    "abuse.send-flood": 1
+   },
+   "/invite": {
+    "abuse.send-flood": 1
+   },
+   "/otp": {
+    "abuse.send-flood": 1
+   },
+   "/push": {
+    "abuse.send-flood": 1
+   },
+   "/sms": {
+    "abuse.send-flood": 1
+   },
+   "/verify": {
+    "abuse.guess-limit": 1
+   },
    "acceptclass": {
     "deser.allowlist": 1
    },
@@ -1601,11 +1653,20 @@
    "allowedto": {
     "validation.fail-open": 1
    },
+   "already": {
+    "abuse.duplicate-benefit": 1
+   },
+   "applycoupon": {
+    "abuse.unlimited-use": 1
+   },
    "applydiscount": {
     "logic.numeric-rules": 1
    },
    "assertstring": {
     "validation.type-confusion": 1
+   },
+   "attendance": {
+    "abuse.duplicate-benefit": 1
    },
    "belongsto": {
     "authz.idor": 1
@@ -1634,6 +1695,7 @@
     "deser.allowlist": 1
    },
    "checkcode": {
+    "abuse.guess-limit": 1,
     "authn.recovery": 1
    },
    "checkcsrf": {
@@ -1706,6 +1768,9 @@
    "checktoken": {
     "authn.token-verify": 1
    },
+   "claim": {
+    "abuse.duplicate-benefit": 1
+   },
    "classchecker": {
     "deser.allowlist": 1
    },
@@ -1727,6 +1792,9 @@
    },
    "configureparser": {
     "xxe.partial-hardening": 1
+   },
+   "confirm": {
+    "abuse.guess-limit": 1
    },
    "corsorigin": {
     "config.cors": 1
@@ -1782,6 +1850,9 @@
    "evaluatetemplate": {
     "code.ssti": 1
    },
+   "existsby": {
+    "abuse.duplicate-benefit": 1
+   },
    "extracthost": {
     "ssrf.url-parse-diff": 1
    },
@@ -1793,6 +1864,9 @@
    },
    "getremotecontents": {
     "ssrf.dns-rebinding": 1
+   },
+   "giftcard": {
+    "abuse.unlimited-use": 1
    },
    "hardenparser": {
     "xxe.partial-hardening": 1
@@ -1962,6 +2036,12 @@
     "path.traversal": 1,
     "validation.prefix-suffix": 1
    },
+   "join": {
+    "abuse.duplicate-benefit": 1
+   },
+   "login": {
+    "abuse.guess-limit": 1
+   },
    "lookuphost": {
     "ssrf.dns-rebinding": 1
    },
@@ -1974,14 +2054,27 @@
    "ownedby": {
     "authz.idor": 1
    },
+   "participate": {
+    "abuse.duplicate-benefit": 1
+   },
+   "promo": {
+    "abuse.unlimited-use": 1
+   },
    "quoteidentifier": {
     "sqli.identifier": 1
    },
    "quotestring": {
     "sqli.escape-insufficient": 1
    },
+   "redeem": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1
+   },
    "requireadmin": {
     "authz.missing-check": 1
+   },
+   "resend": {
+    "abuse.send-flood": 1
    },
    "resolveclass": {
     "deser.allowlist": 1
@@ -2059,6 +2152,18 @@
    "securityregistry": {
     "deser.allowlist": 1
    },
+   "sendcode": {
+    "abuse.send-flood": 1
+   },
+   "sendmail": {
+    "abuse.send-flood": 1
+   },
+   "sendotp": {
+    "abuse.send-flood": 1
+   },
+   "sendsms": {
+    "abuse.send-flood": 1
+   },
    "setuid": {
     "memory.unchecked-return": 1
    },
@@ -2073,6 +2178,9 @@
    },
    "trustedproxy": {
     "authn.identity-source": 1
+   },
+   "usecoupon": {
+    "abuse.unlimited-use": 1
    },
    "validateamount": {
     "logic.numeric-rules": 1
@@ -2137,6 +2245,9 @@
     "crypto.weak-hash-integrity": 1,
     "native.download-exec": 1
    },
+   "verifycode": {
+    "abuse.guess-limit": 1
+   },
    "verifycsrf": {
     "config.csrf": 1
    },
@@ -2157,6 +2268,7 @@
     "config.csrf": 1
    },
    "verifyotp": {
+    "abuse.guess-limit": 1,
     "authn.recovery": 1
    },
    "verifypassword": {
@@ -2182,6 +2294,9 @@
    },
    "verifywebhook": {
     "authn.signature": 1
+   },
+   "voucher": {
+    "abuse.unlimited-use": 1
    }
   },
   "token": {
@@ -2319,6 +2434,9 @@
     "agent.transport": 4,
     "ssrf.ip-encoding": 1
    },
+   "128비트": {
+    "abuse.guess-limit": 1
+   },
    "129235": {
     "path.traversal": 1
    },
@@ -2340,7 +2458,11 @@
    "16진수": {
     "ssrf.ip-encoding": 3
    },
+   "1분": {
+    "abuse.send-flood": 1
+   },
    "1회": {
+    "abuse.unlimited-use": 4,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1
    },
@@ -2349,6 +2471,9 @@
    },
    "1회용이": {
     "authn.recovery": 1
+   },
+   "1회용이면": {
+    "abuse.guess-limit": 1
    },
    "2": {
     "assume.procedure": 1,
@@ -2461,6 +2586,7 @@
     "race.check-then-act": 1
    },
    "2단계": {
+    "abuse.guess-limit": 1,
     "authz.state-bypass": 3
    },
    "2차": {
@@ -2475,6 +2601,9 @@
     "validation.order-of-checks": 1,
     "xxe.partial-hardening": 1
    },
+   "30번": {
+    "abuse.send-flood": 1
+   },
    "32": {
     "ssrf.ip-encoding": 1
    },
@@ -2485,6 +2614,7 @@
     "ssrf.dns-rebinding": 1
    },
    "4": {
+    "abuse.guess-limit": 1,
     "assume.procedure": 1,
     "authn.token-verify": 1,
     "deser.allowlist": 1,
@@ -2588,6 +2718,9 @@
    "6to4": {
     "ssrf.ip-encoding": 4
    },
+   "6자리": {
+    "abuse.guess-limit": 1
+   },
    "7": {
     "code.ssti": 1,
     "ssrf.ip-encoding": 1
@@ -2685,6 +2818,12 @@
    "abs": {
     "path.zip-slip": 1
    },
+   "abuse": {
+    "abuse.duplicate-benefit": 5,
+    "abuse.guess-limit": 5,
+    "abuse.send-flood": 5,
+    "abuse.unlimited-use": 5
+   },
    "access": {
     "config.cors": 4,
     "path.symlink": 1,
@@ -2739,6 +2878,10 @@
     "race.file-toctou": 1
    },
    "ai": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -2934,6 +3077,9 @@
    "array_keys": {
     "sqli.identifier": 3
    },
+   "ars": {
+    "abuse.send-flood": 3
+   },
    "asc": {
     "sqli.identifier": 3
    },
@@ -3056,6 +3202,9 @@
    },
    "belief": {
     "assume.procedure": 3
+   },
+   "benefit": {
+    "abuse.duplicate-benefit": 5
    },
    "bin": {
     "path.symlink": 1
@@ -3420,6 +3569,7 @@
     "redirect.local-check": 1
    },
    "db": {
+    "abuse.duplicate-benefit": 1,
     "assume.indistinguishable": 1,
     "assume.uniqueness": 1,
     "authz.state-bypass": 1,
@@ -3553,6 +3703,9 @@
    },
    "dumps": {
     "agent.generated-output": 1
+   },
+   "duplicate": {
+    "abuse.duplicate-benefit": 5
    },
    "e": {
     "native.shell-quoting": 1
@@ -3726,6 +3879,9 @@
    "ffff": {
     "ssrf.ip-encoding": 4
    },
+   "fido": {
+    "abuse.send-flood": 3
+   },
    "file": {
     "race.file-toctou": 5,
     "ssrf.no-guard": 1,
@@ -3779,6 +3935,9 @@
    "flight": {
     "sqli.identifier": 1,
     "validation.partial-coverage": 1
+   },
+   "flood": {
+    "abuse.send-flood": 5
    },
    "fluxbox": {
     "cmdi.env-and-path": 1
@@ -3891,6 +4050,9 @@
    },
    "guarded": {
     "authz.mass-assignment": 3
+   },
+   "guess": {
+    "abuse.guess-limit": 5
    },
    "guzzle": {
     "ssrf.url-parse-diff": 1,
@@ -4120,6 +4282,8 @@
     "assume.procedure": 3
    },
    "ip": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
     "authn.identity-source": 4,
     "ssrf.dns-rebinding": 1,
     "ssrf.ip-encoding": 14
@@ -4133,6 +4297,9 @@
    "ipv6": {
     "ssrf.ip-encoding": 4,
     "validation.incomplete-denylist": 1
+   },
+   "ip별": {
+    "abuse.send-flood": 1
    },
    "is_admin": {
     "authz.mass-assignment": 4
@@ -4299,6 +4466,7 @@
     "sqli.escape-insufficient": 4
    },
    "limit": {
+    "abuse.guess-limit": 5,
     "dos.unbounded-size": 3,
     "sqli.identifier": 4
    },
@@ -4441,6 +4609,9 @@
    },
    "method": {
     "validation.partial-coverage": 1
+   },
+   "mfa": {
+    "abuse.send-flood": 3
    },
    "mglyph": {
     "xss.sanitizer-bypass": 1
@@ -4742,6 +4913,7 @@
     "path.traversal": 1
    },
    "otp": {
+    "abuse.guess-limit": 3,
     "authn.recovery": 4
    },
    "outerhtml": {
@@ -4853,6 +5025,9 @@
    },
    "pimcore": {
     "sqli.concat": 1
+   },
+   "pin": {
+    "abuse.guess-limit": 8
    },
    "pipeline": {
     "native.ci-pipeline": 5
@@ -5269,6 +5444,9 @@
    "select": {
     "race.check-then-act": 4
    },
+   "send": {
+    "abuse.send-flood": 5
+   },
    "sendredirect": {
     "redirect.open": 3
    },
@@ -5371,6 +5549,9 @@
    },
    "smarty": {
     "ssrf.dns-rebinding": 1
+   },
+   "sms": {
+    "abuse.send-flood": 3
    },
    "snakeyaml": {
     "deser.polymorphic": 3
@@ -5709,6 +5890,9 @@
    "uniqueness": {
     "assume.uniqueness": 5
    },
+   "unlimited": {
+    "abuse.unlimited-use": 5
+   },
    "unpack": {
     "path.zip-slip": 3
    },
@@ -5759,6 +5943,7 @@
     "redirect.local-check": 1
    },
    "use": {
+    "abuse.unlimited-use": 5,
     "memory.lifetime": 3,
     "validation.check-use-mismatch": 5
    },
@@ -5827,6 +6012,9 @@
    },
    "vuln": {
     "validation.incomplete-fix": 1
+   },
+   "waf": {
+    "abuse.send-flood": 1
    },
    "weak": {
     "crypto.weak-hash-integrity": 5,
@@ -5989,6 +6177,7 @@
     "deser.polymorphic": 1
    },
    "가": {
+    "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.transport": 1,
@@ -6054,6 +6243,7 @@
     "validation.fail-open": 1
    },
    "가능": {
+    "abuse.guess-limit": 1,
     "agent.tool-arg-sink": 1,
     "authn.recovery": 1,
     "authz.mass-assignment": 1,
@@ -6095,6 +6285,8 @@
     "authn.identity-source": 1
    },
    "가능한": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
     "assume.uniqueness": 1,
     "authn.identity-source": 1,
     "authn.recovery": 3,
@@ -6133,6 +6325,9 @@
     "validation.incomplete-denylist": 1,
     "validation.incomplete-fix": 1,
     "xss.dom": 1
+   },
+   "가능한가": {
+    "abuse.send-flood": 1
    },
    "가능한지": {
     "code.ssti": 1
@@ -6175,8 +6370,12 @@
     "validation.regex-anchor": 1
    },
    "가입": {
+    "abuse.send-flood": 1,
     "authn.recovery": 5,
     "authz.missing-check": 1
+   },
+   "가입하지": {
+    "abuse.send-flood": 1
    },
    "가장": {
     "assume.procedure": 1,
@@ -6255,6 +6454,9 @@
     "xxe.indirect": 1
    },
    "각각": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "assume.uniqueness": 1,
     "authn.recovery": 1,
@@ -6303,6 +6505,9 @@
    },
    "간접적": {
     "authz.idor": 1
+   },
+   "간편": {
+    "abuse.send-flood": 1
    },
    "갈라진다": {
     "redirect.header-injection": 5
@@ -6461,6 +6666,7 @@
     "xss.raw-output": 1
    },
    "값이": {
+    "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.generated-output": 1,
     "assume.caller-checked": 1,
@@ -6515,6 +6721,9 @@
    "값이거나": {
     "crypto.timing-compare": 1
    },
+   "값이고": {
+    "abuse.send-flood": 1
+   },
    "값이나": {
     "cmdi.env-and-path": 1
    },
@@ -6531,6 +6740,9 @@
     "path.traversal": 1,
     "sqli.concat": 1,
     "validation.prefix-suffix": 1
+   },
+   "값인가": {
+    "abuse.send-flood": 1
    },
    "값인지": {
     "crypto.timing-compare": 1,
@@ -6572,6 +6784,10 @@
     "assume.uniqueness": 1
    },
    "같은": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.generated-output": 1,
     "agent.transport": 1,
@@ -6625,6 +6841,9 @@
     "assume.uniqueness": 1,
     "authn.signature": 1,
     "deser.config-objects": 1
+   },
+   "개": {
+    "abuse.duplicate-benefit": 1
    },
    "개발": {
     "code.eval": 1,
@@ -6712,10 +6931,18 @@
     "validation.order-of-checks": 1
    },
    "갱신": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
    },
+   "갱신의": {
+    "abuse.duplicate-benefit": 1
+   },
    "갱신이": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
+   },
+   "갱신인지": {
+    "abuse.duplicate-benefit": 1
    },
    "거기": {
     "race.async-state": 1
@@ -6760,6 +6987,9 @@
    },
    "거절하거나": {
     "agent.tool-arg-sink": 1
+   },
+   "거절하고": {
+    "abuse.duplicate-benefit": 1
    },
    "거절하는": {
     "agent.arg-flag": 1,
@@ -6822,6 +7052,9 @@
     "validation.fail-open": 1,
     "validation.prefix-suffix": 1
    },
+   "건당": {
+    "abuse.send-flood": 1
+   },
    "건수가": {
     "crypto.weak-hash-integrity": 1
    },
@@ -6841,6 +7074,9 @@
    },
    "걸린": {
     "authz.missing-check": 1
+   },
+   "걸어도": {
+    "abuse.duplicate-benefit": 1
    },
    "검사": {
     "assume.caller-checked": 1,
@@ -6894,6 +7130,7 @@
     "memory.bounds": 1
    },
    "검사를": {
+    "abuse.send-flood": 1,
     "assume.caller-checked": 1,
     "authz.missing-check": 1,
     "memory.bounds": 1,
@@ -7074,6 +7311,10 @@
     "assume.procedure": 1
    },
    "것": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -7204,6 +7445,7 @@
     "xss.sanitizer-bypass": 1
    },
    "것은": {
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.generated-output": 1,
     "assume.caller-checked": 1,
@@ -7256,6 +7498,9 @@
    "것처럼": {
     "xxe.indirect": 5
    },
+   "게이트웨이": {
+    "abuse.send-flood": 1
+   },
    "게이트웨이가": {
     "assume.identifier-origin": 1,
     "authn.token-verify": 1
@@ -7264,6 +7509,7 @@
     "authz.missing-check": 1
    },
    "격리": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
    },
    "결과": {
@@ -7283,6 +7529,9 @@
     "ssrf.url-parse-diff": 1,
     "validation.order-of-checks": 1,
     "xss.sanitizer-bypass": 1
+   },
+   "결과로": {
+    "abuse.duplicate-benefit": 1
    },
    "결과를": {
     "authn.signature": 1,
@@ -7304,6 +7553,8 @@
     "ssrf.dns-rebinding": 1
    },
    "결제": {
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "assume.order-state": 4,
     "assume.procedure": 1,
     "authz.state-bypass": 4
@@ -7426,6 +7677,7 @@
     "validation.fail-open": 1
    },
    "경로를": {
+    "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.implicit-trust": 1,
@@ -7454,6 +7706,8 @@
     "path.traversal": 1
    },
    "경로에": {
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.transport": 1,
     "config.tls-verify": 1,
     "path.traversal": 1,
@@ -7462,6 +7716,7 @@
     "race.file-toctou": 1
    },
    "경로에서": {
+    "abuse.unlimited-use": 1,
     "authn.identity-source": 3,
     "config.csrf": 1,
     "native.binary-hardening": 1,
@@ -7472,6 +7727,7 @@
     "authz.scope-confusion": 3
    },
    "경로의": {
+    "abuse.guess-limit": 1,
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 1,
     "path.include": 1,
@@ -7479,6 +7735,8 @@
     "validation.fail-open": 1
    },
    "경우": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "agent.tool-arg-sink": 1,
     "assume.uniqueness": 1,
     "authn.signature": 1,
@@ -7541,6 +7799,10 @@
    "계산한": {
     "assume.procedure": 1
    },
+   "계속": {
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1
+   },
    "계속한다": {
     "memory.unchecked-return": 1
    },
@@ -7549,12 +7811,19 @@
     "redirect.host-header": 1
    },
    "계정": {
+    "abuse.guess-limit": 4,
     "assume.indistinguishable": 1,
     "authn.recovery": 1,
     "logic.info-exposure": 1
    },
+   "계정별": {
+    "abuse.send-flood": 1
+   },
    "계정에": {
     "authn.recovery": 1
+   },
+   "계정을": {
+    "abuse.guess-limit": 1
    },
    "계정의": {
     "authn.recovery": 1
@@ -7562,8 +7831,14 @@
    "계정이면": {
     "assume.indistinguishable": 1
    },
+   "계정인지": {
+    "abuse.send-flood": 1
+   },
    "계층에서": {
     "logic.graphql": 1
+   },
+   "고객에게": {
+    "abuse.send-flood": 1
    },
    "고른": {
     "cmdi.shell-string": 1,
@@ -7659,6 +7934,7 @@
     "memory.bounds": 1
    },
    "공개": {
+    "abuse.unlimited-use": 1,
     "assume.caller-checked": 4,
     "assume.indistinguishable": 1,
     "assume.procedure": 1,
@@ -7676,6 +7952,7 @@
     "assume.indistinguishable": 1
    },
    "공격": {
+    "abuse.send-flood": 1,
     "authn.signature": 3,
     "xxe.partial-hardening": 1
    },
@@ -7689,6 +7966,7 @@
     "redirect.host-header": 1
    },
    "공격자가": {
+    "abuse.guess-limit": 1,
     "crypto.timing-compare": 1,
     "crypto.weak-hash-integrity": 1,
     "crypto.weak-random": 1,
@@ -7744,6 +8022,12 @@
     "ssrf.dns-rebinding": 1,
     "xss.file-content": 1
    },
+   "과금": {
+    "abuse.send-flood": 3
+   },
+   "과금되는": {
+    "abuse.send-flood": 1
+   },
    "과다": {
     "logic.info-exposure": 3
    },
@@ -7784,6 +8068,7 @@
     "crypto.mode-and-key": 5
    },
    "관리자": {
+    "abuse.send-flood": 1,
     "authz.idor": 1
    },
    "관리자가": {
@@ -7816,6 +8101,9 @@
    "관행으로": {
     "assume.procedure": 1
    },
+   "괴롭힘": {
+    "abuse.send-flood": 1
+   },
    "교차": {
     "authz.scope-confusion": 1
    },
@@ -7845,6 +8133,10 @@
     "assume.indistinguishable": 5
    },
    "구분": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -8044,11 +8336,17 @@
    "구현과": {
     "assume.procedure": 1
    },
+   "구현은": {
+    "abuse.guess-limit": 1
+   },
    "구현의": {
     "deser.polymorphic": 1
    },
    "구현인가": {
     "xss.sanitizer-bypass": 1
+   },
+   "구현한": {
+    "abuse.send-flood": 1
    },
    "군데만": {
     "validation.incomplete-fix": 5
@@ -8060,6 +8358,7 @@
     "assume.procedure": 1
    },
    "권한": {
+    "abuse.send-flood": 1,
     "assume.indistinguishable": 1,
     "assume.permission-implies": 4,
     "assume.scope-level": 1,
@@ -8158,6 +8457,10 @@
     "logic.numeric-rules": 5
    },
    "그": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -8308,11 +8611,13 @@
     "assume.permission-implies": 1
    },
    "근거": {
+    "abuse.send-flood": 1,
     "authn.identity-source": 1,
     "logic.trust-of-client": 1,
     "race.check-then-act": 1
    },
    "근거가": {
+    "abuse.send-flood": 1,
     "race.check-then-act": 1
    },
    "근거를": {
@@ -8332,10 +8637,14 @@
     "assume.indistinguishable": 1
    },
    "금액": {
+    "abuse.unlimited-use": 1,
     "assume.value-meaning": 1,
     "authz.mass-assignment": 1,
     "logic.numeric-rules": 9,
     "logic.trust-of-client": 1
+   },
+   "금액을": {
+    "abuse.unlimited-use": 1
    },
    "금액의": {
     "logic.numeric-rules": 1
@@ -8346,6 +8655,9 @@
    },
    "금지어가": {
     "validation.prefix-suffix": 1
+   },
+   "기간": {
+    "abuse.unlimited-use": 1
    },
    "기계": {
     "assume.order-state": 4
@@ -8361,6 +8673,9 @@
    },
    "기능만": {
     "xxe.partial-hardening": 3
+   },
+   "기능은": {
+    "abuse.send-flood": 1
    },
    "기능을": {
     "code.jndi-lookup": 1
@@ -8386,12 +8701,23 @@
     "sqli.nosql-operator": 1
    },
    "기록": {
+    "abuse.unlimited-use": 1,
     "sqli.second-order": 1
+   },
+   "기록보다": {
+    "abuse.duplicate-benefit": 1
    },
    "기록에": {
     "validation.incomplete-fix": 1
    },
+   "기록을": {
+    "abuse.unlimited-use": 1
+   },
+   "기록하고": {
+    "abuse.duplicate-benefit": 1
+   },
    "기록하는": {
+    "abuse.unlimited-use": 1,
     "authz.state-bypass": 1,
     "sqli.second-order": 1
    },
@@ -8406,6 +8732,7 @@
     "xss.sanitizer-bypass": 1
    },
    "기본": {
+    "abuse.duplicate-benefit": 1,
     "config.debug-exposure": 1,
     "config.secrets": 4,
     "config.tls-verify": 1,
@@ -8458,6 +8785,7 @@
     "authn.session": 1
    },
    "기준": {
+    "abuse.send-flood": 1,
     "agent.confinement": 3,
     "authn.identity-source": 1,
     "path.traversal": 6,
@@ -8481,6 +8809,9 @@
    "기준을": {
     "redirect.local-check": 1
    },
+   "기준이": {
+    "abuse.send-flood": 1
+   },
    "기준인지": {
     "path.symlink": 1,
     "path.upload": 1,
@@ -8492,6 +8823,9 @@
    },
    "길게": {
     "dos.redos": 1
+   },
+   "길고": {
+    "abuse.guess-limit": 1
    },
    "길이": {
     "assume.indistinguishable": 1,
@@ -8714,6 +9048,9 @@
    "나감": {
     "agent.transport": 1
    },
+   "나기": {
+    "abuse.duplicate-benefit": 1
+   },
    "나눠": {
     "path.upload": 1
    },
@@ -8788,6 +9125,7 @@
     "crypto.mode-and-key": 1
    },
    "난수": {
+    "abuse.guess-limit": 1,
     "authn.recovery": 1,
     "crypto.weak-random": 6
    },
@@ -8809,7 +9147,11 @@
    "남기는가": {
     "agent.generated-output": 1
    },
+   "남기지": {
+    "abuse.unlimited-use": 1
+   },
    "남긴다": {
+    "abuse.send-flood": 1,
     "xxe.default-parser": 1
    },
    "남는": {
@@ -8832,6 +9174,8 @@
     "memory.bounds": 1
    },
    "남의": {
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "agent.transport": 1,
     "assume.scope-level": 1,
     "assume.uniqueness": 1,
@@ -8842,6 +9186,7 @@
     "assume.uniqueness": 1
    },
    "낮다": {
+    "abuse.guess-limit": 1,
     "agent.generated-output": 1,
     "crypto.timing-compare": 1
    },
@@ -8856,6 +9201,7 @@
     "native.download-exec": 1
    },
    "낮춘다": {
+    "abuse.send-flood": 1,
     "authn.signature": 1,
     "config.tls-verify": 1,
     "crypto.mode-and-key": 1,
@@ -8975,6 +9321,7 @@
     "validation.order-of-checks": 1
    },
    "내용에": {
+    "abuse.send-flood": 1,
     "agent.tool-arg-sink": 1
    },
    "내용을": {
@@ -9227,6 +9574,9 @@
    "누적": {
     "logic.numeric-rules": 1
    },
+   "누적되는지": {
+    "abuse.unlimited-use": 1
+   },
    "누적량을": {
     "dos.decompression": 1
    },
@@ -9244,6 +9594,7 @@
     "validation.type-confusion": 1
    },
    "는": {
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "assume.caller-checked": 1,
     "assume.procedure": 1,
@@ -9312,6 +9663,7 @@
     "assume.indistinguishable": 1
    },
    "다른": {
+    "abuse.send-flood": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
     "agent.implicit-trust": 1,
@@ -9355,6 +9707,10 @@
     "xxe.partial-hardening": 1
    },
    "다수": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -9405,6 +9761,7 @@
     "redirect.header-injection": 1
    },
    "다시": {
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "authn.signature": 1,
     "cmdi.template-to-shell": 1,
@@ -9432,6 +9789,7 @@
     "xss.wrong-context": 1
    },
    "다음을": {
+    "abuse.unlimited-use": 1,
     "assume.value-meaning": 1
    },
    "다이얼": {
@@ -9449,6 +9807,9 @@
    },
    "다형성": {
     "deser.polymorphic": 4
+   },
+   "다회용으로": {
+    "abuse.unlimited-use": 1
    },
    "단": {
     "path.traversal": 1,
@@ -9551,6 +9912,9 @@
     "authz.idor": 1
    },
    "답하라": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "authn.identity-source": 1,
     "authn.recovery": 1,
     "authn.session": 1,
@@ -9622,6 +9986,7 @@
     "agent.transport": 1
    },
    "닿는지": {
+    "abuse.send-flood": 1,
     "assume.caller-checked": 1,
     "dos.unbounded-size": 1
    },
@@ -9644,6 +10009,9 @@
     "validation.regex-anchor": 1,
     "validation.type-confusion": 3
    },
+   "대기": {
+    "abuse.send-flood": 1
+   },
    "대량": {
     "authz.mass-assignment": 3,
     "validation.incomplete-fix": 1
@@ -9664,6 +10032,7 @@
     "memory.unchecked-return": 1
    },
    "대상": {
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 3,
     "agent.confinement": 1,
     "assume.indistinguishable": 1,
@@ -9694,6 +10063,9 @@
    "대상만": {
     "assume.uniqueness": 1
    },
+   "대상별인가": {
+    "abuse.guess-limit": 1
+   },
    "대상에": {
     "assume.order-state": 1,
     "assume.permission-implies": 1,
@@ -9712,6 +10084,7 @@
     "assume.procedure": 1
    },
    "대상이": {
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "assume.scope-level": 1,
     "assume.uniqueness": 1,
@@ -9778,12 +10151,16 @@
     "xxe.partial-hardening": 1
    },
    "대입": {
+    "abuse.guess-limit": 7,
     "authz.mass-assignment": 1,
     "validation.check-use-mismatch": 1
    },
    "대입이": {
     "deser.polymorphic": 1,
     "path.traversal": 1
+   },
+   "대입하면": {
+    "abuse.guess-limit": 1
    },
    "대조": {
     "logic.trust-of-client": 1,
@@ -9891,6 +10268,7 @@
     "agent.arg-flag": 1
    },
    "데": {
+    "abuse.guess-limit": 1,
     "assume.identifier-origin": 1,
     "crypto.weak-random": 1
    },
@@ -10024,9 +10402,11 @@
     "ssrf.no-guard": 1
    },
    "동시": {
+    "abuse.duplicate-benefit": 8,
     "race.check-then-act": 1
    },
    "동시에": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
    },
    "동안": {
@@ -10064,6 +10444,7 @@
     "ssrf.path-injection": 1
    },
    "동작이": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
    },
    "동작하는지": {
@@ -10113,6 +10494,9 @@
    "되돌려": {
     "config.cors": 1
    },
+   "되돌려지는지": {
+    "abuse.duplicate-benefit": 1
+   },
    "되살리는지": {
     "redirect.local-check": 1
    },
@@ -10148,6 +10532,8 @@
     "memory.unchecked-return": 1
    },
    "두": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "assume.caller-checked": 3,
     "assume.order-state": 1,
@@ -10185,6 +10571,9 @@
     "assume.uniqueness": 1
    },
    "뒤": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "assume.scope-level": 1,
     "cmdi.template-to-shell": 1,
@@ -10201,6 +10590,7 @@
     "agent.arg-flag": 1
    },
    "뒤에": {
+    "abuse.duplicate-benefit": 1,
     "assume.identifier-origin": 1,
     "authn.session": 1,
     "cmdi.argument": 1,
@@ -10279,6 +10669,7 @@
     "ssrf.ip-encoding": 1
    },
    "들어": {
+    "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "validation.prefix-suffix": 1
    },
@@ -10313,6 +10704,9 @@
     "sqli.identifier": 1,
     "sqli.nosql-operator": 1,
     "ssrf.path-injection": 1
+   },
+   "들어가는가": {
+    "abuse.send-flood": 1
    },
    "들어가는지": {
     "agent.arg-flag": 1,
@@ -10350,6 +10744,9 @@
    "들어감": {
     "agent.generated-output": 1
    },
+   "들어라": {
+    "abuse.duplicate-benefit": 1
+   },
    "들어온다": {
     "validation.type-confusion": 1
    },
@@ -10382,6 +10779,9 @@
     "xss.raw-output": 1
    },
    "등록": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.tool-arg-sink": 1,
     "authz.missing-check": 1,
     "config.debug-exposure": 1
@@ -10462,6 +10862,7 @@
     "ssrf.no-guard": 1
    },
    "따로": {
+    "abuse.duplicate-benefit": 1,
     "deser.allowlist": 1,
     "validation.order-of-checks": 1
    },
@@ -10481,6 +10882,9 @@
     "sqli.escape-insufficient": 1
    },
    "때": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
     "agent.tool-arg-sink": 1,
@@ -10530,6 +10934,7 @@
     "validation.order-of-checks": 1
    },
    "때와": {
+    "abuse.unlimited-use": 1,
     "logic.numeric-rules": 1,
     "native.shell-quoting": 1
    },
@@ -10556,6 +10961,7 @@
     "sqli.escape-insufficient": 1
    },
    "또는": {
+    "abuse.duplicate-benefit": 1,
     "assume.procedure": 1,
     "assume.uniqueness": 1,
     "authn.recovery": 1,
@@ -10617,6 +11023,9 @@
    },
    "라이브러리인지": {
     "validation.check-use-mismatch": 1
+   },
+   "락": {
+    "abuse.duplicate-benefit": 1
    },
    "래퍼": {
     "memory.format-string": 1,
@@ -10719,6 +11128,8 @@
     "config.secrets": 3
    },
    "로그인": {
+    "abuse.guess-limit": 3,
+    "abuse.send-flood": 1,
     "assume.indistinguishable": 3,
     "authn.session": 1,
     "authz.idor": 1,
@@ -10782,6 +11193,7 @@
     "dos.decompression": 1
    },
    "를": {
+    "abuse.guess-limit": 1,
     "agent.arg-flag": 1,
     "agent.generated-output": 1,
     "agent.tool-arg-sink": 1,
@@ -10910,7 +11322,11 @@
    "마다": {
     "agent.tool-arg-sink": 1
    },
+   "마이그레이션": {
+    "abuse.duplicate-benefit": 1
+   },
    "마지막": {
+    "abuse.send-flood": 1,
     "path.symlink": 1,
     "path.upload": 1,
     "race.check-then-act": 1
@@ -10935,6 +11351,7 @@
     "xss.sanitizer-bypass": 1
    },
    "막는": {
+    "abuse.duplicate-benefit": 1,
     "authz.missing-check": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -10958,6 +11375,7 @@
     "race.check-then-act": 1
    },
    "막지": {
+    "abuse.duplicate-benefit": 1,
     "logic.prototype-pollution": 1
    },
    "막히는지": {
@@ -11048,7 +11466,11 @@
     "authn.token-verify": 4
    },
    "만료된": {
+    "abuse.unlimited-use": 1,
     "authn.token-verify": 1
+   },
+   "만료만": {
+    "abuse.guess-limit": 1
    },
    "만료와": {
     "authn.recovery": 1
@@ -11086,6 +11508,9 @@
    },
    "맞는가": {
     "crypto.weak-hash-integrity": 1
+   },
+   "맞는다": {
+    "abuse.guess-limit": 1
    },
    "맞다": {
     "assume.procedure": 1
@@ -11163,6 +11588,7 @@
     "code.reflection": 1
    },
    "먼저": {
+    "abuse.duplicate-benefit": 1,
     "agent.arg-flag": 1,
     "assume.order-state": 1,
     "assume.procedure": 1,
@@ -11206,6 +11632,7 @@
     "validation.partial-coverage": 1
    },
    "메시지": {
+    "abuse.send-flood": 1,
     "agent.implicit-trust": 1,
     "assume.indistinguishable": 3,
     "authn.signature": 1,
@@ -11233,6 +11660,7 @@
     "xss.raw-output": 1
    },
    "메일": {
+    "abuse.send-flood": 12,
     "assume.indistinguishable": 1,
     "redirect.header-injection": 4,
     "redirect.host-header": 1
@@ -11257,6 +11685,7 @@
     "assume.scope-level": 3
    },
    "멱등": {
+    "abuse.duplicate-benefit": 3,
     "assume.order-state": 3,
     "race.check-then-act": 4
    },
@@ -11315,6 +11744,9 @@
    "명시적으로": {
     "config.tls-verify": 1
    },
+   "명은": {
+    "abuse.duplicate-benefit": 1
+   },
    "모델": {
     "authz.mass-assignment": 1,
     "deser.config-objects": 9,
@@ -11337,6 +11769,9 @@
     "agent.tool-arg-sink": 1
    },
    "모두": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "config.tls-verify": 1,
     "deser.allowlist": 1,
     "dos.unbounded-size": 1,
@@ -11393,6 +11828,9 @@
     "native.privileged-files": 1,
     "race.check-then-act": 1,
     "ssrf.ip-encoding": 1
+   },
+   "모양과": {
+    "abuse.duplicate-benefit": 1
    },
    "목록": {
     "agent.arg-flag": 1,
@@ -11473,6 +11911,9 @@
    "못하면": {
     "assume.procedure": 1
    },
+   "못한다": {
+    "abuse.duplicate-benefit": 1
+   },
    "무결성": {
     "crypto.mode-and-key": 1,
     "crypto.weak-hash-integrity": 6,
@@ -11505,6 +11946,7 @@
     "crypto.weak-random": 1
    },
    "무슨": {
+    "abuse.duplicate-benefit": 1,
     "authz.idor": 1
    },
    "무시": {
@@ -11535,6 +11977,10 @@
     "path.zip-slip": 1,
     "validation.order-of-checks": 1
    },
+   "무엇인가": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1
+   },
    "무엇인지": {
     "agent.generated-output": 1,
     "crypto.timing-compare": 1,
@@ -11545,10 +11991,14 @@
     "path.upload": 1
    },
    "무제한": {
+    "abuse.unlimited-use": 3,
     "dos.unbounded-size": 3
    },
    "무조건인지": {
     "config.tls-verify": 1
+   },
+   "무차별": {
+    "abuse.guess-limit": 3
    },
    "무한": {
     "dos.algorithmic": 4
@@ -11579,6 +12029,10 @@
    },
    "묶이지": {
     "authz.idor": 1
+   },
+   "문구": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1
    },
    "문구처럼": {
     "code.ssti": 1
@@ -11635,6 +12089,8 @@
     "authn.signature": 1
    },
    "문자": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 9,
     "agent.generated-output": 1,
     "crypto.weak-random": 1,
     "memory.bounds": 1,
@@ -11743,6 +12199,7 @@
     "assume.procedure": 1
    },
    "문장으로": {
+    "abuse.duplicate-benefit": 1,
     "assume.permission-implies": 1
    },
    "문제": {
@@ -11778,6 +12235,7 @@
     "sqli.identifier": 1
    },
    "미들웨어": {
+    "abuse.send-flood": 1,
     "agent.transport": 1,
     "authz.missing-check": 4,
     "config.csrf": 1
@@ -11879,6 +12337,7 @@
     "assume.order-state": 1
    },
    "바꾸는": {
+    "abuse.duplicate-benefit": 1,
     "agent.tool-arg-sink": 1,
     "assume.identifier-origin": 1,
     "assume.order-state": 1,
@@ -11891,6 +12350,7 @@
     "xxe.indirect": 1
    },
    "바꾸면": {
+    "abuse.send-flood": 1,
     "authz.mass-assignment": 1,
     "path.symlink": 1
    },
@@ -11909,6 +12369,7 @@
     "xss.wrong-context": 1
    },
    "바꿔": {
+    "abuse.guess-limit": 1,
     "assume.identifier-origin": 1,
     "logic.trust-of-client": 1
    },
@@ -11988,6 +12449,7 @@
     "crypto.mode-and-key": 1
    },
    "밖": {
+    "abuse.send-flood": 1,
     "agent.confinement": 1,
     "memory.bounds": 6
    },
@@ -12012,10 +12474,15 @@
    "반대": {
     "validation.check-use-mismatch": 1
    },
+   "반대로": {
+    "abuse.guess-limit": 1
+   },
    "반드시": {
     "authn.identity-source": 1
    },
    "반복": {
+    "abuse.send-flood": 6,
+    "abuse.unlimited-use": 1,
     "crypto.password-storage": 4,
     "crypto.timing-compare": 1,
     "dos.algorithmic": 4,
@@ -12083,6 +12550,7 @@
     "race.file-toctou": 1
    },
    "받는다": {
+    "abuse.duplicate-benefit": 5,
     "authn.signature": 1,
     "native.download-exec": 1
    },
@@ -12136,9 +12604,22 @@
    "발급한": {
     "authz.state-bypass": 1
    },
+   "발생시킨다": {
+    "abuse.send-flood": 1
+   },
    "발송": {
+    "abuse.send-flood": 4,
     "assume.indistinguishable": 1,
     "redirect.header-injection": 1
+   },
+   "발송되는지를": {
+    "abuse.send-flood": 1
+   },
+   "발송은": {
+    "abuse.send-flood": 1
+   },
+   "발송한다": {
+    "abuse.send-flood": 5
    },
    "밝혀라": {
     "cmdi.argument": 1,
@@ -12324,6 +12805,8 @@
     "memory.bounds": 1
    },
    "번": {
+    "abuse.duplicate-benefit": 6,
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 6,
@@ -12540,6 +13023,9 @@
     "dos.redos": 1,
     "xss.file-content": 1
    },
+   "별인가": {
+    "abuse.guess-limit": 1
+   },
    "별칭": {
     "logic.graphql": 1,
     "validation.incomplete-denylist": 1
@@ -12560,6 +13046,7 @@
     "logic.prototype-pollution": 1
    },
    "보고": {
+    "abuse.duplicate-benefit": 1,
     "agent.implicit-trust": 1,
     "validation.partial-coverage": 1,
     "validation.prefix-suffix": 5
@@ -12602,6 +13089,7 @@
     "authn.signature": 1
    },
    "보내면": {
+    "abuse.duplicate-benefit": 1,
     "assume.order-state": 1,
     "assume.scope-level": 1,
     "logic.numeric-rules": 1,
@@ -12618,6 +13106,7 @@
     "xss.file-content": 1
    },
    "보낸다": {
+    "abuse.send-flood": 1,
     "redirect.open": 1
    },
    "보낼": {
@@ -12628,6 +13117,7 @@
     "assume.identifier-origin": 1
    },
    "보냈을": {
+    "abuse.unlimited-use": 1,
     "assume.identifier-origin": 1,
     "authn.identity-source": 1,
     "authz.scope-confusion": 1,
@@ -12648,6 +13138,9 @@
    },
    "보면": {
     "agent.tool-arg-sink": 1
+   },
+   "보상": {
+    "abuse.duplicate-benefit": 1
    },
    "보안": {
     "code.eval": 1,
@@ -12675,6 +13168,7 @@
     "xxe.indirect": 5
    },
    "보이지": {
+    "abuse.send-flood": 1,
     "xxe.indirect": 1
    },
    "보이지만": {
@@ -12723,6 +13217,9 @@
    },
    "보호하려": {
     "xxe.partial-hardening": 1
+   },
+   "복구": {
+    "abuse.unlimited-use": 1
    },
    "복사": {
     "authz.mass-assignment": 4,
@@ -12829,10 +13326,20 @@
    "본문이나": {
     "sqli.nosql-operator": 1
    },
+   "본인": {
+    "abuse.send-flood": 1
+   },
+   "본인의": {
+    "abuse.send-flood": 1
+   },
    "본인이": {
     "agent.tool-arg-sink": 1
    },
    "볼": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -12949,6 +13456,7 @@
     "assume.procedure": 1
    },
    "봐야": {
+    "abuse.duplicate-benefit": 1,
     "agent.generated-output": 1,
     "crypto.mode-and-key": 1,
     "path.traversal": 1
@@ -13001,6 +13509,8 @@
     "validation.regex-anchor": 4
    },
    "부분만": {
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -13048,6 +13558,7 @@
     "validation.regex-anchor": 1
    },
    "부분을": {
+    "abuse.send-flood": 1,
     "code.jndi-lookup": 1,
     "dos.redos": 1,
     "ssrf.no-guard": 1
@@ -13103,6 +13614,9 @@
    "분기하는": {
     "validation.order-of-checks": 1
    },
+   "분기한": {
+    "abuse.duplicate-benefit": 1
+   },
    "분류": {
     "ssrf.ip-encoding": 1
    },
@@ -13121,6 +13635,7 @@
     "path.upload": 1
    },
    "분산": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
    },
    "분석": {
@@ -13194,6 +13709,7 @@
     "assume.order-state": 1
    },
    "불변": {
+    "abuse.duplicate-benefit": 1,
     "deser.allowlist": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1
@@ -13279,6 +13795,8 @@
     "xss.wrong-context": 4
    },
    "비교": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
     "assume.identifier-origin": 1,
     "assume.value-meaning": 1,
     "authn.signature": 9,
@@ -13298,6 +13816,7 @@
     "validation.type-confusion": 1
    },
    "비교가": {
+    "abuse.guess-limit": 1,
     "assume.indistinguishable": 1,
     "assume.value-meaning": 1,
     "authz.idor": 1,
@@ -13339,6 +13858,7 @@
     "crypto.timing-compare": 1
    },
    "비교하는": {
+    "abuse.guess-limit": 1,
     "agent.transport": 1
    },
    "비교하는지": {
@@ -13401,6 +13921,8 @@
     "validation.fail-open": 1
    },
    "비밀번호": {
+    "abuse.guess-limit": 6,
+    "abuse.send-flood": 1,
     "assume.indistinguishable": 4,
     "assume.value-meaning": 1,
     "authn.recovery": 8,
@@ -13449,6 +13971,9 @@
    },
    "비용은": {
     "dos.algorithmic": 1
+   },
+   "비용을": {
+    "abuse.send-flood": 1
    },
    "비용의": {
     "dos.unbounded-size": 1
@@ -13556,10 +14081,17 @@
    "사람에게": {
     "agent.generated-output": 1
    },
+   "사람에게도": {
+    "abuse.send-flood": 1
+   },
    "사람의": {
     "xss.raw-output": 1
    },
    "사례": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -13674,6 +14206,8 @@
     "crypto.password-storage": 1
    },
    "사용": {
+    "abuse.duplicate-benefit": 3,
+    "abuse.unlimited-use": 12,
     "assume.order-state": 1,
     "authn.recovery": 1,
     "cmdi.shell-string": 1,
@@ -13715,6 +14249,8 @@
     "validation.check-use-mismatch": 1
    },
    "사용자": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
     "agent.implicit-trust": 1,
     "agent.tool-arg-sink": 1,
     "assume.identifier-origin": 1,
@@ -13760,6 +14296,7 @@
     "race.async-state": 1
    },
    "사용자별": {
+    "abuse.unlimited-use": 1,
     "crypto.password-storage": 1
    },
    "사용자별로": {
@@ -13769,6 +14306,7 @@
     "path.upload": 1
    },
    "사용자의": {
+    "abuse.send-flood": 1,
     "assume.scope-level": 1,
     "authn.recovery": 1,
     "authz.idor": 1,
@@ -13782,9 +14320,21 @@
    "사용하는": {
     "redirect.header-injection": 1
    },
+   "사용했는지": {
+    "abuse.duplicate-benefit": 1
+   },
+   "사용했다고": {
+    "abuse.unlimited-use": 1
+   },
+   "사용했다는": {
+    "abuse.unlimited-use": 1
+   },
    "사이": {
     "race.file-toctou": 6,
     "ssrf.dns-rebinding": 1
+   },
+   "사이를": {
+    "abuse.duplicate-benefit": 1
    },
    "사이에": {
     "assume.indistinguishable": 1,
@@ -13807,6 +14357,7 @@
     "redirect.open": 1
    },
    "삭제": {
+    "abuse.unlimited-use": 1,
     "assume.permission-implies": 1,
     "authz.missing-check": 1,
     "path.zip-slip": 1
@@ -13919,6 +14470,7 @@
     "assume.order-state": 1
    },
    "상태를": {
+    "abuse.duplicate-benefit": 1,
     "assume.order-state": 1,
     "authz.state-bypass": 1,
     "config.csrf": 1,
@@ -13940,7 +14492,14 @@
    "상품": {
     "authz.idor": 1
    },
+   "상품권": {
+    "abuse.unlimited-use": 4
+   },
+   "상품에도": {
+    "abuse.unlimited-use": 1
+   },
    "상한": {
+    "abuse.send-flood": 1,
     "dos.decompression": 1,
     "dos.unbounded-size": 1,
     "logic.numeric-rules": 1,
@@ -14142,6 +14701,7 @@
     "agent.transport": 6
    },
    "서비스": {
+    "abuse.send-flood": 1,
     "native.binary-hardening": 1,
     "native.privileged-files": 3,
     "redirect.header-injection": 1,
@@ -14181,16 +14741,23 @@
     "code.ssti": 1
    },
    "선언": {
+    "abuse.duplicate-benefit": 1,
     "authz.mass-assignment": 1
    },
    "선언된": {
     "dos.decompression": 1
+   },
+   "선언을": {
+    "abuse.duplicate-benefit": 1
    },
    "선언한": {
     "dos.decompression": 1
    },
    "선점": {
     "assume.uniqueness": 3
+   },
+   "선착순": {
+    "abuse.duplicate-benefit": 4
    },
    "선택": {
     "path.include": 1,
@@ -14200,6 +14767,7 @@
     "dos.redos": 1
    },
    "설계된": {
+    "abuse.unlimited-use": 1,
     "agent.tool-arg-sink": 1
    },
    "설계상": {
@@ -14211,6 +14779,7 @@
     "agent.implicit-trust": 1
    },
    "설명하라": {
+    "abuse.duplicate-benefit": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "deser.polymorphic": 1,
@@ -14218,6 +14787,7 @@
     "validation.check-use-mismatch": 1
    },
    "설정": {
+    "abuse.send-flood": 1,
     "agent.confinement": 1,
     "agent.generated-output": 9,
     "agent.implicit-trust": 4,
@@ -14339,6 +14909,7 @@
     "native.download-exec": 5
    },
    "성공": {
+    "abuse.guess-limit": 1,
     "authn.session": 1
    },
    "성공했을": {
@@ -14353,10 +14924,14 @@
    "세그먼트에": {
     "ssrf.path-injection": 1
    },
+   "세는가": {
+    "abuse.guess-limit": 1
+   },
    "세는지": {
     "validation.fail-open": 1
    },
    "세션": {
+    "abuse.guess-limit": 1,
     "agent.transport": 4,
     "assume.identifier-origin": 4,
     "authn.session": 9,
@@ -14380,6 +14955,9 @@
    },
    "세션의": {
     "assume.identifier-origin": 1
+   },
+   "세션이나": {
+    "abuse.guess-limit": 1
    },
    "세터": {
     "deser.polymorphic": 1
@@ -14446,6 +15024,7 @@
     "memory.lifetime": 1
    },
    "소유자": {
+    "abuse.unlimited-use": 4,
     "assume.scope-level": 3,
     "authz.idor": 4,
     "authz.mass-assignment": 1,
@@ -14459,6 +15038,7 @@
     "native.privileged-files": 5
    },
    "소유자를": {
+    "abuse.unlimited-use": 1,
     "assume.procedure": 1
    },
    "소유자와": {
@@ -14518,6 +15098,7 @@
     "crypto.password-storage": 1
    },
    "수": {
+    "abuse.guess-limit": 1,
     "agent.arg-flag": 1,
     "agent.tool-arg-sink": 1,
     "agent.transport": 1,
@@ -14592,6 +15173,8 @@
     "authn.signature": 1
    },
    "수량": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "assume.value-meaning": 1,
     "logic.numeric-rules": 9
    },
@@ -14616,6 +15199,27 @@
    },
    "수신기라면": {
     "xss.dom": 1
+   },
+   "수신자가": {
+    "abuse.send-flood": 1
+   },
+   "수신자를": {
+    "abuse.send-flood": 1
+   },
+   "수신자만": {
+    "abuse.send-flood": 1
+   },
+   "수신자별": {
+    "abuse.send-flood": 1
+   },
+   "수신자에게": {
+    "abuse.send-flood": 1
+   },
+   "수신자와": {
+    "abuse.send-flood": 1
+   },
+   "수신자인지": {
+    "abuse.send-flood": 1
    },
    "수와": {
     "dos.decompression": 1,
@@ -14646,6 +15250,9 @@
    "수준과": {
     "config.secrets": 1
    },
+   "수준에서는": {
+    "abuse.duplicate-benefit": 1
+   },
    "수준으로": {
     "assume.procedure": 1
    },
@@ -14668,6 +15275,7 @@
     "validation.order-of-checks": 1
    },
    "순서대로": {
+    "abuse.duplicate-benefit": 1,
     "authz.state-bypass": 1,
     "cmdi.template-to-shell": 1,
     "crypto.password-storage": 1,
@@ -14758,6 +15366,7 @@
     "native.ci-pipeline": 1
    },
    "스키마": {
+    "abuse.duplicate-benefit": 1,
     "assume.value-meaning": 1,
     "logic.graphql": 1,
     "sqli.nosql-operator": 1,
@@ -14768,6 +15377,9 @@
    },
    "스키마로": {
     "validation.type-confusion": 1
+   },
+   "스키마의": {
+    "abuse.duplicate-benefit": 1
    },
    "스킴": {
     "code.jndi-lookup": 1,
@@ -14798,6 +15410,9 @@
    "스택이": {
     "logic.info-exposure": 1
    },
+   "스터핑": {
+    "abuse.guess-limit": 3
+   },
    "스트리밍으로": {
     "dos.decompression": 1
    },
@@ -14806,6 +15421,9 @@
    },
    "스트림을": {
     "xxe.default-parser": 1
+   },
+   "스팸": {
+    "abuse.send-flood": 1
    },
    "슬래시를": {
     "validation.incomplete-denylist": 1
@@ -14821,6 +15439,9 @@
     "agent.implicit-trust": 5
    },
    "시": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "agent.implicit-trust": 1,
     "authn.session": 1,
     "authn.token-verify": 1,
@@ -14841,10 +15462,13 @@
     "xxe.partial-hardening": 1
    },
    "시각": {
+    "abuse.send-flood": 1,
     "path.zip-slip": 1,
     "race.check-then-act": 1
    },
    "시간": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
     "assume.indistinguishable": 4,
     "authn.recovery": 1,
     "authn.signature": 4,
@@ -14869,6 +15493,7 @@
     "authn.signature": 1
    },
    "시도": {
+    "abuse.guess-limit": 8,
     "authn.recovery": 1,
     "crypto.timing-compare": 1,
     "crypto.weak-random": 1
@@ -14877,6 +15502,7 @@
     "logic.graphql": 1
    },
    "시도할": {
+    "abuse.guess-limit": 1,
     "crypto.timing-compare": 1
    },
    "시드": {
@@ -14889,6 +15515,9 @@
    },
    "시스템에": {
     "path.zip-slip": 1
+   },
+   "시인가": {
+    "abuse.unlimited-use": 1
    },
    "시작": {
     "agent.implicit-trust": 1,
@@ -14916,6 +15545,7 @@
     "cmdi.argument": 1
    },
    "시점": {
+    "abuse.unlimited-use": 1,
     "code.reflection": 1
    },
    "시점에는": {
@@ -15061,6 +15691,7 @@
     "crypto.timing-compare": 1
    },
    "실패": {
+    "abuse.guess-limit": 4,
     "assume.indistinguishable": 1,
     "authn.recovery": 1,
     "authn.token-verify": 1,
@@ -15095,6 +15726,9 @@
    "실패한": {
     "assume.indistinguishable": 5
    },
+   "실패했을": {
+    "abuse.guess-limit": 1
+   },
    "실행": {
     "agent.generated-output": 1,
     "agent.implicit-trust": 5,
@@ -15124,6 +15758,7 @@
     "native.ci-pipeline": 1
    },
    "실행되는": {
+    "abuse.guess-limit": 1,
     "authz.missing-check": 1,
     "cmdi.shell-string": 1,
     "native.privileged-files": 1,
@@ -15135,6 +15770,9 @@
    },
    "실행되어": {
     "deser.native": 1
+   },
+   "실행된": {
+    "abuse.duplicate-benefit": 1
    },
    "실행된다": {
     "cmdi.env-and-path": 1,
@@ -15219,6 +15857,9 @@
    "써도": {
     "agent.arg-flag": 5
    },
+   "쏟아붓거나": {
+    "abuse.send-flood": 1
+   },
    "쓰거나": {
     "agent.arg-flag": 1,
     "memory.lifetime": 1
@@ -15231,6 +15872,7 @@
     "xss.sanitizer-bypass": 1
    },
    "쓰기": {
+    "abuse.duplicate-benefit": 4,
     "agent.generated-output": 3,
     "assume.permission-implies": 1,
     "cmdi.argument": 1,
@@ -15240,6 +15882,9 @@
     "native.privileged-files": 3,
     "path.traversal": 1,
     "race.file-toctou": 1
+   },
+   "쓰기가": {
+    "abuse.duplicate-benefit": 1
    },
    "쓰기로": {
     "cmdi.argument": 1
@@ -15251,6 +15896,7 @@
     "race.check-then-act": 1
    },
    "쓰는": {
+    "abuse.unlimited-use": 1,
     "assume.identifier-origin": 1,
     "assume.order-state": 1,
     "authn.signature": 1,
@@ -15294,6 +15940,9 @@
     "native.download-exec": 1,
     "sqli.escape-insufficient": 1
    },
+   "쓰면서": {
+    "abuse.unlimited-use": 1
+   },
    "쓰였는지": {
     "validation.regex-anchor": 1
    },
@@ -15333,6 +15982,7 @@
     "ssrf.dns-rebinding": 1
    },
    "쓰인다": {
+    "abuse.guess-limit": 1,
     "config.secrets": 1,
     "race.check-then-act": 1
    },
@@ -15356,6 +16006,7 @@
     "ssrf.dns-rebinding": 1
    },
    "쓴다": {
+    "abuse.unlimited-use": 1,
     "assume.caller-checked": 1,
     "assume.procedure": 1,
     "authn.identity-source": 1,
@@ -15416,6 +16067,7 @@
     "crypto.password-storage": 1
    },
    "아닌": {
+    "abuse.unlimited-use": 1,
     "crypto.mode-and-key": 1,
     "memory.format-string": 1
    },
@@ -15437,6 +16089,9 @@
    "아주": {
     "assume.value-meaning": 1,
     "logic.numeric-rules": 1
+   },
+   "아직": {
+    "abuse.duplicate-benefit": 1
    },
    "아카이브": {
     "dos.decompression": 4,
@@ -15485,6 +16140,7 @@
     "ssrf.ip-encoding": 1
    },
    "안에": {
+    "abuse.send-flood": 1,
     "agent.generated-output": 1,
     "assume.caller-checked": 1,
     "assume.procedure": 1,
@@ -15566,6 +16222,7 @@
     "sqli.concat": 1
    },
    "않거나": {
+    "abuse.unlimited-use": 1,
     "deser.allowlist": 1
    },
    "않고": {
@@ -15594,6 +16251,7 @@
     "xxe.partial-hardening": 1
    },
    "않는다": {
+    "abuse.send-flood": 1,
     "agent.confinement": 5,
     "agent.tool-arg-sink": 1,
     "assume.caller-checked": 1,
@@ -15627,6 +16285,8 @@
     "validation.incomplete-denylist": 5
    },
    "않아": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "logic.prototype-pollution": 1,
     "race.check-then-act": 1,
@@ -15643,6 +16303,7 @@
     "path.traversal": 1
    },
    "않은": {
+    "abuse.send-flood": 1,
     "agent.confinement": 1,
     "authn.token-verify": 1,
     "code.reflection": 1,
@@ -15690,6 +16351,9 @@
    },
    "알림": {
     "code.ssti": 1
+   },
+   "알림톡": {
+    "abuse.send-flood": 3
    },
    "알면": {
     "agent.transport": 1
@@ -15855,6 +16519,7 @@
     "xxe.default-parser": 1
    },
    "어디에": {
+    "abuse.guess-limit": 1,
     "crypto.weak-random": 1,
     "path.zip-slip": 1
    },
@@ -15953,6 +16618,7 @@
     "dos.unbounded-size": 1
    },
    "없는": {
+    "abuse.unlimited-use": 1,
     "agent.implicit-trust": 1,
     "assume.caller-checked": 1,
     "assume.indistinguishable": 1,
@@ -15990,6 +16656,7 @@
     "validation.check-use-mismatch": 1
    },
    "없다": {
+    "abuse.guess-limit": 5,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.transport": 1,
@@ -16008,6 +16675,9 @@
     "ssrf.dns-rebinding": 1,
     "xss.dom": 1,
     "xss.wrong-context": 1
+   },
+   "없다고": {
+    "abuse.unlimited-use": 1
    },
    "없다면": {
     "authz.idor": 1,
@@ -16029,6 +16699,7 @@
     "xxe.partial-hardening": 1
    },
    "없으면": {
+    "abuse.duplicate-benefit": 1,
     "agent.arg-flag": 1,
     "agent.transport": 1,
     "assume.procedure": 1,
@@ -16042,6 +16713,7 @@
     "validation.order-of-checks": 1
    },
    "없음": {
+    "abuse.duplicate-benefit": 1,
     "agent.tool-arg-sink": 1,
     "agent.transport": 3,
     "assume.indistinguishable": 1,
@@ -16056,6 +16728,8 @@
     "assume.value-meaning": 1
    },
    "없이": {
+    "abuse.send-flood": 6,
+    "abuse.unlimited-use": 5,
     "agent.arg-flag": 1,
     "agent.generated-output": 1,
     "agent.implicit-trust": 6,
@@ -16085,6 +16759,7 @@
     "cmdi.argument": 5
    },
    "에": {
+    "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.generated-output": 1,
     "agent.tool-arg-sink": 1,
@@ -16156,6 +16831,9 @@
    "엔드포인트": {
     "config.debug-exposure": 1
    },
+   "엔드포인트를": {
+    "abuse.send-flood": 1
+   },
    "엔진": {
     "code.eval": 4,
     "dos.redos": 1
@@ -16174,6 +16852,7 @@
     "dos.redos": 1
    },
    "엔티티": {
+    "abuse.duplicate-benefit": 1,
     "dos.decompression": 4,
     "xxe.default-parser": 4,
     "xxe.indirect": 1,
@@ -16207,6 +16886,7 @@
     "race.file-toctou": 1
    },
    "여러": {
+    "abuse.duplicate-benefit": 6,
     "authz.state-bypass": 1,
     "logic.graphql": 1,
     "path.upload": 1,
@@ -16219,6 +16899,8 @@
     "assume.caller-checked": 1
    },
    "여부": {
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "assume.indistinguishable": 3,
     "authn.recovery": 1,
     "authn.token-verify": 1,
@@ -16240,6 +16922,7 @@
     "deser.config-objects": 1
    },
    "여부를": {
+    "abuse.unlimited-use": 1,
     "redirect.local-check": 1
    },
    "여부만": {
@@ -16419,6 +17102,7 @@
     "authn.signature": 1
    },
    "예": {
+    "abuse.duplicate-benefit": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1
    },
@@ -16435,6 +17119,7 @@
     "xxe.partial-hardening": 4
    },
    "예외가": {
+    "abuse.duplicate-benefit": 1,
     "validation.fail-open": 1
    },
    "예외를": {
@@ -16459,6 +17144,7 @@
     "logic.numeric-rules": 1
    },
    "오는": {
+    "abuse.duplicate-benefit": 1,
     "authz.scope-confusion": 1,
     "code.eval": 1,
     "path.zip-slip": 1
@@ -16500,6 +17186,7 @@
     "agent.implicit-trust": 1
    },
    "오면": {
+    "abuse.duplicate-benefit": 1,
     "logic.prototype-pollution": 1,
     "memory.format-string": 1
    },
@@ -16527,6 +17214,10 @@
     "memory.bounds": 1
    },
    "오탐": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -16730,6 +17421,7 @@
     "native.shell-quoting": 1
    },
    "완료": {
+    "abuse.unlimited-use": 1,
     "assume.order-state": 4,
     "authz.state-bypass": 3,
     "logic.trust-of-client": 1
@@ -16750,6 +17442,7 @@
     "validation.check-use-mismatch": 1
    },
    "외부": {
+    "abuse.duplicate-benefit": 1,
     "agent.arg-flag": 1,
     "agent.tool-arg-sink": 1,
     "assume.caller-checked": 1,
@@ -16864,6 +17557,9 @@
     "agent.generated-output": 1
    },
    "요청": {
+    "abuse.duplicate-benefit": 3,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 4,
     "agent.tool-arg-sink": 6,
     "agent.transport": 1,
     "assume.identifier-origin": 4,
@@ -16922,6 +17618,7 @@
     "logic.trust-of-client": 1
    },
    "요청으로": {
+    "abuse.duplicate-benefit": 5,
     "agent.transport": 1,
     "logic.numeric-rules": 1
    },
@@ -16930,6 +17627,9 @@
     "ssrf.dns-rebinding": 1
    },
    "요청을": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 6,
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1
@@ -16943,6 +17643,8 @@
     "redirect.host-header": 6
    },
    "요청이": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
     "assume.identifier-origin": 1,
     "assume.uniqueness": 1,
     "config.csrf": 1,
@@ -16965,6 +17667,9 @@
    },
    "요청할": {
     "ssrf.dns-rebinding": 1
+   },
+   "요청했을": {
+    "abuse.send-flood": 1
    },
    "용도": {
     "crypto.weak-hash-integrity": 1,
@@ -17004,6 +17709,7 @@
     "validation.incomplete-fix": 4
    },
    "우회되는지": {
+    "abuse.send-flood": 1,
     "code.jndi-lookup": 1,
     "xss.sanitizer-bypass": 1
    },
@@ -17012,6 +17718,7 @@
     "redirect.local-check": 1
    },
    "운영": {
+    "abuse.send-flood": 1,
     "config.debug-exposure": 1,
     "config.tls-verify": 1
    },
@@ -17064,6 +17771,7 @@
     "race.file-toctou": 3
    },
    "원자적이지": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
    },
    "웹": {
@@ -17089,7 +17797,11 @@
     "ssrf.no-guard": 1
    },
    "위반": {
+    "abuse.duplicate-benefit": 1,
     "authn.session": 1
+   },
+   "위반을": {
+    "abuse.duplicate-benefit": 1
    },
    "위조": {
     "authn.identity-source": 1
@@ -17134,6 +17846,7 @@
     "xxe.default-parser": 1
    },
    "위험은": {
+    "abuse.guess-limit": 1,
     "path.upload": 1
    },
    "위험을": {
@@ -17169,6 +17882,8 @@
     "native.privileged-files": 3
    },
    "유무": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
     "authz.missing-check": 1,
     "logic.graphql": 1,
     "native.shell-quoting": 1,
@@ -17181,6 +17896,7 @@
     "race.check-then-act": 1
    },
    "유일": {
+    "abuse.duplicate-benefit": 4,
     "assume.uniqueness": 3,
     "race.check-then-act": 1
    },
@@ -17200,6 +17916,10 @@
     "xxe.default-parser": 1
    },
    "유형": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "authn.session": 1,
     "authz.mass-assignment": 1,
     "code.reflection": 1,
@@ -17228,6 +17948,8 @@
     "xss.raw-output": 1
    },
    "유효": {
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "authn.recovery": 1
    },
    "유효한": {
@@ -17237,6 +17959,7 @@
     "authn.signature": 1
    },
    "으로": {
+    "abuse.send-flood": 1,
     "agent.implicit-trust": 1,
     "agent.tool-arg-sink": 1,
     "authz.mass-assignment": 1,
@@ -17272,6 +17995,9 @@
     "xxe.indirect": 1
    },
    "을": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
     "agent.generated-output": 1,
     "agent.transport": 1,
     "assume.indistinguishable": 1,
@@ -17306,6 +18032,9 @@
     "xxe.indirect": 6,
     "xxe.partial-hardening": 1
    },
+   "음성": {
+    "abuse.send-flood": 1
+   },
    "음수": {
     "assume.value-meaning": 4,
     "dos.unbounded-size": 1,
@@ -17322,6 +18051,7 @@
     "assume.value-meaning": 1
    },
    "응답": {
+    "abuse.guess-limit": 1,
     "agent.generated-output": 1,
     "agent.implicit-trust": 1,
     "assume.indistinguishable": 4,
@@ -17375,6 +18105,7 @@
     "logic.info-exposure": 1
    },
    "의": {
+    "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.transport": 1,
     "assume.uniqueness": 1,
@@ -17421,6 +18152,9 @@
     "config.csrf": 1
    },
    "이": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
     "agent.implicit-trust": 1,
@@ -17531,11 +18265,17 @@
    "이르는": {
     "code.eval": 1
    },
+   "이르면": {
+    "abuse.guess-limit": 1
+   },
    "이른다": {
     "code.jndi-lookup": 1,
     "deser.native": 1,
     "memory.format-string": 1,
     "xxe.default-parser": 1
+   },
+   "이를": {
+    "abuse.duplicate-benefit": 1
    },
    "이름": {
     "agent.arg-flag": 3,
@@ -17635,6 +18375,7 @@
     "validation.incomplete-fix": 1
    },
    "이미": {
+    "abuse.duplicate-benefit": 1,
     "assume.caller-checked": 8,
     "assume.order-state": 1,
     "assume.value-meaning": 1,
@@ -17648,6 +18389,7 @@
     "xxe.indirect": 4
    },
    "이벤트": {
+    "abuse.duplicate-benefit": 9,
     "memory.lifetime": 1,
     "xss.wrong-context": 4
    },
@@ -17655,6 +18397,7 @@
     "native.ci-pipeline": 1
    },
    "이상": {
+    "abuse.guess-limit": 1,
     "dos.redos": 1
    },
    "이상으로": {
@@ -17667,6 +18410,10 @@
     "assume.scope-level": 1
    },
    "이슈": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -17849,6 +18596,7 @@
     "authn.signature": 1
    },
    "이중": {
+    "abuse.duplicate-benefit": 3,
     "cmdi.template-to-shell": 3,
     "memory.lifetime": 5,
     "path.upload": 3,
@@ -17973,6 +18721,8 @@
     "dos.redos": 1
    },
    "인증": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 9,
     "agent.transport": 9,
     "assume.uniqueness": 1,
     "authn.identity-source": 1,
@@ -17992,11 +18742,24 @@
     "validation.order-of-checks": 3,
     "xxe.indirect": 1
    },
+   "인증값": {
+    "abuse.guess-limit": 1
+   },
+   "인증값을": {
+    "abuse.guess-limit": 1
+   },
+   "인증값이": {
+    "abuse.guess-limit": 1
+   },
    "인증과": {
     "config.debug-exposure": 1
    },
    "인증만": {
     "authz.missing-check": 1
+   },
+   "인증번호": {
+    "abuse.guess-limit": 9,
+    "abuse.send-flood": 4
    },
    "인증서": {
     "config.tls-verify": 5
@@ -18016,6 +18779,7 @@
     "config.csrf": 1
    },
    "인지": {
+    "abuse.send-flood": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
     "config.tls-verify": 1,
@@ -18090,6 +18854,7 @@
     "redirect.open": 1
    },
    "일부러": {
+    "abuse.guess-limit": 1,
     "validation.fail-open": 1
    },
    "일부만": {
@@ -18110,6 +18875,7 @@
     "memory.integer": 1
    },
    "일어나는지": {
+    "abuse.duplicate-benefit": 1,
     "authz.idor": 1
    },
    "일어난다": {
@@ -18119,6 +18885,7 @@
     "code.reflection": 1
    },
    "일으키는": {
+    "abuse.send-flood": 1,
     "validation.fail-open": 1
    },
    "일으킬": {
@@ -18130,7 +18897,11 @@
     "validation.incomplete-fix": 1
    },
    "일이": {
+    "abuse.duplicate-benefit": 1,
     "authz.idor": 1
+   },
+   "일일": {
+    "abuse.send-flood": 1
    },
    "일치": {
     "assume.indistinguishable": 1,
@@ -18331,6 +19102,7 @@
     "agent.transport": 1
    },
    "있거나": {
+    "abuse.duplicate-benefit": 1,
     "agent.confinement": 1,
     "config.csrf": 1,
     "config.debug-exposure": 1
@@ -18383,10 +19155,13 @@
     "xss.wrong-context": 1
    },
    "있는가": {
+    "abuse.guess-limit": 1,
     "path.symlink": 1,
     "path.traversal": 1
    },
    "있는지": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.implicit-trust": 1,
     "agent.transport": 1,
@@ -18482,11 +19257,15 @@
     "xss.sanitizer-bypass": 1
    },
    "있다는": {
+    "abuse.send-flood": 1,
     "deser.allowlist": 1,
     "ssrf.ip-encoding": 1,
     "validation.incomplete-denylist": 1
    },
    "있다면": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 1,
     "code.eval": 1,
@@ -18500,6 +19279,7 @@
     "sqli.second-order": 1
    },
    "있어": {
+    "abuse.guess-limit": 1,
     "path.zip-slip": 1
    },
    "있어야": {
@@ -18512,6 +19292,7 @@
     "validation.order-of-checks": 1
    },
    "있으면": {
+    "abuse.send-flood": 1,
     "agent.tool-arg-sink": 1,
     "assume.caller-checked": 1,
     "assume.identifier-origin": 1,
@@ -18721,9 +19502,21 @@
    "잔액이": {
     "assume.value-meaning": 1
    },
+   "잠그는": {
+    "abuse.guess-limit": 1
+   },
+   "잠글": {
+    "abuse.guess-limit": 1
+   },
    "잠금": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 4,
     "assume.uniqueness": 1,
     "race.check-then-act": 4
+   },
+   "잠금이": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1
    },
    "잡는다": {
     "agent.implicit-trust": 1,
@@ -18742,6 +19535,9 @@
     "xss.wrong-context": 1,
     "xxe.indirect": 1
    },
+   "잡아": {
+    "abuse.duplicate-benefit": 1
+   },
    "잡지만": {
     "cmdi.argument": 1,
     "cmdi.template-to-shell": 1
@@ -18753,7 +19549,11 @@
     "authn.session": 1
    },
    "장바구니": {
+    "abuse.unlimited-use": 1,
     "logic.numeric-rules": 1
+   },
+   "장은": {
+    "abuse.duplicate-benefit": 1
    },
    "재검사": {
     "path.symlink": 1
@@ -18777,7 +19577,12 @@
    "재발급": {
     "authn.session": 4
    },
+   "재발송": {
+    "abuse.send-flood": 4
+   },
    "재사용": {
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 4,
     "assume.order-state": 3,
     "assume.uniqueness": 3,
     "authn.recovery": 1,
@@ -18787,6 +19592,7 @@
     "authn.signature": 3
    },
    "재설정": {
+    "abuse.send-flood": 1,
     "assume.indistinguishable": 3,
     "assume.order-state": 1,
     "authn.recovery": 12,
@@ -18840,6 +19646,7 @@
     "crypto.weak-hash-integrity": 1
    },
    "저장": {
+    "abuse.guess-limit": 1,
     "authn.recovery": 1,
     "authn.session": 6,
     "authz.mass-assignment": 1,
@@ -18924,6 +19731,7 @@
     "memory.unchecked-return": 1
    },
    "적고": {
+    "abuse.duplicate-benefit": 1,
     "agent.generated-output": 1,
     "assume.order-state": 1,
     "assume.permission-implies": 1,
@@ -18944,6 +19752,10 @@
     "assume.value-meaning": 1
    },
    "적어라": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -18969,6 +19781,7 @@
     "xss.raw-output": 1
    },
    "적용": {
+    "abuse.unlimited-use": 1,
     "config.csrf": 1,
     "config.tls-verify": 1,
     "dos.redos": 1,
@@ -18978,6 +19791,7 @@
     "xxe.partial-hardening": 1
    },
    "적용되는": {
+    "abuse.unlimited-use": 1,
     "dos.redos": 1,
     "logic.numeric-rules": 1,
     "redirect.open": 1,
@@ -19009,6 +19823,7 @@
     "xss.wrong-context": 1
    },
    "적용된다": {
+    "abuse.unlimited-use": 1,
     "deser.allowlist": 1
    },
    "적용하는지도": {
@@ -19021,7 +19836,11 @@
     "xss.wrong-context": 1
    },
    "적용한다": {
+    "abuse.unlimited-use": 5,
     "path.zip-slip": 1
+   },
+   "적용했을": {
+    "abuse.unlimited-use": 1
    },
    "적이": {
     "xss.raw-output": 1
@@ -19066,6 +19885,7 @@
     "code.ssti": 1
    },
    "전부": {
+    "abuse.guess-limit": 1,
     "agent.confinement": 1,
     "agent.tool-arg-sink": 1,
     "assume.caller-checked": 1,
@@ -19094,6 +19914,7 @@
     "agent.transport": 1
    },
    "전에": {
+    "abuse.duplicate-benefit": 1,
     "agent.tool-arg-sink": 1,
     "assume.order-state": 1,
     "assume.value-meaning": 1,
@@ -19115,6 +19936,7 @@
     "race.async-state": 4
    },
    "전용": {
+    "abuse.send-flood": 1,
     "assume.permission-implies": 3,
     "authz.idor": 1,
     "config.cors": 1,
@@ -19152,6 +19974,7 @@
     "xxe.default-parser": 1
    },
    "전체": {
+    "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "assume.procedure": 1,
     "logic.info-exposure": 3,
@@ -19181,6 +20004,9 @@
    },
    "전파": {
     "validation.fail-open": 1
+   },
+   "전화번호": {
+    "abuse.guess-limit": 1
    },
    "전환": {
     "xss.sanitizer-bypass": 1
@@ -19420,6 +20246,10 @@
     "validation.incomplete-denylist": 1
    },
    "정적": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -19538,6 +20368,7 @@
     "code.jndi-lookup": 1
    },
    "정하는": {
+    "abuse.send-flood": 1,
     "agent.implicit-trust": 1,
     "assume.identifier-origin": 1,
     "cmdi.template-to-shell": 1,
@@ -19555,6 +20386,9 @@
    "정하는지": {
     "code.reflection": 1,
     "ssrf.no-guard": 1
+   },
+   "정하면": {
+    "abuse.send-flood": 1
    },
    "정한": {
     "assume.identifier-origin": 5,
@@ -19666,6 +20500,8 @@
     "validation.check-use-mismatch": 1
    },
    "제외": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
@@ -19713,10 +20549,16 @@
     "xxe.default-parser": 1,
     "xxe.indirect": 1
    },
+   "제외하고": {
+    "abuse.guess-limit": 1
+   },
    "제출된": {
     "code.ssti": 1
    },
    "제한": {
+    "abuse.guess-limit": 4,
+    "abuse.send-flood": 6,
+    "abuse.unlimited-use": 3,
     "agent.confinement": 3,
     "authn.recovery": 1,
     "code.jndi-lookup": 1,
@@ -19727,6 +20569,7 @@
     "ssrf.no-guard": 1
    },
    "제한과": {
+    "abuse.send-flood": 1,
     "agent.confinement": 1
    },
    "제한되거나": {
@@ -19736,16 +20579,25 @@
     "code.eval": 1,
     "dos.redos": 1
    },
+   "제한만": {
+    "abuse.unlimited-use": 1
+   },
    "제한은": {
     "dos.unbounded-size": 1
    },
    "제한을": {
+    "abuse.send-flood": 1,
     "agent.confinement": 1,
     "authn.recovery": 1,
     "code.reflection": 1,
     "logic.graphql": 1
    },
+   "제한의": {
+    "abuse.send-flood": 1
+   },
    "제한이": {
+    "abuse.guess-limit": 5,
+    "abuse.send-flood": 1,
     "authn.recovery": 1,
     "code.reflection": 1,
     "crypto.timing-compare": 1,
@@ -19777,6 +20629,7 @@
     "code.eval": 1
    },
    "조건": {
+    "abuse.duplicate-benefit": 4,
     "authz.idor": 1,
     "dos.algorithmic": 3,
     "native.binary-hardening": 1,
@@ -19786,10 +20639,14 @@
     "config.debug-exposure": 1,
     "race.check-then-act": 1
    },
+   "조건만": {
+    "abuse.duplicate-benefit": 1
+   },
    "조건문": {
     "path.traversal": 1
    },
    "조건부": {
+    "abuse.duplicate-benefit": 1,
     "config.tls-verify": 1,
     "race.check-then-act": 1
    },
@@ -19807,7 +20664,11 @@
    "조건으로": {
     "logic.trust-of-client": 1
    },
+   "조건은": {
+    "abuse.duplicate-benefit": 1
+   },
    "조건을": {
+    "abuse.duplicate-benefit": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 1,
     "validation.fail-open": 1
@@ -19867,6 +20728,7 @@
     "config.cors": 1
    },
    "조회": {
+    "abuse.duplicate-benefit": 1,
     "assume.identifier-origin": 1,
     "assume.indistinguishable": 1,
     "assume.scope-level": 1,
@@ -19886,6 +20748,7 @@
     "race.check-then-act": 1
    },
    "조회에": {
+    "abuse.duplicate-benefit": 1,
     "assume.identifier-origin": 1
    },
    "조회에서": {
@@ -19900,6 +20763,9 @@
    "조회한": {
     "authz.idor": 1,
     "path.traversal": 1
+   },
+   "조회해": {
+    "abuse.unlimited-use": 1
    },
    "존재": {
     "assume.indistinguishable": 4,
@@ -19970,7 +20836,14 @@
     "config.cors": 1
    },
    "주문": {
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1
+   },
+   "주문에": {
+    "abuse.unlimited-use": 1
+   },
+   "주문을": {
+    "abuse.unlimited-use": 1
    },
    "주변": {
     "authz.idor": 1,
@@ -20061,6 +20934,9 @@
     "native.privileged-files": 1
    },
    "줄": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.implicit-trust": 1,
@@ -20080,7 +20956,13 @@
     "validation.prefix-suffix": 1
    },
    "줄과": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "race.check-then-act": 1
+   },
+   "줄로": {
+    "abuse.unlimited-use": 1
    },
    "줄바꿈": {
     "agent.generated-output": 1,
@@ -20110,6 +20992,8 @@
     "ssrf.ip-encoding": 1
    },
    "줄을": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
     "agent.tool-arg-sink": 1,
     "assume.caller-checked": 1,
     "assume.order-state": 1,
@@ -20137,6 +21021,7 @@
     "crypto.weak-random": 1
    },
    "중": {
+    "abuse.send-flood": 1,
     "authn.session": 1,
     "authz.idor": 1,
     "cmdi.template-to-shell": 1,
@@ -20179,6 +21064,7 @@
     "validation.fail-open": 1
    },
    "중복": {
+    "abuse.duplicate-benefit": 6,
     "assume.order-state": 3,
     "crypto.weak-hash-integrity": 4,
     "dos.algorithmic": 3,
@@ -20197,6 +21083,7 @@
     "redirect.header-injection": 1
    },
    "중첩": {
+    "abuse.unlimited-use": 3,
     "authz.idor": 1,
     "deser.allowlist": 1,
     "dos.algorithmic": 1,
@@ -20214,6 +21101,12 @@
    },
    "즉시": {
     "memory.unchecked-return": 1
+   },
+   "증가": {
+    "abuse.guess-limit": 1
+   },
+   "증가와": {
+    "abuse.send-flood": 1
    },
    "증감의": {
     "memory.lifetime": 1
@@ -20238,7 +21131,21 @@
     "config.secrets": 1
    },
    "지급": {
+    "abuse.duplicate-benefit": 4,
     "race.check-then-act": 3
+   },
+   "지급된다": {
+    "abuse.duplicate-benefit": 1
+   },
+   "지급에": {
+    "abuse.unlimited-use": 1
+   },
+   "지급이": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1
+   },
+   "지난": {
+    "abuse.duplicate-benefit": 1
    },
    "지문은": {
     "crypto.weak-hash-integrity": 1
@@ -20250,6 +21157,10 @@
     "dos.redos": 6
    },
    "지시": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -20444,6 +21355,7 @@
     "deser.polymorphic": 1
    },
    "지켜야": {
+    "abuse.duplicate-benefit": 1,
     "logic.numeric-rules": 1
    },
    "지키는지": {
@@ -20522,6 +21434,7 @@
     "authz.missing-check": 1
    },
    "진입점에서": {
+    "abuse.send-flood": 1,
     "assume.value-meaning": 1
    },
    "진입점은": {
@@ -20537,6 +21450,7 @@
     "validation.partial-coverage": 1
    },
    "진입점이": {
+    "abuse.send-flood": 1,
     "assume.permission-implies": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
@@ -20604,6 +21518,7 @@
     "dos.redos": 1
    },
    "짧은": {
+    "abuse.guess-limit": 1,
     "code.eval": 1,
     "ssrf.ip-encoding": 1
    },
@@ -20631,7 +21546,11 @@
     "config.secrets": 1
    },
    "차감": {
+    "abuse.unlimited-use": 1,
     "race.check-then-act": 1
+   },
+   "차감이": {
+    "abuse.duplicate-benefit": 1
    },
    "차단": {
     "code.jndi-lookup": 1,
@@ -20644,6 +21563,7 @@
     "ssrf.ip-encoding": 1
    },
    "차이": {
+    "abuse.guess-limit": 1,
     "assume.value-meaning": 1,
     "authz.mass-assignment": 1,
     "crypto.mode-and-key": 1,
@@ -20671,6 +21591,9 @@
     "memory.integer": 1,
     "ssrf.url-parse-diff": 1
    },
+   "참여": {
+    "abuse.duplicate-benefit": 4
+   },
    "참이": {
     "assume.value-meaning": 1,
     "sqli.nosql-operator": 1
@@ -20693,6 +21616,7 @@
     "native.ci-pipeline": 1
    },
    "찾고": {
+    "abuse.guess-limit": 1,
     "agent.confinement": 1,
     "agent.transport": 1,
     "authz.mass-assignment": 1,
@@ -20756,6 +21680,9 @@
    "채": {
     "memory.unchecked-return": 1
    },
+   "채널의": {
+    "abuse.send-flood": 1
+   },
    "채널이": {
     "authz.idor": 1
    },
@@ -20777,6 +21704,8 @@
     "validation.type-confusion": 1
    },
    "처리": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 8,
     "assume.caller-checked": 1,
     "assume.procedure": 1,
     "authn.signature": 1,
@@ -20830,6 +21759,9 @@
    "처리하며": {
     "dos.decompression": 1
    },
+   "처리하면": {
+    "abuse.duplicate-benefit": 1
+   },
    "처리하지": {
     "deser.allowlist": 1
    },
@@ -20866,6 +21798,9 @@
    "체인에": {
     "redirect.open": 1
    },
+   "체크": {
+    "abuse.duplicate-benefit": 3
+   },
    "체크섬": {
     "crypto.weak-hash-integrity": 3,
     "native.download-exec": 4
@@ -20886,6 +21821,7 @@
     "deser.config-objects": 1
    },
    "초과": {
+    "abuse.guess-limit": 1,
     "race.async-state": 3,
     "validation.fail-open": 4
    },
@@ -20904,7 +21840,11 @@
     "memory.lifetime": 9,
     "memory.unchecked-return": 1
    },
+   "초기화할": {
+    "abuse.guess-limit": 1
+   },
    "초대": {
+    "abuse.send-flood": 4,
     "authn.recovery": 8,
     "race.check-then-act": 1
    },
@@ -20915,6 +21855,7 @@
     "logic.graphql": 1
    },
    "최소": {
+    "abuse.unlimited-use": 1,
     "authz.missing-check": 1
    },
    "최신": {
@@ -20977,6 +21918,12 @@
     "crypto.weak-random": 1,
     "dos.algorithmic": 1
    },
+   "추천인": {
+    "abuse.duplicate-benefit": 1
+   },
+   "추첨": {
+    "abuse.duplicate-benefit": 3
+   },
    "추출": {
     "authn.identity-source": 3,
     "crypto.weak-random": 1,
@@ -21033,6 +21980,9 @@
    },
    "출발지": {
     "authn.identity-source": 1
+   },
+   "출석": {
+    "abuse.duplicate-benefit": 4
    },
    "출처": {
     "agent.generated-output": 1,
@@ -21100,7 +22050,11 @@
     "memory.bounds": 1
    },
    "충분히": {
+    "abuse.guess-limit": 1,
     "authn.recovery": 1
+   },
+   "충전": {
+    "abuse.unlimited-use": 1
    },
    "취급되거나": {
     "assume.uniqueness": 1
@@ -21109,6 +22063,7 @@
     "xss.sanitizer-bypass": 1
    },
    "취소": {
+    "abuse.unlimited-use": 1,
     "assume.order-state": 3,
     "logic.numeric-rules": 1,
     "race.async-state": 4,
@@ -21119,6 +22074,9 @@
    },
    "취소된": {
     "assume.order-state": 1
+   },
+   "취소하고": {
+    "abuse.unlimited-use": 1
    },
    "취소한다": {
     "assume.procedure": 1
@@ -21163,6 +22121,10 @@
    "카나리": {
     "native.binary-hardening": 3
    },
+   "카운터": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1
+   },
    "칸": {
     "memory.bounds": 1
    },
@@ -21191,6 +22153,9 @@
    },
    "캐시에서": {
     "sqli.second-order": 1
+   },
+   "캡차": {
+    "abuse.send-flood": 1
    },
    "커밋": {
     "validation.incomplete-fix": 1
@@ -21241,6 +22206,9 @@
     "ssrf.dns-rebinding": 1
    },
    "코드": {
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 4,
     "agent.generated-output": 9,
     "agent.implicit-trust": 1,
     "agent.tool-arg-sink": 1,
@@ -21262,6 +22230,7 @@
     "validation.incomplete-fix": 3
    },
    "코드가": {
+    "abuse.guess-limit": 1,
     "agent.generated-output": 1,
     "assume.value-meaning": 1,
     "authn.session": 1,
@@ -21290,6 +22259,7 @@
     "ssrf.ip-encoding": 1
    },
    "코드를": {
+    "abuse.unlimited-use": 6,
     "agent.generated-output": 1,
     "assume.order-state": 1,
     "authn.recovery": 1,
@@ -21377,9 +22347,17 @@
     "config.cors": 1
    },
    "쿠폰": {
+    "abuse.duplicate-benefit": 9,
+    "abuse.unlimited-use": 12,
     "assume.order-state": 1,
     "logic.numeric-rules": 1,
     "race.check-then-act": 4
+   },
+   "쿠폰을": {
+    "abuse.unlimited-use": 1
+   },
+   "쿠폰의": {
+    "abuse.unlimited-use": 1
    },
    "쿼리": {
     "assume.identifier-origin": 1,
@@ -21395,6 +22373,7 @@
     "ssrf.path-injection": 5
    },
    "큐": {
+    "abuse.send-flood": 1,
     "deser.native": 4
    },
    "큐처럼": {
@@ -21432,6 +22411,9 @@
    },
    "크다면": {
     "dos.unbounded-size": 1
+   },
+   "크리덴셜": {
+    "abuse.guess-limit": 3
    },
    "큰": {
     "assume.value-meaning": 1,
@@ -21518,6 +22500,7 @@
     "validation.partial-coverage": 1
    },
    "키가": {
+    "abuse.guess-limit": 1,
     "assume.uniqueness": 6,
     "authn.signature": 1,
     "config.secrets": 1,
@@ -21598,6 +22581,10 @@
     "redirect.open": 1
    },
    "탐지": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 1,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
@@ -21774,6 +22761,7 @@
     "xss.raw-output": 1
    },
    "토큰": {
+    "abuse.guess-limit": 1,
     "agent.implicit-trust": 4,
     "agent.transport": 1,
     "assume.identifier-origin": 4,
@@ -21915,8 +22903,12 @@
     "logic.numeric-rules": 3
    },
    "트랜잭션": {
+    "abuse.duplicate-benefit": 3,
     "race.check-then-act": 4,
     "validation.order-of-checks": 1
+   },
+   "트랜잭션을": {
+    "abuse.duplicate-benefit": 1
    },
    "트랜잭션인지": {
     "assume.order-state": 1
@@ -21935,9 +22927,13 @@
     "validation.check-use-mismatch": 1
    },
    "특정": {
+    "abuse.send-flood": 1,
     "assume.order-state": 1,
     "authz.missing-check": 1,
     "dos.algorithmic": 1
+   },
+   "틀려도": {
+    "abuse.guess-limit": 1
    },
    "틀렸다": {
     "crypto.mode-and-key": 5,
@@ -22216,6 +23212,8 @@
     "agent.tool-arg-sink": 1
    },
    "편": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.send-flood": 1,
     "authn.identity-source": 1,
     "authn.token-verify": 1,
     "authz.idor": 1,
@@ -22285,6 +23283,12 @@
    "폐기되는": {
     "authn.recovery": 1
    },
+   "폐기되는가": {
+    "abuse.guess-limit": 1
+   },
+   "폐기하는가": {
+    "abuse.guess-limit": 1
+   },
    "포맷으로": {
     "sqli.concat": 1
    },
@@ -22298,7 +23302,11 @@
     "memory.lifetime": 1
    },
    "포인트": {
+    "abuse.duplicate-benefit": 3,
     "logic.numeric-rules": 1
+   },
+   "포인트를": {
+    "abuse.duplicate-benefit": 5
    },
    "포크의": {
     "native.ci-pipeline": 1
@@ -22339,10 +23347,14 @@
     "memory.bounds": 1,
     "memory.integer": 1
    },
+   "폭주": {
+    "abuse.send-flood": 3
+   },
    "폭증한다": {
     "dos.decompression": 5
    },
    "폭탄": {
+    "abuse.send-flood": 9,
     "dos.decompression": 3,
     "xxe.partial-hardening": 1
    },
@@ -22426,10 +23438,14 @@
     "crypto.weak-random": 1
    },
    "표시": {
+    "abuse.unlimited-use": 1,
     "logic.trust-of-client": 3
    },
    "표시된": {
     "native.shell-quoting": 1
+   },
+   "표시를": {
+    "abuse.unlimited-use": 1
    },
    "표시용": {
     "crypto.weak-hash-integrity": 1
@@ -22456,6 +23472,7 @@
     "native.ci-pipeline": 1
    },
    "푸시": {
+    "abuse.send-flood": 9,
     "authz.idor": 1
    },
    "푼다": {
@@ -22519,6 +23536,9 @@
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
     "deser.config-objects": 1
+   },
+   "프로모션": {
+    "abuse.unlimited-use": 4
    },
    "프로세스": {
     "cmdi.env-and-path": 1,
@@ -22618,11 +23638,20 @@
    "피드": {
     "xxe.indirect": 1
    },
+   "피로": {
+    "abuse.send-flood": 4
+   },
+   "피싱": {
+    "abuse.send-flood": 1
+   },
    "피싱과": {
     "redirect.open": 1
    },
    "피연산자의": {
     "memory.integer": 1
+   },
+   "피해자의": {
+    "abuse.guess-limit": 1
    },
    "피했지만": {
     "agent.arg-flag": 1
@@ -22750,6 +23779,9 @@
     "agent.confinement": 1,
     "path.symlink": 1
    },
+   "하나에": {
+    "abuse.duplicate-benefit": 1
+   },
    "하나에만": {
     "validation.incomplete-fix": 1
    },
@@ -22806,9 +23838,12 @@
     "ssrf.dns-rebinding": 1
    },
    "하한": {
+    "abuse.unlimited-use": 1,
     "logic.numeric-rules": 1
    },
    "한": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "assume.indistinguishable": 1,
     "assume.order-state": 4,
@@ -22832,6 +23867,7 @@
     "validation.prefix-suffix": 1
    },
    "한다": {
+    "abuse.duplicate-benefit": 1,
     "agent.implicit-trust": 1,
     "agent.transport": 1,
     "assume.procedure": 1,
@@ -22849,11 +23885,15 @@
     "dos.decompression": 1
    },
    "한도": {
+    "abuse.guess-limit": 1,
     "logic.numeric-rules": 3,
     "race.check-then-act": 8
    },
    "한도를": {
     "race.check-then-act": 1
+   },
+   "한도에": {
+    "abuse.guess-limit": 1
    },
    "한도의": {
     "logic.numeric-rules": 5
@@ -22865,6 +23905,7 @@
     "validation.prefix-suffix": 1
    },
    "할": {
+    "abuse.duplicate-benefit": 1,
     "dos.unbounded-size": 1,
     "logic.numeric-rules": 1,
     "logic.trust-of-client": 1,
@@ -22883,6 +23924,7 @@
     "memory.integer": 1
    },
    "할인": {
+    "abuse.unlimited-use": 4,
     "logic.numeric-rules": 4
    },
    "함께": {
@@ -23154,6 +24196,7 @@
     "xxe.partial-hardening": 1
    },
    "행": {
+    "abuse.duplicate-benefit": 1,
     "race.check-then-act": 1
    },
    "허용": {
@@ -23349,6 +24392,9 @@
    "형태의": {
     "crypto.weak-hash-integrity": 1
    },
+   "혜택": {
+    "abuse.unlimited-use": 1
+   },
    "혜택의": {
     "logic.numeric-rules": 1
    },
@@ -23383,6 +24429,7 @@
     "ssrf.url-parse-diff": 1
    },
    "호출": {
+    "abuse.send-flood": 1,
     "agent.transport": 1,
     "assume.caller-checked": 1,
     "assume.order-state": 9,
@@ -23413,6 +24460,7 @@
     "race.file-toctou": 1
    },
    "호출까지": {
+    "abuse.send-flood": 1,
     "xxe.default-parser": 1
    },
    "호출까지의": {
@@ -23457,6 +24505,7 @@
     "memory.unchecked-return": 1
    },
    "호출이": {
+    "abuse.duplicate-benefit": 1,
     "assume.procedure": 1,
     "authn.session": 1,
     "memory.unchecked-return": 1,
@@ -23509,6 +24558,9 @@
    "호출한다": {
     "assume.order-state": 1
    },
+   "호출해": {
+    "abuse.send-flood": 1
+   },
    "호출했을": {
     "authz.missing-check": 1,
     "authz.state-bypass": 1
@@ -23542,6 +24594,10 @@
     "xss.sanitizer-bypass": 3
    },
    "확인": {
+    "abuse.duplicate-benefit": 4,
+    "abuse.guess-limit": 1,
+    "abuse.send-flood": 1,
+    "abuse.unlimited-use": 4,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.implicit-trust": 6,
@@ -23574,6 +24630,8 @@
     "xxe.default-parser": 1
    },
    "확인과": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "race.file-toctou": 5
    },
@@ -23584,6 +24642,7 @@
     "agent.arg-flag": 1
    },
    "확인에": {
+    "abuse.guess-limit": 5,
     "authz.scope-confusion": 1
    },
    "확인을": {
@@ -23623,6 +24682,8 @@
     "validation.order-of-checks": 1
    },
    "확인하는": {
+    "abuse.duplicate-benefit": 1,
+    "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "agent.transport": 1,
     "assume.order-state": 1,
@@ -23683,6 +24744,7 @@
     "assume.procedure": 1
    },
    "확인하지": {
+    "abuse.unlimited-use": 1,
     "agent.transport": 1,
     "assume.procedure": 1,
     "authn.token-verify": 1,
@@ -23693,10 +24755,12 @@
     "memory.unchecked-return": 6
    },
    "확인한": {
+    "abuse.send-flood": 1,
     "authz.scope-confusion": 5,
     "race.file-toctou": 1
    },
    "확인한다": {
+    "abuse.unlimited-use": 1,
     "assume.permission-implies": 1,
     "authn.identity-source": 1,
     "authz.scope-confusion": 1
@@ -23768,7 +24832,12 @@
    "환불이": {
     "logic.numeric-rules": 1
    },
+   "회원": {
+    "abuse.send-flood": 1
+   },
    "횟수": {
+    "abuse.guess-limit": 9,
+    "abuse.send-flood": 1,
     "authn.recovery": 1,
     "crypto.password-storage": 3,
     "crypto.timing-compare": 1,
@@ -23778,7 +24847,11 @@
     "memory.lifetime": 4,
     "redirect.local-check": 1
    },
+   "횟수로": {
+    "abuse.guess-limit": 1
+   },
    "횟수를": {
+    "abuse.guess-limit": 1,
     "crypto.weak-random": 1,
     "memory.lifetime": 1
    },
@@ -23793,6 +24866,9 @@
     "validation.incomplete-fix": 1
    },
    "후": {
+    "abuse.duplicate-benefit": 3,
+    "abuse.guess-limit": 1,
+    "abuse.unlimited-use": 1,
     "authn.recovery": 1,
     "authn.signature": 1,
     "authz.idor": 1,
@@ -23887,6 +24963,151 @@
   }
  },
  "sections": {
+  "abuse.duplicate-benefit": {
+   "cats": [
+    "ABUSE"
+   ],
+   "cwe": [
+    "362",
+    "837",
+    "841"
+   ],
+   "file": "types/abuse.md",
+   "keywords": [
+    "이벤트 중복 참여",
+    "쿠폰 중복 사용",
+    "포인트 이중 지급",
+    "출석 체크",
+    "추첨",
+    "선착순",
+    "동시 요청",
+    "확인 후 쓰기",
+    "트랜잭션",
+    "유일 조건",
+    "멱등"
+   ],
+   "line": 24,
+   "rules": [],
+   "signals": [
+    "participate",
+    "join",
+    "redeem",
+    "claim",
+    "attendance",
+    "existsby",
+    "already"
+   ],
+   "title": "쿠폰·이벤트·포인트를 동시 요청으로 여러 번 받는다",
+   "type": "abuse"
+  },
+  "abuse.guess-limit": {
+   "cats": [
+    "ABUSE"
+   ],
+   "cwe": [
+    "307",
+    "799"
+   ],
+   "file": "types/abuse.md",
+   "keywords": [
+    "인증번호 대입",
+    "OTP 무차별 대입",
+    "PIN",
+    "로그인 시도 제한",
+    "계정 잠금",
+    "크리덴셜 스터핑",
+    "실패 횟수"
+   ],
+   "line": 15,
+   "rules": [],
+   "signals": [
+    "verifycode",
+    "verifyotp",
+    "checkcode",
+    "confirm",
+    "login",
+    "/verify",
+    "/confirm",
+    "/auth"
+   ],
+   "title": "인증번호·PIN·비밀번호 확인에 시도 횟수 제한이 없다",
+   "type": "abuse"
+  },
+  "abuse.send-flood": {
+   "cats": [
+    "ABUSE"
+   ],
+   "cwe": [
+    "799",
+    "770"
+   ],
+   "file": "types/abuse.md",
+   "keywords": [
+    "SMS 폭탄",
+    "문자 폭탄",
+    "메일 폭탄",
+    "인증번호 발송",
+    "재발송",
+    "푸시 폭주",
+    "MFA 피로",
+    "FIDO 인증 요청",
+    "알림톡",
+    "ARS",
+    "초대 메일",
+    "과금"
+   ],
+   "line": 6,
+   "rules": [],
+   "signals": [
+    "sendsms",
+    "sendmail",
+    "sendcode",
+    "sendotp",
+    "resend",
+    "/sms",
+    "/email",
+    "/e-mail",
+    "/fido",
+    "/otp",
+    "/push",
+    "/invite"
+   ],
+   "title": "문자·메일·푸시·인증 요청을 제한 없이 반복 발송한다",
+   "type": "abuse"
+  },
+  "abuse.unlimited-use": {
+   "cats": [
+    "ABUSE"
+   ],
+   "cwe": [
+    "837",
+    "841",
+    "799"
+   ],
+   "file": "types/abuse.md",
+   "keywords": [
+    "쿠폰 무제한 사용",
+    "쿠폰 재사용",
+    "프로모션 코드",
+    "상품권",
+    "할인 중첩",
+    "사용 처리",
+    "1회 제한",
+    "소유자 확인"
+   ],
+   "line": 33,
+   "rules": [],
+   "signals": [
+    "applycoupon",
+    "usecoupon",
+    "redeem",
+    "promo",
+    "voucher",
+    "giftcard"
+   ],
+   "title": "쿠폰·코드를 사용 처리 없이 적용한다",
+   "type": "abuse"
+  },
   "agent.arg-flag": {
    "cats": [
     "AGENT"
@@ -27413,6 +28634,31 @@
   }
  },
  "types": [
+  {
+   "cats": [
+    "ABUSE"
+   ],
+   "cwe": [
+    "799",
+    "770",
+    "837",
+    "307",
+    "362",
+    "841"
+   ],
+   "defense": "수신자·계정·IP 각각의 서버 쪽 횟수 제한과 일일 상한; 재발송 대기 시간; 캡차; 실패 횟수 제한과 인증값 폐기; DB 유일 조건(사용자 + 이벤트/쿠폰)과 위반 처리; 조건부 갱신(`UPDATE … WHERE used = 0`)·행 잠금; 멱등 키",
+   "file": "types/abuse.md",
+   "id": "abuse",
+   "not_defense": "화면의 버튼 비활성화·재발송 타이머; 클라이언트가 세는 횟수; IP 별 제한만 있는 경우(수신자를 바꾸거나 IP 를 바꾸면 우회); 트랜잭션만 걸고 잠금·유일 조건이 없는 확인 후 쓰기; 응답 뒤에 하는 사용 처리",
+   "sections": [
+    "abuse.send-flood",
+    "abuse.guess-limit",
+    "abuse.duplicate-benefit",
+    "abuse.unlimited-use"
+   ],
+   "summary": "기능은 설계대로 동작하지만 횟수·대상·1회 제한이 없어 고객이나 회사에 피해를 주는 결함. 위험한 함수 호출이 없어 주입 규칙에는 걸리지 않는다. 서비스에서는 최고 위험으로 다룬다.",
+   "title": "남용 · 횟수 제한 · 혜택 중복"
+  },
   {
    "cats": [
     "AGENT"

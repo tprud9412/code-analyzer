@@ -1232,6 +1232,7 @@ class LogicAnalyzer:
                 except ValueError:
                     pass
         cands = []
+        from . import abuse as _abuse
         for fid, p in profiles.items():
             if self._non_http_entry(p["entry"]):
                 continue          # 모바일 진입점(Android INTENT/PROVIDER, iOS DEEPLINK): HTTP 인가·DAST 후보가 아님 (주입 sink 는 그대로)
@@ -1239,6 +1240,7 @@ class LogicAnalyzer:
             cands.extend(self._mass_assign(fid, p))
             cands.extend(self._state(fid, p, profiles))
             cands.extend(self._race(fid, p))
+            cands.extend(_abuse.abuse_candidates(self, fid, p))
         cands.extend(self._state_flows(profiles))
         cands.extend(self._mount_mw_missing(profiles))
         cands.extend(self._route_acl_gaps(profiles))

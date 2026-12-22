@@ -548,6 +548,37 @@ def _not_secret_value(line: str, rel: str = "") -> bool:
     return False
 
 
+def _benign_src_secret(line: str, m, rel: str) -> bool:
+    """소스 줄에서 비밀값 규칙에 걸린 자리(m)가 비밀값이 아닌가. 한 줄에 대입이 여러 개일 수 있어 줄 끝이 아니라 걸린 값만 본다."""
+    g = m.group(0)
+    if not g or g[-1] not in "'\"`":
+        return False
+    j = g.rfind(g[-1], 0, len(g) - 1)
+    if j < 0:
+        return False
+    # 삼항 연산의 두 값: visible ? 'text' : 'password' / hidden ? 'password' : 'text' — 이름 자리가 따옴표 안의 값이다
+    k = m.start()
+    while k > 0 and (line[k - 1].isalnum() or line[k - 1] in "-_"):
+        k -= 1
+    if k > 0 and line[k - 1] in "'\"`" and line[:k - 1].rstrip().endswith("?"):
+        return True
+    e = 0
+    while e < len(g) and (g[e].isalnum() or g[e] == "_"):
+        e += 1
+    return _not_secret_value(g[:e] + ' = "' + g[j + 1:-1] + '"', rel)
+
+
+def _ambiguous_body_hit(rid: str, hit: str, text: str) -> bool:
+    """request-privileged-field 가 data/payload/body 같은 흔한 변수 이름만으로 걸렸고, 파일 어디에도 요청을 읽는 코드가 없다.
+    (모델의 from_dict: cls(**data), 저장소 문서 읽기, 화면 코드의 data.get("permissions")) 서비스 계층이 넘겨받은 값일 수는 있다."""
+    if rid != "request-privileged-field":
+        return False
+    low = hit.lower()
+    if "req." in low or "request" in low:
+        return False
+    return not any(w in text for w in ("req.", "request.", "request:", "Request", "ctx.body", "@Body"))
+
+
 def _benign_template_hit(rid: str, line: str) -> bool:
     """줄 정규식이 걸렸지만 보고할 이유가 없는 경우.
 
@@ -787,9 +818,17 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
             if len(line) > 4000 or SKIP_LINE.match(line):
                 continue
             for exts, cat, rid, rx, desc in SRC_RULES:
-                if ext in exts and rx.search(line):
-                    out.append({"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,
-                                "code": line.strip()[:300]})
+                if ext not in exts:
+                    continue
+                m = rx.search(line)
+                if m and (rid in _SECRET_LITERAL_RULES or rid == "sg-secret-60"):
+                    m = next((x for x in rx.finditer(line) if not _benign_src_secret(line, x, rel)), None)
+                if m:
+                    rec = {"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,
+                           "code": line.strip()[:300]}
+                    if _ambiguous_body_hit(rid, m.group(0), text):
+                        rec["prio"] = "P3"
+                    out.append(rec)
                     break
         return out
     is_php = ext in (".php", ".phtml")

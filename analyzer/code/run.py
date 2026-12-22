@@ -21,9 +21,9 @@ def alias_files(root: Path) -> list[Path]:
     return [RULES_DIR / "aliases.yml", Path(root) / "aliases.yml", *ALIAS_EXTRA]
 
 
-def _inventory(root: Path, out: Path, workers: int) -> dict:
+def _inventory(root: Path, out: Path, workers: int, repos: list[Path] | None = None) -> dict:
     # 폴더가 바뀔 수 있으므로 매번 새로 스캔 (빠름)
-    inv_mod.run_inventory(root, out, workers)
+    inv_mod.run_inventory(root, out, workers, repos)
     return {r["repo"]: r for r in json.loads((out / "inventory.json").read_text(encoding="utf-8"))}
 
 
@@ -44,7 +44,7 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
     if not repos:
         raise SystemExit(f"분석할 레포를 찾지 못했습니다: {root}")
     print(f"[analyze] 대상 폴더 {root} / 레포 {len(repos)}개")
-    inventory = _inventory(root, out, workers)
+    inventory = _inventory(root, out, workers, repos)
     caches = extract_all(root, repos, cache_dir or (out / "cache"), workers)
     from . import gsnap
     sig = gsnap.signature(root, only, caches, inventory, alias_files(root), RULES_DIR)

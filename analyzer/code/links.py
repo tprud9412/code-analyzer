@@ -136,8 +136,44 @@ def link_procedures(g) -> None:
 
 # ============================================================ MyBatis 어노테이션
 
+def _provider_builds(g, t: str) -> bool:
+    pf = g.funcs[t]
+    pnames = set(pf["params"])
+    return any(set(v["idents"]) & pnames for vs in pf["assigns"].values() for v in vs) or any(
+        any(set(x["idents"]) & pnames for x in c["args"]) for c in g._calls_by_caller.get(t, []))
+
+
+def _provider_bodies(g, t: str) -> list[str]:
+    """SQL 을 실제로 만드는 함수들. Provider 메서드가 `return getProvider().같은일(인자)` 한 줄로 넘기기만 하면 넘겨받는 쪽을 본다
+    (데이터베이스 종류별 구현 고르기). 넘겨받는 함수를 저장소에서 찾지 못하면 원래 메서드를 그대로 본다."""
+    pf = g.funcs[t]
+    rets = pf["assigns"].get("<return>", [])
+    if len(rets) != 1 or len(pf["assigns"]) != 1:
+        return [t]
+    text = " ".join((rets[0].get("text") or "").split())
+    if not text.endswith(")") or "+" in text or '"' in text:
+        return [t]
+    # 마지막 호출의 여는 괄호 → 그 앞의 이름과 인자
+    depth, i = 0, len(text) - 1
+    while i >= 0:
+        depth += (text[i] == ")") - (text[i] == "(")
+        if depth == 0:
+            break
+        i -= 1
+    j = i
+    while j > 0 and (text[j - 1].isalnum() or text[j - 1] in "_$"):
+        j -= 1
+    name, args = text[j:i], [x.strip() for x in text[i + 1:-1].split(",") if x.strip()]
+    if not name or not all(x in pf["params"] for x in args):
+        return [t]
+    to = [u for u in g.by_name.get((pf["repo"], name), []) if u != t and len(g.funcs[u]["params"]) == len(args)
+          and g.funcs[u]["cls"] != pf["cls"]]
+    return to if 0 < len(to) <= 12 else [t]
+
+
 def mybatis_annotations(g) -> None:
     n = 0
+    seen: set = set()
     for fid, fn in list(g.funcs.items()):
         if fn["lang"] != "java" or not fn["annotations"]:
             continue
@@ -163,12 +199,12 @@ def mybatis_annotations(g) -> None:
                 for t in g.methods_any_repo.get((ptype, pmeth), []):
                     g._add_edge(fid, t, "call", file=fn["file"], line=a["line"], code=f"@{a['name']}(type={ptype}, method={pmeth})",
                                 confidence="high", reason="MyBatis SQL Provider", repo=fn["repo"], all_params=True)
-                    pf = g.funcs[t]
-                    pnames = set(pf["params"])
-                    builds = any(set(v["idents"]) & pnames for vs in pf["assigns"].values() for v in vs) or any(
-                        any(set(x["idents"]) & pnames for x in c["args"]) for c in g._calls_by_caller.get(t, []))
-                    if builds:
-                        g.sinks.append({"fid": t, "rule": "mybatis-provider", "cat": "SQLI", "sev": "high",
+                    for u in _provider_bodies(g, t):
+                        if u in seen or not _provider_builds(g, u):
+                            continue
+                        seen.add(u)
+                        pf = g.funcs[u]
+                        g.sinks.append({"fid": u, "rule": "mybatis-provider", "cat": "SQLI", "sev": "high",
                                         "file": pf["file"], "line": pf["line"], "code": f"{pf['cls']}.{pf['name']}(...)",
                                         "repo": pf["repo"], "args": [], "taint_params": [],
                                         "detail": "MyBatis Provider 에서 파라미터로 SQL 문자열 조립 (바인딩 #{} 사용 여부 확인)"})

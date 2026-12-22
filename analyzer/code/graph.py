@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "178"
+CACHE_VERSION = "179"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -4174,6 +4174,42 @@ class Graph:
     _DB_RESULT = re.compile(r"\b(execute|executemany|query|fetch\w*|scalars?|scalar_one\w*|first|one|all|objects|select|"
                             r"find\w*|get_or_404|filter\w*|aggregate|read_sql\w*|cursor)\s*\(")
 
+    _PY_HOOK_PREFIX = ("get_", "has_", "is_", "check_", "test_func")
+
+    def _py_not_body(self, fn: dict, text: str, line: int, depth: int = 0) -> bool:
+        """반환값이 HTML 응답 본문이 아님이 코드로 확인되는가 (문자열 로직).
+        - 클래스 뷰의 보조 메서드(get_context_data / get_queryset / has_permission …)의 반환값은 응답이 아니다
+        - JSON·평문으로 형식을 못 박은 응답, jsonify 로 만든 응답
+        - 저장소 안 함수의 결과를 그대로 넘기는데, 그 함수의 모든 반환이 위에 해당한다 (err = _require_admin(); return err)"""
+        if depth == 0 and fn.get("cls") and fn["name"].startswith(self._PY_HOOK_PREFIX):
+            return True
+        t = " ".join((text or "").split())
+        if self._PY_NON_HTML_RET.match(t) or t.startswith(("super(", "get_object_or_404(")):
+            return True
+        for key in ("content_type=", "mimetype=", "content_type =", "mimetype ="):
+            i = t.find(key)
+            if i >= 0:
+                v = t[i + len(key):].lstrip(" '\"")
+                if v.startswith(("application/json", "text/plain", "text/csv", "application/octet-stream")):
+                    return True
+        if "lambda: jsonify(" in t or "lambda: (jsonify(" in t:
+            return True
+        if depth >= 3:
+            return False
+        if t.isidentifier():
+            asg = [x for x in (fn.get("assigns") or {}).get(t, []) if x.get("line", 0) <= line and (x.get("text") or "").strip() != t]
+            return bool(asg) and all(self._py_not_body(fn, x.get("text") or "", x.get("line", 0), depth + 1) for x in asg)
+        head = t.split("(", 1)[0]
+        if "(" in t and head.isidentifier():
+            ids = self.by_name.get((fn["repo"], head), [])
+            same = [i for i in ids if self.funcs[i]["file"] == fn["file"]]
+            ids = same or ids
+            if len(ids) == 1 and ids[0] != fn["id"]:
+                g = self.funcs[ids[0]]
+                rets = (g.get("assigns") or {}).get("<return>", [])
+                return bool(rets) and all(self._py_not_body(g, x.get("text") or "", x.get("line", 0), depth + 1) for x in rets)
+        return False
+
     @staticmethod
     def _py_template_ret(text: str) -> bool:
         """템플릿 렌더링 결과나 부모 뷰의 응답을 그대로 반환: render(request, "t.html", ctx) / TemplateResponse(…) /
@@ -4324,6 +4360,8 @@ class Graph:
                 arg = {**a, "literal": False}
                 sline, scode = a["line"], text[:200]
                 if rule == "py-return-body":
+                    if self._py_not_body(fn, text, a["line"]):
+                        continue
                     pm = re.match(r"^\s*(\w+)\(\s*\)\s*$", text)
                     if pm and any(f2 in self.entries for f2 in self.by_name.get((fn["repo"], pm.group(1)), [])):
                         continue                  # 다른 핸들러 결과를 그대로 반환 (그 핸들러에서 판정)

@@ -15,53 +15,66 @@ T=${1:-r0}
 # 다른 세트(cve3 등): SET=cve3 PFX=c3 TRUTH=<truth.json> EVAL=eval_cve3.py
 SET="${SET:-cve2}"; PFX="${PFX:-c2}"; TRUTH="${TRUTH:-$BENCH/cve2/truth.json}"; EVAL="${EVAL:-eval_cve2.py}"
 cd "$CA"
+# JOBS: 동시에 돌릴 저장소 수 (기본 3, 16GB 기기에서 5는 과했다). 하나를 띄울 때마다 메모리가 MINFREE_KB 이상인지 보고, 자리를 잡도록 STAGGER 초 뒤에 다음 것을 띄운다.
+# LIST: 이 파일에 적힌 저장소만 돌린다 (한 줄에 하나) — 바꾼 규칙이 닿는 저장소만 먼저 볼 때
+JOBS="${JOBS:-3}"; STAGGER="${STAGGER:-8}"
+free_kb() { awk '/MemFree/{print $2}' /proc/meminfo; }
+LOCK="$S/bench_out/.memkill_$$"; rmdir "$LOCK" 2>/dev/null
+run_one() { # side repo
+  side=$1; c=$2; o="$S/bench_out/${PFX}_parts/$T/$side/$c"
+  # 메모리 지키기 (16GB 기기에서 몇 시간짜리 실행이 끊기지 않게):
+  #   시작 전: 남은 메모리가 MINFREE_KB(기본 2.5GB)보다 적으면 늘어날 때까지 기다린다.
+  #   분석 중: 남은 메모리가 CRIT_KB(기본 700MB) 밑으로 내려가면 돌던 것 중 하나만 멈추고(프로세스 트리 종료) 기다렸다가 처음부터 다시 한다.
+  #   같은 저장소에서 세 번 멈추면 건너뛰고 "SKIP(mem)" 로 남긴다. 저장소당 시간 제한은 15분.
+  tries=0
+  while :; do
+    n=0
+    while [ "$(free_kb)" -lt "${MINFREE_KB:-2500000}" ]; do
+      [ $((n % 20)) = 0 ] && echo "WAIT(mem) $side $c $(date +%H:%M) free=$(($(free_kb) / 1024))MB"
+      n=$((n + 1)); sleep 30
+    done
+    PYTHONPATH="$SITE" "$PYBASE" cli.py analyze "$S/$SET/$side" --only "grp/$c\$" --out "$o" --workers 1 > "$o.log" 2>&1 &
+    pid=$!; t0=$(date +%s); why=""
+    while kill -0 $pid 2>/dev/null; do
+      sleep 1
+      if [ "$(free_kb)" -lt "${CRIT_KB:-700000}" ] && mkdir "$LOCK" 2>/dev/null; then why=mem; fi
+      if [ $(($(date +%s) - t0)) -ge "${LIMIT:-900}" ]; then why=time; fi
+      if [ -n "$why" ]; then
+        w=$(cat /proc/$pid/winpid 2>/dev/null)
+        [ -n "$w" ] && taskkill //PID "$w" //T //F > /dev/null 2>&1
+        kill -9 $pid 2>/dev/null
+        break
+      fi
+    done
+    wait $pid; rc=$?
+    if [ "$why" = mem ]; then
+      tries=$((tries + 1)); sleep 15; rmdir "$LOCK" 2>/dev/null       # 메모리가 풀린 뒤에야 다음 것이 멈출 수 있다
+      if [ $tries -ge 3 ]; then echo "SKIP(mem) $side $c"; return; fi
+      echo "PAUSE(mem) $side $c $(date +%H:%M) — 메모리가 돌아오면 다시 한다 ($tries/3)"; sleep 45; continue
+    fi
+    { [ "$why" = time ] || [ $rc != 0 ]; } && echo "FAIL $side $c"
+    break
+  done
+  # 저장소 추출이 예외로 끝나면 0건으로 '정상 종료' 한다 — 진행 표시("[analyze]   3/10")가 아닌 줄이 실패 알림이다
+  grep -a -q -E '^\[analyze\]   [^0-9]' "$o.log" && echo "FAIL(extract) $side $c"
+  rm -rf "$o/graph.snapshot.pkl" "$o/graph.snapshot.sig" "$o/cache" "$o/ai" "$o/report_data" "$o/report.html" "$o/trace_ckpt.sqlite" "$o/logic_ckpt.sqlite" "$o/analyzer.db" "$o/analyzer.db-wal" "$o/analyzer.db-shm" "$o/results.sarif" "$o/dast_targets_all.json" "$o/dashboard_state.pkl"
+  echo "done $side $c"
+}
 for side in pre post; do
   mkdir -p "$S/bench_out/${PFX}_parts/$T/$side"
   for d in "$S/$SET/$side/grp"/*/; do
     c=$(basename "$d")
-    o="$S/bench_out/${PFX}_parts/$T/$side/$c"
-    [ -f "$o/candidates.json" ] && continue
-    # 메모리 지키기 (16GB 기기에서 몇 시간짜리 실행이 끊기지 않게):
-    #   시작 전: 남은 메모리가 MINFREE_KB(기본 2.5GB)보다 적으면 늘어날 때까지 기다린다.
-    #   분석 중: 남은 메모리가 CRIT_KB(기본 700MB) 밑으로 내려가면 그 저장소 분석을 멈추고(프로세스 트리 종료) 기다렸다가 처음부터 다시 한다.
-    #   같은 저장소에서 세 번 멈추면 건너뛰고 "SKIP(mem)" 로 남긴다. 저장소당 시간 제한은 15분.
-    tries=0
-    while :; do
-      n=0
-      while [ "$(awk '/MemFree/{print $2}' /proc/meminfo)" -lt "${MINFREE_KB:-2500000}" ]; do
-        [ $((n % 20)) = 0 ] && echo "WAIT(mem) $side $c $(date +%H:%M) free=$(awk '/MemFree/{print int($2/1024)}' /proc/meminfo)MB"
-        n=$((n + 1)); sleep 30
-      done
-      PYTHONPATH="$SITE" "$PYBASE" cli.py analyze "$S/$SET/$side" --only "grp/$c\$" --out "$o" --workers 1 > "$o.log" 2>&1 &
-      pid=$!; t=0; why=""
-      while kill -0 $pid 2>/dev/null; do
-        sleep 5; t=$((t + 5))
-        if [ "$(awk '/MemFree/{print $2}' /proc/meminfo)" -lt "${CRIT_KB:-700000}" ]; then why=mem; fi
-        if [ $t -ge 900 ]; then why=time; fi
-        if [ -n "$why" ]; then
-          w=$(cat /proc/$pid/winpid 2>/dev/null)
-          [ -n "$w" ] && taskkill //PID "$w" //T //F > /dev/null 2>&1
-          kill -9 $pid 2>/dev/null
-          break
-        fi
-      done
-      wait $pid; rc=$?
-      if [ "$why" = mem ]; then
-        tries=$((tries + 1))
-        if [ $tries -ge 3 ]; then echo "SKIP(mem) $side $c"; break; fi
-        echo "PAUSE(mem) $side $c $(date +%H:%M) — 메모리가 돌아오면 다시 한다 ($tries/3)"; sleep 60; continue
-      fi
-      { [ "$why" = time ] || [ $rc != 0 ]; } && echo "FAIL $side $c"
-      break
-    done
-    [ "$why" = mem ] && continue
-    # 저장소 추출이 예외로 끝나면 0건으로 '정상 종료' 한다 — 진행 표시("[analyze]   3/10")가 아닌 줄이 실패 알림이다
-    grep -a -q -E '^\[analyze\]   [^0-9]' "$o.log" && echo "FAIL(extract) $side $c"
-    rm -rf "$o/graph.snapshot.pkl" "$o/graph.snapshot.sig" "$o/cache" "$o/ai" "$o/report_data" "$o/report.html" "$o/trace_ckpt.sqlite" "$o/logic_ckpt.sqlite" "$o/analyzer.db" "$o/analyzer.db-wal" "$o/analyzer.db-shm" "$o/results.sarif" "$o/dast_targets_all.json" "$o/dashboard_state.pkl"
-    echo "done $side $c"
+    [ -f "$S/bench_out/${PFX}_parts/$T/$side/$c/candidates.json" ] && continue
+    [ -n "$LIST" ] && ! tr -d '\r' < "$LIST" | grep -qxF "$c" && continue
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+    [ "$(jobs -rp | wc -l)" -gt 0 ] && sleep "$STAGGER"
+    run_one "$side" "$c" &
   done
+  wait
+  [ -n "$LIST" ] && continue
   "$V" "$BENCH/az_merge.py" "$S/bench_out/${PFX}_parts/$T/$side" "$S/bench_out/${PFX}_${T}_$side"
 done
+[ -n "$LIST" ] && { echo "=== $SET $T 일부만 끝"; exit 0; }
 "$V" -I "$BENCH/$EVAL" --truth "$TRUTH" --pre "$S/bench_out/${PFX}_${T}_pre" --post "$S/bench_out/${PFX}_${T}_post" \
   --json "$S/${PFX}_$T.json" > "$S/${PFX}_$T.txt" 2>&1
 echo "=== $SET $T 끝"

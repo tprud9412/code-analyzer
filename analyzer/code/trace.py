@@ -498,6 +498,10 @@ def _has(cl) -> bool:
     return bool(cl["params"] or cl["sources"] or cl["fields"] or cl["unknown"])
 
 
+def _ctl_key(ctl) -> tuple:
+    return tuple(tuple(x) if isinstance(x, list) else x for x in ctl) if ctl else ()
+
+
 def _dominating(asg: list, use_line, use_ctl=None):
     """사용 위치(use_line) 기준으로 살아 있는 대입만: 사용 이후 대입 제외, 반드시 실행되는 이후 재대입이 덮어쓴 이전 대입 제외"""
     if not asg:
@@ -505,23 +509,25 @@ def _dominating(asg: list, use_line, use_ctl=None):
     # 사용 위치의 값은 그 줄 '이전' 대입에서 온다 (x = f(x) 의 오른쪽 x 는 이전 값)
     cand = [a for a in asg if use_line is None or a.get("line", 0) < use_line] or asg
     real = [a for a in cand if not a.get("acc") and not a.get("dead")]
+    # e 는 뒤에 오는 L 이 (1) e 와 같은(또는 바깥) 영역에서 실행되거나 (2) 사용 위치로 가는 모든 경로에 있으면 덮어써진다.
+    # 어느 쪽이든 '그런 L 중 가장 늦은 줄'이 e 보다 뒤인지만 보면 된다 — 대입이 수백 번인 변수에서 모든 쌍을 비교하지 않는다.
+    last: dict = {}                      # 영역(ctl) → 그 영역 대입의 가장 늦은 줄
+    on_path = None                       # (2) 에 해당하는 대입의 가장 늦은 줄
+    use = _ctl_key(use_ctl) if use_ctl is not None and use_line is not None else None
+    for L in real:
+        ln, lc = L.get("line", 0), _ctl_key(L.get("ctl"))
+        if ln > last.get(lc, -1):
+            last[lc] = ln
+        if use is not None and ln < use_line and use[:len(lc)] == lc and (on_path is None or ln > on_path):
+            on_path = ln
     out = []
     for e in cand:
-        ec = e.get("ctl") or []
-        killed = False
-        for L in real:
-            if L is e or L.get("line", 0) <= e.get("line", 0):
-                continue
-            lc = L.get("ctl") or []
-            if len(lc) <= len(ec) and ec[:len(lc)] == lc:      # L 이 e 와 같은(또는 바깥) 영역에서 나중에 실행 → e 를 덮어씀
-                killed = True
-                break
-            if use_ctl is not None and use_line is not None and L.get("line", 0) < use_line and \
-                    len(lc) <= len(use_ctl) and list(use_ctl[:len(lc)]) == list(lc):
-                killed = True                                   # L 이 사용 위치로 가는 모든 경로에 있음 (같은 블록/바깥 블록에서 먼저)
-                break
-        if not killed:
-            out.append(e)
+        el, ec = e.get("line", 0), _ctl_key(e.get("ctl"))
+        if on_path is not None and on_path > el:
+            continue
+        if any(last.get(ec[:i], -1) > el for i in range(len(ec) + 1)):
+            continue
+        out.append(e)
     return out or cand
 
 
@@ -565,6 +571,7 @@ def _field_writes(fn: dict, fname: str) -> list:
 
 
 _ENC_CACHE: dict = {}
+_DOM_CACHE: dict = {}                    # (함수, 변수, 사용 줄, 영역) → 살아 있는 대입 목록 (읽기만 한다)
 
 
 def _module_literal(fn: dict, name: str) -> bool:
@@ -586,6 +593,9 @@ def _enclosing(fn: dict):
     """같은 파일에서 이 함수(콜백/중첩 함수)를 감싸는 가장 가까운 함수"""
     if _G is None or fn.get("kind") == "file" or fn["lang"] not in ("javascript", "typescript", "tsx", "python", "php", "kotlin", "swift"):
         return None
+    done = (id(_G), "enclosing", fn["id"])
+    if done in _ENC_CACHE:
+        return _ENC_CACHE[done]
     key = (id(_G), fn["repo"], fn["file"])
     if key not in _ENC_CACHE:
         _ENC_CACHE[key] = [f for f in _G.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("end_line")]
@@ -596,6 +606,7 @@ def _enclosing(fn: dict):
         if f["line"] <= fn["line"] and fn.get("end_line", fn["line"]) <= f["end_line"] and (f["line"], f["end_line"]) != (fn["line"], fn.get("end_line")):
             if best is None or (f["end_line"] - f["line"]) < (best["end_line"] - best["line"]):
                 best = f
+    _ENC_CACHE[done] = best
     return best
 
 
@@ -637,7 +648,11 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
         asg0 = fn["assigns"].get(v) or fn["assigns"].get(base)
         asg = [a for a in asg0 if not a.get("dead")] if asg0 else asg0
         if asg and not v.startswith("this."):
-            asg = _dominating(asg, uline, uctl)
+            dk = (id(_G), fn["id"], v if fn["assigns"].get(v) else base, uline, None if uctl is None else _ctl_key(uctl))
+            hit = _DOM_CACHE.get(dk)
+            if hit is None:
+                hit = _DOM_CACHE[dk] = _dominating(asg, uline, uctl)
+            asg = hit
         if asg0 and not asg:
             res["sanitized"].append({"var": v, "line": asg0[0]["line"], "text": asg0[0]["text"], "names": ["실행되지 않는 분기 (상수 조건)"]})
             continue
@@ -776,11 +791,53 @@ class Tracer:
         global _G
         _CONST_RET.clear()
         _RET_FLOW.clear()
+        _ENC_CACHE.clear()
+        _DOM_CACHE.clear()
         _CALLEE_IDX.clear()
         _PKG_CACHE.clear()
         self.g = g
         _G = g
         S.CONST_MAP_NAMES = self._const_map_names(g)
+        S.QUOTE_FNS = self._quote_fns(g)
+        if S.QUOTE_FNS:                      # 그 함수 자신의 `…->prepare($p)` 는 SQL 실행이 아니라 따옴표 처리다
+            own = {f["id"] for f in g.funcs.values() if f["lang"] == "php" and not f.get("cls") and f["name"] in S.QUOTE_FNS}
+            g.dropped += [g._drop_rec(s, "sink", "본문이 드라이버의 quote() 호출뿐인 함수 (SQL 실행이 아님)") for s in g.sinks
+                          if s["fid"] in own and s["cat"] == "SQLI"]
+            g.sinks = [s for s in g.sinks if not (s["fid"] in own and s["cat"] == "SQLI")]
+
+    @staticmethod
+    def _quote_fns(g) -> set:
+        """인자를 따옴표로 감싸는 드라이버 함수(PDO::quote)에 그대로 넘겨 돌려주기만 하는 PHP 전역 함수 이름.
+        같은 이름의 전역 함수가 여럿이면 모두 그래야 인정한다. 중간에 메서드를 한 번 거치는 것(최대 2단계)까지 따라간다."""
+        def inner_call(fid: str):
+            fn = g.funcs[fid]
+            rets = (fn.get("assigns") or {}).get("<return>", [])
+            if fn["lang"] != "php" or not fn.get("params") or len(rets) != 1 or len(fn["assigns"]) != 1:
+                return None
+            t = " ".join((rets[0].get("text") or "").split())
+            p = "$" + fn["params"][0].lstrip("$&")
+            for arg in ("(string) " + p, "(string)" + p, p):
+                if t.endswith("(" + arg + ")"):
+                    head = t[:-len(arg) - 2]
+                    k = head.rfind("->")
+                    name = head[k + 2:] if k >= 0 else ""
+                    return name if name.isidentifier() and "$" not in head[:k].replace("$this", "") else None
+            return None
+
+        def quotes(fid: str, depth: int) -> bool:
+            name = inner_call(fid)
+            if name == "quote":
+                return True
+            if not name or depth >= 2:
+                return False
+            to = [u for u in g.by_name.get((g.funcs[fid]["repo"], name), []) if g.funcs[u].get("cls") and u != fid]
+            return bool(to) and all(quotes(u, depth + 1) for u in to)
+
+        cand: dict = {}
+        for fid, fn in g.funcs.items():
+            if fn["lang"] == "php" and not fn.get("cls") and fn.get("kind") != "file" and fn["name"].isidentifier():
+                cand.setdefault(fn["name"], []).append(fid)
+        return {n for n, ids in cand.items() if all(quotes(i, 0) for i in ids)}
 
     @staticmethod
     def _const_map_names(g) -> set:

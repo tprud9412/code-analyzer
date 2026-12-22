@@ -276,11 +276,16 @@ def guess_role(frameworks: set, deploy: set, k8s_kinds: Counter, has_main: bool,
 from .repos import find_repos  # noqa: E402,F401  (공통 레포 탐지)
 
 
-def run_inventory(root: Path, out_dir: Path, workers: int = 4) -> list[dict]:
-    repos = find_repos(root)
+def run_inventory(root: Path, out_dir: Path, workers: int = 4, repos: list[Path] | None = None) -> list[dict]:
+    """repos: 이미 고른 레포만 훑는다 (analyze --only). 없으면 root 아래 전부."""
+    if repos is None:
+        repos = find_repos(root)
     print(f"[inventory] {len(repos)}개 레포 스캔")
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(scan_repo, repos, [root] * len(repos)))
+    if len(repos) == 1:                      # 하나뿐이면 프로세스를 새로 띄우지 않는다
+        results = [scan_repo(repos[0], root)]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(scan_repo, repos, [root] * len(repos)))
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "inventory.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(out_dir / "inventory.csv", "w", newline="", encoding="utf-8-sig") as fh:

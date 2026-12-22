@@ -62,6 +62,14 @@ USED_TOKENS = ("used", "is_use", "isuse", "use_count", "usecount", "usage", "con
                "status", "state", "spent", "applied", "claimed", "remaining", "quantity", "stock", "max_use", "maxuse", "limit")
 
 
+# 경로 이름만으로 볼 때: 메일·알림을 '보내는' 것이 아니라 다루는 기능 (읽음 표시·환경설정·템플릿·차단 목록·주소 변경·기록)
+MANAGE_WORDS = frozenset(("read", "mark", "find", "list", "search", "template", "templates", "preference", "preferences", "setting", "settings",
+                          "blocklist", "blacklist", "whitelist", "allowlist", "log", "logs", "history", "change", "update", "edit", "save",
+                          "delete", "duplicate", "quiz", "secret", "finish", "complete", "completed", "transfer", "simulate", "contacts", "disable",
+                          "unsubscribe", "count", "archive"))
+ASK_WORDS = frozenset(("send", "resend", "request", "issue", "sendcode", "authcode"))
+
+
 def words_of(s: str) -> set:
     """경로·이름을 낱말로 (send-code / sendCode / send_code → send, code + 붙인 꼴 sendcode)"""
     s = (s or "").replace("e-mail", "email").replace("E-mail", "email").replace("2FA", "2fa")
@@ -106,6 +114,10 @@ def send_call(c: dict) -> str:
             return k
     if n in SEND_VERBS:
         k = sorted(words_of(c.get("recv") or "") & set(SEND_RECV))       # 낱말 단위 (releaseService 의 'ses' 는 아님)
+        # notificationRepository.create(…) · prisma.messages.create(…) 는 레코드 저장이다. messages.create 가 발송인 것은 client.messages (Twilio)
+        if n == "create" and k and set(k) <= {"messages", "notification", "messaging", "mail"} and \
+                not words_of(c.get("recv") or "") & {"client", "twilio", "plivo", "vonage"}:
+            k = []
         if k:
             return k[0]
         code = (c.get("code") or "").lower()
@@ -179,7 +191,8 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     send_path = pw & SEND_WORDS
     authreq = pw & AUTHREQ_WORDS
     # 경로 이름만으로 볼 때: 확인 기능(verify-otp, check-otp)은 2번이 맡고, 삭제 요청은 발송이 아니다
-    by_name = (send_path or authreq) and changing and method != "DELETE" and not verifyish
+    by_name = (send_path or authreq) and changing and method != "DELETE" and not verifyish and \
+        (bool(nw & ASK_WORDS) or not nw & MANAGE_WORDS)
     if (sends or by_name) and not limit:
         if sends:
             rf, c, kind = sends[0]

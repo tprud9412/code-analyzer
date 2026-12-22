@@ -1611,8 +1611,11 @@ class LogicAnalyzer:
             flags.append(f"역할 가드 {p['role_failopen']} 가 붙어 있지만 이 핸들러에 역할 메타데이터(@Roles 등)가 없음 — "
                          f"가드는 메타데이터가 없으면 통과시킴 (fail-open), 로그인한 누구나 호출 가능")
         # 외부 콜백(webhook/IPN)은 원래 비로그인 — 대신 서명/공유 비밀 검증이 있어야 한다
-        if auth in ("PUBLIC", "UNKNOWN") and re.search(r"(?i)webhook|callback|notify|ipn|hook|stripe|paypal|payment_(succeeded|failed)",
-                                                       (e.get("path") or "") + " " + fn["name"] + " " + (fn.get("cls") or "")):
+        # 익명 함수에 붙인 내부 이름(<callback:app.post>)은 코드의 낱말이 아니다. 화면·감시 이벤트와 MCP·IPC 는 외부 콜백 주소가 아니다
+        own = "" if fn["name"].startswith("<") else fn["name"]
+        if auth in ("PUBLIC", "UNKNOWN") and (e.get("method") or "").upper() not in ("EVENT", "MCP", "IPC") and \
+                re.search(r"(?i)webhook|callback|notify|ipn|hook|stripe|paypal|payment_(succeeded|failed)",
+                          (e.get("path") or "") + " " + own + " " + (fn.get("cls") or "")):
             body = " ".join(l for _, l in self.src.body(fn))
             if (writes or reads) and not re.search(r"(?i)signature|hmac|verify\w*|compare_digest|constructEvent|secure_compare|"
                                                    r"timingSafeEqual|x-hub-signature|stripe-signature|webhook_?secret", body):

@@ -238,7 +238,7 @@ rule("php-laravel-db", "SQLI", "critical", "php", ["select", "insert", "update",
      recv=r"^DB$")
 rule("php-qb-concat", "SQLI", "high", "php", ["where", "andWhere", "orWhere", "having", "andHaving", "orHaving",
                                                "orderBy", "addOrderBy", "groupBy", "or_where", "order_by", "like",
-                                               "where_in", "join"], concat=True)
+                                               "where_in", "join"], concat=True, unless_recv=r"(?i)(^|\\)path$")
 rule("php-orderby-input", "SQLI", "medium", "php", ["orderBy", "order_by", "orderByDesc", "sortBy"],
      args="all", direct_source_only=True)
 rule("php-backtick", "CMDI", "critical", "php", ["`backtick`"], kind="shell", args="all")
@@ -1107,6 +1107,9 @@ sanitizer("py-len", "python", ["len"], NUMERIC | {"DOS"}, recv=r"^$")
 # 이름만으로는 요청 객체 별칭(QS = request.args)과 구분할 수 없으므로, 분석 대상에서 '모듈 수준에 사전 리터럴로만 정의되고
 # 함수 안에서 다시 대입되지 않는 대문자 이름'으로 확인된 것(CONST_MAP_NAMES, 역추적 시작 때 채움)에만 적용한다.
 CONST_MAP_NAMES: set = set()
+# PHP 전역 함수 가운데 본문이 인자를 드라이버의 quote() 로 감싸 돌려주기만 하는 것 (function prepare($p) { return database()->prepare($p); }
+# → Database::prepare 는 $pdo->quote($p)). 이름이 아니라 본문으로 확인하며 역추적 시작 때 채운다.
+QUOTE_FNS: set = set()
 sanitizer("py-const-map-get", "python", ["get"], NUMERIC | {"HEADER", "DESER", "XXE"}, recv=r"^[A-Z][A-Z0-9_]+$")
 sanitizer("py-shell", "python", ["quote"], {"CMDI"}, recv=r"^(shlex|pipes)$")
 sanitizer("py-nosql-str", "python", ["str"], {"NOSQLI"}, recv=r"^$")       # str() 이면 연산자 객체가 될 수 없음
@@ -1332,6 +1335,71 @@ def _php_expr_literal_only(text: str) -> bool:
     return True
 
 
+_SQL_PARTNER = {"select": ("from", "%s"), "insert": ("into", "values", "%s"), "delete": ("from",), "update": ("set",),
+                "create": ("table", "index", "view", "database", "schema", "sequence", "trigger", "function", "user", "role"),
+                "alter": ("table", "index", "database", "schema", "user", "role", "column", "sequence"),
+                "drop": ("table", "index", "view", "database", "schema", "column", "constraint", "sequence", "trigger", "user", "role")}
+
+
+def _sql_like_format(text: str) -> bool:
+    """sprintf 형식 문자열이 SQL 문 모양인가. 안내 문구('Unable to delete file at "%s"')·주소('%s/create/%s')를 가른다.
+    대문자로 쓴 동사가 있거나, 동사로 시작하고 짝이 되는 낱말(select…from, update…set, drop…table)이 뒤에 있으면 SQL 로 본다."""
+    body = text.strip()
+    if body[:1] not in ("'", '"', "<"):
+        return True                                  # 형식이 리터럴이 아니면 판단하지 않는다
+    raw = "".join(ch if ch.isalnum() or ch in "_%" else " " for ch in body.replace("\\n", " ").replace("\\t", " ")).split()
+    if any(w.isupper() and w.lower() in _SQL_PARTNER for w in raw):
+        return True
+    low = [w.lower() for w in raw]
+    for i, w in enumerate(low[:2]):                  # 여는 괄호·heredoc 표시 뒤까지
+        if w in _SQL_PARTNER:
+            return any(p in low[i + 1:] for p in _SQL_PARTNER[w])
+    return False
+
+
+def _php_qb_bound(text: str) -> bool:
+    """쿼리 빌더 조건 인자가 문자열 조립이 아니라 값 묶음인가.
+    - 클로저: where(function ($q) { … }) / fn ($q) => … — 안쪽 호출은 따로 본다
+    - 문자열 조립이 없는 배열: where(['id' => $id]) / where(['>=', 'date', $from]) — 값은 바인딩된다
+    - 식 빌더에 변수가 모두 createNamedParameter 로 들어감: $qb->expr()->eq('uid', $qb->createNamedParameter($id))"""
+    t = " ".join((text or "").split())
+    if t.startswith(("function (", "function(", "static function", "fn (", "fn(", "static fn")):
+        return True
+    if t.startswith(("[", "array(")):
+        # 큰따옴표 문자열 안의 변수, 점 연결, sprintf 가 있으면 조립이다. 변수가 열 이름(키) 자리에 오는 것도 남긴다
+        if "sprintf" in t or "$" in "".join(t.split('"')[1::2]):
+            return False
+        bare = "".join(t.split("'")[0::2])
+        if "." in bare.replace("...", "~") or "~" in bare.replace("...", "~"):
+            return False
+        for part in bare.split("=>")[:-1]:
+            if part.rstrip().endswith(("]", ")")) or part.replace("[", ",").rsplit(",", 1)[-1].strip().startswith("$"):
+                return False
+        return "=>" in bare or t.startswith(("['>", "['<", "['=", "['between'", "['BETWEEN'", "['in'", "['IN'", "['not in'", "['NOT IN'"))
+    k = t.find("->expr()->")
+    if t.startswith("$") and 0 < k and t[1:k].replace("->", "").replace("_", "").isalnum() and t.endswith(")"):
+        rest, out, name = t[k + len("->expr()->"):], [], "createNamedParameter("
+        while True:
+            i = rest.find(name)
+            if i < 0:
+                out.append(rest)
+                break
+            head = rest[:i]
+            r = head.rfind("$")                      # 앞의 수신자($queryBuilder->)까지 함께 지운다
+            if r < 0 or not head[r + 1:].replace("->", "").replace("_", "").isalnum():
+                return False
+            out.append(head[:r])
+            depth, j = 1, i + len(name)
+            while j < len(rest) and depth:
+                depth += (rest[j] == "(") - (rest[j] == ")")
+                j += 1
+            if depth:
+                return False
+            rest = rest[j:]
+        return len(out) > 1 and "$" not in "".join(out)
+    return False
+
+
 _LOG_CRED_RULES = frozenset(("sg-py-config-4",))
 _CRED_WORDS = ("token", "secret", "passw", "credential", "api_key", "apikey", "private_key", "authorization", "cookie", "session_id")
 
@@ -1344,6 +1412,9 @@ def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> li
         bound = [a.get("text", "").lower() for a in call["args"][1:] if not a.get("literal")]
         if bound and not any(w in b for b in bound for w in _CRED_WORDS):
             return []
+    if r["id"] == "sg-php-sqli-1" and call["args"] and call["args"][0].get("literal") and \
+            not _sql_like_format(call["args"][0].get("text", "")):
+        return []
     if r.get("always"):
         return [0] if call["args"] else [-1]
     fam = family(lang)
@@ -1372,6 +1443,8 @@ def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> li
             continue       # pg {text, values} / sequelize replacements
         if r["cat"] == "SQLI" and fam == "php" and _php_expr_literal_only(a.get("text", "")):
             continue       # Doctrine 식 빌더에 리터럴(열 이름·자리표시자)만: $qb->expr()->eq('t.project', ':project')
+        if r["id"] == "php-qb-concat" and _php_qb_bound(a.get("text", "")):
+            continue
         if r["cat"] == "SQLI" and fam == "python" and _PY_SQLA.match(a.get("text", "").strip()):
             continue       # SQLAlchemy Core 표현식 / psycopg sql 조합
         if r.get("skip_types") and fn is not None:
@@ -1434,12 +1507,26 @@ ESCAPE_ONLY = {"mysqli_real_escape_string", "real_escape_string", "mysql_real_es
                "escape_string", "escapeString", "pg_escape_string", "sqlite_escape_string", "escape", "escapeSql", "esc_sql"}
 
 
+_SAN_IDX: dict = {"n": -1, "by": {}}
+
+
+def _sanitizers_named(name: str) -> list:
+    """이름으로 찾는 색인 (목록 순서 유지). 목록에 항목이 더해지면(사용자 규칙) 다시 만든다."""
+    if _SAN_IDX["n"] != len(SANITIZERS):
+        by: dict = {}
+        for s in SANITIZERS:
+            for nm in s["names"]:
+                by.setdefault(nm, []).append(s)
+        _SAN_IDX.update(n=len(SANITIZERS), by=by)
+    return _SAN_IDX["by"].get(name, ())
+
+
 def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
     if call.get("name") in DISABLED_SANITIZERS:
         return None
     fam = family(lang)
-    for s in SANITIZERS:
-        if s["fam"] not in (fam, "*") or call["name"] not in s["names"] or cat not in s["cats"]:
+    for s in _sanitizers_named(call["name"]):
+        if s["fam"] not in (fam, "*") or cat not in s["cats"]:
             continue
         if s["recv"] is not None and not _rx(s["recv"]).search(call.get("recv", "")):
             continue
@@ -1448,6 +1535,8 @@ def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
         if s["id"] == "py-const-map-get" and call.get("recv", "") not in CONST_MAP_NAMES:
             continue
         return s
+    if cat == "SQLI" and call.get("name") in QUOTE_FNS and not call.get("recv") and family(lang) == "php":
+        return {"id": "repo-quote-fn", "fam": "php", "names": {call["name"]}, "cats": {"SQLI"}}
     return custom_sanitizer(call, cat)
 
 

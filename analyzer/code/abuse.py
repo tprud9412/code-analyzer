@@ -178,7 +178,9 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     # 1. 발송·인증 요청 남용
     send_path = pw & SEND_WORDS
     authreq = pw & AUTHREQ_WORDS
-    if (sends or ((send_path or authreq) and changing)) and not limit:
+    # 경로 이름만으로 볼 때: 확인 기능(verify-otp, check-otp)은 2번이 맡고, 삭제 요청은 발송이 아니다
+    by_name = (send_path or authreq) and changing and method != "DELETE" and not verifyish
+    if (sends or by_name) and not limit:
         if sends:
             rf, c, kind = sends[0]
             rfn = g.funcs[rf]

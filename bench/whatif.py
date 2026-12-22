@@ -36,7 +36,7 @@ import eval_cve3  # noqa: E402,F401  (E 를 넓힌 설정으로 바꿔 둔다 �
 _WIDE = {"AC_INJ_CATS": set(E.AC_INJ_CATS), "REL": dict(E.REL), "ac_items": E.ac_items}
 
 # 세트별 최신 기준 실행 (HANDOFF 의 기준 표와 같게 유지)
-DEFAULT_SETS = ("c2:d85", "c3:d78", "c4:d77", "c5:d76", "c6:d74", "c7:d74", "c8:d85")
+DEFAULT_SETS = ("c2:d88", "c3:d88", "c4:d88", "c5:d88", "c6:d88", "c7:d88", "c8:d88")
 
 
 def _mode(pfx: str) -> None:

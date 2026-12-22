@@ -11,7 +11,7 @@ import json
 import os
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -25,7 +25,7 @@ from .auth import detect_auth
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "176"
+CACHE_VERSION = "178"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2312,6 +2312,7 @@ class Graph:
         self._clone_known_vuln_sinks()
         self._redirect_weak_prefix_sinks()
         self._deviant_guard_sinks()
+        self._deviant_unguarded_sinks()
         self._decl_sibling_authz_sinks()
         self._auth_cache_partial_key_sinks()
         self._orm_secret_column_sinks()
@@ -2333,6 +2334,48 @@ class Graph:
         self.dropped += [self._drop_rec(s, "sink", "테스트/벤치마크/예제 경로") for s in self.sinks
                          if self._NONPROD_PATH.search(s.get("file") or "")]
         self.sinks = [s for s in self.sinks if not self._NONPROD_PATH.search(s.get("file") or "")]
+        # 이름은 같지만 그 동작이 아닌 호출 (줄의 첫 인자 모양으로 판단, 문자열 로직)
+        #  - Go `x.Get(ctx, …)`: net/http 의 Get/Post/Head 는 첫 인자가 주소다. 첫 인자가 context 면 저장소·RPC 클라이언트의 조회
+        #  - JS `setTimeout(fn, ms)`: 문자열을 넘길 때만 코드 실행. 첫 인자에 따옴표·백틱이 없으면 함수를 넘기는 것
+        def _first_arg(code: str, at: int) -> str:
+            depth, out = 0, []
+            for ch in code[at:]:
+                if ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    break
+                out.append(ch)
+            return "".join(out).strip()
+
+        def _not_that_call(s) -> str:
+            code, rid = s.get("code") or "", s.get("rule") or ""
+            if rid == "go-http-get":
+                for name in (".Get(", ".Post(", ".Head(", ".PostForm("):
+                    i = code.find(name)
+                    if i != -1:
+                        fa = _first_arg(code, i + len(name))
+                        if fa.startswith(("ctx", "context.")) or fa.endswith(".Context()"):
+                            return "Go 조회 호출의 첫 인자가 context (HTTP 요청이 아님)"
+            elif rid == "js-timer-string":
+                for name in ("setTimeout(", "setInterval(", "setImmediate("):
+                    i = code.find(name)
+                    if i != -1:
+                        fa = _first_arg(code, i + len(name))
+                        if fa and not any(q in fa for q in ("'", '"', "`")):
+                            return "타이머에 문자열이 아니라 함수를 넘김 (코드 실행이 아님)"
+            return ""
+        kept = []
+        for s in self.sinks:
+            why = _not_that_call(s)
+            if why:
+                self.dropped.append(self._drop_rec(s, "sink", why))
+            else:
+                kept.append(s)
+        self.sinks = kept
         if self.app_surface:
             # 푼 모바일 앱(클라이언트): 서버의 권한 검사 누락 추정은 해당 없음. 내용 해시가 붙은 빌드 산출물(1277.44ac6d3b….js)의
             # 프로토타입 오염은 한 줄로 압축된 남의 묶음이라 검토할 수 없다
@@ -6402,6 +6445,106 @@ class Graph:
                         n += 1
         if n:
             print(f"[graph] 권한 술어가 빠진 선언형 조건 목록 {n}개")
+
+    # 같은 파일에서 같은 유형의 위험 호출 대부분이 저장소가 스스로 정의한 같은 함수(검사·정규화)를 거치는데 혼자 거치지 않는 곳
+    # (Engler et al. SOSP'01 "Bugs as Deviant Behavior"). 검사 함수 이름을 적어 두지 않고 저장소 자신의 다수결에서 얻는다.
+    # 외부 입력 경로가 없어도 성립한다 — 호출자가 저장소 밖에 있는 라이브러리 코드에서 수정이 '빠진 검사 호출을 더하는 것'인 경우를 본다.
+    _DGS_SKIP_CAT = frozenset(("AUTH", "CONFIG", "MEMORY", "DOS", "TRUST", "STATE", "FORMAT", "SECRET", "CRYPTO", "LOG"))
+    _DGS_STOP = ("raise ", "throw ", "panic(", "abort(", "die(", "exit(", "return err", "return fmt.Errorf", "return errors.")
+
+    def _dgs_guards(self, s: dict, fn: dict, own: dict) -> set:
+        """위험 호출 s 의 인자에 닿는 저장소 정의 '검사' 함수 이름. 검사 = 그 값을 인자로 받고(값을 만들어 주기만 하는 함수가 아님)
+        본문에서 실행을 멈출 수 있는(예외·오류 반환·종료) 함수. 값을 감싸든, 변수를 만들든, 앞에서 따로 불리든 같다.
+        경로를 돌려주는 조회 함수 · 인코딩 함수 · 로그 호출은 여기서 빠진다."""
+        ids, names = set(), set()
+
+        def take(calls):
+            names.update(c.get("name") or "" for c in calls or [] if c.get("idents") or c.get("args"))
+
+        for a in s.get("args") or []:
+            ids.update(i for i in (a.get("idents") or []) if not i.startswith("()"))
+            take(a.get("calls"))
+        line = s.get("line") or 0
+        for v in list(ids):
+            for e in (fn.get("assigns") or {}).get(v, []):
+                if (e.get("line") or 0) <= line:
+                    take(e.get("calls"))
+                    ids.update(i for i in (e.get("idents") or []) if not i.startswith("()"))
+        for c in self._calls_by_caller.get(fn["id"], []):
+            nm = c.get("name") or ""
+            if nm in own and (c.get("line") or 0) < line and any(ids.intersection(a.get("idents") or []) for a in c.get("args") or []):
+                names.add(nm)
+        me = (fn.get("name") or "").split(".")[-1]
+        out = set()
+        for nm in names & self._dgs_resolved(fn["id"]):     # 이름만 같은 다른 것(img.save, os.Remove)이 아니라 저장소 함수로 해석된 호출만
+            if nm not in own or nm == me:
+                continue
+            if own[nm] is None:
+                own[nm] = any(k in self._fn_src(t) for t in self._dgs_defs.get((fn["repo"], nm), []) for k in self._DGS_STOP)
+            if own[nm]:
+                out.add(nm)
+        return out
+
+    def _dgs_resolved(self, fid: str) -> set:
+        """이 함수가 부르는 것 중 저장소 함수로 해석된 호출의 이름"""
+        out = set()
+        for e in self.fwd.get(fid, []):
+            if e.get("type") == "call" and e["dst"] in self.funcs:
+                out.add((self.funcs[e["dst"]].get("name") or "").split(".")[-1].split("::")[-1])
+        return out
+
+    def _deviant_unguarded_sinks(self) -> None:
+        by: dict = defaultdict(list)
+        for s in self.sinks:
+            if s.get("cat") in self._DGS_SKIP_CAT or not s.get("args") or s.get("local_proof") or self._NONPROD_PATH.search(s.get("file") or ""):
+                continue
+            f = s.get("file") or ""
+            if "_test." in f or ".test." in f or self._NONPROD_DIR2.search(f):
+                continue
+            if s.get("fid") in self.funcs and not (self.funcs[s["fid"]].get("name") or "<").split(".")[-1].startswith("<"):
+                by[(s["repo"], s["file"], s["cat"])].append(s)
+        if not by:
+            return
+        self._dgs_defs = defs = defaultdict(list)
+        for fn in self.funcs.values():
+            nm = (fn.get("name") or "").split(".")[-1].split("::")[-1]
+            if len(nm) > 3 and not nm.startswith("<"):
+                defs[(fn["repo"], nm)].append(fn)
+        owns: dict = {}
+        new = []
+        for (repo, file, cat), lst in by.items():
+            fids = {s["fid"] for s in lst}
+            if len(fids) < 3:
+                continue
+            own = owns.get(repo)
+            if own is None:
+                own = owns[repo] = {nm: None for (r, nm) in defs if r == repo}
+            gof: dict = {}
+            for s in lst:                                       # 함수 단위로 센다 (한 함수 안의 여러 호출은 한 표)
+                gof.setdefault(s["fid"], set()).update(self._dgs_guards(s, self.funcs[s["fid"]], own))
+            cnt = Counter(g for gs in gof.values() for g in gs)
+            for g, k in cnt.items():
+                gdef = {t["id"] for t in defs.get((repo, g), [])}                 # 검사 함수 자신의 구현은 모집단에서 뺀다
+                rest = [f for f in fids if g not in gof[f] and f not in gdef]
+                if k < 2 or len(rest) > 2 or k < 2 * len(rest) or not rest:
+                    continue
+                for f in rest:
+                    fn = self.funcs[f]
+                    if any(c.get("name") == g for c in self._calls_by_caller.get(f, [])):
+                        continue                                # 이 함수도 그 검사를 부른다 (다른 값에) — 모르는 것은 아니다
+                    if any(e.get("type") == "call" and g in self._dgs_resolved(e["src"]) for e in self.rev.get(f, [])):
+                        continue                                # 검사를 거친 함수가 부르는 내부 도우미 — 값은 이미 검사됨
+                    s = min((x for x in lst if x["fid"] == f), key=lambda x: x.get("line") or 0)
+                    if any(d["fid"] == f and d["cat"] == cat for d in new):
+                        continue
+                    new.append({"fid": f, "rule": "deviant-missing-guard", "cat": cat, "sev": s.get("sev") or "medium", "file": file,
+                                "line": s["line"], "repo": repo, "args": [], "local_proof": True, "code": (s.get("code") or "")[:200],
+                                "detail": f"이 파일에서 같은 유형({cat})의 위험 호출을 하는 함수 {len(fids)}개 중 {k}개는 값을 {g}() 에 거치는데 "
+                                          f"{(fn.get('name') or '')}() 는 거치지 않는다 — 빠진 검사 의심 (다수와 다른 일탈 동작)"})
+        self.__dict__.pop("_dgs_defs", None)
+        self.sinks.extend(new)
+        if new:
+            print(f"[graph] 같은 파일의 다수가 거치는 검사를 거치지 않는 위험 호출 {len(new)}개")
 
     def _deviant_guard_sinks(self) -> None:
         n = 0

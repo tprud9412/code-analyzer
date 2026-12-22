@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import skilllib as L  # noqa: E402
 
 EXT = {".go": "go", ".php": "php", ".java": "java", ".kt": "kotlin", ".js": "js", ".ts": "js", ".jsx": "js", ".tsx": "js", ".mjs": "js",
-       ".py": "py", ".rb": "rb", ".cs": "cs", ".c": "c", ".h": "c", ".cc": "c", ".cpp": "c", ".hpp": "c"}
+       ".py": "py", ".rb": "rb", ".cs": "cs", ".c": "c", ".h": "c", ".cc": "c", ".cpp": "c", ".hpp": "c", ".cxx": "c", ".hh": "c", ".hxx": "c"}
 SKIP_DIR = {"node_modules", "vendor", ".git", "dist", "build", "target", "__pycache__", "third_party", "thirdparty", "testdata",
             "test", "tests", "__tests__", "spec", "examples", "example", "docs", "fixtures", "mocks", "e2e", "bench", "benchmarks"}
 CONTROL = ("if", "for", "while", "switch", "return", "catch", "else", "new", "throw", "do", "try", "foreach", "elseif", "await",

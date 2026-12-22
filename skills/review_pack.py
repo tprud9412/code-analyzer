@@ -1,7 +1,7 @@
 """검토 팩 만들기 — AI 가 저장소 전체를 읽지 않도록, 볼 함수만 잘라 지시와 함께 묶는다.
 
   python skills/review_pack.py <소스 폴더> --analysis <분석기 결과 폴더> --out <팩 폴더>
-         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B] [--wide] [--model small|large] [--without B3,B2]
+         [--max-a 300] [--budget 6000] [--max-lines 110] [--batch-lines 700] [--only A|B] [--wide] [--model small|large] [--without B3,B2] [--memory]
 
 왜: "저장소를 보고 놓친 것을 찾아라" 고 시키면 Sonnet 급 모델은 큰 저장소에서 문제의 줄까지 가지 못하고, 후보를 걸러내라고 시키면
 함수 일부만 읽고 닫는다. 그래서 읽을 코드를 결정적으로 줄이고(함수 단위 발췌), 묶음마다 무엇을 넣어 볼지 지시를 붙인다.
@@ -15,6 +15,8 @@
      B3 분석기가 "외부 입력 경로 없음" 으로 탈락시킨 고위험 자리 (dropped.jsonl)
      B4 (--wide 일 때만) 저우선으로 내려간 후보 (candidates_low.json). 분석기가 이미 낮게 본 것이고, 이것만으로 닿는 정답이 없어 기본값에서 뺐다.
      B5 (--wide 일 때만) 위 어디에도 걸리지 않았지만 파일·요청·명령·역직렬화·인증을 다루는 함수. 근거가 약하고 양이 많아 기본값에서 뺐다.
+     B6 (--memory 일 때만) C/C++ 에서 크기 계산·가변 길이 복사 등이 있는 함수 상위 50개 (find_memory.py), 그리고 분석기가 탈락시킨 메모리·형식 문자열 자리.
+        정답 하나에 드는 묶음이 다른 종류보다 몇 배 많아 기본값에서 뺐다. C/C++ 파서·프로토콜 코드를 볼 때 켠다.
 --model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
   호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
 --without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
@@ -35,16 +37,19 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import find_memory as FM  # noqa: E402
 import find_sinks as FS  # noqa: E402
 import find_validators as FV  # noqa: E402
 import search as SR  # noqa: E402
 import skilllib as L  # noqa: E402
 
+MEM_CATS = ("MEMORY", "FORMAT")                              # 탈락 자리 중 --memory 일 때만 싣는 분류
+MEM_TOP = 50                                                 # --memory 로 저장소마다 싣는 함수 수
 HIGH = ("CMDI", "SQLI", "CODE", "DESER", "SSRF", "PATH", "XXE", "SSTI", "LFI", "UPLOAD", "NOSQLI", "REDIRECT", "JNDI", "REFLECT")
 SEV = {"critical": 0, "high": 1, "medium": 2, "low": 3}
-KIND_ORDER = {"A": 0, "B1": 1, "B2": 2, "B3": 3, "B4": 4, "B5": 5}
+KIND_ORDER = {"A": 0, "B1": 1, "B2": 2, "B3": 3, "B4": 4, "B5": 5, "B6": 6}
 KIND_LABEL = {"A": "분석기 후보", "B1": "값을 끼워 넣는 자리", "B2": "검증 함수", "B3": "분석기가 탈락시킨 자리", "B4": "저우선 후보",
-              "B5": "아무 표시도 없지만 위험 동작을 하는 함수"}
+              "B5": "아무 표시도 없지만 위험 동작을 하는 함수", "B6": "메모리를 직접 다루는 C/C++ 함수"}
 PRI = {"P1": 0, "P2": 1, "P3": 2}
 # B5: 표시가 하나도 없는 함수 중 무엇을 먼저 실을지 정하는 낱말 (본문을 소문자로 바꿔 부분 문자열로 찾는다 — 판정이 아니라 순서)
 RISK = {
@@ -74,6 +79,7 @@ class Src:
         self._t: dict = {}
         self._sp: dict = {}
         self._rs: dict = {}
+        self._code: dict = {}
 
     def resolve(self, rel: str, repo: str = "") -> str:
         """분석 결과의 경로를 이 소스 폴더 기준 경로로 맞춘다. 분석기는 경로를 '분석한 폴더' 기준으로 적으므로, 팩을 만들 때 준 소스 폴더가
@@ -107,6 +113,14 @@ class Src:
                 self._t[rel] = []
         return self._t[rel]
 
+    def code(self, rel: str) -> list:
+        """리터럴·주석을 지운 줄들. 자리마다 파일을 다시 읽어 해석하지 않도록 파일당 한 번만 만든다."""
+        if rel not in self._code:
+            ext = os.path.splitext(rel)[1].lower()
+            ls, lang = self.lines(rel), "c" if ext in FM.C_EXT else FS.EXT.get(ext)
+            self._code[rel] = FS.literals("\n".join(ls), lang)[1].split("\n") if ls and lang else ls
+        return self._code[rel]
+
     def spans(self, rel: str) -> list:
         """파일의 함수 범위 [(시작, 끝, 이름)]. 중괄호 언어는 괄호 짝, 파이썬은 들여쓰기."""
         if rel in self._sp:
@@ -114,10 +128,9 @@ class Src:
         ls = self.lines(rel)
         ext = os.path.splitext(rel)[1].lower()
         lang = FV.EXT.get(ext)
-        out = []
-        if ls and lang:
-            flang = FS.EXT.get(ext)
-            code = FS.literals("\n".join(ls), flang)[1].split("\n") if flang else ls
+        out = FM.c_spans(self.code(rel)) if ls and ext in FM.C_EXT else []
+        if ls and lang and ext not in FM.C_EXT:
+            code = self.code(rel)
             for i, line in enumerate(ls):
                 if len(line) > 400:
                     continue
@@ -194,13 +207,12 @@ def refine_piece(src: Src, rel: str, line: int, piece: str) -> tuple:
     s0, e0, _nm = src.enclosing(rel, line)
     ls = src.lines(rel)
     ext = os.path.splitext(rel)[1].lower()
-    flang = FS.EXT.get(ext)
-    code = FS.literals("\n".join(ls), flang)[1].split("\n") if flang else ls
+    code = src.code(rel)
     head = " ".join(code[s0 - 1:min(e0, s0 + 3)])
     head = head[:head.find("{")] if "{" in head else head
     if ext == ".py":
         head = code[s0 - 1] if not code[s0 - 1].rstrip().endswith(("(", ",")) else " ".join(code[s0 - 1:min(e0, s0 + 8)]).split("):")[0]
-    verdicts = []
+    verdicts, marked = [], {}
     names = [x for x in idents(piece) if x.isascii()]
     if not names:                                           # 변수 이름을 못 뽑은 자리(형식 문자열 등)는 판단하지 않고 남긴다
         return "unknown", "끼워 넣는 값을 식에서 특정하지 못함", (idents(head), [])
@@ -213,7 +225,7 @@ def refine_piece(src: Src, rel: str, line: int, piece: str) -> tuple:
             c = code[n - 1] if n - 1 < len(code) else ""
             p = c.find(v)
             while p != -1:
-                after = c[p + len(v):]
+                after = c[p + len(v):p + len(v) + 2000]      # 압축된 JS 는 한 줄이 50만 자다 — 줄 끝까지 복사하면 끝나지 않는다
                 before_ok = p == 0 or not (c[p - 1].isalnum() or c[p - 1] in "_$")
                 if before_ok and not (after[:1].isalnum() or after[:1] == "_"):
                     a = after.lstrip()
@@ -238,7 +250,9 @@ def refine_piece(src: Src, rel: str, line: int, piece: str) -> tuple:
         for n, r in rhs:
             bare = "".join(ch for ch in r if ch.isalpha())
             raw = ls[n - 1]
-            mixed = any(t in raw for t in ("${", "#{", "{$", "%s", "%d", "%v", ".format(", "f\"", "f'", "sprintf")) or                 (ext == ".php" and "\"" in raw and "$" in raw[raw.find("=") + 1:].replace("$" + v.lstrip("$"), "", 1) and not bare)
+            if n not in marked:
+                marked[n] = any(t in raw for t in ("${", "#{", "{$", "%s", "%d", "%v", ".format(", "f\"", "f'", "sprintf"))
+            mixed = marked[n] or (ext == ".php" and "\"" in raw and "$" in raw[raw.find("=") + 1:].replace("$" + v.lstrip("$"), "", 1) and not bare)
             if mixed:                                       # 리터럴 안에 값을 끼워 넣는 꼴 — 상수가 아니다
                 kinds.append(("unknown", f"`{v}` ← {n}행 `{raw.strip()[:90]}`"))
             elif not bare or FS.safe_piece(r.rstrip(";, ")):
@@ -275,8 +289,7 @@ class Calls:
             ls = self.src.lines(rel)
             if not ls or (name + "(") not in "\n".join(ls):
                 continue
-            flang = FS.EXT.get(os.path.splitext(rel)[1].lower())
-            code = FS.literals("\n".join(ls), flang)[1].split("\n") if flang else ls
+            code = self.src.code(rel)
             for i, c in enumerate(code, 1):
                 p = c.find(name + "(")
                 if p == -1 or (p > 0 and (c[p - 1].isalnum() or c[p - 1] in "_$")) or (rel == skip[0] and i == skip[1]):
@@ -472,7 +485,7 @@ def validator_shape(src: Src, rel: str, line: int) -> tuple:
     return "", False
 
 
-def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = False) -> list:
+def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = False, memory: bool = False) -> list:
     STAGES.clear()
     items = []
 
@@ -561,7 +574,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 d = json.loads(ln)
             except ValueError:
                 continue
-            if d.get("stage") != "trace" or d.get("cat") not in HIGH or not d.get("file"):
+            if d.get("stage") != "trace" or d.get("cat") not in (HIGH + MEM_CATS if memory else HIGH) or not d.get("file"):
                 continue
             f = rel_of(d)
             if not f:
@@ -595,6 +608,13 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
         items.append({"kind": "B4", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",
                       "key": c.get("key"), "skills": SR.for_candidate(idx, c)[:2], "rank": {"P1": 0, "P2": 1}.get(c.get("priority"), 2),
                       "why": f"저우선 후보 {c.get('key')} [{c.get('cat') or c.get('type')}] — {str(c.get('title') or '')[:160]}"})
+    if memory:                                            # C/C++ 만. 묶음당 수익이 낮아 요청했을 때만 싣는다 (docs/HANDOFF.md §38)
+        rows = FM.scan(src, all_files(src.root))
+        STAGES["B6"] = {"메모리 모양이 있는 C/C++ 함수": len(rows), "실은 것": min(len(rows), MEM_TOP)}
+        for n, x in enumerate(rows[:MEM_TOP]):
+            note = ", ".join(f"{FM.LABEL[k]}({ln}행)" for ln, k in x["signals"][:5])
+            items.append({"kind": "B6", "file": x["file"], "line": x["line"], "cat": "MEMORY", "skills": FM.skills(x["signals"]), "rank": n,
+                          "why": f"메모리를 직접 다루는 함수 — {note}. 길이·개수가 어디서 오고 무엇이 그 범위를 막는지 볼 것"})
     if not wide:                                          # 표시 없는 함수까지 싣는 것은 요청했을 때만 (--wide)
         return items
     marked = set()
@@ -828,12 +848,12 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
     # B1 은 find_sinks 의 순서(바인딩 안 되는 자리 먼저)를 지키고, 나머지는 이유가 여럿 겹친 함수를 먼저 싣는다
     rest = {k: sorted((g for g in packs if g["kind"] == k),
                       key=lambda g: (g["rank"], g["file"], g["start"]) if k == "B1" else (-g["nkind"], g["rank"], g["file"], g["start"]))
-            for k in ("B1", "B2", "B3", "B4", "B5")}
+            for k in ("B1", "B2", "B3", "B4", "B5", "B6")}
     chosen = a[:max_a]
-    share = {"B1": 0.25, "B2": 0.15, "B3": 0.12, "B4": 0.08, "B5": 0.40}
+    share = {"B1": 0.25, "B2": 0.15, "B3": 0.12, "B4": 0.08, "B5": 0.40, "B6": 0.40}
     picked = {k: [] for k in rest}
     used = 0
-    for k in ("B2", "B1", "B3", "B4", "B5"):               # 보안 판단을 내리는 함수는 수가 적고 놓친 것이 여기 몰려 있어 먼저, 넉넉히 싣는다
+    for k in ("B2", "B1", "B6", "B3", "B4", "B5"):               # 보안 판단을 내리는 함수는 수가 적고 놓친 것이 여기 몰려 있어 먼저, 넉넉히 싣는다
         lim, mine = budget * (0.5 if k == "B2" else share[k]), 0
         for g in rest[k]:
             if mine + g["cost"] > lim and picked[k]:
@@ -844,14 +864,14 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
     moved = True
     while moved and used < budget:                         # 남는 예산: 종류를 돌아가며 하나씩
         moved = False
-        for k in ("B1", "B2", "B5", "B3", "B4"):
+        for k in ("B1", "B2", "B6", "B5", "B3", "B4"):
             if len(picked[k]) < len(rest[k]):
                 g = rest[k][len(picked[k])]
                 if used + g["cost"] <= budget:
                     picked[k].append(g)
                     used += g["cost"]
                     moved = True
-    for k in ("B1", "B2", "B3", "B4", "B5"):
+    for k in ("B1", "B2", "B3", "B4", "B5", "B6"):
         chosen += picked[k]
     left = {"A": max(0, len(a) - max_a)}
     left.update({k: len(rest[k]) - len(picked[k]) for k in rest})
@@ -1193,10 +1213,10 @@ def all_files(root: Path) -> list:
 
 
 def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget: int = 6000, max_lines: int = 110, only: str = "",
-         batch_lines: int = 700, wide: bool = False, share: bool = False, without: tuple = ()) -> dict:
+         batch_lines: int = 700, wide: bool = False, share: bool = False, without: tuple = (), memory: bool = False) -> dict:
     idx = L.load()
     src = Src(root)
-    items = [i for i in collect(src, analysis, idx, only, wide) if i["kind"] not in without]
+    items = [i for i in collect(src, analysis, idx, only, wide, memory) if i["kind"] not in without]
     miss = STAGES.get("경로", {}).get("분석 결과의 경로를 소스 폴더에서 못 찾음", 0)
     if miss:
         print(f"[review_pack] 경고: 분석 결과의 경로 {miss}개를 소스 폴더 {root} 에서 찾지 못했다 — 소스 폴더가 분석한 폴더와 같은 레포인지 확인할 것",
@@ -1242,7 +1262,7 @@ def main() -> int:
     bl, share = TIERS.get(opt("--model", "small"), TIERS["small"])
     ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--max-a", 300)), int(opt("--budget", 6000)),
               int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", bl)), "--wide" in a, share,
-              tuple(x.strip().upper() for x in opt("--without", "").split(",") if x.strip()))
+              tuple(x.strip().upper() for x in opt("--without", "").split(",") if x.strip()), "--memory" in a)
     n = {}
     for p in ix["packets"]:
         n[p["kind"]] = n.get(p["kind"], 0) + 1

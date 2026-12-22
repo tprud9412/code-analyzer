@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -79,66 +80,87 @@ RAWQ_OWN = ("this", "self", "db", "conn", "tx", "c", "ctx", "r", "s", "h", "clie
 BARE = {"exec(", "system(", "eval(", "require(", "import(", "popen(", "send(", "redirect(", "include(", "passthru("}
 KW_ARG = {"true", "false", "none", "null", "nil", "shell", "check", "capture_output", "text", "encoding", "stdio", "timeout",
           "universal_newlines", "stdout", "stderr", "subprocess.pipe", "pipe", "inherit", "utf8", "utf"}
-OPEN_Q = {"php": "'\"", "py": "'\"", "js": "'\"`", "go": "\"`", "java": "\"", "rb": "'\""}
+OPEN_Q = {"php": "'\"", "py": "'\"", "js": "'\"`", "go": "\"`", "java": "\"", "rb": "'\"", "c": "'\""}
 MAX_BYTES = 1_500_000
+
+
+# 다음에 볼 글자까지 한 번에 건너뛰는 데만 쓴다 (글자 묶음 하나짜리라 역추적이 없다)
+_STOP = {k: re.compile("[" + ("" if k in ("py", "rb") else "/") + ("#" if k in ("py", "rb", "php") else "") + v + "]") for k, v in OPEN_Q.items()}
+_IN_LIT = {q: re.compile("[" + chr(92) * 2 + chr(10) + q + "]") for q in "'" + '"`'}
+
+
+def _blank(seg: str, fill: str) -> str:
+    return fill * len(seg) if "\n" not in seg else "\n".join(fill * len(x) for x in seg.split("\n"))
 
 
 def literals(text: str, lang: str) -> tuple:
     """(리터럴 목록, 리터럴·주석을 공백으로 지운 코드). 리터럴 = (시작, 끝(닫는 따옴표 다음), 따옴표, 앞 글자)."""
-    qs = OPEN_Q[lang]
-    hash_c = lang in ("py", "rb", "php")
-    out, code = [], list(text)
-    i, n = 0, len(text)
+    stop = _STOP[lang]
+    out, code = [], []
+    i, n, done = 0, len(text), 0                             # done: code 에 옮겨 적은 곳
     while i < n:
+        m = stop.search(text, i)
+        if not m:
+            break
+        i = m.start()
         c = text[i]
-        if c == "/" and lang != "py" and lang != "rb" and i + 1 < n and text[i + 1] in "/*":
-            if text[i + 1] == "/":
-                if i > 0 and text[i - 1] == ":":          # http://
+        if c == "/":
+            nx = text[i + 1:i + 2]
+            if nx == "/":
+                if i > 0 and text[i - 1] == ":":              # http://
                     i += 2
                     continue
                 j = text.find("\n", i)
                 j = n if j == -1 else j
-            else:
+            elif nx == "*":
                 j = text.find("*/", i + 2)
                 j = n if j == -1 else j + 2
-            for k in range(i, j):
-                if code[k] != "\n":
-                    code[k] = " "
-            i = j
+            else:
+                i += 1
+                continue
+            code += (text[done:i], _blank(text[i:j], " "))
+            i = done = j
             continue
-        if c == "#" and hash_c and (lang != "php" or i == 0 or text[i - 1] in " \t\n;{}"):
+        if c == "#":
+            if lang == "php" and i > 0 and text[i - 1] not in " \t\n;{}":
+                i += 1
+                continue
             j = text.find("\n", i)
             j = n if j == -1 else j
-            for k in range(i, j):
-                code[k] = " "
-            i = j
+            code += (text[done:i], " " * (j - i))
+            i = done = j
             continue
-        if c in qs:
-            q = c
-            if lang == "py" and text.startswith(q * 3, i):
-                q = q * 3
-            j = i + len(q)
-            multi = len(q) == 3 or q == "`" or lang == "php"
-            while j < n:
-                if text[j] == "\\" and len(q) == 1 and q != "`" or (text[j] == "\\" and lang != "go"):
-                    j += 2
-                    continue
-                if text.startswith(q, j):
-                    break
-                if text[j] == "\n" and not multi:
+        q = c * 3 if lang == "py" and text.startswith(c * 3, i) else c
+        j = i + len(q)
+        multi = len(q) == 3 or q == "`" or lang == "php"
+        esc = not (lang == "go" and q == "`")                 # Go 의 ` 문자열만 역슬래시가 글자 그대로다
+        inside, closed = _IN_LIT[c], False
+        while j < n:
+            m = inside.search(text, j)
+            if not m:
+                j = n
+                break
+            j = m.start()
+            ch = text[j]
+            if ch == chr(92):
+                j += 2 if esc else 1
+            elif ch == "\n":
+                if not multi:
                     break
                 j += 1
-            end = min(n, j + len(q)) if j < n and text.startswith(q, j) else min(n, j)
-            b = i
-            while b > 0 and text[b - 1].isalpha() and i - b < 3:
-                b -= 1
-            out.append((i, end, q, text[b:i].lower()))
-            for k in range(i, end):
-                if code[k] != "\n":
-                    code[k] = "\x01"
-            i = max(end, i + 1)
-            continue
-        i += 1
+            elif text.startswith(q, j):
+                closed = True
+                break
+            else:
+                j += 1
+        end = min(n, j + len(q)) if closed else min(n, j)
+        b = i
+        while b > 0 and text[b - 1].isalpha() and i - b < 3:
+            b -= 1
+        out.append((i, end, q, text[b:i].lower()))
+        code += (text[done:i], _blank(text[i:end], "\x01"))
+        i = done = end
+    code.append(text[done:])
     return out, "".join(code)
 
 
@@ -367,6 +389,66 @@ def proto_key(key: str) -> bool:
     return True
 
 
+# 콘솔 출력용 태그(<info> <comment> <error> …)와 XML 을 HTML 로 보지 않도록 이름을 정해 둔다
+HTML_TAGS = {"a", "abbr", "article", "audio", "b", "button", "caption", "code", "dd", "div", "dl", "dt", "em", "embed", "fieldset", "figcaption",
+             "figure", "font", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "i", "iframe", "img", "input", "label", "legend", "li",
+             "link", "meta", "nav", "object", "ol", "option", "p", "param", "pre", "script", "section", "select", "small", "source", "span", "strong",
+             "style", "sub", "sup", "svg", "table", "tbody", "td", "textarea", "tfoot", "th", "thead", "title", "tr", "u", "ul", "video"}
+FMT_CALL = {"php": ("sprintf(", "printf("), "java": ("String.format(",), "go": ("fmt.Sprintf(", "fmt.Fprintf(w,")}
+
+
+def call_args(code: str, at: int) -> list:
+    """at(여는 괄호 다음)부터 짝이 맞는 닫는 괄호까지의 인자들. code 는 리터럴을 지운 글."""
+    depth, cur, out = 0, at, []
+    for i in range(at, min(len(code), at + 1500)):
+        ch = code[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return out + [code[cur:i]]
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(code[cur:i])
+            cur = i + 1
+    return []
+
+
+def html_format_arg(text: str, code: str, s: int, e: int, body: str, lang: str) -> str:
+    """태그가 든 형식 문자열의 %s 자리에 이스케이프 없이 들어가는 첫 인자 (없으면 빈 문자열).
+    인자가 변수 하나면 같은 파일에서 바로 앞 대입까지 보고, 거기서 이스케이프했으면 뺀다."""
+    if "<" not in body or ">" not in body:
+        return ""
+    tags = {"".join(c if c.isalnum() else " " for c in x[:12]).split(" ")[0].lower() for x in body.split("<")[1:]}
+    if not tags & HTML_TAGS:
+        return ""
+    after = code[e:e + 40].lstrip()
+    if lang == "py" and after.startswith(".format(") and "{" in body:
+        args, marks = call_args(code, code.find("(", e) + 1), []
+    elif lang in FMT_CALL and code[max(0, s - 40):s].rstrip().endswith(FMT_CALL[lang]) and after.startswith(","):
+        args = call_args(code, code.find(",", e) + 1)
+        marks = [body[i + 1:i + 2] for i in range(len(body)) if body[i] == "%" and body[i + 1:i + 2].isalpha()] if "$s" not in body else []
+    else:
+        return ""
+    for k, a in enumerate(args):
+        if k < len(marks) and marks[k] not in "sv":           # %d 같은 숫자 자리
+            continue
+        a = a.strip()
+        names = [w for w in "".join(c if c.isalnum() or c in "_$" else " " for c in a).split() if not w[0].isdigit()]
+        if not names or any(h in a.lower() for h in HTML_SAFE) or safe_piece(a):
+            continue
+        if len(names) == 1 and names[0].upper() == names[0]:   # 상수
+            continue
+        if a.replace("_", "a").replace("$", "a").isalnum():
+            p = max(code.rfind(a + " =", max(0, s - 4000), s), code.rfind(a + "=", max(0, s - 4000), s))
+            if p != -1:
+                rhs = code[p + len(a):code.find("\n", p) if code.find("\n", p) != -1 else len(code)].lower()
+                if any(h in rhs for h in HTML_SAFE) or not any(c.isalpha() for c in rhs):
+                    continue
+        return " ".join(a.split())
+    return ""
+
+
 def scan_text(text: str, lang: str) -> list:
     lits, code = literals(text, lang)
     rows, seen = [], set()
@@ -400,6 +482,9 @@ def scan_text(text: str, lang: str) -> list:
                 if lt > gt and head[lt + 1:lt + 2].isalpha() and head.rstrip()[-2:] in ('="', "='") and \
                         not any(k in v.lower() for k in HTML_SAFE):
                     add("HTML", s + len(q) + at, "속성값에 끼워 넣기", v)
+            v = html_format_arg(text, code, s, e, body, lang)
+            if v:
+                add("HTML", s, "태그가 든 형식 문자열에 이스케이프 없이 넣기", v)
             # (나) 값만으로 경로를 짜는 형식 문자열: '%s/%s' · `${dir}/${name}` · f"{a}/{b}"
             bare = body
             for v in ivs:

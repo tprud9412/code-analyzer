@@ -26,41 +26,6 @@ if hasattr(sys.stdout, "reconfigure"):
 from analyzer import fetch, gateway, inventory  # noqa: E402
 
 
-def run_appdyn(args, ap) -> int:
-    from analyzer import appdyn, appunpack
-    try:
-        dev = None
-        if args.run or args.restore:
-            adb = appdyn.find_adb()
-            if not adb:
-                raise appdyn.DynError("adb 가 없습니다. Android SDK Platform-Tools 를 설치하고 PATH 에 두거나 환경변수 ADB 로 지정하세요.")
-            dev = appdyn.Device(adb, args.serial)
-            dev.select()
-        if args.restore:
-            appdyn.restore_proxy(dev)
-            print("[appdyn] 기기 프록시 설정을 해제했습니다")
-            return 0
-        if not args.target:
-            ap.error("푼 앱 폴더나 .apk 를 지정하세요")
-        dest = args.target
-        if dest.is_file():
-            src = (args.out / "app_src").resolve()
-            src.mkdir(parents=True, exist_ok=True)
-            dest, _ = appunpack.unpack(dest, src, 4, args.get_tools)
-        if not args.run:
-            _, plan = appdyn.write_plan(dest)
-            print(f"[appdyn] 점검 계획 {len(plan)}개 → {dest / 'APP_DYNAMIC_PLAN.md'}")
-            return 0
-        marks = args.marker_file.read_text(encoding="utf-8").split("\n") if args.marker_file else []
-        r = appdyn.execute(dest, dev, args.install, markers=[m.strip() for m in marks if m.strip()], active=args.active, net=args.net, wait=args.wait)
-        n = {k: sum(1 for x in r["results"] if x["status"] == k) for k in (appdyn.OK, appdyn.HUMAN, appdyn.BLOCKED, appdyn.SKIP)}
-        print("[appdyn] " + " · ".join(f"{k} {v}" for k, v in n.items()) + f" → {dest / 'APP_DYNAMIC.md'}")
-        return 0
-    except (appdyn.DynError, appunpack.UnpackError) as e:
-        print(f"[appdyn] {e}")
-        return 1
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description="멀티 레포 서비스 연결/보안 분석기")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -111,18 +76,6 @@ def main() -> None:
     p.add_argument("--src", type=Path, help="푼 소스를 둘 폴더 (기본: <out>/app_src)")
     p.add_argument("--get-tools", action="store_true", help="jadx 가 없으면 공식 배포본을 ~/.code-analyzer/tools 에 받는다")
     p.add_argument("--unpack-only", action="store_true", help="풀기만 하고 분석은 하지 않는다")
-    p = sub.add_parser("appdyn", help="Android 앱 동적 점검: 푼 앱의 공격 표면을 기기에서 실행해 확인 (계획만 만들 때는 기기 불필요)")
-    p.add_argument("target", nargs="?", type=Path, help="푼 앱 폴더(APP_SURFACE.json 이 있는 곳) 또는 .apk")
-    p.add_argument("--out", default="./output", type=Path, help=".apk 를 줄 때 풀어 둘 곳 (<out>/app_src)")
-    p.add_argument("--run", action="store_true", help="연결된 기기에서 실행한다 (없으면 계획만 만든다). 점검 권한이 있는 앱만")
-    p.add_argument("--install", type=Path, help="먼저 설치할 apk")
-    p.add_argument("--serial", default="", help="기기가 여러 대일 때 고를 기기")
-    p.add_argument("--active", action="store_true", help="서비스 시작·방송처럼 앱 상태를 바꿀 수 있는 동작도 실행")
-    p.add_argument("--net", action="store_true", help="통신 점검 (실행 중에 기기 프록시를 바꾸고 끝나면 되돌린다)")
-    p.add_argument("--marker-file", type=Path, help="앱에 입력해 둔 시험 계정 값(한 줄에 하나). 저장소·로그에서 이 값을 찾는다")
-    p.add_argument("--wait", type=float, default=3.0, help="화면마다 기다릴 초")
-    p.add_argument("--get-tools", action="store_true", help="jadx 가 없으면 받는다")
-    p.add_argument("--restore", action="store_true", help="기기 프록시 설정만 되돌리고 끝낸다 (통신 점검이 중간에 끊겼을 때)")
     p = sub.add_parser("all", help="fetch + inventory + gateway + analyze")
     add_fetch(p)
     add_scan(p, root_arg=False)
@@ -161,21 +114,12 @@ def main() -> None:
             print(f"[app] {f.name} → {dest}")
             for ln in appunpack.describe(info):
                 print("[app]   " + ln)
-            if (dest / "APP_SURFACE.json").exists() and info.get("kind") != "ipa":
-                from analyzer import appdyn
-                try:
-                    _, plan = appdyn.write_plan(dest)
-                    print(f"[app]   동적 점검 계획 {len(plan)}개 → {dest / 'APP_DYNAMIC_PLAN.md'} (기기에서 실행: cli.py appdyn \"{dest}\" --run)")
-                except appdyn.DynError as e:
-                    print(f"[app]   동적 점검 계획 없음: {e}")
         if not done:
             sys.exit(1)
         if not args.unpack_only:
             from analyzer.code.run import analyze
             analyze(src, args.out, args.workers, None)
         return
-    if args.cmd == "appdyn":
-        sys.exit(run_appdyn(args, ap))
     if args.cmd == "serve":
         from analyzer.server import serve
         serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load)

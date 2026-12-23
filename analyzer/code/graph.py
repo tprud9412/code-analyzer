@@ -270,10 +270,15 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
     facts["meta"] = {"repo": rel, "commit": commit, "v": CACHE_VERSION}
     facts["config"] = config
     facts["aliases"] = sorted(repo_aliases(repo_dir_p, rel, config))
-    facts["mybatis"] = find_mybatis(repo_dir_p, rel)
-    facts["edge_routes"] = scan_repo_routes(repo_dir_p, root_p)
-    facts["configs"] = scan_configs(repo_dir_p)
-    facts["deploy_env"] = scan_deploy_env(repo_dir_p)
+    # 곁가지(매퍼·라우트·설정·배포 변수)를 읽다 실패해도 코드 분석 결과까지 버리지 않는다 — 실패한 것은 사각지대에 적는다
+    for key, fn in (("mybatis", lambda d: find_mybatis(d, rel)), ("edge_routes", lambda d: scan_repo_routes(d, root_p)),
+                    ("configs", scan_configs), ("deploy_env", scan_deploy_env)):
+        try:
+            facts[key] = fn(repo_dir_p)
+        except Exception as e:  # noqa: BLE001
+            facts[key] = fn(repo_dir_p / ".없는-폴더")          # 빈 결과의 모양을 그대로 쓴다
+            facts["blind"].setdefault("failed_parts", {})[key] = f"{type(e).__name__}: {e}"[:300]
+            print(f"[analyze]   {rel}: {key} 읽기 실패 (코드 분석은 계속): {e}")
     cache.parent.mkdir(parents=True, exist_ok=True)
     _write_jsonl(cache, facts)
     # 캐시 유효성 확인용 메타만 따로 (수백 MB 캐시 전체를 읽지 않고 판단)

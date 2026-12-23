@@ -58,34 +58,53 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
 
 
 def _watchdog(out: Path):
-    """분석이 한 곳에서 오래 멈추면(정규식 역추적 폭발 등) 그 순간의 스택을 out/hang_trace.txt 에 남긴다.
-    기본 10분마다 (CA_WATCHDOG_SEC 로 조정, 0 이면 끔). 분석 결과에는 영향 없음."""
-    import faulthandler
+    """분석이 한 곳에서 오래 멈추면(정규식 역추적 폭발 등) 그 위치를 out/hang_trace.txt 에 남긴다.
+    기본 10분마다 (CA_WATCHDOG_SEC 로 조정, 0 이면 끔). 분석 결과에는 영향 없음.
+
+    faulthandler.dump_traceback_later 는 쓰지 않는다: 돌고 있는 스택을 잠금 없이 읽어 10분이 되는 순간 프로세스가 통째로 죽는 일이 있었다.
+    파이썬 스레드는 정규식 엔진이 도는 동안에는 깨어나지 못하므로, 짧은 간격으로 마지막 위치를 적어 두어 멈추기 직전 자리를 남긴다."""
     import os
+    import sys
+    import threading
+    import time
+    import traceback
     try:
         sec = int(os.environ.get("CA_WATCHDOG_SEC", "600"))
     except ValueError:
         sec = 600
     if sec <= 0:
         return None
+    path, main_id, stop, t0 = out / "hang_trace.txt", threading.get_ident(), threading.Event(), time.time()
+    head = f"# {sec}초 넘게 걸린 시점마다 실행 위치(스택)를 기록합니다. 비어 있으면 멈춤 없음.\n"
     try:
-        fh = open(out / "hang_trace.txt", "w", encoding="utf-8")
-        fh.write(f"# {sec}초 넘게 걸린 시점마다 실행 위치(스택)를 기록합니다. 비어 있으면 멈춤 없음.\n")
-        fh.flush()
-        faulthandler.dump_traceback_later(sec, repeat=True, file=fh)
-        return fh
-    except Exception:  # noqa: BLE001
+        path.write_text(head, encoding="utf-8")
+    except OSError:
         return None
 
+    def watch():
+        log, nxt = [], sec
+        while not stop.wait(min(30, sec)):
+            el = time.time() - t0
+            if el < sec - 60:
+                continue
+            fr = sys._current_frames().get(main_id)
+            where = "".join(traceback.format_stack(fr)[-25:]) if fr else ""
+            fr = None                                   # 프레임을 붙들고 있으면 지역 변수가 해제되지 않는다
+            if el >= nxt:
+                log = (log + [f"\n== {int(el)}초\n{where}"])[-20:]
+                nxt = el + sec
+            try:
+                path.write_text(head + "".join(log) + f"\n== 마지막으로 본 위치 ({int(el)}초)\n{where}", encoding="utf-8")
+            except OSError:
+                pass
 
-def _watchdog_stop(fh) -> None:
-    import faulthandler
-    try:
-        faulthandler.cancel_dump_traceback_later()
-        if fh:
-            fh.close()
-    except Exception:  # noqa: BLE001
-        pass
+    threading.Thread(target=watch, daemon=True, name="ca-watchdog").start()
+    return stop
+
+
+def _watchdog_stop(stop) -> None:
+    if stop is not None:
+        stop.set()
 
 
 def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,

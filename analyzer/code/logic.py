@@ -1247,6 +1247,7 @@ class LogicAnalyzer:
         cands.extend(self._owner_list_gaps())
         cands.extend(self._pair_check_gaps())
         cands.extend(self._secret_echo_gaps())
+        cands.extend(_abuse.repo_candidates(self, [c for c in cands if c]))
         cands = [c for c in cands if c and not self._TESTPATH.search((c.get("file") or "").replace("\\", "/"))]
         g.entry_profiles = profiles
         if ck is not None:

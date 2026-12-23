@@ -16,6 +16,8 @@ import plistlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from . import appchecks
+
 A = "{http://schemas.android.com/apk/res/android}"
 APPNS = "{http://schemas.android.com/apk/res-auto}"
 COMP_TAGS = ("activity", "activity-alias", "service", "receiver", "provider")
@@ -604,7 +606,7 @@ def class_decryptor(text: str) -> str:
     return ""
 
 
-def android_surface(dest: Path) -> dict:
+def android_surface(dest: Path, signing: dict | None = None) -> dict:
     """푼 apk 폴더 → 표면 목록. 매니페스트가 없으면 {}."""
     mp = dest / "resources" / "AndroidManifest.xml"
     if not mp.exists():
@@ -636,6 +638,7 @@ def android_surface(dest: Path) -> dict:
             d["example"] = d["examples"][0]
     # 코드 전체: 동적 리시버, JS 인터페이스
     dyn, jsi, imp = [], [], []
+    checks, prot = [], {}
     numcalls: dict[str, int] = {}
     decs: dict[str, int] = {}
     nfiles = 0
@@ -648,6 +651,8 @@ def android_surface(dest: Path) -> dict:
             rel = p.relative_to(dest).as_posix()
             numeric_arg_calls(txt, numcalls)
             nfiles += 1
+            checks += appchecks.scan_java(rel, txt)
+            appchecks.note_protections(rel, txt, prot)
             dn = class_decryptor(txt)
             if dn:
                 decs[dn] = decs.get(dn, 0) + 1
@@ -688,6 +693,9 @@ def android_surface(dest: Path) -> dict:
             man["string_encryption"] = {"class": "", "per_class": name, "calls": n, "files": nfiles, "file": "", "native": False}
     man["nav_deeplinks"] = nav_deeplinks(dest)
     man["network"] = network_config(dest, man["application"].get("network_security_config", ""))
+    if signing:
+        man["signing"] = signing
+    appchecks.finish(man, dest, checks, prot, strs)
     return man
 
 
@@ -957,7 +965,7 @@ def android_findings(s: dict) -> list[dict]:
     for d in s.get("nav_deeplinks", []):
         out.append(_f("resources/res/navigation/" + d["graph"], 1, "android-nav-deeplink",
                       f"navigation 그래프의 딥링크 → 목적지 {d['destination']} (인자는 주소의 {{이름}} 자리에서 들어옴)", d["uri"]))
-    return out
+    return out + s.get("static_checks", [])
 
 
 def ios_findings(s: dict) -> list[dict]:
@@ -1023,7 +1031,7 @@ def findings(s: dict) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------- 출력
-def to_markdown(s: dict) -> str:
+def to_markdown(s: dict, unpack: dict | None = None) -> str:
     L = []
     if s.get("platform") == "android":
         L.append(f"# 외부 입력 표면 — Android {s.get('package')}")
@@ -1089,6 +1097,10 @@ def to_markdown(s: dict) -> str:
         if net:
             L.append(f"- 네트워크 보안 설정 {net['file']}: 기본 평문 {net['cleartext_base']}, 평문 허용 도메인 {net['cleartext_domains']}, "
                      f"사용자 인증서 신뢰 {net['user_ca']}, 핀 {net['pins']}")
+        L.append("\n## 보안성 검토 점검표 (디컴파일한 코드 기준)")
+        L.append("`보임` 은 해당 코드가 있다는 뜻이고 실제로 막는지는 동적 점검에서 확인한다. `판단 불가` 는 보호 솔루션 때문에 코드가 보이지 않는 것.\n")
+        L += ["| 항목 | 상태 | 근거 |", "|---|---|---|"]
+        L += [f"| {a} | {b} | {str(c).replace('|', '/')} |" for a, b, c in appchecks.checklist(s, unpack)]
     elif s.get("platform") == "ios":
         b = s.get("binary") or {}
         L.append(f"# 외부 입력 표면 — iOS {s.get('package')}\n")
@@ -1115,24 +1127,24 @@ def to_markdown(s: dict) -> str:
     return "\n".join(L) + "\n"
 
 
-def build(dest: Path) -> dict:
+def build(dest: Path, unpack: dict | None = None) -> dict:
     """푼 앱 폴더에서 표면 목록을 만들어 APP_SURFACE.json / .md 로 쓴다. → 목록 (없으면 {})"""
     dest = Path(dest)
     parts = []
     if (dest / "resources" / "AndroidManifest.xml").exists():
-        parts.append(android_surface(dest))
+        parts.append(android_surface(dest, (unpack or {}).get("signing")))
     elif (dest / "Payload").is_dir():
         parts.append(ios_surface(dest))
     else:                                               # xapk/apks: 하위 폴더마다 apk 하나
         for sub in sorted(p for p in dest.iterdir() if p.is_dir()):
             if (sub / "resources" / "AndroidManifest.xml").exists():
-                s = android_surface(sub)
+                s = android_surface(sub, (unpack or {}).get("signing"))
                 if s and s.get("components"):
                     pre = sub.name + "/"
                     s["manifest"] = pre + s["manifest"]
                     for c in s["components"]:
                         c["file"] = pre + c["file"] if c["file"] else ""
-                    for k in ("dynamic_receivers", "js_interfaces", "implicit_intents"):
+                    for k in ("dynamic_receivers", "js_interfaces", "implicit_intents", "static_checks", "secret_inputs"):
                         for r in s[k]:
                             r["file"] = pre + r["file"]
                     if s.get("network"):
@@ -1143,7 +1155,7 @@ def build(dest: Path) -> dict:
         return {}
     s = parts[0]
     (dest / "APP_SURFACE.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-    (dest / "APP_SURFACE.md").write_text(to_markdown(s), encoding="utf-8")
+    (dest / "APP_SURFACE.md").write_text(to_markdown(s, unpack), encoding="utf-8")
     return s
 
 

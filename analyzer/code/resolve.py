@@ -138,6 +138,11 @@ class Resolver:
         if not name:
             return []
         g = self.g
+        if "." in name and ctx["lang"] in ("java", "kotlin"):
+            # 전체 경로로 적은 타입 (디컴파일된 소스는 전부 이렇게 적는다)
+            hit = self.by_fqcn.get(name.split("<", 1)[0].split("[", 1)[0].strip())
+            if hit:
+                return hit[:3]
         # 같은 파일에 선언된(내부/중첩) 클래스가 가장 우선 (Java 멤버 클래스는 같은 패키지/임포트 이름을 가린다).
         # 이걸 먼저 보지 않으면 파일마다 있는 내부 클래스 Test 가 패키지 FQCN 으로 서로 전부 연결된다.
         same_file = [c for c in self.classes_in_file.get((ctx["repo"], ctx["file"]), []) if c["name"] == name]
@@ -332,9 +337,10 @@ class Resolver:
                 r0 = r0[len(pfx):]
                 break
         r0 = r0.replace("?->", ".").replace("->", ".").replace("?.", ".").lstrip("$")
-        if not r0 or not re.match(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$", r0):
-            return [], ""
         segs = r0.split(".")
+        jvm = caller["lang"] in ("java", "kotlin")
+        if not r0 or not all(s and not s[0].isdigit() and (s.replace("$", "_") if jvm else s).isidentifier() and s.isascii() for s in segs):
+            return [], ""
         from_this = recv != r0 and r0 == recv.split(".", 1)[-1].split("->", 1)[-1]
         if from_this and caller["cls"]:
             cur = self.own_class(caller)
@@ -344,7 +350,15 @@ class Resolver:
             if not cur and segs[0][:1].isupper():
                 cur = self.resolve_type(segs[0], caller)
                 how = "static_class" if len(segs) == 1 else "field_chain"
-            segs = segs[1:]
+            used = 1
+            if not cur and jvm and len(segs) > 1 and segs[0][:1].islower():
+                # com.x.Foo.bar() · com.x.Foo.INSTANCE.bar(): 가장 긴 앞부분이 클래스 전체 경로인 것
+                for k in range(len(segs), 1, -1):
+                    cur = self.by_fqcn.get(".".join(segs[:k]), [])[:3]
+                    if cur:
+                        how, used = "static_class" if k == len(segs) else "field_chain", k
+                        break
+            segs = segs[used:]
             if not cur:
                 return [], ""
         for s in segs:

@@ -1,0 +1,999 @@
+[
+ {
+  "cve": "CVE-2026-115463",
+  "ghsa": "GHSA-9657-8vc2-7g2p",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/poweradmin/poweradmin",
+  "pre_sha": "210fb9f8dcfe0cf9ab03efae66fbb606c4772065",
+  "post_sha": "ce3ccace7e80f1c1424f1bb1d9ce63a33ee90f19",
+  "summary": "Poweradmin: The email second factor is an mt_rand() six-digit code verified with no attempt limit or lockout, so an attacker holding the password can brute-force it within the validity window",
+  "words": [
+   "mfa"
+  ],
+  "files": [
+   "config/settings.defaults.php",
+   "lib/Application/Controller/MfaVerifyController.php",
+   "lib/Application/Service/LoginAttemptService.php",
+   "lib/Domain/Service/MfaService.php"
+  ]
+ },
+ {
+  "cve": "CVE-2026-113710",
+  "ghsa": "GHSA-653j-g8j7-gh54",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/apostrophecms/apostrophe",
+  "pre_sha": "3d6b51b90e56f3c875360d4dc35237076a47ee85",
+  "post_sha": "f84fd41cbf6c22eb8d0008fc9c25df1f7130b350",
+  "summary": "ApostropheCMS: No Attempt Throttling on Authenticated Password-Change Endpoint Enables Unlimited Current-Password Guessing",
+  "words": [
+   "settings",
+   "password"
+  ],
+  "files": [
+   "packages/ai-helper/.gitignore",
+   "packages/ai-helper/modules/@apostrophecms/ai-helper-image/index.js",
+   "packages/apostrophe/modules/@apostrophecms/area/ui/apos/lib/apply-patch.js",
+   "packages/apostrophe/modules/@apostrophecms/doc-type/index.js",
+   "packages/apostrophe/modules/@apostrophecms/doc/index.js",
+   "packages/apostrophe/modules/@apostrophecms/http/index.js",
+   "packages/apostrophe/modules/@apostrophecms/http/lib/big-upload-middleware.js",
+   "packages/apostrophe/modules/@apostrophecms/i18n/index.js",
+   "packages/apostrophe/modules/@apostrophecms/notification/index.js",
+   "packages/apostrophe/modules/@apostrophecms/page/index.js",
+   "packages/apostrophe/modules/@apostrophecms/permission/index.js",
+   "packages/apostrophe/modules/@apostrophecms/piece-type/index.js",
+   "packages/apostrophe/modules/@apostrophecms/rich-text-widget/index.js",
+   "packages/apostrophe/modules/@apostrophecms/rich-text-widget/lib/apiRoutes.js",
+   "packages/apostrophe/modules/@apostrophecms/settings/index.js",
+   "packages/apostrophe/modules/@apostrophecms/util/ui/src/http.js",
+   "packages/db-connect/lib/shared.js",
+   "packages/form/index.js",
+   "packages/form/lib/recaptcha.js",
+   "packages/form/modules/@apostrophecms/form-widget/ui/src/index.js",
+   "packages/import-export/lib/formats/gzip.js",
+   "packages/import-export/lib/methods/import.js",
+   "packages/import-export/modules/@apostrophecms/import-export-page/index.js",
+   "packages/import-export/modules/@apostrophecms/import-export-piece-type/index.js",
+   "packages/login-hcaptcha/index.js",
+   "packages/login-recaptcha/index.js",
+   "packages/passport-bridge/index.js",
+   "packages/sanitize-html/index.js",
+   "packages/uploadfs/lib/storage/azure.js",
+   "packages/uploadfs/lib/storage/local.js",
+   "packages/uploadfs/lib/utils.js",
+   "packages/uploadfs/uploadfs.js"
+  ]
+ },
+ {
+  "cve": "CVE-2026-85734",
+  "ghsa": "GHSA-frch-4w6v-q5xx",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/HKUDS/LightRAG",
+  "pre_sha": "a1ce8a4a41ce3209be04b838775f19958fafa73d",
+  "post_sha": "135bc9056e9ecd800c1abe2f2ce24d1a86622a54",
+  "summary": "lightrag-hku: No Rate Limiting on /login Endpoint Allows Brute-Force Attacks",
+  "words": [
+   "login"
+  ],
+  "files": [
+   "lightrag/api/config.py",
+   "lightrag/api/lightrag_server.py",
+   "lightrag/api/login_rate_limit.py"
+  ]
+ },
+ {
+  "cve": "CVE-2026-58271",
+  "ghsa": "GHSA-274f-6w77-8qm9",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/Sync-in/server",
+  "pre_sha": "285b8707b0e91d7a63c869ada3a6f3b8ac460988",
+  "post_sha": "b13a4aad5c2b38fe8231a0d007cd08a086ec5bdb",
+  "summary": "@sync-in/server vulnerable to TOTP Brute-Force via `POST /api/app/sync/register`",
+  "words": [
+   "register",
+   "login"
+  ],
+  "files": [
+   "backend/src/applications/users/services/users-manager.service.ts"
+  ]
+ },
+ {
+  "cve": "GHSA-r4v7-6wcg-ghj5",
+  "ghsa": "GHSA-r4v7-6wcg-ghj5",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/gtsteffaniak/filebrowser",
+  "pre_sha": "687dc01293c4b996c77ed9243d5f3ead94f8e623",
+  "post_sha": "fa5abc8c67f3a66ce76e358a3c57981750c76a23",
+  "summary": "FileBrowser: Missing Rate Limiting on Authentication Endpoint Enables Brute Force Attacks",
+  "words": [
+   "login"
+  ],
+  "files": [
+   ".gitignore",
+   "_docker/Dockerfile.playwright-settings",
+   "_docker/src/general/backend/server-config.yaml",
+   "_docker/src/jwt/backend/config.yaml",
+   "_docker/src/noauth/backend/config.yaml",
+   "_docker/src/oidc/backend/config.yaml",
+   "_docker/src/previews/backend/config.yaml",
+   "_docker/src/proxy/backend/config.yaml",
+   "_docker/src/screenshots/backend/config.yaml",
+   "_docker/src/settings/backend/config.yaml",
+   "_docker/src/sharing/backend/config.yaml",
+   "backend/adapters/fs/files/files.go",
+   "backend/auth/webauthn.go",
+   "backend/common/settings/auth.go",
+   "backend/common/settings/config.go",
+   "backend/common/settings/structs.go",
+   "backend/common/utils/crypto.go",
+   "backend/database/share/share.go",
+   "backend/http/archive.go",
+   "backend/http/auth.go",
+   "backend/http/auth_ratelimit.go",
+   "backend/http/httpRouter.go",
+   "backend/http/ldap.go",
+   "backend/http/media.go",
+   "backend/http/middleware.go",
+   "backend/http/oidc.go",
+   "backend/http/onlyOffice.go",
+   "backend/http/preview.go",
+   "backend/http/public.go",
+   "backend/http/resource.go",
+   "backend/http/search.go",
+   "backend/http/share.go",
+   "backend/http/static.go",
+   "backend/http/users.go",
+   "backend/http/webauthn.go",
+   "backend/indexing/indexingFiles.go",
+   "backend/indexing/indexingScanner.go",
+   "backend/indexing/indexingSchedulerLoop.go",
+   "backend/indexing/mutate.go",
+   "makefile"
+  ]
+ },
+ {
+  "cve": "CVE-2026-55795",
+  "ghsa": "GHSA-h5gm-x9wr-vhcm",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/craftcms/commerce",
+  "pre_sha": "a33ce15a07c377b701ce0f265d7371cf3658e23b",
+  "post_sha": "df22c4f9c4ea7fb7857d833f755e49ea6f9f5bb5",
+  "summary": "Craft Commerce: Coupon Code Brute-Force via Rate Limit Bypass",
+  "words": [
+   "cart",
+   "coupon"
+  ],
+  "files": [
+   "src/controllers/CartController.php"
+  ]
+ },
+ {
+  "cve": "CVE-2026-7820",
+  "ghsa": "GHSA-hv9p-2pqf-r5w3",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/pgadmin-org/pgadmin4",
+  "pre_sha": "7f230d05fa1c96a40d8f16252bf7c16795ae78c4",
+  "post_sha": "d336c1e7866a13f1d802b86228a97d0fe8b5070a",
+  "summary": "pgAdmin 4: Improper restriction of excessive authentication attempts",
+  "words": [
+   "login"
+  ],
+  "files": [
+   "web/pgadmin/model/__init__.py"
+  ]
+ },
+ {
+  "cve": "CVE-2026-33763",
+  "ghsa": "GHSA-8prq-2jr2-cm92",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/WWBN/AVideo",
+  "pre_sha": "83390ab1fa8dca2de3f8fa76116a126428405431",
+  "post_sha": "01a0614fedcdaee47832c0d913a0fb86d8c28135",
+  "summary": "AVideo has an Unauthenticated Video Password Brute-Force Vulnerability via Unrate-Limited Boolean Oracle",
+  "words": [
+   "video_password",
+   "videopassword"
+  ],
+  "files": [
+   "plugin/API/API.php"
+  ]
+ },
+ {
+  "cve": "CVE-2025-57815",
+  "ghsa": "GHSA-7q62-r88r-j5gw",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/ethyca/fides",
+  "pre_sha": "64ce86a15ced6f3aa563573ed5ac954f6a178c80",
+  "post_sha": "59903c195e2f9f8915a1db94950aefd557033a5c",
+  "summary": "Fides has a Lack of Brute-Force Protections on Authentication Endpoints",
+  "words": [
+   "login",
+   "token"
+  ],
+  "files": [
+   "noxfiles/dev_nox.py",
+   "src/fides/api/api/v1/endpoints/dsr_package_link.py",
+   "src/fides/api/api/v1/endpoints/oauth_endpoints.py",
+   "src/fides/api/api/v1/endpoints/user_endpoints.py",
+   "src/fides/api/app_setup.py",
+   "src/fides/api/main.py",
+   "src/fides/api/util/endpoint_utils.py",
+   "src/fides/api/util/rate_limit.py",
+   "src/fides/config/redis_settings.py",
+   "src/fides/config/security_settings.py"
+  ]
+ },
+ {
+  "cve": "CVE-2025-43863",
+  "ghsa": "GHSA-j6g5-p62x-58hw",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/vantage6/vantage6",
+  "pre_sha": "593ef91e1affcdabd375ace8be3ff88166541733",
+  "post_sha": "e0f1841b310f6f610e8137db2506cf683ce154d0",
+  "summary": "vantage6 lacks brute-force protection on change password functionality",
+  "words": [
+   "password",
+   "recover"
+  ],
+  "files": [
+   "vantage6-server/vantage6/server/resource/common/auth_helper.py",
+   "vantage6-server/vantage6/server/resource/recover.py"
+  ]
+ },
+ {
+  "cve": "CVE-2024-24767",
+  "ghsa": "GHSA-c69x-5xmw-v44x",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/IceWhaleTech/CasaOS-UserService",
+  "pre_sha": "c75063d7ca5800948e9c09c0a6efe9809b5d39f7",
+  "post_sha": "62006f61b55951048dbace4ebd9e483274838699",
+  "summary": "CasaOS Improper Restriction of Excessive Authentication Attempts vulnerability",
+  "words": [
+   "login"
+  ],
+  "files": [
+   "route/v1/user.go"
+  ]
+ },
+ {
+  "cve": "CVE-2022-2650",
+  "ghsa": "GHSA-gr58-76rp-mmg4",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/wger-project/wger",
+  "pre_sha": "6568666035714649588b6b99534d25426f083083",
+  "post_sha": "5e3167e3a2dc95836fa2607fe201524c031a2c4c",
+  "summary": "wger vulnerable to brute force attempts",
+  "words": [
+   "login"
+  ],
+  "files": [
+   "extras/docker/development/settings.py",
+   "wger/core/api/views.py",
+   "wger/exercises/models/exercise.py",
+   "wger/settings_global.py",
+   "wger/urls.py"
+  ]
+ },
+ {
+  "cve": "CVE-2022-3273",
+  "ghsa": "GHSA-9g3v-v24q-jj5p",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/ikus060/rdiffweb",
+  "pre_sha": "a92b4fa441d50aee48ad257a0cad1e2aac77cb26",
+  "post_sha": "b5e3bb0a98268d18ceead36ab9b2b7eaacd659a8",
+  "summary": "rdiffweb does not have a rate limit on incorrect password attempts to prevent brute force attacks",
+  "words": [
+   "login",
+   "mfa",
+   "password"
+  ],
+  "files": [
+   "rdiffweb/controller/__init__.py",
+   "rdiffweb/controller/page_admin_users.py",
+   "rdiffweb/controller/page_pref_general.py",
+   "rdiffweb/core/login.py",
+   "rdiffweb/core/model/_user.py"
+  ]
+ },
+ {
+  "cve": "CVE-2022-2822",
+  "ghsa": "GHSA-5w5x-q9p5-9qg3",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/octoprint/octoprint",
+  "pre_sha": "bd51717535dd4e4f3363254be660f6ba39e3a22b",
+  "post_sha": "82c892ba40b3741d1b7711d949e56af64f5bc2de",
+  "summary": "OctoPrint does not have rate limiting on the login page",
+  "words": [
+   "login"
+  ],
+  "files": [
+   "setup.py",
+   "src/octoprint/server/__init__.py",
+   "src/octoprint/server/api/__init__.py",
+   "src/octoprint/static/js/login/login.js"
+  ]
+ },
+ {
+  "cve": "CVE-2022-2321",
+  "ghsa": "GHSA-8r94-4h3c-939f",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/heroiclabs/nakama",
+  "pre_sha": "5666361ab1e2f1856d0c2ade11f4fc2681d1457c",
+  "post_sha": "e2e02fce80ff33ce45f8a6ebc0b7a99ee0b03824",
+  "summary": "Improper Restriction of Excessive Authentication Attempts",
+  "words": [
+   "authenticate"
+  ],
+  "files": [
+   "main.go",
+   "server/console.go",
+   "server/console_authenticate.go",
+   "server/login_attempt_cache.go"
+  ]
+ },
+ {
+  "cve": "CVE-2019-18985",
+  "ghsa": "GHSA-hf62-5vxh-jpwj",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/pimcore/pimcore",
+  "pre_sha": "15280ff5bc2695bd1f6ae14d1115ae2cf2da5c50",
+  "post_sha": "9f2d075243a8392c114d9a8028858b9faf041e2d",
+  "summary": "Pimcore 2FA Vulnerable to Brute Forcing",
+  "words": [
+   "2fa",
+   "twofactor",
+   "two-factor"
+  ],
+  "files": [
+   "bundles/AdminBundle/Controller/Admin/LoginController.php",
+   "bundles/AdminBundle/Controller/Admin/UserController.php"
+  ]
+ },
+ {
+  "cve": "CVE-2016-10321",
+  "ghsa": "GHSA-gv85-wgxc-vc56",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/web2py/web2py",
+  "pre_sha": "33c1144e2ef76e04eaaddb355a1e0bc7c0ed6ee6",
+  "post_sha": "944d8bd8f3c5cf8ae296fc03d149056c65358426",
+  "summary": "web2py is vulnerable to password brute-force attack",
+  "words": [
+   "login",
+   "index",
+   "access"
+  ],
+  "files": [
+   "applications/admin/controllers/default.py",
+   "applications/admin/models/access.py"
+  ]
+ },
+ {
+  "cve": "CVE-2023-3173",
+  "ghsa": "GHSA-chw4-88xc-79w6",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/froxlor/froxlor",
+  "pre_sha": "78a259ef3b0451f36bd323a20da15a06d9ad683d",
+  "post_sha": "464216072456efb35b4541c58e7016463dfbd9a6",
+  "summary": "Froxlor vulnerable to Improper Restriction of Excessive Authentication Attempts",
+  "words": [
+   "login",
+   "2fa",
+   "index"
+  ],
+  "files": [
+   "index.php",
+   "lng/de.lng.php",
+   "lng/en.lng.php"
+  ]
+ },
+ {
+  "cve": "CVE-2016-11069",
+  "ghsa": "GHSA-qrf6-h5fc-7m96",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/mattermost/mattermost",
+  "pre_sha": "128e4f984ad565297ab1c7b8921d877d3a9c8f03",
+  "post_sha": "c976c2881ce5e34febac8a9850a6bad5d728625e",
+  "summary": "Mattermost Server does not enforce rate limits on password change attempts",
+  "words": [
+   "password",
+   "login",
+   "mfa"
+  ],
+  "files": [
+   "api/authentication.go",
+   "api/user.go"
+  ]
+ },
+ {
+  "cve": "CVE-2020-8827",
+  "ghsa": "GHSA-xcqr-9h24-vrgw",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/argoproj/argo-cd",
+  "pre_sha": "ee44e489b599ee13b76f708f773d88c8645b2b73",
+  "post_sha": "76bacfdea4d9bbce774887f18a62e3ebc27d486c",
+  "summary": "Improper Restriction of Excessive Authentication Attempts in Argo API",
+  "words": [
+   "session",
+   "login"
+  ],
+  "files": [
+   "server/cache/cache.go",
+   "server/server.go",
+   "ui/src/app/login/components/login.tsx",
+   "util/cache/appstate/cache.go",
+   "util/oidc/oidc.go",
+   "util/session/sessionmanager.go"
+  ]
+ },
+ {
+  "cve": "GHSA-hmvv-g278-4x95",
+  "ghsa": "GHSA-hmvv-g278-4x95",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/convex/convex-auth",
+  "pre_sha": "4615ff5d2e5fd2031041668ee8da6af0fc1d5e7e",
+  "post_sha": "5a14a6df2ef68bf6eead2a00d1df76c957af13ad",
+  "summary": "Convex-dev/auth: Account takeover via verification-code brute force",
+  "words": [
+   "verifycode",
+   "signin"
+  ],
+  "files": [
+   "src/server/implementation/mutations/verifyCodeAndSignIn.ts",
+   "src/server/implementation/signIn.ts"
+  ]
+ },
+ {
+  "cve": "CVE-2025-64102",
+  "ghsa": "GHSA-xrw9-r35x-x878",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/zitadel/zitadel",
+  "pre_sha": "72a5c33e6ac302b978d564bd049f9364f5a989b1",
+  "post_sha": "b8db8cdf9cc8ea13f461758aef12457f8b7d972a",
+  "summary": "Zitadel allows brute-forcing authentication factors",
+  "words": [
+   "otp",
+   "session",
+   "password"
+  ],
+  "files": [
+   "internal/command/command.go",
+   "internal/command/session.go",
+   "internal/command/session_otp.go",
+   "internal/command/user_human_otp.go",
+   "internal/command/user_human_password.go",
+   "internal/command/user_human_password_model.go",
+   "internal/command/user_v2_human.go",
+   "internal/command/user_v2_model.go",
+   "internal/config/systemdefaults/system_defaults.go",
+   "internal/config/systemdefaults/tarpit.go"
+  ]
+ },
+ {
+  "cve": "CVE-2021-3663",
+  "ghsa": "GHSA-56cx-wf47-hx7w",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/firefly-iii/firefly-iii",
+  "pre_sha": "cb759e5c21118cf18b29cb4619d7a2a540a9c76f",
+  "post_sha": "afc9f4b7ebc8a240c85864a6e1abda62bfeefae8",
+  "summary": " No Restriction of Excessive Authentication Attempts in Firefly III",
+  "words": [
+   "login"
+  ],
+  "files": [
+   "app/Http/Controllers/Auth/LoginController.php"
+  ]
+ },
+ {
+  "cve": "CVE-2022-4797",
+  "ghsa": "GHSA-qrrf-xvcf-p64q",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/usememos/memos",
+  "pre_sha": "f888c628408501daf639de07b90a72ab443b0f4c",
+  "post_sha": "3556ae4e651d9443dc3bb8a170dd3cc726517a53",
+  "summary": "usememos/memos vulnerable Improper Restriction of Excessive Authentication Attempts ",
+  "words": [
+   "signin"
+  ],
+  "files": [
+   "api/memo.go",
+   "api/memo_organizer.go",
+   "api/memo_resource.go",
+   "api/resource.go",
+   "api/shortcut.go",
+   "api/tag.go",
+   "api/user_setting.go",
+   "server/auth.go",
+   "server/memo.go",
+   "server/resource.go",
+   "server/shortcut.go",
+   "server/system.go",
+   "server/tag.go",
+   "server/user.go"
+  ]
+ },
+ {
+  "cve": "CVE-2026-49870",
+  "ghsa": "GHSA-mr8g-2mj4-pcq2",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/grokability/snipe-it",
+  "pre_sha": "dd4117bd5be59766c22767717ec403dfdece1e19",
+  "post_sha": "46d5234fd73d5fb928af43eb67d3bf7643d53115",
+  "summary": "Snipe-IT's TOTP is Brute-Forceable Due to Missing Rate Limiting on `POST /two-factor`",
+  "words": [
+   "two-factor",
+   "twofactor"
+  ],
+  "files": [
+   ".env.example",
+   "app/Providers/RouteServiceProvider.php",
+   "config/auth.php",
+   "routes/web.php"
+  ]
+ },
+ {
+  "cve": "CVE-2023-29005",
+  "ghsa": "GHSA-9hcr-9hcv-x6pv",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/dpgaspar/Flask-AppBuilder",
+  "pre_sha": "0132aadac796ac3048909639adfff31cf120b761",
+  "post_sha": "bef24219dab334f5187b04da733c2db8d33ff437",
+  "summary": "Flask-AppBuilder Has No Rate Limiting on Login AUTH DB",
+  "words": [
+   "login"
+  ],
+  "files": [
+   "flask_appbuilder/api/__init__.py",
+   "flask_appbuilder/base.py",
+   "flask_appbuilder/baseviews.py",
+   "flask_appbuilder/security/decorators.py",
+   "flask_appbuilder/security/manager.py",
+   "flask_appbuilder/security/views.py",
+   "flask_appbuilder/utils/limit.py",
+   "setup.py"
+  ]
+ },
+ {
+  "cve": "CVE-2026-44596",
+  "ghsa": "GHSA-w5r6-mcgq-7pq4",
+  "kind": "guess",
+  "split": "held",
+  "repo_url": "https://github.com/yamcs/yamcs",
+  "pre_sha": "0afbd5d2d6489c8baea37f76dc6dfc00f8515e81",
+  "post_sha": "309218c651680f79df11a8d0f8628f7033f98a83",
+  "summary": "Yamcs has No Rate Limiting on Authentication Endpoint",
+  "words": [
+   "auth",
+   "token"
+  ],
+  "files": [
+   "yamcs-core/src/main/java/org/yamcs/http/HandlerContext.java",
+   "yamcs-core/src/main/java/org/yamcs/http/HttpServer.java",
+   "yamcs-core/src/main/java/org/yamcs/http/TooManyRequestsException.java",
+   "yamcs-core/src/main/java/org/yamcs/http/auth/AuthHandler.java"
+  ]
+ },
+ {
+  "cve": "CVE-2021-33563",
+  "ghsa": "GHSA-r37h-j483-cjjm",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/koel/koel",
+  "pre_sha": "2a8d183bf1fd23cf58501689f21921e045042923",
+  "post_sha": "12b3ee69da1f87c89fc5ab6807b415ce8fb56e14",
+  "summary": "Improper rate limiting in Koel",
+  "words": [
+   "login",
+   "me",
+   "auth"
+  ],
+  "files": [
+   "app/Http/Controllers/API/AuthController.php"
+  ]
+ },
+ {
+  "cve": "CVE-2026-91972",
+  "ghsa": "GHSA-6rvj-qwjf-3m4q",
+  "kind": "guess",
+  "split": "dev",
+  "repo_url": "https://github.com/go-vikunja/vikunja",
+  "pre_sha": "6ff760fb2f27bf67884df6f37c58b05cdc45310d",
+  "post_sha": "2ac481f1a4b75968bcdb5ccbbdcd9c1f3624283c",
+  "summary": "Vikunja: Every /api/v2 pre-auth endpoint is unthrottled on a stock install while its /api/v1 twin is rate limited",
+  "words": [
+   "login",
+   "token",
+   "password",
+   "register"
+  ],
+  "files": [
+   "pkg/routes/routes.go"
+  ]
+ },
+ {
+  "cve": "CVE-2022-4723",
+  "ghsa": "GHSA-7q4r-x5qg-mmcp",
+  "kind": "send",
+  "split": "dev",
+  "repo_url": "https://github.com/ikus060/rdiffweb",
+  "pre_sha": "bc4bed89affcba71251fe54ed10639da9d392c1d",
+  "post_sha": "6e9ee210548f6d3210704cac302cfc7cdb239765",
+  "summary": "rdiffweb has no rate limit on resend email feature",
+  "words": [
+   "mfa"
+  ],
+  "files": [
+   "rdiffweb/controller/page_pref_mfa.py",
+   "rdiffweb/core/config.py",
+   "rdiffweb/tools/ratelimit.py"
+  ]
+ },
+ {
+  "cve": "CVE-2022-0777",
+  "ghsa": "GHSA-7r79-mrp6-8mhq",
+  "kind": "send",
+  "split": "dev",
+  "repo_url": "https://github.com/microweber/microweber",
+  "pre_sha": "3a6ed96da9fa31698ef808851758e391a62f1822",
+  "post_sha": "a3944cf9d1d8c41a48297ddc98302934e2511b0f",
+  "summary": "Rate limit missing in microweber",
+  "words": [
+   "forgot",
+   "password"
+  ],
+  "files": [
+   "config/auth.php",
+   "src/MicroweberPackages/User/routes/api.php",
+   "src/MicroweberPackages/User/routes/web.php"
+  ]
+ },
+ {
+  "cve": "CVE-2026-71537",
+  "ghsa": "GHSA-5gmm-hjfj-8ff7",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/Paymenter/Paymenter",
+  "pre_sha": "45afa3c11997737bbcfd05d15712401f304503bf",
+  "post_sha": "a42e7f8bafce054ad70de3a2c2ac94d13579f41b",
+  "summary": "Paymenter has a credit-refund double-spend race condition in service downgrade (doUpgrade)",
+  "words": [
+   "upgrade"
+  ],
+  "files": [
+   "app/Livewire/Services/Upgrade.php"
+  ]
+ },
+ {
+  "cve": "CVE-2026-47741",
+  "ghsa": "GHSA-9rh9-hf3w-9fgg",
+  "kind": "dup",
+  "split": "held",
+  "repo_url": "https://github.com/shopperlabs/shopper",
+  "pre_sha": "ceaea6a078025d4a7634d2646d27dde3f13b6f58",
+  "post_sha": "fcd0c5920588702df5b874f432b1042abd77a50b",
+  "summary": "shopper/framework: Race condition on Discount.usage_limit allows silent over-redemption",
+  "words": [
+   "order",
+   "discount",
+   "coupon"
+  ],
+  "files": [
+   "packages/admin/src/Livewire/Components/Customers/Addresses.php",
+   "packages/admin/src/Livewire/Components/Customers/Orders.php",
+   "packages/admin/src/Livewire/Components/Customers/Profile.php",
+   "packages/admin/src/Livewire/Components/Orders/Fulfillment.php",
+   "packages/admin/src/Livewire/Components/Orders/OrderCustomer.php",
+   "packages/admin/src/Livewire/Components/Orders/OrderItems.php",
+   "packages/admin/src/Livewire/Components/Orders/OrderNotes.php",
+   "packages/admin/src/Livewire/Components/Orders/OrderSummary.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Attributes.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Edit.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Files.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Inventory.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Media.php",
+   "packages/admin/src/Livewire/Components/Products/Form/RelatedProducts.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Seo.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Shipping.php",
+   "packages/admin/src/Livewire/Components/Products/Form/Variants.php",
+   "packages/admin/src/Livewire/Components/Settings/Legal/PolicyForm.php",
+   "packages/admin/src/Livewire/Components/Settings/Legal/Privacy.php",
+   "packages/admin/src/Livewire/Components/Settings/Legal/Refund.php",
+   "packages/admin/src/Livewire/Components/Settings/Legal/Shipping.php",
+   "packages/admin/src/Livewire/Components/Settings/Legal/Terms.php",
+   "packages/admin/src/Livewire/Components/Settings/Locations/InventoryForm.php",
+   "packages/admin/src/Livewire/Components/Settings/Team/Permissions.php",
+   "packages/admin/src/Livewire/Components/Settings/Team/UsersRole.php",
+   "packages/admin/src/Livewire/Pages/Collection/Edit.php",
+   "packages/admin/src/Livewire/Pages/Customers/Create.php",
+   "packages/admin/src/Livewire/Pages/Customers/Show.php",
+   "packages/admin/src/Livewire/Pages/Order/Detail.php",
+   "packages/admin/src/Livewire/Pages/Order/Shipments.php",
+   "packages/admin/src/Livewire/Pages/Product/Edit.php",
+   "packages/admin/src/Livewire/Pages/Product/Variant.php",
+   "packages/admin/src/Livewire/Pages/Settings/Carriers.php",
+   "packages/admin/src/Livewire/Pages/Settings/Currencies.php",
+   "packages/admin/src/Livewire/Pages/Settings/Locations/Edit.php",
+   "packages/admin/src/Livewire/Pages/Settings/PaymentMethods.php",
+   "packages/admin/src/Livewire/Pages/Settings/Team/Index.php",
+   "packages/admin/src/Livewire/Pages/Settings/Team/RolePermission.php",
+   "packages/admin/src/Livewire/SlideOvers/AddProduct.php",
+   "packages/admin/src/Livewire/SlideOvers/AddVariant.php"
+  ]
+ },
+ {
+  "cve": "CVE-2026-34368",
+  "ghsa": "GHSA-h54m-c522-h6qr",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/WWBN/AVideo",
+  "pre_sha": "6e8a673eed07be5628d0b60fbfabd171f3ce74c9",
+  "post_sha": "34132ad5159784bfc7ba0d7634bb5c79b769202d",
+  "summary": "AVideo Vulnerable to Wallet Balance Double-Spend via TOCTOU Race Condition in transferBalance",
+  "words": [
+   "transfer"
+  ],
+  "files": [
+   "objects/captcha.php",
+   "plugin/YPTWallet/Objects/Wallet.php",
+   "plugin/YPTWallet/YPTWallet.php",
+   "plugin/YPTWallet/view/transferFunds.php"
+  ]
+ },
+ {
+  "cve": "CVE-2026-34224",
+  "ghsa": "GHSA-w73w-g5xw-rwhf",
+  "kind": "dup",
+  "split": "held",
+  "repo_url": "https://github.com/parse-community/parse-server",
+  "pre_sha": "a536a850b94b55622bdda71d574e13740ec2993d",
+  "post_sha": "661f160edac8daac0486bc94413cf9652876ab92",
+  "summary": "Parse Server has an MFA single-use token bypass via concurrent authData login requests",
+  "words": [
+   "login",
+   "authdata",
+   "users"
+  ],
+  "files": [
+   "src/RestWrite.js"
+  ]
+ },
+ {
+  "cve": "CVE-2026-33624",
+  "ghsa": "GHSA-2299-ghjr-6vjp",
+  "kind": "dup",
+  "split": "held",
+  "repo_url": "https://github.com/parse-community/parse-server",
+  "pre_sha": "1915f2c8556320f3df6a30ed0eaaccdc9fa40444",
+  "post_sha": "5e70094250a36bfcc14ecd49592be2b94fba66ff",
+  "summary": "Parse Server: MFA recovery code single-use bypass via concurrent requests",
+  "words": [
+   "login",
+   "authdata",
+   "mfa",
+   "users"
+  ],
+  "files": [
+   "src/Adapters/Storage/Mongo/MongoTransform.js",
+   "src/Adapters/Storage/Postgres/PostgresStorageAdapter.js",
+   "src/Routers/UsersRouter.js"
+  ]
+ },
+ {
+  "cve": "CVE-2026-43930",
+  "ghsa": "GHSA-jpq4-7fmq-q5fj",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/parse-community/parse-server",
+  "pre_sha": "0980ab1a40da187368539a83f6305bf273a94ed7",
+  "post_sha": "725be0d602baa619492606e7b3f6829082d93a4c",
+  "summary": "parse-server: MFA SMS one-time password accepted twice under concurrent login",
+  "words": [
+   "login",
+   "authdata",
+   "users"
+  ],
+  "files": [
+   "src/AuthDataLock.js",
+   "src/RestWrite.js",
+   "src/Routers/UsersRouter.js"
+  ]
+ },
+ {
+  "cve": "CVE-2026-31824",
+  "ghsa": "GHSA-7mp4-25j8-hp5q",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/Sylius/Sylius",
+  "pre_sha": "cb53fce3f5935d1ce1862974c8b0cd881e1774d7",
+  "post_sha": "9b57e87c23271b0d45b620fa2b6e4f1e5fb65221",
+  "summary": "Sylius has a Promotion Usage Limit Bypass via Race Condition",
+  "words": [
+   "promotion",
+   "order",
+   "usage",
+   "complete"
+  ],
+  "files": [
+   "src/Sylius/Bundle/CoreBundle/Doctrine/ORM/Promotion/Modifier/AtomicOrderPromotionsUsageModifier.php",
+   "src/Sylius/Bundle/CoreBundle/Resources/config/services/promotion.xml",
+   "src/Sylius/Component/Core/Promotion/Exception/PromotionUsageLimitReachedException.php"
+  ]
+ },
+ {
+  "cve": "CVE-2025-7954",
+  "ghsa": "GHSA-27gv-mg7w-mm34",
+  "kind": "dup",
+  "split": "held",
+  "repo_url": "https://github.com/shopware/shopware",
+  "pre_sha": "79387a87adeaa0a48940f3df04bcc82d566286a2",
+  "post_sha": "fe6edaa958d9f3b055ec9233b2367420fab230db",
+  "summary": "Shopware race condition bypasses voucher restrictions",
+  "words": [
+   "cart",
+   "order"
+  ],
+  "files": [
+   "src/Core/Checkout/Cart/CartException.php",
+   "src/Core/Checkout/Cart/CartLocker.php",
+   "src/Core/Checkout/Cart/SalesChannel/CartDeleteRoute.php",
+   "src/Core/Checkout/Cart/SalesChannel/CartItemAddRoute.php",
+   "src/Core/Checkout/Cart/SalesChannel/CartItemRemoveRoute.php",
+   "src/Core/Checkout/Cart/SalesChannel/CartItemUpdateRoute.php",
+   "src/Core/Checkout/Cart/SalesChannel/CartOrderRoute.php",
+   "src/Core/Checkout/DependencyInjection/cart.xml"
+  ]
+ },
+ {
+  "cve": "CVE-2026-22751",
+  "ghsa": "GHSA-x2wq-9x2f-fhj7",
+  "kind": "dup",
+  "split": "held",
+  "repo_url": "https://github.com/spring-projects/spring-security",
+  "pre_sha": "a2358bbc83c4dff3ad13bee0f2df5f0c107e2b86",
+  "post_sha": "163772775036c4146815a5266874278c6f45f047",
+  "summary": "Spring Security Core has a TOCTOU race condition when One-Time Token login with JdbcOneTimeTokenService is configured",
+  "words": [
+   "consume",
+   "ott"
+  ],
+  "files": [
+   "core/src/main/java/org/springframework/security/authentication/dao/AbstractUserDetailsAuthenticationProvider.java",
+   "core/src/main/java/org/springframework/security/authentication/ott/JdbcOneTimeTokenService.java",
+   "oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/NimbusJwtDecoder.java",
+   "oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/NimbusReactiveJwtDecoder.java"
+  ]
+ },
+ {
+  "cve": "GHSA-92r4-rpw3-7cwm",
+  "ghsa": "GHSA-92r4-rpw3-7cwm",
+  "kind": "dup",
+  "split": "held",
+  "repo_url": "https://github.com/Luzifer/ots",
+  "pre_sha": "98066a651920b482e664c71a0d4f54194da65fa2",
+  "post_sha": "035019e443819919190a0c1e4cd96e2ff33aa754",
+  "summary": "OTS Redis storage backend allows non-atomic one-time secret retrieval under concurrent requests",
+  "words": [
+   "get",
+   "read",
+   "secret"
+  ],
+  "files": [
+   "pkg/storage/redis/redis.go"
+  ]
+ },
+ {
+  "cve": "CVE-2026-77633",
+  "ghsa": "GHSA-xj3h-wwxq-gfcj",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/cloudreve/cloudreve",
+  "pre_sha": "7a211bceb5df21571aec0a11d38dc0239da7d15e",
+  "post_sha": "7329602751c00bb4136fe9ad8b364d0df70773df",
+  "summary": "Cloudreve: Storage-quota TOCTOU race allows quota bypass and storage-based denial of service",
+  "words": [
+   "upload"
+  ],
+  "files": [
+   "inventory/tx.go",
+   "inventory/user.go",
+   "pkg/filemanager/fs/dbfs/upload.go"
+  ]
+ },
+ {
+  "cve": "CVE-2023-0739",
+  "ghsa": "GHSA-qx34-47fc-vv79",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/answerdev/answer",
+  "pre_sha": "198d293f0ca501b7b87c1ca1308919c0db2c8288",
+  "post_sha": "1ee34b884b905d14d4db457563176b77a974b992",
+  "summary": "Answer vulnerable to Race Condition",
+  "words": [
+   "collection"
+  ],
+  "files": [
+   "internal/repo/collection/collection_repo.go"
+  ]
+ },
+ {
+  "cve": "CVE-2026-45720",
+  "ghsa": "GHSA-5x9f-6vg5-qg4m",
+  "kind": "dup",
+  "split": "held",
+  "repo_url": "https://github.com/siderolabs/omni",
+  "pre_sha": "7b72ac64426641ed4b824bf5f8a9eb5baf55f2a2",
+  "post_sha": "ced79da6c032d2103803eb53343d0916cc957d2a",
+  "summary": "Omni has a TOCTOU race condition that allows multiple concurrent uses of a single-use SAML session token",
+  "words": [
+   "saml",
+   "session"
+  ],
+  "files": [
+   "internal/pkg/auth/interceptor/saml.go"
+  ]
+ },
+ {
+  "cve": "CVE-2026-105850",
+  "ghsa": "GHSA-8r29-2mp2-pmrw",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/payloadcms/payload",
+  "pre_sha": "19b58692d20d3947f31124bf7a88ac14a5ebf02e",
+  "post_sha": "6c0c4dc9b4ce1ac87b03fbb5dd7356b8559cbc4e",
+  "summary": "Payload Ecommerce has an order confirmation validation issue",
+  "words": [
+   "confirmorder",
+   "confirm-order"
+  ],
+  "files": [
+   "packages/plugin-ecommerce/src/endpoints/confirmOrder.ts",
+   "packages/plugin-ecommerce/src/fields/statusField.ts",
+   "packages/plugin-ecommerce/src/index.ts",
+   "packages/plugin-ecommerce/src/payments/adapters/stripe/confirmOrder.ts",
+   "packages/plugin-ecommerce/src/payments/adapters/stripe/validateSettlement.ts",
+   "packages/plugin-ecommerce/src/types/index.ts"
+  ]
+ },
+ {
+  "cve": "CVE-2026-32700",
+  "ghsa": "GHSA-57hq-95w6-v4fc",
+  "kind": "dup",
+  "split": "dev",
+  "repo_url": "https://github.com/heartcombo/devise",
+  "pre_sha": "879f79fceaf2ec6525219ee7bb4057ce4db65729",
+  "post_sha": "02527772bd9adbc3357d9c62fbc16e73e438121d",
+  "summary": "Devise has a confirmable \"change email\" race condition permits user to confirm email they have no access to",
+  "words": [
+   "confirm"
+  ],
+  "files": [
+   "lib/devise/models/confirmable.rb",
+   "lib/devise/orm.rb"
+  ]
+ }
+]

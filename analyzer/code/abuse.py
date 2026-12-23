@@ -21,7 +21,7 @@ AUTHREQ_WORDS = frozenset(("fido", "fido2", "webauthn", "passkey", "mfa", "2fa",
 VERIFY_WORDS = frozenset(("verify", "verification", "confirm", "check", "validate", "auth", "authenticate", "login", "signin", "certify"))
 VERIFY_STRONG = frozenset(("verify", "verification", "confirm", "authenticate", "login", "signin", "certify"))     # 이름만으로 확인 기능
 SECRET_WORDS = frozenset(("otp", "code", "pin", "sms", "token", "fido", "mfa", "2fa", "totp", "passcode", "password", "passwd", "authcode",
-                          "authnum", "certnum", "login", "signin"))
+                          "authnum", "certnum", "login", "signin", "twofactor"))
 BENEFIT_WORDS = frozenset(("coupon", "coupons", "voucher", "vouchers", "promo", "promotion", "promotions", "giftcard", "gift", "gifts",
                            "event", "events", "participate", "participation", "participant", "redeem", "claim", "reward", "rewards",
                            "point", "points", "mileage", "attendance", "checkin", "lottery", "draw", "roulette", "raffle", "giveaway",
@@ -68,6 +68,60 @@ MANAGE_WORDS = frozenset(("read", "mark", "find", "list", "search", "template", 
                           "delete", "duplicate", "quiz", "secret", "finish", "complete", "completed", "transfer", "simulate", "contacts", "disable",
                           "unsubscribe", "count", "archive"))
 ASK_WORDS = frozenset(("send", "resend", "request", "issue", "sendcode", "authcode"))
+
+
+# 로그 문구("login attempt")·화면 글자에도 흔한 낱말은 문자열 밖(이름·코드)에 있을 때만 제한으로 본다
+LOOSE_TOKENS = frozenset(("attempt", "locked", "lockout", "quota", "captcha"))
+IMPORT_HEADS = ("import ", "from ", "use ", "using ", "require ", "require_once", "include ", "include_once")
+
+
+def code_only(lines, strings: bool = True) -> str:
+    """주석·import 를 뺀 본문 (소문자). strings=False 면 문자열 안의 글자도 뺀다"""
+    out, block = [], ""
+    for ln in lines:
+        s = ln.strip()
+        if block:
+            if block not in s:
+                continue
+            s, block = s.split(block, 1)[1], ""
+        if s.startswith(("#", "//", "*", "--", "<!--")) and not s.startswith("#["):
+            continue
+        for q in ('"""', "'''"):
+            if s.startswith(q):
+                if q not in s[3:]:
+                    block = q
+                s = ""
+        if s.startswith("/*"):
+            if "*/" not in s:
+                block = "*/"
+                continue
+            s = s.split("*/", 1)[1]
+        if s.startswith(IMPORT_HEADS) and "(" not in s:
+            continue
+        buf, q, i = [], "", 0
+        while i < len(s):
+            ch = s[i]
+            if q:
+                if ch == "\\":
+                    if strings:
+                        buf.append(s[i:i + 2])
+                    i += 2
+                    continue
+                if ch == q:
+                    q = ""
+                    buf.append(ch)
+                elif strings:
+                    buf.append(ch)
+            elif ch in "\"'`":
+                q = ch
+                buf.append(ch)
+            elif s.startswith("//", i) and (i == 0 or s[i - 1] in " ;{})") or ch == "#" and i and s[i - 1] == " " and s[i + 1:i + 2] == " ":
+                break
+            else:
+                buf.append(ch)
+            i += 1
+        out.append("".join(buf))
+    return "\n".join(out).lower()
 
 
 def words_of(s: str) -> set:
@@ -158,13 +212,23 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     while i - 1 > 0 and fl[i - 2].strip().startswith(("@", "#[", "[")) and len(above) < 12:      # 바로 위에 붙은 데코레이터·어노테이션만
         i -= 1
         above.append(fl[i - 1])
+    # 여러 줄로 쓴 데코레이터: 선언 위로 빈 줄·다른 코드가 나올 때까지 모아 두고, 가장 위의 @ 부터 넣는다
+    block, j = [], fn["line"] - 2
+    while j >= 0 and len(block) < 25 and fl[j:j + 1] and fl[j].strip() and not fl[j].strip().startswith(("def ", "return", "}", "class ")):
+        block.append(fl[j])
+        j -= 1
+    tops = [k for k, l in enumerate(block) if l.strip().startswith(("@", "#["))]
+    if tops:
+        above.append(code_only(reversed(block[:tops[-1] + 1])))
     ctx = (str(e.get("note") or "") + " " + head + " " + " ".join(above) + " " + str(e.get("code") or "")).lower()
-    text = ctx + "\n" + "\n".join(l for b in bodies.values() for _n, l in b).lower()
+    text = ctx + "\n" + "\n".join(code_only([l for _n, l in b]) for b in bodies.values())
+    names = ctx + "\n" + "\n".join(code_only([l for _n, l in b], strings=False) for b in bodies.values())
     # 진입점 파일의 전역 미들웨어 (app.use(limiter))
-    for ln in L.src.lines(fn["repo"], e.get("file") or fn["file"]):
+    for ln in [l for f in dict.fromkeys((e.get("file") or fn["file"], fn["file"])) for l in L.src.lines(fn["repo"], f)]:
         low = ln.lower()
-        if ".use(" in low and _has(low, LIMIT_TOKENS):
+        if ".use(" in low and _has(low, LIMIT_TOKENS) or "throttleslogins" in low and ln[:1].isspace():
             text += "\n" + low
+            names += "\n" + low
     auth = (p.get("auth") or {}).get("status")
     open_ = auth in ("PUBLIC", "UNKNOWN")
     inputs = {str(i.get("name") or "").lower().replace("_", "") for i in p.get("inputs") or []}
@@ -184,7 +248,10 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
                     "facts": {"abuse": sub, "auth": auth, "recipient_inputs": recip},
                     "questions": questions, "request_template": L._request(fid, p, mode="plain") + "\n\n# DAST: " + how})
 
-    limit = _has(text, LIMIT_TOKENS)
+    def limited(tokens) -> str:
+        return next((t for t in tokens if t in (names if t in LOOSE_TOKENS else text)), "")
+
+    limit = limited(LIMIT_TOKENS)
     unseen = "게이트웨이·WAF·전역 설정의 제한은 코드에서 확인되지 않음 — 운영 설정을 확인"
 
     # 1. 발송·인증 요청 남용
@@ -218,7 +285,7 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
              "같은 수신자로 30회 연속 전송해 모두 발송되는지, 수신자만 바꿔 반복되는지 확인")
 
     # 2. 인증값 대입: 확인 기능인데 시도 횟수 제한이 없다
-    if verifyish and changing and not sends and not _has(text, ATTEMPT_TOKENS):
+    if verifyish and changing and not sends and not limited(ATTEMPT_TOKENS):
         cmp_line = None
         for rf, b in bodies.items():
             for no, l in b:
@@ -296,4 +363,118 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
                      ["같은 쿠폰 코드로 요청을 두 번 보내면 두 번 다 할인·지급되는가?",
                       "쿠폰의 소유자·유효 기간·최소 금액·대상 상품을 서버가 확인하는가?", "금액이 0 미만으로 내려갈 수 있는가?"],
                      "같은 요청을 순서대로 여러 번 전송해 할인·지급이 누적되는지 확인")
+    return out
+
+
+# ----------------------------------------------------------------------------- 저장소 전체: 진입점과 이어지지 않아도 보는 것
+# 겹쳐 실행되면 돈·수량이 틀어지는 값. 흔한 낱말(count · limit · amount · total)은 넣지 않는다
+MONEY_WORDS = frozenset(("balance", "wallet", "credit", "credits", "stock", "inventory", "mileage", "coupon", "voucher", "giftcard", "quota"))
+USE_COUNT = frozenset(("used", "usage", "usages", "usagecount", "usecount", "timesused", "redemptions", "redemption"))
+SAVE_TOKENS = (".save(", "->save(", ".update(", "->update(", ".persist(", ".flush(", ".commit(", "updatebyid(", "saveandflush(", "update ")
+NOT_MONEY = frozenset(("balancer", "loadbalancer", "loadbalance", "stylesheet"))
+
+
+def _assign(low: str) -> tuple[str, str]:
+    """`v = 식` → (v, 식) (비교·화살표·+= 는 아님)"""
+    i = low.find("=")
+    if i <= 0 or low[i + 1:i + 2] in ("=", ">") or low[i - 1] in "!<>+-*/%=|&.?":
+        return "", ""
+    left = low[:i].rstrip(" :").split(" ")[-1].strip("$@")
+    return (left, low[i + 1:].strip()) if left.replace(".", "").replace("->", "").replace("_", "").isalnum() else ("", "")
+
+
+def _minus_plus(expr: str, v: str) -> bool:
+    """식에서 v 가 덧셈·뺄셈의 피연산자인가"""
+    s = "".join(ch for ch in expr if ch not in " ()$")
+    i = s.find(v)
+    while i != -1:
+        before, after = s[i - 1:i], s[i + len(v):i + len(v) + 1]
+        nxt = s[i + len(v) + 1:i + len(v) + 2]
+        if not (before.isalnum() or before == "_") and (after in ("+", "-") and nxt not in ("+", "-", ">", "=") or before in ("+", "-") and i > 1 and not (after in (".", ":", "[") or after.isalnum() or after == "_" or after + nxt == "->")) or \
+                s.startswith((".subtract", ".minus", ".plus", ".add"), i + len(v)):
+            return True
+        i = s.find(v, i + 1)
+    return False
+
+
+def lost_update(body: list) -> tuple | None:
+    """한 함수 안에서: 잔액·재고를 변수로 읽음 → 그 변수로 더하기/빼기 → 저장. → (읽은 줄, 계산한 줄, 저장한 줄)"""
+    reads, calc = {}, None
+    for no, l in body:
+        raw = l.strip()
+        if raw.startswith(("#", "//", "*", "/*")):
+            continue
+        low = raw.lower()
+        if calc and no > calc[0] and _has(low, SAVE_TOKENS):
+            return calc[2], calc[:2], (no, raw)
+        v, rhs = _assign(raw)
+        if not v:
+            continue
+        for rv, rd in reads.items():
+            if not calc and _minus_plus(rhs, rv):
+                calc = (no, raw, rd)
+                break
+        w = words_of(v) | words_of(rhs.split("(")[0])
+        # 읽기: 다른 곳(객체·조회)에서 가져온 값. 숫자·인자 가공은 아님
+        if w & MONEY_WORDS and not w & NOT_MONEY and ("." in rhs or "->" in rhs or "::" in rhs or "[" in rhs) and not rhs[:1].isdigit() \
+                and not _minus_plus(rhs, v):
+            reads.setdefault(v, (no, raw))
+    return None
+
+
+def use_counter(fn: dict, calls: list) -> dict | None:
+    """쿠폰·프로모션의 사용 횟수를 객체에서 하나 올리는 호출 (coupon.incrementUsed()) — 한도 확인과 저장이 떨어져 있다"""
+    for c in calls:
+        ws = words_of(c.get("name") or "")
+        if ws & USE_COUNT and ws & {"increment", "increase", "incr", "inc", "add", "bump"} and (c.get("recv") or "") and \
+                (words_of(c.get("recv") or "") | words_of(fn.get("cls") or "")) & {"coupon", "coupons", "voucher", "promotion", "promo", "giftcard"}:
+            return c
+    return None
+
+
+def repo_candidates(L, known=()) -> list[dict]:
+    """진입점에서 이어지지 않는 함수까지 포함해 한 함수 안에서 끝나는 근거만으로 찾는 중복 처리 후보.
+    known: 이미 나온 후보 — 남용(dup) 후보의 근거가 이 함수 안에 있으면 다시 내지 않는다."""
+    from .logic import ATOMIC_SQL, LOCK_RE, _ev, _key
+    g, out = L.g, []
+    told: dict = {}
+    for c in known:
+        if (c.get("facts") or {}).get("abuse") == "dup":          # RACE 는 근거가 약해 뒤로 미룬 목록에 가므로 여기서 막지 않는다
+            for v in [c] + (c.get("evidence") or []):
+                told.setdefault((c.get("repo"), v.get("file")), set()).add(v.get("line") or 0)
+    for fid, fn in g.funcs.items():
+        if fn.get("kind") == "mybatis" or L._TESTPATH.search((fn["file"] or "").replace("\\", "/")):
+            continue
+        body = L.src.body(fn)
+        joined = "\n".join(l for _n, l in body)
+        low = joined.lower()
+        hit = lost_update(body) if any(w in low for w in MONEY_WORDS) else None
+        uc = None if hit else use_counter(fn, g._calls_by_caller.get(fid, [])) if "used" in low or "usage" in low or "redemption" in low else None
+        if not hit and not uc:
+            continue
+        # 잠금은 이 함수나 바로 부르는 함수에 있으면 된다
+        if body and any(body[0][0] <= n <= body[-1][0] for n in told.get((fn["repo"], fn["file"]), ())):
+            continue
+        callers = sorted({e["src"] for e in g.rev.get(fid, []) if e["type"] == "call"})
+        around = [joined] + ["\n".join(l for _n, l in L.src.body(g.funcs[c])) for c in callers[:6] if c in g.funcs]
+        if any(LOCK_RE.search(x) or ATOMIC_SQL.search(x) or _has(x.lower(), ONCE_GUARD) for x in around):
+            continue
+        lab = L.label(fid)
+        if hit:
+            (rn, rl), (cn, cl), (sn, sl) = hit
+            ev = [_ev("read", "현재 값 읽기", fn["repo"], fn["file"], rn, rl), _ev("compute", "더하기·빼기", fn["repo"], fn["file"], cn, cl),
+                  _ev("write", "계산한 값 저장", fn["repo"], fn["file"], sn, sl)]
+            line, what = rn, "잔액·재고를 읽어 계산한 값을 그대로 저장"
+        else:
+            line, what = uc.get("line") or fn["line"], "쿠폰·프로모션 사용 횟수를 메모리에서 올림"
+            ev = [_ev("write", "사용 횟수 증가", fn["repo"], fn["file"], line, uc.get("code") or "")]
+        out.append({"key": _key("ABUSE", fn["repo"], fn["file"], lab, "dup-fn"), "type": "ABUSE", "cat": "ABUSE", "priority": "P2", "score": 7,
+                    "title": f"{lab} — {what} (동시 요청으로 이중 사용)", "repo": fn["repo"], "file": fn["file"], "line": line, "fid": fid, "fn": lab,
+                    "entry": {"method": None, "path": None, "framework": None, "file": fn["file"], "line": fn["line"], "exposure": "",
+                              "auth": "", "auth_detail": "", "external_paths": []}, "flags": [what + ": 동시에 들어온 요청이 같은 옛 값을 보고 각자 저장한다",
+                                             "이 함수와 바로 부르는 함수에 잠금·버전 확인·원자적 갱신이 보이지 않음", "부르는 화면·API 는 정적으로 이어지지 않았을 수 있음"],
+                    "evidence": ev, "facts": {"abuse": "dup", "auth": None, "recipient_inputs": []},
+                    "questions": ["같은 요청을 동시에 20~50개 보내면 잔액·한도 확인을 모두 통과하는가?",
+                                  "DB 에 조건부 갱신(WHERE balance >= ?)·버전 컬럼·유일 조건이 있는가?", "이 함수를 부르는 요청은 무엇인가?"],
+                    "request_template": ""})
     return out

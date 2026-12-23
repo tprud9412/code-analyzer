@@ -823,6 +823,8 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dic
         info["library_files"] += moved
         info["java_files"] -= moved
     info["packers"] = detect_packer(apk)
+    from .appchecks import signing
+    info["signing"] = signing(apk)
     info["hidden_dex"] = len(hidden)
     info["encrypted_dex"] = odd
     shutil.rmtree(dest / "_hidden", ignore_errors=True)
@@ -1024,7 +1026,7 @@ def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, lo
     info["source"] = path.name
     from . import appsurface
     try:
-        surf = appsurface.build(dest)
+        surf = appsurface.build(dest, info)
     except Exception as e:                              # 표면 목록을 못 만들어도 분석은 계속한다
         surf = {}
         log(f"[app]   표면 목록을 만들지 못했습니다: {e}")

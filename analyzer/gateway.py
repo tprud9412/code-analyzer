@@ -193,25 +193,34 @@ def parse_kong(repo: str, rel: str, doc: dict) -> list[dict]:
 
 # ---------------- Kubernetes ----------------
 
+def _d(v) -> dict:
+    """헬름 템플릿의 {{ … }} 를 읽으면 표가 와야 할 자리에 문자열이 온다 → 빈 표로 본다"""
+    return v if isinstance(v, dict) else {}
+
+
+def _l(v) -> list:
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
 def parse_k8s(repo: str, rel: str, doc: dict) -> list[dict]:
     kind = doc.get("kind")
-    meta = doc.get("metadata") or {}
-    spec = doc.get("spec") or {}
+    meta = _d(doc.get("metadata"))
+    spec = _d(doc.get("spec"))
     routes = []
     if kind == "Ingress":
-        cls = spec.get("ingressClassName") or (meta.get("annotations") or {}).get("kubernetes.io/ingress.class", "")
-        for rule in spec.get("rules") or []:
+        cls = spec.get("ingressClassName") or _d(meta.get("annotations")).get("kubernetes.io/ingress.class", "")
+        for rule in _l(spec.get("rules")):
             host = rule.get("host", "*")
-            for p in ((rule.get("http") or {}).get("paths") or []):
-                be = p.get("backend") or {}
-                svc = be.get("service") or {}
+            for p in _l(_d(rule.get("http")).get("paths")):
+                be = _d(p.get("backend"))
+                svc = _d(be.get("service"))
                 name = svc.get("name") or be.get("serviceName", "")
-                port = (svc.get("port") or {}).get("number") or (svc.get("port") or {}).get("name") or be.get("servicePort", "")
+                port = _d(svc.get("port")).get("number") or _d(svc.get("port")).get("name") or be.get("servicePort", "")
                 routes.append(_route(repo, rel, "k8s-ingress", p.get("path", "/"), f"{name}:{port}",
                                      route_id=meta.get("name", ""), hosts=host, match=p.get("pathType", ""),
                                      ingress_class=cls))
     elif kind == "Service" and spec.get("type") in ("LoadBalancer", "NodePort"):
-        ports = ",".join(str(p.get("port")) for p in spec.get("ports") or [])
+        ports = ",".join(str(p.get("port")) for p in _l(spec.get("ports")))
         routes.append(_route(repo, rel, f"k8s-service-{spec['type']}", "/", meta.get("name", ""),
                              route_id=meta.get("name", ""), listen=ports))
     return routes
@@ -223,29 +232,38 @@ def scan_repo_routes(repo_dir: Path, root: Path) -> list[dict]:
     repo = repo_dir.relative_to(root).as_posix()
     routes = []
     for f in walk_files(repo_dir):
-        low = f.name.lower()
-        rel = f.relative_to(repo_dir).as_posix()
-        if low.endswith((".yml", ".yaml")):
-            text = read_text(f)
-            if not text:
+        try:
+            routes += _file_routes(repo, repo_dir, f)
+        except (AttributeError, TypeError, ValueError, KeyError) as e:      # 모양이 이상한 설정 파일 하나가 레포 전체를 막지 않게
+            print(f"[gateway]   {repo}/{f.relative_to(repo_dir).as_posix()} 라우트를 읽지 못함: {e}")
+    return routes
+
+
+def _file_routes(repo: str, repo_dir: Path, f: Path) -> list[dict]:
+    routes = []
+    low = f.name.lower()
+    rel = f.relative_to(repo_dir).as_posix()
+    if low.endswith((".yml", ".yaml")):
+        text = read_text(f)
+        if not text:
+            return routes
+        for doc in load_yaml_docs(text):
+            if not isinstance(doc, dict):
                 continue
-            for doc in load_yaml_docs(text):
-                if not isinstance(doc, dict):
-                    continue
-                if "apiVersion" in doc and "kind" in doc:
-                    routes += parse_k8s(repo, rel, doc)
-                elif "_format_version" in doc or ("services" in doc and "kong" in rel.lower()):
-                    routes += parse_kong(repo, rel, doc)
-                elif "gateway" in text or "zuul" in text:
-                    routes += parse_spring(repo, rel, expand_dotted(doc))
-        elif low.endswith(".properties") and ("gateway" in low or low.startswith(("application", "bootstrap"))):
-            text = read_text(f) or ""
-            if "gateway" in text or "zuul" in text:
-                routes += parse_spring(repo, rel, parse_properties(text))
-        elif low.endswith(".conf") or low == "nginx.conf" or ".conf." in low:
-            text = read_text(f) or ""
-            if "location" in text and "_pass" in text:
-                routes += parse_nginx(repo, rel, text)
+            if "apiVersion" in doc and "kind" in doc:
+                routes += parse_k8s(repo, rel, doc)
+            elif "_format_version" in doc or ("services" in doc and "kong" in rel.lower()):
+                routes += parse_kong(repo, rel, doc)
+            elif "gateway" in text or "zuul" in text:
+                routes += parse_spring(repo, rel, expand_dotted(doc))
+    elif low.endswith(".properties") and ("gateway" in low or low.startswith(("application", "bootstrap"))):
+        text = read_text(f) or ""
+        if "gateway" in text or "zuul" in text:
+            routes += parse_spring(repo, rel, parse_properties(text))
+    elif low.endswith(".conf") or low == "nginx.conf" or ".conf." in low:
+        text = read_text(f) or ""
+        if "location" in text and "_pass" in text:
+            routes += parse_nginx(repo, rel, text)
     return routes
 
 

@@ -31,7 +31,7 @@ def main():
         (r / "ing.yaml").write_text(HELM, encoding="utf-8")
         (r / "good.conf").write_text("server { location /x { proxy_pass http://b; } }", encoding="utf-8")
         (r / "requirements.txt").write_text("flask", encoding="utf-8")
-        (r / "a.py").write_text("def handler(x):\n    return eval(x)\n", encoding="utf-8")
+        (r / "a.py").write_text("P = 340282366920938463463374607431768211507\ndef handler(x):\n    pow(x, 340282366920938463463374607431768211507)\n    return eval(x)\n", encoding="utf-8")
         rt = G.scan_repo_routes(r, root)
         assert {x["path"] for x in rt} == {"/api", "/b", "/x"} and any(x["target"] == "api:80" for x in rt), rt
         orig = GR.scan_repo_routes, GR.scan_configs
@@ -47,6 +47,9 @@ def main():
             GR.scan_repo_routes, GR.scan_configs = orig
         t = out.read_text(encoding="utf-8")
         assert "handler" in t and "failed_parts" in t and json.loads(t.splitlines()[0])
+        facts = GR._read_json(out)
+        assert any(f["name"] == "handler" for f in facts["functions"]), "64비트를 넘는 숫자가 있어도 저장소가 빠지지 않는다"
+        assert GR._loads(GR._dumps(["\ud800", 2 ** 70]))[0] == "\ud800"
     print("OK broken_config (이상한 설정이 있어도 코드 분석은 계속, 실패는 기록)")
 
 

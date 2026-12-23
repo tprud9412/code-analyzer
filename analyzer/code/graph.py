@@ -352,14 +352,29 @@ def _read_json(path: Path):
 
 
 def _loads(b):
-    return _orjson.loads(b) if _orjson is not None else json.loads(b)
+    if _orjson is not None:
+        try:
+            return _orjson.loads(b)
+        except ValueError:             # 짝 없는 서로게이트 등 orjson 이 거부하는 값 (_dumps 가 표준 json 으로 쓴 줄)
+            pass
+    return json.loads(b)
+
+
+def _dumps(o) -> bytes:
+    """64비트를 넘는 정수 하나 때문에 저장소 전체가 빠지지 않게, orjson 이 못 다루는 값은 표준 json 으로 쓴다"""
+    if _orjson is not None:
+        try:
+            return _orjson.dumps(o)
+        except TypeError:
+            pass
+    return json.dumps(o).encode("ascii")
 
 
 def _write_jsonl(path: Path, facts: dict) -> None:
     """캐시를 한 줄 = 레코드 하나로 저장 (읽을 때 파일 전체를 한 번에 파싱하지 않도록 — 큰 레포의 순간 메모리 최고치 방지)
     줄 형식: ["key", 값]  — 목록 항목은 한 줄에 하나씩 ["functions", {...}], 그 밖의 값은 ["=key", 값] 한 줄"""
     tmp = path.with_suffix(".tmp")
-    dumps = (lambda o: _orjson.dumps(o)) if _orjson is not None else (lambda o: json.dumps(o, ensure_ascii=False).encode("utf-8"))
+    dumps = _dumps
     with open(tmp, "wb") as fh:
         fh.write(dumps(["=meta", facts.get("meta") or {}]) + b"\n")
         for k, v in facts.items():

@@ -1,0 +1,455 @@
+[
+ {
+  "cve": "CVE-2026-61628",
+  "ghsa": "GHSA-pxcx-fv34-x9p5",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/lucasdillmann/nginx-ignition",
+  "pre_sha": "bb24398f3c1805bbefdaab6a5cce20de1760e248",
+  "post_sha": "0586b4e55ab780676d3553a2592979dfa2fb0183",
+  "summary": " nginx ignition has Unauthenticated Admin Account Creation via Onboarding Race Condition",
+  "files": [
+   "api/user/onboarding_finish_handler.go",
+   "core/user/commands.go",
+   "core/user/errors.go",
+   "core/user/repository.go",
+   "core/user/service.go",
+   "database/user/repository.go"
+  ],
+  "funcs": [
+   [
+    "onboarding_finish_handler.go",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-64865",
+  "ghsa": "GHSA-j6gc-4893-qwmp",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/QuantumNous/new-api",
+  "pre_sha": "bfddc5fea0ba9010a14d7f88f43f08478aac9446",
+  "post_sha": "dfc0d6324b40c1d6c2972e524409f933541bfb0f",
+  "summary": "New API: Redis user quota cache overwrite via PUT /api/user/self allows quota bypass",
+  "files": [
+   "controller/subscription.go",
+   "controller/user.go",
+   "model/user.go",
+   "model/user_cache.go",
+   "router/api-router.go"
+  ],
+  "funcs": [
+   [
+    "controller/user.go",
+    "UpdateSelf"
+   ],
+   [
+    "model/user.go",
+    "Update"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-55088",
+  "ghsa": "GHSA-vqfp-p66c-xrp9",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/ether/etherpad",
+  "pre_sha": "b96e262782e1ed72999c42cb47fb9140e58fe544",
+  "post_sha": "8c6104c5d5daf41f0d454acc04d42dffa0e0d996",
+  "summary": "ep_etherpad-lite: Device-to-device author-token transfer endpoint is replayable, never expires, and exposes the cleartext author token",
+  "files": [
+   "src/node/db/API.ts",
+   "src/node/db/Pad.ts",
+   "src/node/handler/APIHandler.ts",
+   "src/node/handler/ExportHandler.ts",
+   "src/node/handler/ImportHandler.ts",
+   "src/node/hooks/express/admin.ts",
+   "src/node/hooks/express/specialpages.ts",
+   "src/node/hooks/express/tokenTransfer.ts",
+   "src/node/utils/ImportEtherpad.ts",
+   "src/node/utils/ImportHtml.ts",
+   "src/node/utils/sanitizeProxyPath.ts"
+  ],
+  "funcs": [
+   [
+    "tokenTransfer",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-20779",
+  "ghsa": "GHSA-gx3v-q759-g323",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/go-gitea/gitea",
+  "pre_sha": "f6e2ca4388a531c4a5996fc8043c38f1cf57897f",
+  "post_sha": "99f8b3d9a1d32f4c39828e07971455a18191e0b9",
+  "summary": "Gitea: TOTP TOCTOU race on web 2FA paths + missing replay check on Basic-Auth `X-Gitea-OTP` surface",
+  "files": [
+   "models/auth/twofactor.go",
+   "routers/api/v1/api.go",
+   "routers/api/v1/repo/branch.go",
+   "routers/private/hook_pre_receive.go",
+   "routers/web/auth/2fa.go",
+   "routers/web/auth/password.go",
+   "routers/web/repo/branch.go",
+   "services/auth/basic.go",
+   "services/repository/merge_upstream.go"
+  ],
+  "funcs": [
+   [
+    "models/auth/twofactor.go",
+    "ValidateTOTP"
+   ],
+   [
+    "routers/web/auth/2fa.go",
+    "TwoFactorPost"
+   ],
+   [
+    "services/auth/basic.go",
+    "validateTOTP"
+   ],
+   [
+    "routers/web/auth/linkaccount",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-53518",
+  "ghsa": "GHSA-7w99-5wm4-3g79",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/better-auth/better-auth",
+  "pre_sha": "c6918ecc9e3a75892169415d7f6c95b591b6a52d",
+  "post_sha": "b4bc65a007784b2eb0efb459e5fa6fd8055d3ec9",
+  "summary": "@better-auth/oauth-provider's OAuth authorization-code grant allows concurrent redemption when two token requests race the find-then-delete primitive",
+  "files": [
+   "packages/better-auth/src/plugins/mcp/index.ts",
+   "packages/better-auth/src/plugins/oidc-provider/index.ts",
+   "packages/oauth-provider/src/token.ts"
+  ],
+  "funcs": [
+   [
+    "oauth-provider/src/token.ts",
+    ""
+   ],
+   [
+    "plugins/mcp/index.ts",
+    ""
+   ],
+   [
+    "oidc-provider/index.ts",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-53517",
+  "ghsa": "GHSA-392p-2q2v-4372",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/better-auth/better-auth",
+  "pre_sha": "a1c9f3c08e7398e900e099839aa6dcc8d1d0b816",
+  "post_sha": "c6918ecc9e3a75892169415d7f6c95b591b6a52d",
+  "summary": "Better Auth: OAuth refresh-token rotation forks the token family on concurrent redemption",
+  "files": [
+   "packages/memory-adapter/src/memory-adapter.ts",
+   "packages/oauth-provider/src/revoke.ts",
+   "packages/oauth-provider/src/schema.ts",
+   "packages/oauth-provider/src/token.ts"
+  ],
+  "funcs": [
+   [
+    "oauth-provider/src/token.ts",
+    ""
+   ],
+   [
+    "oauth-provider/src/revoke.ts",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-26232",
+  "ghsa": "GHSA-5v69-g2m3-3hq3",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/go-gitea/gitea",
+  "pre_sha": "3c46a3deb3b779d8a8a2fc5cac4cdf0128974eb9",
+  "post_sha": "413074b1e1dc5718b4865b9493d8cc97e1e128de",
+  "summary": "Gitea OAuth2 authorization codes can be reused after expiry",
+  "files": [
+   "models/auth/oauth2.go",
+   "routers/web/auth/oauth2_provider.go"
+  ],
+  "funcs": [
+   [
+    "oauth2_provider.go",
+    "handleAuthorizationCode"
+   ],
+   [
+    "models/auth/oauth2.go",
+    "Invalidate"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-45675",
+  "ghsa": "GHSA-h3ww-q6xx-w7x3",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/open-webui/open-webui",
+  "pre_sha": "36a81ad43b7c0d450079f818a7546eaa517e3d95",
+  "post_sha": "96a0b3239b1aadb23fc359bf10849c9ba12fd6ec",
+  "summary": "Open WebUI: LDAP and OAuth First-User Race Condition Allows Multiple Admin Accounts",
+  "files": [
+   "backend/open_webui/routers/auths.py",
+   "backend/open_webui/utils/oauth.py"
+  ],
+  "funcs": [
+   [
+    "routers/auths.py",
+    "ldap_auth"
+   ],
+   [
+    "utils/oauth.py",
+    "get_user_role"
+   ],
+   [
+    "utils/oauth.py",
+    "handle_callback"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-32943",
+  "ghsa": "GHSA-r3xq-68wh-gwvh",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/parse-community/parse-server",
+  "pre_sha": "12c46089da0a1e1901c659c950df5d445f840255",
+  "post_sha": "84db0a083bf7cc5ab8e0b56515d9305c4af55d5b",
+  "summary": "Parse Server has a password reset token single-use bypass via concurrent requests",
+  "files": [
+   "src/Controllers/UserController.js"
+  ],
+  "funcs": [
+   [
+    "Controllers/UserController.js",
+    "updatePassword"
+   ],
+   [
+    "Controllers/UserController.js",
+    "updateUserPassword"
+   ],
+   [
+    "Controllers/UserController.js",
+    "checkResetTokenValidity"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-28268",
+  "ghsa": "GHSA-rfjg-6m84-crj2",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/go-vikunja/vikunja",
+  "pre_sha": "059958b8399b44faedfe8ec25911b9d6e8b45188",
+  "post_sha": "5c2195f9fca9ad208477e865e6009c37889f87b2",
+  "summary": "Vikunja Vulnerable to Account Takeover via Password Reset Token Reuse",
+  "files": [
+   "pkg/user/user_password_reset.go"
+  ],
+  "funcs": [
+   [
+    "user_password_reset.go",
+    "ResetPassword"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-27128",
+  "ghsa": "GHSA-6fx5-5cw5-4897",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/craftcms/cms",
+  "pre_sha": "2200cca387a572dd99e8c05bc37f25408ff4a963",
+  "post_sha": "3e4afe18279951c024c64896aa2b93cda6d95fdf",
+  "summary": "Craft CMS Race condition in Token Service potentially allows for token usage greater than the token limit",
+  "files": [
+   "src/services/Tokens.php"
+  ],
+  "funcs": [
+   [
+    "services/Tokens.php",
+    "getTokenRoute"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2025-55003",
+  "ghsa": "GHSA-rxp7-9q75-vj3p",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/openbao/openbao",
+  "pre_sha": "920af939592e393cf6daa0b16e0f39ac4662d16b",
+  "post_sha": "8340a6918f6c41d8f75b6c3845c376d9dc32ed19",
+  "summary": "OpenBao Login MFA Bypass of Rate Limiting and TOTP Token Reuse",
+  "files": [
+   "vault/login_mfa.go"
+  ],
+  "funcs": [
+   [
+    "vault/login_mfa.go",
+    "validateTOTP"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2025-46815",
+  "ghsa": "GHSA-g4r8-mp7g-85fq",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/zitadel/zitadel",
+  "pre_sha": "bb56b362a755b5e07dfd364db59e1c02cd21690e",
+  "post_sha": "b1e60e7398d677f08b06fd7715227f70b7ca1162",
+  "summary": "ZITADEL Allows IdP Intent Token Reuse",
+  "files": [
+   "internal/api/grpc/user/v2/intent.go",
+   "internal/api/grpc/user/v2beta/user.go",
+   "internal/api/idp/idp.go",
+   "internal/command/command.go",
+   "internal/command/idp_intent.go",
+   "internal/command/idp_intent_model.go",
+   "internal/command/session.go",
+   "internal/config/systemdefaults/system_defaults.go",
+   "internal/domain/idp.go",
+   "internal/idp/providers/apple/session.go",
+   "internal/idp/providers/azuread/session.go",
+   "internal/idp/providers/jwt/session.go",
+   "internal/idp/providers/ldap/session.go",
+   "internal/idp/providers/oauth/session.go",
+   "internal/idp/providers/oidc/session.go",
+   "internal/idp/providers/saml/session.go",
+   "internal/idp/session.go",
+   "internal/integration/client.go",
+   "internal/integration/sink/server.go",
+   "internal/repository/idpintent/eventstore.go",
+   "internal/repository/idpintent/intent.go"
+  ],
+  "funcs": [
+   [
+    "user/v2/intent.go",
+    "RetrieveIdentityProviderIntent"
+   ],
+   [
+    "user/v2beta/user.go",
+    "RetrieveIdentityProviderIntent"
+   ],
+   [
+    "command/session.go",
+    "CheckIntent"
+   ]
+  ]
+ },
+ {
+  "cve": "GHSA-vh5j-5fhq-9xwg",
+  "ghsa": "GHSA-vh5j-5fhq-9xwg",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/tailot/taylored",
+  "pre_sha": "f4d210457781256860c0779cc2090f957d1ebf3d",
+  "post_sha": "fdf67a6fba0deae30912905a79fb5a9e83751a79",
+  "summary": "Taylor has race condition in /get-patch that allows purchase token replay",
+  "files": [
+   "templates/backend-in-a-box/index.js"
+  ],
+  "funcs": [
+   [
+    "backend-in-a-box/index.js",
+    "get-patch"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2022-42731",
+  "ghsa": "GHSA-vw39-2wj9-4q86",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/mkalioby/django-mfa2",
+  "pre_sha": "0936ea253354dd95cb127f09d0efa31324caef27",
+  "post_sha": "5fbb505e98ecdd409330a5c336ad5ec49631b0db",
+  "summary": "django-mfa2 vulnerable to MFA Replay attack",
+  "files": [
+   "mfa/FIDO2.py",
+   "setup.py"
+  ],
+  "funcs": [
+   [
+    "mfa/FIDO2.py",
+    "complete_reg"
+   ],
+   [
+    "mfa/FIDO2.py",
+    "authenticate_complete"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2019-12887",
+  "ghsa": "GHSA-rqg8-xjp2-pg9w",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/LinOTP/LinOTP",
+  "pre_sha": "fcce22f8b005c258bd8c4e5b9d4c2954486b8267",
+  "post_sha": "6d28d93af59d2ce0d844a6a3282148064efc6ad8",
+  "summary": "LinOTP replay vulnerability with auto resynchronization enabled for TOTP token",
+  "files": [
+   "adminclient/LinOTPAdminClientCLI/src/linotpadminclientcli/__init__.py",
+   "linotpd/src/linotp/__init__.py",
+   "linotpd/src/linotp/tokens/totptoken.py"
+  ],
+  "funcs": [
+   [
+    "totptoken.py",
+    "autosync"
+   ],
+   [
+    "totptoken.py",
+    "_autosync"
+   ],
+   [
+    "totptoken.py",
+    "checkOtp"
+   ]
+  ]
+ },
+ {
+  "cve": "GHSA-44jh-23m7-hpcf",
+  "ghsa": "GHSA-44jh-23m7-hpcf",
+  "kind": "dup",
+  "split": "fresh",
+  "repo_url": "https://github.com/better-auth/better-auth",
+  "pre_sha": "4186e36d1505f881585dea03353a4fc4ff864474",
+  "post_sha": "35d7cd389220f99cfc98ac699e6a42b48313a740",
+  "summary": "@better-auth/drizzle-adapter: Concurrent requests can exceed rate limits on PostgreSQL",
+  "files": [
+   "packages/drizzle-adapter/src/drizzle-adapter.ts",
+   "packages/drizzle-adapter/src/relations-v2/index.ts"
+  ],
+  "funcs": [
+   [
+    "drizzle-adapter.ts",
+    ""
+   ],
+   [
+    "relations-v2/index.ts",
+    ""
+   ]
+  ]
+ }
+]

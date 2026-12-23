@@ -6,7 +6,7 @@ abuse.py 는 "제한이 안 보인다" 까지 코드로 판정하려다 처음 �
 
   guess  비밀번호·인증번호·PIN 을 확인하는 함수
   send   문자·메일·푸시를 보내는 함수
-  once   잔액·재고·쿠폰·용량을 바꾸거나, 있는지 확인하고 만드는 함수
+  once   잔액·재고·쿠폰·용량을 바꾸거나, 있는지 확인하고 만들거나, 한 번 쓰는 토큰·코드를 찾은 뒤 지우는(사용 처리하는) 함수
 
 정규식을 쓰지 않는다 (낱말 집합과 문자열 검사만).
 """
@@ -48,6 +48,19 @@ MAKE = (".insert(", "->insert(", "insert into", ".create(", "->create(", "::crea
 UI_EXT = (".tsx", ".jsx", ".vue", ".svelte", ".html")
 UI_DIR = ("static", "assets", "dist", "frontend", "locales", "migrations", "migration", "seeders", "seeds", "stubs", "docs", "examples", "example",
           "vendor", "node_modules", "storybook", "stories", "cypress", "mocks", "third_party", "thirdparty", "behat", "phpspec")
+# 한 번 쓰고 버리는 값
+TOKEN = frozenset(("token", "tokens", "code", "codes", "otp", "totp", "nonce", "ticket", "invite", "invitation", "secret", "challenge", "assertion", "recovery",
+                   "voucher", "coupon", "magiclink", "intent", "grant", "share", "sharelink", "captcha", "onetime", "verification", "pin", "redemption"))
+FIND = frozenset(("get", "find", "load", "lookup", "fetch", "select", "query", "read", "retrieve", "first", "exists", "indexof", "includes", "contains",
+                  "getdel", "check", "verify", "validate", "scan", "one"))
+SPEND = frozenset(("delete", "del", "remove", "destroy", "consume", "invalidate", "revoke", "redeem", "forget", "unset", "splice", "pull", "used", "spend", "burn"))
+SPENT_FIELD = frozenset(("used", "isused", "usedat", "consumed", "consumedat", "isconsumed", "redeemed", "redeemedat", "claimed", "claimedat", "revoked",
+                         "usecount", "usedcount", "usagecount", "uses", "downloads", "downloadcount", "timesused", "remaining", "remaininguses"))
+# 값을 쓰는 것이 아니라 관리하는(목록에서 지우는·정리하는) 함수
+CLEANUP = frozenset(("delete", "remove", "revoke", "destroy", "cleanup", "clean", "purge", "prune", "clear", "logout", "signout", "gc", "expire", "expired",
+                     "uninstall", "uninstalled", "disable", "flush", "evict", "reap", "sweep", "rollback", "unregister", "detach", "close", "stop"))
+TAKE = frozenset(("read", "consume", "verify", "use", "redeem", "validate", "login", "authenticate", "accept", "exchange", "reset", "confirm", "activate",
+                  "claim", "get", "pull", "pop", "take", "check", "handle", "process", "complete", "finish", "join", "download"))
 EMPTY = frozenset(("", "null", "nil", "none", "undefined", "true", "false", "0", "1", "''", '""', "-1"))
 
 
@@ -138,6 +151,42 @@ def _once(fn: dict, body: list):
     return None
 
 
+def _token_word(text: str) -> bool:
+    w = _w(text[:240].replace("(", " ").replace(")", " ").replace(",", " "))
+    return bool(w & TOKEN - {"code", "codes"}) or bool(w & {"code", "codes"}) and not w & OTHER_CODE
+
+
+def _idents(text: str) -> set:
+    for ch in "()[]{},;:&*$!=\"'":
+        text = text.replace(ch, " ")
+    return {x for x in text.split() if len(x) > 1 and (x[0].isalpha() or x[0] == "_")}
+
+
+def _consume(fn: dict, calls: list, body: list):
+    """한 번 쓰는 값: 찾고(확인하고) → 지우거나 사용 처리한다. 두 요청이 함께 '찾기' 를 지나면 두 번 쓰인다."""
+    name = fn.get("name") or ""
+    nw = words_of(name)
+    if words_of((fn.get("cls") or "") + "." + name) & CLEANUP and not nw & TAKE or name.startswith("Test") and fn["file"].endswith(".go"):
+        return None
+    named, look = _token_word(name), None
+    rows = [(c.get("line") or 0, 0, words_of(c.get("name") or ""), c) for c in calls]
+    if any("jj" in w or "lexer" in w for _n, _k, w, _c in rows):
+        return None                                        # 구문 분석기의 토큰
+    for no, l in body:
+        left = _assign(l.strip())[0] or next((l.split(op)[0].strip() for op in ("++", "--", " += ", " -= ") if op in l), "")
+        if left and ("." in left or "->" in left) and words_of(left.replace("->", ".").split(".")[-1]) & SPENT_FIELD and not l.strip().startswith(("//", "#", "*")):
+            rows.append((no, 1, {"used"}, {"code": l.strip(), "line": no, "field": True}))
+    for no, _k, cw, c in sorted(rows, key=lambda x: x[:2]):
+        code = str(c.get("code") or "")
+        about = named or _token_word(code)
+        ids = _idents(" ".join(str(a.get("text") or "") for a in c.get("args") or []))
+        if look and no > look[0] and cw & SPEND and not cw & {"header", "cookie", "listener", "class", "prefix", "whitespace"} and (about or ids & look[1]):
+            return no, c.get("code"), 3, "한 번 쓰는 값을 찾은 뒤 지우거나 사용 처리한다"
+        if look is None and cw & FIND and about and not c.get("field"):
+            look = (no, ids - {"context", "ctx", "this", "self", "req", "request"})
+    return None
+
+
 def _look_then_make(calls: list, body: list):
     """저장소 계층을 부르는 함수: repo.findX() → if → repo.addX()"""
     look = None
@@ -196,7 +245,9 @@ def feature_list(L) -> list[dict]:
         s = next(((c.get("line"), c.get("code"), 3) for c in calls if _sends(c)), None)
         if s:
             found.append(("send", *s, WHAT["send"]))
-        x = _once(fn, body) or _look_then_make(calls, body)
+        x = _once(fn, body)
+        if not x or x[3] != "잔액·수량·쿠폰·용량을 바꾼다":
+            x = _consume(fn, calls, body) or x or _look_then_make(calls, body)
         lu = lost_update(body) if x and x[3] == "잔액·수량·쿠폰·용량을 바꾼다" else None
         if lu:
             x = (*lu[0], 4, "읽어서 계산한 값을 그대로 저장한다")
@@ -227,7 +278,7 @@ def feature_list(L) -> list[dict]:
                         "at": line or fn["line"], "code": str(code or "")[:200], "what": what, "limit": lim, "strength": strength,
                         "entries": [f"{g.entries[e].get('method') or ''} {g.entries[e].get('path') or ''}".strip() for e in entries[:3]],
                         "callers": callers,
-                        "score": strength * 2 + (3 if entries else 0) + (2 if words_of(name) & (LOGIN | ACT | SECRET | VALUE) else 0) - (3 if lim else 0)})
+                        "score": strength * 2 + (3 if entries else 0) + (2 if words_of(name) & (LOGIN | ACT | SECRET | VALUE | {"consume", "consumes"}) else 0) - (3 if lim else 0)})
     out.sort(key=lambda r: (-r["score"], r["file"], r["line"]))
     # 한 종류가 많은 저장소에서 다른 종류가 밀려나지 않게 번갈아 놓는다
     lanes, mixed = [[r for r in out if r["kind"] == k] for k in ("guess", "once", "send")], []

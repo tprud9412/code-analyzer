@@ -111,7 +111,9 @@ def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
             cache_dir: Path | None = None) -> None:
     root = root.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    (out / "run.json").write_text(json.dumps({"root": str(root), "only": only}, ensure_ascii=False), encoding="utf-8")
+    from .. import history
+    meta = history.run_meta(root, only)
+    (out / "run.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     wd = _watchdog(out)
     try:
         g, inventory = _build(root, out, workers, only, cache_dir)
@@ -122,10 +124,9 @@ def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
         _watchdog_stop(wd)
     from .. import db as DBM
     if DBM.get():
-        import time as _time
-        run_id = "cli-" + _time.strftime("%Y%m%d-%H%M%S")
+        run_id = meta["run_id"]
         stats = json.loads((out / "summary.json").read_text(encoding="utf-8")) if (out / "summary.json").exists() else {}
-        DBM.get().save_run(run_id, {"root": str(root), "only": only, "created": _time.time(), "name": "cli"}, stats,
+        DBM.get().save_run(run_id, meta, stats,
                            findings, getattr(g, "candidates", None) or [])
         print(f"[db] 분석 '{run_id}' 저장 → {DBM.get().path}")
 

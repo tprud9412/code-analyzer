@@ -23,14 +23,14 @@ from datetime import datetime
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .code import sinks as S
 from .code.graph import Graph, extract_all
 from .code.report import SnippetStore, build_report
 from .code.trace import Tracer, trace_all
 from .repos import find_repos
-from . import inventory as inv_mod
+from . import history, inventory as inv_mod
 from .review import store as RV
 from .review import llm as LLM
 
@@ -92,7 +92,7 @@ class State:
         if ck in self._delta_cache:
             return self._delta_cache[ck]
         base = None
-        bp = self.out / "runs" / base_id / "candidates.json"
+        bp = (self.run_path(base_id) or self.out / "runs" / base_id) / "candidates.json"
         if bp.exists():
             base = json.loads(bp.read_text(encoding="utf-8"))
         else:
@@ -165,6 +165,42 @@ class State:
         gsnap.save(run_dir, sig, g)
         return g, inventory
 
+    def run_path(self, run_id: str) -> Path | None:
+        """회차의 결과 폴더: 이 대시보드의 runs/<id>, 또는 명령줄·다른 결과 폴더에서 돌린 회차 (analyzer/history.py)"""
+        d = self.out / "runs" / run_id
+        if (d / "run.json").exists():
+            return d
+        e = history.find(run_id)
+        if e is None:
+            flat = history.flat_run(self.out)
+            e = flat if flat and flat["id"] == run_id else None
+        return Path(e["out"]) if e and e["loadable"] else None
+
+    def list_runs(self) -> list[dict]:
+        """지난 분석 목록 (최근 것부터): 이 결과 폴더의 회차 + 명령줄·다른 결과 폴더에서 돌린 것"""
+        runs, seen = [], set()
+        rd = self.out / "runs"
+        for d in rd.iterdir() if rd.exists() else ():
+            if not (d / "run.json").exists():
+                continue
+            try:
+                meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
+                summ = json.loads((d / "summary.json").read_text(encoding="utf-8")) if (d / "summary.json").exists() else None
+            except (OSError, ValueError):      # 쓰는 중이거나 깨진 회차 하나가 목록 전체를 막지 않게
+                continue
+            seen.add(d.name)
+            runs.append({**meta, "id": d.name, "summary": summ, "has_report": (d / "report.html").exists(), "resumable": summ is None,
+                         "loadable": True, "created": meta.get("created") or d.stat().st_mtime})
+        flat = history.flat_run(self.out)
+        for e in history.entries() + ([flat] if flat else []):
+            if e["id"] in seen:
+                continue
+            seen.add(e["id"])
+            runs.append({**{k: e.get(k) for k in ("id", "kind", "root", "only", "name", "created", "out", "state", "error", "summary", "loadable")},
+                         "has_report": e["loadable"] and (Path(e["out"]) / "report.html").exists(), "resumable": False,
+                         "has_log": (history.folder() / (e["id"] + ".log")).exists()})
+        return sorted(runs, key=lambda r: r.get("created") or 0, reverse=True)
+
     def unfinished_run(self, root: Path, only: str | None, run_id: str | None = None):
         """이어서 할 수 있는 미완료 분석 폴더: 지정한 run_id, 또는 같은 폴더·같은 필터로 시작했는데 보고서(summary.json)까지 끝나지 않은 최근 분석"""
         rd = self.out / "runs"
@@ -200,21 +236,35 @@ class State:
             run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + ("-" + re.sub(r"[^\w\-]", "_", name)[:40] if name else "")
             run_dir = self.out / "runs" / run_id
             run_dir.mkdir(parents=True, exist_ok=True)
-            (run_dir / "run.json").write_text(json.dumps({"root": str(root), "only": only, "name": name,
+            (run_dir / "run.json").write_text(json.dumps({"run_id": run_id, "root": str(root), "only": only, "name": name,
                                                           "created": time.time()}, ensure_ascii=False), encoding="utf-8")
+        rec = history.start("dashboard", run_dir, root, only, name, run_id)      # 다른 결과 폴더로 연 대시보드에서도 보이게
+        try:
+            g, findings = self._analyze_into(run_dir, root, only)
+        except BaseException as e:
+            if rec:
+                rec.finish("failed", f"{type(e).__name__}: {e}")
+            raise
+        if rec:
+            rec.finish("done")
+        self.run_dir, self.only = run_dir, only
+        self._save_run_db(run_id, run_dir, g, findings)
+        self._activate(run_id, root, g, findings)
+        print(f"\n[완료] 분석 '{run_id}' 이(가) 대시보드에 로드됨")
+
+    def _analyze_into(self, run_dir: Path, root: Path, only: str | None) -> tuple[Graph, list]:
         g, inventory = self._build_graph(root, run_dir, only)
         findings = trace_all(g, ckpt_dir=run_dir)
         from .code.report import write_findings
         write_findings(findings, run_dir)   # 뒤 단계에서 멈춰도 취약점 결과는 남김
         print("[report] 정적 리포트(report.html) 생성 중...")
         build_report(g, findings, run_dir, root, inventory)
-        self.run_dir, self.only = run_dir, only
-        self._save_run_db(run_id, run_dir, g, findings)
-        self._activate(run_id, root, g, findings)
-        print(f"\n[완료] 분석 '{run_id}' 이(가) 대시보드에 로드됨")
+        return g, findings
 
     def load(self, run_id: str):
-        run_dir = self.out / "runs" / run_id
+        run_dir = self.run_path(run_id)
+        if run_dir is None:
+            raise SystemExit(f"불러올 결과가 없습니다: {run_id}")
         meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         root = Path(meta["root"])
         print(f"[load] {run_id} 불러오는 중 (원본 폴더 {root})")
@@ -603,7 +653,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized(q):
             return self._send(403, "접근 토큰이 없습니다. 서버 콘솔에 출력된 URL로 접속하세요.".encode(), "text/plain; charset=utf-8")
         try:
-            self._route_get(u.path, q)
+            # 회차 이름의 한글은 %XX 로 온다. 푼 뒤에 정규식([\w-]+)이 .. 과 / 를 막는다
+            self._route_get(unquote(u.path) if u.path.startswith("/runs/") else u.path, q)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             self._err(str(e), 500)
@@ -619,7 +670,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/runs/([\w\-]+)/(report\.html|report_data/[\w\-]+\.js|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv|"
                      r"candidates\.csv|ai/(?:candidates|entries|functions|edges|unresolved)\.jsonl|ai/blindspots\.json|ai/AI_GUIDE\.md)$", path)
         if m:
-            f = st.out / "runs" / m.group(1) / m.group(2)
+            f = (st.run_path(m.group(1)) or st.out / "runs" / m.group(1)) / m.group(2)
             if not f.exists():
                 return self._err("파일 없음", 404)
             ctype = {".html": "text/html; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".md": "text/markdown; charset=utf-8",
@@ -627,6 +678,10 @@ class Handler(BaseHTTPRequestHandler):
                      ".js": "application/javascript; charset=utf-8"}[f.suffix]
             extra = {"Content-Disposition": f'attachment; filename="{f.name}"'} if f.suffix in (".jsonl", ".json", ".md", ".csv") else None
             return self._send(200, f.read_bytes(), ctype, extra)
+        m = re.match(r"^/runs/([\w\-]+)/run\.log$", path)
+        if m:
+            f = history.folder() / (m.group(1) + ".log")
+            return self._send(200, f.read_bytes(), "text/plain; charset=utf-8") if f.exists() else self._err("파일 없음", 404)
         if path == "/api/status":
             job = st.job
             off = int(q.get("log_offset", 0))
@@ -678,17 +733,7 @@ class Handler(BaseHTTPRequestHandler):
                                "repos": [{"path": p.relative_to(root).as_posix() if p != root else ".", "kind": k}
                                          for p, k in repos[:500]]})
         if path == "/api/runs":
-            runs = []
-            rd = st.out / "runs"
-            if rd.exists():
-                for d in sorted(rd.iterdir(), reverse=True):
-                    if not (d / "run.json").exists():
-                        continue
-                    meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
-                    summ = json.loads((d / "summary.json").read_text(encoding="utf-8")) if (d / "summary.json").exists() else None
-                    runs.append({"id": d.name, **meta, "summary": summ, "has_report": (d / "report.html").exists(),
-                                 "resumable": not (d / "summary.json").exists()})
-            return self._json(runs)
+            return self._json(st.list_runs())
         if st.g is None:
             return self._err("로드된 분석이 없습니다. 먼저 분석을 실행하거나 불러오세요.", 409)
         g = st.g
@@ -818,7 +863,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/load":
                 rid = b.get("id", "")
-                if not re.match(r"^[\w\-]+$", rid) or not (st.out / "runs" / rid / "run.json").exists():
+                if not re.match(r"^[\w\-]+$", rid) or st.run_path(rid) is None:
                     return self._err("분석 결과 없음", 404)
                 st.start_job("load", st.load, rid)
                 return self._json({"ok": True})

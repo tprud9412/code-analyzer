@@ -1,4 +1,5 @@
 #!/bin/sh
+export CA_NO_HISTORY=1      # 벤치 실행은 작업 기록(대시보드)에 남기지 않는다
 # cve2 일부만 분석·채점 (규칙 반복 개발용). 전체 실행(run_cve2.sh) 과 part 캐시를 공유하지 않는 별도 태그를 쓴다.
 # usage: [CA=<분석기 폴더>] sh run_subset.sh <tag> <CVE-id...>
 #        [CA=...] CAT=PROTO_POLLUTION sh run_subset.sh <tag>      # 정답표의 fix_pattern 으로 묶어서

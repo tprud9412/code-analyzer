@@ -1,4 +1,5 @@
 #!/bin/sh
+export CA_NO_HISTORY=1      # 벤치 실행은 작업 기록(대시보드)에 남기지 않는다
 # 전체 회귀: 단위테스트, 합성 벤치, OWASP Java/Python, adv/mobile 픽스처, 실전 프로젝트
 S="${CA_BENCH:-C:/Users/B-USER/ca-bench}"
 V="$S/venv/Scripts/python.exe"

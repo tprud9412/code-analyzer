@@ -1356,7 +1356,7 @@ async function initReview(){
   if (reviewInit) return; reviewInit = true;
   ["#rq", "#rtype", "#rrev", "#rrepo", "#rbase", "#rdelta"].forEach(s => $(s).addEventListener("input", debounce(() => loadCands(false), 200)));
   try { const runs = await jget("/api/runs"); const keep = $("#rbase").value;
-    $("#rbase").innerHTML = `<option value="">비교 안 함 (전체)</option>` + runs.filter(x => x.id !== lastRun && x.summary).map(x => `<option value="${esc(x.id)}">이전 회차: ${esc(x.id)} (${x.summary.candidates ?? "-"}건)</option>`).join("");
+    $("#rbase").innerHTML = `<option value="">비교 안 함 (전체)</option>` + runs.filter(x => x.id !== lastRun && x.summary && x.loadable !== false).map(x => `<option value="${esc(x.id)}">이전 회차: ${esc(x.id)} (${x.summary.candidates ?? "-"}건)</option>`).join("");
     $("#rbase").value = keep; } catch(e) {}
   await loadCands(true);
 }
@@ -1841,14 +1841,15 @@ function onLoaded(){
 async function loadRuns(){
   let r; try { r = await jget("/api/runs"); } catch(e) { return; }
   $("#runs").innerHTML = r.length ? `<table><tr><th>분석</th><th>폴더</th><th>결과</th><th></th></tr>` + r.map(x => `<tr><td class="mono small">${esc(x.id)}${x.id === lastRun ? ' <span class="badge b-high">로드됨</span>' : ""}</td><td class="mono small" style="word-break:break-all">${esc(x.root)}${x.only ? "<br>필터 " + esc(x.only) : ""}</td>
-    <td class="small">${x.summary ? `검토 대상 ${x.summary.candidates ?? "-"} · 취약점 ${x.summary.findings} · 진입점 ${x.summary.entries} · 레포 ${x.summary.repos}` : "(미완료)"}</td>
-    <td style="white-space:nowrap">${x.resumable ? `<button class="btn primary" data-resume="${esc(x.id)}" data-root="${esc(x.root)}" title="멈춘 지점부터 이어서 분석">이어서</button> ` : ""}<button class="btn" data-load="${esc(x.id)}">불러오기</button> ${x.has_report ? `<a class="lnk" href="/runs/${encodeURIComponent(x.id)}/report.html" target="_blank">report</a> <a class="lnk" href="/runs/${encodeURIComponent(x.id)}/findings.csv">csv</a>` : ""}</td></tr>`).join("") + `</table>` : `<div class="small">아직 없음</div>`;
+    <td class="small">${x.summary ? `검토 대상 ${x.summary.candidates ?? "-"} · 취약점 ${x.summary.findings} · 진입점 ${x.summary.entries} · 레포 ${x.summary.repos}` : ({running:"실행 중", failed:"실패" + (x.error ? ": " + esc(x.error) : ""), stopped:"중단됨 — 같은 명령을 다시 실행하면 저장된 곳부터 이어서", done:"풀기만 함", missing:"결과 폴더가 지워짐"})[x.state] || "(미완료)"}${x.state === "overwritten" ? `<br>같은 결과 폴더로 다시 분석해 덮어써짐 (불러오려면 --out 을 다르게)` : x.state === "missing" && x.summary ? "<br>결과 폴더가 지워짐" : ""}</td>
+    <td style="white-space:nowrap">${x.resumable ? `<button class="btn primary" data-resume="${esc(x.id)}" data-root="${esc(x.root)}" title="멈춘 지점부터 이어서 분석">이어서</button> ` : ""}${x.loadable !== false ? `<button class="btn" data-load="${esc(x.id)}">불러오기</button>` : ""} ${x.has_log ? `<a class="lnk" href="/runs/${encodeURIComponent(x.id)}/run.log" target="_blank">로그</a> ` : ""}${x.has_report ? `<a class="lnk" href="/runs/${encodeURIComponent(x.id)}/report.html" target="_blank">report</a> <a class="lnk" href="/runs/${encodeURIComponent(x.id)}/findings.csv">csv</a>` : ""}</td></tr>`).join("") + `</table>` : `<div class="small">아직 없음</div>`;
   $("#runs").onclick = async e => {
     const rb = e.target.closest("[data-resume]");
     if (rb) { try { await jpost("/api/analyze", {root: rb.dataset.root, resume_id: rb.dataset.resume}); logOffset = 0; $("#joblog").textContent = ""; poll(); toast("이어서 분석을 시작했습니다"); } catch(err) { toast(err.message, 4000); } return; }
     const b = e.target.closest("[data-load]"); if (!b) return; try { await jpost("/api/load", {id:b.dataset.load}); logOffset = 0; $("#joblog").textContent = ""; poll(); } catch(err) { toast(err.message, 4000); } };
 }
 
+if (LIVE) setInterval(() => { if (curView === "analyze" && !document.hidden) loadRuns(); }, 10000);      // 명령줄에서 돌리는 작업이 바로 보이게
 /* ================================================================ 시작 */
 (async () => {
   let st = null; try { st = await API.status(); } catch(e) {}

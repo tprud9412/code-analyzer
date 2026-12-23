@@ -1,4 +1,5 @@
 #!/bin/sh
+export CA_NO_HISTORY=1      # 벤치 실행은 작업 기록(대시보드)에 남기지 않는다
 # 점수 회귀: 기준(ca_push) vs 개발본($DEV) — 정답표 기반 점수 비교
 # 경로 설정: 환경변수로 덮어쓸 수 있다 (CA_BENCH=벤치 작업폴더, CA=분석기 사본, PYBASE=기본 인터프리터)
 BENCH=$(cd "$(dirname "$0")" && pwd)            # 저장소의 bench/ (채점기·도우미 스크립트)

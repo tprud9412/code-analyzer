@@ -26,6 +26,25 @@ if hasattr(sys.stdout, "reconfigure"):
 from analyzer import fetch, gateway, inventory  # noqa: E402
 
 
+def recorded(run, fn) -> None:
+    """작업을 돌리고 끝남·실패·중단을 작업 기록(대시보드 '지난 분석')에 남긴다"""
+    if run is None:
+        return fn()
+    run.tee()
+    try:
+        fn()
+    except KeyboardInterrupt:
+        run.finish("stopped", "사용자가 중단함")
+        raise
+    except SystemExit as e:
+        run.finish("failed" if e.code else "done", e.code if isinstance(e.code, str) else "")
+        raise
+    except BaseException as e:
+        run.finish("failed", f"{type(e).__name__}: {e}")
+        raise
+    run.finish("done")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="멀티 레포 서비스 연결/보안 분석기")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -97,28 +116,33 @@ def main() -> None:
               f"동일 {s['same']:,} · 해소 {s['gone']:,}  → {args.out} 에 {s['exported']:,}건 내보냄")
         return
     if args.cmd == "app":
-        from analyzer import appunpack
+        from analyzer import appunpack, history
         src = (args.src or (args.out / "app_src")).resolve()
         src.mkdir(parents=True, exist_ok=True)
-        done = 0
         files = []
         for f in args.files:        # 폴더를 주면 그 안의 앱 파일 전부
             files += sorted(x for x in f.iterdir() if x.suffix.lower() in (".apk", ".xapk", ".apks", ".aab", ".ipa")) if f.is_dir() else [f]
-        for f in files:
-            try:
-                dest, info = appunpack.unpack(f, src, args.workers, args.get_tools)
-            except appunpack.UnpackError as e:
-                print(f"[app] {f.name}: {e}")
-                continue
-            done += 1
-            print(f"[app] {f.name} → {dest}")
-            for ln in appunpack.describe(info):
-                print("[app]   " + ln)
-        if not done:
-            sys.exit(1)
-        if not args.unpack_only:
-            from analyzer.code.run import analyze
-            analyze(src, args.out, args.workers, None)
+
+        def run_app():
+            done = 0
+            for f in files:
+                try:
+                    dest, info = appunpack.unpack(f, src, args.workers, args.get_tools)
+                except appunpack.UnpackError as e:
+                    print(f"[app] {f.name}: {e}")
+                    continue
+                done += 1
+                print(f"[app] {f.name} → {dest}")
+                for ln in appunpack.describe(info):
+                    print("[app]   " + ln)
+            if not done:
+                sys.exit("[app] 푼 앱이 없습니다")
+            if not args.unpack_only:
+                from analyzer.code.run import analyze
+                analyze(src, args.out, args.workers, None)
+
+        name = (files[0].stem + (f"_외{len(files) - 1}" if len(files) > 1 else "")) if files else "app"
+        recorded(history.start("app", args.out, src, None, name, analyzed=not args.unpack_only), run_app)
         return
     if args.cmd == "serve":
         from analyzer.server import serve
@@ -130,8 +154,10 @@ def main() -> None:
     if args.cmd in ("gateway", "all"):
         gateway.run_gateway(root.resolve(), args.out)
     if args.cmd in ("analyze", "all"):
+        from analyzer import history
         from analyzer.code.run import analyze
-        analyze(root, args.out, args.workers, getattr(args, "only", None))
+        only = getattr(args, "only", None)
+        recorded(history.start(args.cmd, args.out, root, only, root.resolve().name), lambda: analyze(root, args.out, args.workers, only))
         if getattr(args, "baseline", None):
             from analyzer.delta import write_delta
             s = write_delta(args.baseline, args.out, args.out / "delta")

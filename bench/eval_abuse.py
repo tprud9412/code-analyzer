@@ -3,7 +3,7 @@
 usage: python eval_abuse.py --truth abuse/truth.json --pre <수정 전 결과> --post <수정 후 결과> [--split dev|held] [--json out.json]
        결과 폴더는 <폴더>/<CVE>/candidates.json 꼴 (run_cve2.sh 의 parts) 또는 합친 candidates.json.
 
-정답: 실제 권고 47건. '제한이 아예 없음'과 '한 번만이어야 하는데 동시 요청으로 중복'만 골랐다 (있는 제한을 헤더 위조로 피하는 것은 뺐다).
+정답: 실제 권고 46건. '제한이 아예 없음'과 '한 번만이어야 하는데 동시 요청으로 중복'만 골랐다 (있는 제한을 헤더 위조로 피하는 것은 뺐다).
 적중: 유형이 맞는 후보의 경로·함수 이름에 권고가 지목한 기능의 낱말(words)이 있고, 수정된 파일이거나 (진입점 이름이 그 기능인 후보).
   guess → ABUSE guess   send → ABUSE send   dup → ABUSE dup·unlimited 또는 RACE
 사라짐: 적중 후보가 수정 후 소스에서는 나오지 않음 — 결함을 본 것이지 이름만 맞은 것이 아니라는 근거. 고친 뒤에도 나오면 '이름만'.

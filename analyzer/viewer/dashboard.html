@@ -238,9 +238,66 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 .row label{min-width:72px;color:var(--muted)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;background:var(--text);color:var(--bg);padding:8px 14px;border-radius:8px;z-index:50;display:none;max-width:420px}
 @media (max-width:1100px){
+  #v-code{grid-template-columns:minmax(0,1fr);grid-template-rows:none}#v-code .pane .body{max-height:40vh}#v-code .center{height:80vh}
   #v-findings,#v-explore,#v-services,#v-analyze,#v-review,#v-ai{grid-template-columns:1fr}
   main{height:auto}.view.on{min-height:calc(100vh - 88px)}.graph{min-height:480px}.col{border-right:0;border-bottom:1px solid var(--line)}
   .list,.evidence,.src{max-height:70vh}}
+#v-code{grid-template-columns:var(--treew,300px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+#v-code .col{min-width:0}
+#v-code .side{position:relative}
+#v-code .drag{position:absolute;right:-4px;top:0;bottom:0;width:8px;cursor:ew-resize;z-index:4}
+#v-code .sidetabs{display:flex;border-bottom:1px solid var(--line)}
+#v-code .sidetabs button{flex:1;padding:7px 4px;border:0;background:none;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent}
+#v-code .sidetabs button.on{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
+#v-code .pane{flex:1;min-height:0;display:none;flex-direction:column}
+#v-code .pane.on{display:flex}
+#v-code .pane .body{flex:1;overflow:auto;font-size:12.5px;padding:4px 0}
+.trow{display:flex;align-items:center;gap:4px;padding:1px 8px 1px 0;cursor:pointer;white-space:nowrap;line-height:21px}
+.trow:hover{background:var(--panel2)}
+.trow.on{background:var(--accent-soft)}
+.trow .tw{width:14px;flex:0 0 14px;text-align:center;color:var(--muted);font-size:10px}
+.trow .nm{overflow:hidden;text-overflow:ellipsis}
+.trow .mk{margin-left:auto;background:var(--orange-soft);color:var(--orange);border-radius:8px;padding:0 6px;font-size:10.5px;line-height:16px;font-weight:600}
+.ctabsbar{display:flex;overflow-x:auto;background:var(--panel2);border-bottom:1px solid var(--line);flex:none;min-height:32px}
+.ftab{display:flex;gap:6px;align-items:center;padding:6px 6px 6px 12px;border-right:1px solid var(--line);cursor:pointer;white-space:nowrap;color:var(--muted);font-size:12.5px}
+.ftab.on{background:var(--code-bg);color:var(--text);box-shadow:inset 0 2px 0 var(--accent)}
+.ftab button{border:0;background:none;cursor:pointer;color:var(--muted);padding:0 4px}
+.cbar{display:flex;gap:6px;align-items:center;padding:4px 10px;border-bottom:1px solid var(--line);background:var(--panel);flex:none;font-size:12px;flex-wrap:wrap}
+.cbar .crumb{font-family:var(--mono);color:var(--muted);flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cbar .btn{padding:2px 8px;font-size:12px}
+#cscroll{flex:1;min-height:0;overflow:auto;background:var(--code-bg);position:relative;outline:none;font-family:var(--mono);font-size:12.5px}
+#cinner{position:relative}
+.cl{position:absolute;left:0;height:19px;line-height:19px;white-space:pre;min-width:100%;display:flex}
+.cl:hover{background:var(--panel2)}
+.cl.cur{background:var(--hl)}
+.cl .no{position:sticky;left:0;z-index:1;flex:0 0 64px;text-align:right;padding-right:12px;margin-right:10px;color:var(--muted);user-select:none;cursor:pointer;background:var(--code-bg);border-right:1px solid var(--line)}
+.cl .no.mark{box-shadow:inset 4px 0 0 var(--orange);color:var(--orange);font-weight:700}
+.cl .no.sink{box-shadow:inset 4px 0 0 var(--red)}
+.cl .orig{color:var(--muted);font-style:italic;margin-left:24px;user-select:none}
+.cl .orig b{color:var(--teal);font-weight:600}
+.tk-k{color:var(--purple)}.tk-s{color:var(--green)}.tk-c{color:var(--muted);font-style:italic}.tk-n{color:var(--orange)}.tk-t{color:var(--teal)}.tk-f{color:var(--blue)}.tk-a{color:var(--orange)}
+.occ{background:var(--accent-soft);outline:1px solid var(--accent);border-radius:2px}
+.fhit{background:var(--hl);outline:1px solid var(--hl-line)}
+#cscroll.ctrl .code{cursor:pointer}
+#cpanel{flex:none;height:240px;border-top:2px solid var(--line);background:var(--panel);display:none;flex-direction:column}
+#cpanel.on{display:flex}
+#cpanel .phead{display:flex;gap:8px;align-items:center;padding:5px 12px;border-bottom:1px solid var(--line);font-size:12px}
+#cpanel .phead b{flex:1}
+#cpanel .plist{overflow:auto;flex:1}
+.grow{padding:3px 12px;cursor:pointer;font-size:12px;border-bottom:1px solid var(--line)}
+.grow:hover{background:var(--panel2)}
+.grow .p{font-family:var(--mono);color:var(--muted);font-size:11.5px;word-break:break-all}
+.grow .c{font-family:var(--mono);white-space:pre;overflow:hidden;text-overflow:ellipsis}
+#cquick{position:absolute;left:50%;top:8px;transform:translateX(-50%);width:min(640px,90%);z-index:20;background:var(--panel);border:1px solid var(--accent);border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.25);display:none}
+#cquick.on{display:block}
+#cquick input{width:100%;padding:9px 12px;border:0;border-bottom:1px solid var(--line);background:none;outline:none}
+#cquick .qlist{max-height:360px;overflow:auto}
+#cquick .grow.on{background:var(--accent-soft)}
+#cfind{position:absolute;right:18px;top:6px;z-index:10;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:4px 6px;display:none;gap:5px;align-items:center;font-size:12px;box-shadow:0 3px 12px rgba(0,0,0,.18)}
+#cfind.on{display:flex}
+#cfind input{padding:3px 7px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);width:200px}
+.cwelcome{padding:34px 40px;color:var(--muted);line-height:2}
+.cwelcome kbd{font-family:var(--mono);background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--text)}
 .backbar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
 </style>
 </head>
@@ -256,6 +313,7 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 <nav class="tabs" id="tabs">
   <button class="tab" data-v="analyze" id="tab-analyze">분석</button>
   <button class="tab" data-v="review" data-group="review findings explore">검토 대상</button>
+  <button class="tab live-only" data-v="code" id="tab-code">소스</button>
   <button class="tab" data-v="services">서비스 맵</button>
   <button class="tab" data-v="entries" data-group="entries blind coverage unresolved wrappers">진단</button>
   <button class="tab" data-v="ai" id="tab-ai">설정</button>
@@ -434,6 +492,32 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
       <div class="subtabs"><button class="subtab on" data-p="detail">상세</button><button class="subtab" data-p="source">소스</button></div>
       <div class="evidence" id="xdetail"><div class="empty">왼쪽 목록이나 가운데에서 함수/API 를 고르면<br>호출 그래프 · 상세 · 소스가 여기에 나옵니다</div></div>
       <div id="xsource" style="display:none;flex:1;min-height:0;flex-direction:column"></div>
+    </div>
+  </section>
+
+  <!-- 소스 (편집기처럼 전체 보기) -->
+  <section class="view" id="v-code">
+    <div class="col side"><div class="drag" id="cdrag"></div>
+      <div class="sidetabs" id="cside"><button class="on" data-p="tree">파일</button><button data-p="grep">검색</button><button data-p="outline">함수</button></div>
+      <div class="pane on" id="cp-tree"><div class="body" id="ctree"></div></div>
+      <div class="pane" id="cp-grep"><div class="filters">
+        <input class="f full" id="cgq" placeholder="전체 소스에서 찾기 (Enter)">
+        <input class="f full" id="cgu" placeholder="경로 제한 (예: .xml 또는 com/app)">
+        <label class="small"><input type="checkbox" id="cgc"> 대소문자</label><label class="small"><input type="checkbox" id="cgw"> 낱말 단위</label></div>
+        <div class="body" id="cgres"><div class="empty">코드·설정·주석을 모두 찾습니다.<br>난독화된 원래 이름으로도 찾을 수 있습니다.</div></div></div>
+      <div class="pane" id="cp-outline"><div class="filters"><input class="f full" id="coq" placeholder="이 파일의 함수 거르기"></div><div class="body" id="coutline"></div></div>
+    </div>
+    <div class="col center" style="position:relative">
+      <div class="ctabsbar" id="cftabs"></div>
+      <div class="cbar"><button class="btn" id="cback" title="Alt+←">←</button><button class="btn" id="cfwd" title="Alt+→">→</button><span class="crumb" id="ccrumb"></span>
+        <button class="btn" id="cdef" title="F12 또는 Ctrl+클릭">정의로 이동</button><button class="btn" id="cref" title="Shift+F12">사용처</button>
+        <button class="btn" id="cgraph" title="커서가 있는 함수의 호출 그래프">호출 그래프</button><button class="btn primary" id="ctrace" title="커서가 있는 줄까지 외부 입력이 오는지 거슬러 추적">이 줄 역추적</button></div>
+      <div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column">
+        <div id="cfind"><input id="cfq" placeholder="이 파일에서 찾기"><span id="cfn" class="small"></span><button class="btn" id="cfp">↑</button><button class="btn" id="cfx">↓</button><button class="btn" id="cfc">✕</button></div>
+        <div id="cscroll" tabindex="0"><div id="cinner"></div></div>
+      </div>
+      <div id="cpanel"><div class="phead"><b id="cptitle"></b><button class="btn" id="cpclose">✕</button></div><div class="plist" id="cplist"></div></div>
+      <div id="cquick"><input id="cqi" placeholder="파일 이름으로 열기 (띄어쓰기로 여러 낱말, :줄번호 로 줄 이동)"><div class="qlist" id="cqlist"></div></div>
     </div>
   </section>
 
@@ -693,7 +777,7 @@ function show(v, isBack){
   if (["review", "findings", "services"].includes(v)) refreshAIState();
   if ($("#chat").classList.contains("open")) setTimeout(renderChatCtx, 0);
   ({analyze:initAnalyze, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage,
-    review:initReview, blind:renderBlind, ai:initAI, explore:initExplore})[v]?.();
+    review:initReview, blind:renderBlind, ai:initAI, explore:initExplore, code:initCode})[v]?.();
   setTimeout(() => [cyF, cyS, cyX].forEach(c => c && c.resize()), 40);
 }
 document.querySelectorAll(".tab, .stab").forEach(b => b.onclick = () => show(b.dataset.v));
@@ -760,7 +844,7 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-copy]");
   if (b) { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy); const o = b.textContent; b.textContent = "✓"; setTimeout(() => b.textContent = o, 900); return; }
   const o = e.target.closest("[data-open]");
-  if (o) { const [r, f, l] = JSON.parse(o.dataset.open); xHist = []; show("explore"); openSource(r, f, l); return; }
+  if (o) { const [r, f, l] = JSON.parse(o.dataset.open); if (LIVE) { openCode([r, f].filter(Boolean).join("/"), l); return; } xHist = []; show("explore"); openSource(r, f, l); return; }
   const x = e.target.closest("[data-node]");
   if (x) { const wasExplore = curView === "explore"; if (!wasExplore) { xHist = []; show("explore"); } focusNode(x.dataset.node, !wasExplore); return; }
   const fi = e.target.closest("[data-finding]");
@@ -1115,6 +1199,206 @@ function initExplore(){
   $("#xhome").style.display = "none";
 }
 $("#fitX").onclick = () => cyX && cyX.fit(undefined, 30);
+
+/* ================================================================ 소스 (편집기) */
+const LH = 19;
+const CO = {tabs:[], cur:null, hist:[], hpos:-1, tree:new Map(), open:new Set([""]), init:false, word:"", find:"", hits:[], hit:-1};
+const KW = new Set(("abstract and as assert async await base begin bool boolean break byte case catch char class const continue def default defer del delete do double elif else elsif end enum except export extends "
+  + "extern false final finally float fn for foreach from fun func function global go goto if implements import in instanceof int interface internal is lambda let long match module namespace native new nil None not "
+  + "null object or override package pass private protected public raise readonly record ref return self short static strictfp string struct super suspend switch synchronized template this throw throws trait transient "
+  + "true True False try type typedef typeof union unless unsafe use using val var virtual void volatile when where while with yield").split(" "));
+const TOK = /(\/\/.*|\/\*|<!--)|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?)|(#.*)|(@[A-Za-z_][\w.]*)|(\b\d[\w.]*)|([A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*)|([\s\S])/g;
+const HASH = new Set(["py", "rb", "sh", "yml", "yaml", "toml", "properties", "pl", "pro", "conf", "cfg", "ini", "tf"]);
+function tokLine(line, st, ext, out){     // st: 여러 줄 주석의 끝 표시("*/" 또는 "-->"). out 이 있으면 HTML 을 만든다
+  let i = 0;
+  if (line.length > 3000) { if (out) out.push(esc(line.slice(0, 20000)) + (line.length > 20000 ? " …" : "")); return st; }
+  while (i < line.length) {
+    if (st) { const e = line.indexOf(st, i), to = e < 0 ? line.length : e + st.length; if (out) out.push(`<span class="tk-c">${esc(line.slice(i, to))}</span>`); i = to; if (e >= 0) st = ""; continue; }
+    TOK.lastIndex = i; const m = TOK.exec(line); if (!m) break;
+    const t = m[0]; i = TOK.lastIndex;
+    if (m[1]) { if (t === "/*") { st = "*/"; i -= 2; if (out) out.push(`<span class="tk-c">/*</span>`); i += 2; } else if (t === "<!--") { st = "-->"; if (out) out.push(`<span class="tk-c">&lt;!--</span>`); } else if (out) out.push(`<span class="tk-c">${esc(t)}</span>`); continue; }
+    if (!out) { if (m[3] && !HASH.has(ext) && ext !== "php") i -= t.length - 1; continue; }
+    if (m[2]) out.push(`<span class="tk-s">${esc(t)}</span>`);
+    else if (m[3]) { if (HASH.has(ext) || ext === "php" && t[1] !== "[") out.push(`<span class="tk-c">${esc(t)}</span>`); else { out.push("#"); i -= t.length - 1; } }
+    else if (m[4]) out.push(`<span class="tk-a">${esc(t)}</span>`);
+    else if (m[5]) out.push(`<span class="tk-n">${t}</span>`);
+    else if (m[6]) { const c = [KW.has(t) ? "tk-k" : /^\s*\(/.test(line.slice(i, i + 4)) ? "tk-f" : /^[A-Z]/.test(t) ? "tk-t" : "", CO.word === t ? "occ" : ""].filter(Boolean).join(" "); out.push(c ? `<span class="${c}">${esc(t)}</span>` : esc(t)); }
+    else out.push(esc(t));
+  }
+  return st;
+}
+const curTab = () => CO.tabs.find(t => t.path === CO.cur) || null;
+const extOf = p => (p.split("/").pop().split(".").pop() || "").toLowerCase();
+function prep(t){
+  const f = t.f; t.state = []; let st = "", mx = 0; const ext = extOf(t.path), plain = ["md", "txt", "csv", "log", "json"].includes(ext);
+  f.lines.forEach((l, i) => { t.state[i] = st; if (!plain) st = tokLine(l, st, ext, null); if (l.length > mx) mx = l.length; });
+  t.width = Math.min(mx, 20000); t.markAt = new Map(); (f.marks || []).forEach(m => { if (!t.markAt.has(m.line)) t.markAt.set(m.line, []); t.markAt.get(m.line).push(m); });
+}
+function drawCode(){
+  const t = curTab(), box = $("#cscroll"), inner = $("#cinner");
+  if (!t) { inner.style.height = "auto"; inner.style.minWidth = ""; inner.innerHTML = `<div class="cwelcome"><div class="ev-title">전체 소스</div>왼쪽에서 파일을 고르거나<br><kbd>Ctrl</kbd>+<kbd>P</kbd> 파일 이름으로 열기 · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> 전체 검색<br><kbd>Ctrl</kbd>+클릭 또는 <kbd>F12</kbd> 정의로 이동 · <kbd>Shift</kbd>+<kbd>F12</kbd> 사용처<br><kbd>Ctrl</kbd>+<kbd>F</kbd> 파일 안에서 찾기 · <kbd>Alt</kbd>+<kbd>←</kbd> 이전 위치<br><span class="small">줄 번호 옆 주황 표시는 검토 대상, 빨간 표시는 위험한 함수를 부르는 줄입니다. 난독화가 풀린 앱은 정의 옆에 원래 이름이 나옵니다.</span></div>`; return; }
+  if (!t.f.lines) { inner.style.height = "auto"; inner.innerHTML = `<div class="empty">글자 파일이 아닙니다 (${(t.f.size || 0).toLocaleString()}바이트)</div>`; return; }
+  const n = t.f.lines.length, ext = extOf(t.path), a = Math.max(0, Math.floor(box.scrollTop / LH) - 40), z = Math.min(n, Math.ceil((box.scrollTop + box.clientHeight) / LH) + 40);
+  inner.style.height = (n * LH + 60) + "px"; inner.style.minWidth = `calc(${t.width}ch + 120px)`;
+  const q = CO.find.toLowerCase(), hitLine = CO.hits[CO.hit]; let h = "";
+  for (let i = a; i < z; i++) {
+    const l = t.f.lines[i], out = [], no = i + 1; tokLine(l, t.state[i], ext, out);
+    const mk = t.markAt.get(no), sk = (t.f.sinks || {})[no], og = (t.f.renamed || {})[no];
+    const tip = [mk ? "검토 대상: " + mk.map(x => x.title).join(", ") + " (누르면 열림)" : "", sk ? "위험한 함수 호출: " + sk : ""].filter(Boolean).join(" · ");
+    h += `<div class="cl${no === t.line ? " cur" : ""}" style="top:${i * LH}px" data-n="${no}"><span class="no${mk ? " mark" : sk ? " sink" : ""}" title="${esc(tip)}"${mk ? ` data-ck="${esc(mk[0].key)}"` : ""}>${no}</span><span class="code${q && l.toLowerCase().includes(q) ? (no === hitLine ? " fhit" : " occ") : ""}">${out.join("") || " "}</span>${og ? `<span class="orig">← 원래 이름 <b>${esc(og)}</b></span>` : ""}</div>`;
+  }
+  inner.innerHTML = h;
+}
+let drawH = 0;
+$("#cscroll").addEventListener("scroll", () => { const t = curTab(); if (t) t.top = $("#cscroll").scrollTop; cancelAnimationFrame(drawH); drawH = requestAnimationFrame(() => { const s = getSelection(); if (s && !s.isCollapsed && $("#cinner").contains(s.anchorNode)) return; drawCode(); }); });
+new ResizeObserver(() => curView === "code" && drawCode()).observe($("#cscroll"));
+function drawTabs(){
+  const same = {}; CO.tabs.forEach(t => { const n = t.path.split("/").pop(); same[n] = (same[n] || 0) + 1; });
+  $("#cftabs").innerHTML = CO.tabs.map(t => { const p = t.path.split("/"), n = p.pop(); return `<div class="ftab${t.path === CO.cur ? " on" : ""}" data-t="${esc(t.path)}" title="${esc(t.path)}">${esc(n)}${same[n] > 1 ? ` <span class="small">${esc(p.pop() || "")}</span>` : ""}<button data-x="${esc(t.path)}">✕</button></div>`; }).join("");
+  $("#cftabs").querySelector(".on")?.scrollIntoView({block:"nearest", inline:"nearest"});
+  const t = curTab(); $("#ccrumb").textContent = t ? t.path.split("/").join(" › ") + (t.f.cut ? "  (파일이 커서 4MB 까지만 표시)" : "") : ""; $("#ccrumb").title = t ? t.path : "";
+  $("#cback").disabled = CO.hpos <= 0; $("#cfwd").disabled = CO.hpos >= CO.hist.length - 1;
+}
+function drawOutline(){
+  const t = curTab(), q = $("#coq").value.toLowerCase(), fs = t && t.f.functions || [], og = t && t.f.renamed || {};
+  $("#coutline").innerHTML = fs.filter(f => !q || (f.label + " " + (og[f.line] || "")).toLowerCase().includes(q)).map(f => `<div class="trow" style="padding-left:10px" data-l="${f.line}" title="${esc(f.label)}"><span class="nm">${f.entry ? "▶ " : ""}${esc(f.label)}${og[f.line] ? ` <span class="small">(${esc(og[f.line])})</span>` : ""}</span><span class="small" style="margin-left:auto">${f.callers ? "호출 " + f.callers + " · " : ""}${f.line}</span></div>`).join("") || `<div class="empty">함수 없음</div>`;
+}
+async function openCode(path, line, noHist){
+  path = path.replace(/\\/g, "/").split("/").filter(x => x && x !== ".").join("/"); line = +line || 1;
+  if (curView !== "code") show("code");
+  let t = CO.tabs.find(x => x.path === path);
+  if (!t) {
+    let f; try { f = await jget("/api/src/file", {path}); } catch(e) { toast(e.message, 3500); return; }
+    t = CO.tabs.find(x => x.path === path);
+    if (!t) { t = {path, f, line, top:0}; if (f.lines) prep(t); CO.tabs.push(t); if (CO.tabs.length > 20) { const k = CO.tabs.findIndex(x => x.path !== path); CO.tabs.splice(k, 1); } }
+  }
+  CO.cur = path; t.line = Math.min(Math.max(1, line), (t.f.lines || [1]).length); CO.hits = []; CO.hit = -1;
+  if (!noHist) { const h = CO.hist[CO.hpos]; if (!h || h.path !== path || h.line !== t.line) { CO.hist = CO.hist.slice(Math.max(0, CO.hpos - 98), CO.hpos + 1); CO.hist.push({path, line:t.line}); CO.hpos = CO.hist.length - 1; } }
+  const box = $("#cscroll"); drawCode(); box.scrollLeft = 0; box.scrollTop = Math.max(0, (t.line - 1) * LH - box.clientHeight / 3); drawCode(); drawTabs(); drawOutline(); box.focus({preventScroll:true});
+  reveal(path);
+}
+function goHist(d){ const h = CO.hist[CO.hpos + d]; if (!h) return; CO.hpos += d; openCode(h.path, h.line, true); }
+async function loadDir(p){ if (!CO.tree.has(p)) CO.tree.set(p, await jget("/api/src/tree", {path:p})); return CO.tree.get(p); }
+function drawTree(){
+  const rows = [], walk = (p, d) => {
+    const t = CO.tree.get(p); if (!t) return; const j = n => p ? p + "/" + n : n, mk = x => x.marks ? `<span class="mk" title="검토 대상 ${x.marks}건">${x.marks}</span>` : "";
+    t.dirs.forEach(x => { const q = j(x.name), o = CO.open.has(q); rows.push(`<div class="trow" data-d="${esc(q)}" style="padding-left:${d * 12 + 4}px"><span class="tw">${o ? "▾" : "▸"}</span><span class="nm">${esc(x.name)}</span>${mk(x)}</div>`); if (o) walk(q, d + 1); });
+    t.files.forEach(x => { const q = j(x.name); rows.push(`<div class="trow${q === CO.cur ? " on" : ""}" data-f="${esc(q)}" title="${esc(q)}" style="padding-left:${d * 12 + 18}px"><span class="nm">${esc(x.name)}</span>${mk(x)}</div>`); });
+    if (t.more) rows.push(`<div class="small" style="padding-left:${d * 12 + 18}px">… 파일 ${t.more}개 더 (Ctrl+P 로 찾기)</div>`);
+  }; walk("", 0);
+  $("#ctree").innerHTML = rows.join("") || `<div class="empty">비어 있음</div>`;
+}
+async function openDir(p){      // 하위 폴더가 하나뿐이면 끝까지 연다 (com/company/app)
+  CO.open.add(p); let t = await loadDir(p);
+  while (t.dirs.length === 1 && !t.files.length) { p = (p ? p + "/" : "") + t.dirs[0].name; CO.open.add(p); t = await loadDir(p); }
+}
+async function reveal(path){
+  const seg = path.split("/"); let p = ""; try { await loadDir(""); for (const x of seg.slice(0, -1)) { p = p ? p + "/" + x : x; CO.open.add(p); await loadDir(p); } } catch(e) { return; }
+  drawTree(); $("#ctree").querySelector(".on")?.scrollIntoView({block:"nearest"});
+}
+$("#ctree").onclick = async e => {
+  const d = e.target.closest("[data-d]"), f = e.target.closest("[data-f]");
+  if (f) openCode(f.dataset.f, (CO.tabs.find(t => t.path === f.dataset.f) || {}).line || 1);
+  else if (d) { const p = d.dataset.d; if (CO.open.has(p)) CO.open.delete(p); else try { await openDir(p); } catch(err) { toast(err.message); } drawTree(); }
+};
+function sidePane(p){ $("#cside").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.p === p)); ["tree", "grep", "outline"].forEach(x => $("#cp-" + x).classList.toggle("on", x === p)); if (p === "grep") $("#cgq").focus(); }
+$("#cside").onclick = e => { const b = e.target.closest("button"); if (b) sidePane(b.dataset.p); };
+$("#coq").addEventListener("input", drawOutline);
+$("#coutline").onclick = e => { const r = e.target.closest("[data-l]"); if (r) openCode(CO.cur, +r.dataset.l); };
+$("#cftabs").onclick = e => {
+  const x = e.target.closest("[data-x]"), t = e.target.closest("[data-t]");
+  if (x) { const i = CO.tabs.findIndex(y => y.path === x.dataset.x); CO.tabs.splice(i, 1); if (CO.cur === x.dataset.x) { const nx = CO.tabs[Math.min(i, CO.tabs.length - 1)]; CO.cur = nx ? nx.path : null; if (nx) { openCode(nx.path, nx.line, true); return; } } drawCode(); drawTabs(); drawOutline(); return; }
+  if (t) { const y = CO.tabs.find(z => z.path === t.dataset.t), top = y.top; openCode(y.path, y.line).then(() => { $("#cscroll").scrollTop = top; }); }
+};
+const hitRow = (r, q) => { const c = esc(r.code), k = esc(q || ""), i = k ? c.toLowerCase().indexOf(k.toLowerCase()) : -1; return `<div class="grow" data-go="${esc(JSON.stringify([r.path, r.line]))}"><div class="p">${esc(r.path)}:${r.line}${r.fn ? " · " + esc(r.fn) : ""}</div><div class="c">${i < 0 ? c : c.slice(0, i) + `<span class="occ">${c.slice(i, i + k.length)}</span>` + c.slice(i + k.length)}</div></div>`; };
+document.addEventListener("click", e => { const g = e.target.closest("#v-code [data-go]"); if (g) { const [p, l] = JSON.parse(g.dataset.go); quick(false); openCode(p, l); } });
+let grepNo = 0;
+async function runGrep(){
+  const q = $("#cgq").value, no = ++grepNo; if (q.trim().length < 2) return; $("#cgres").innerHTML = `<div class="empty">찾는 중…</div>`;
+  let r; try { r = await jget("/api/src/grep", {q, under:$("#cgu").value, case:$("#cgc").checked ? "1" : "", word:$("#cgw").checked ? "1" : ""}); } catch(e) { $("#cgres").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (no !== grepNo) return;
+  $("#cgres").innerHTML = `<div class="res-group">${r.rows.length}건${r.stopped === "limit" ? " (많아서 여기까지만)" : r.stopped === "time" ? " (20초까지 찾은 것 — 경로를 제한하면 끝까지 찾습니다)" : ""}</div>` + (r.rows.map(x => hitRow(x, q)).join("") || `<div class="empty">없음</div>`);
+}
+["#cgq", "#cgu"].forEach(s => $(s).addEventListener("keydown", e => { if (e.key === "Enter") runGrep(); }));
+["#cgc", "#cgw"].forEach(s => $(s).addEventListener("change", runGrep));
+function panel(title, html){ $("#cpanel").classList.add("on"); $("#cptitle").textContent = title; $("#cplist").innerHTML = html; $("#cplist").scrollTop = 0; }
+document.addEventListener("mousedown", e => { if (!e.target.closest("#cquick")) $("#cquick").classList.remove("on"); });
+$("#cpclose").onclick = () => $("#cpanel").classList.remove("on");
+function wordAt(e){
+  const c = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : (p => p && {startContainer:p.offsetNode, startOffset:p.offset})(document.caretPositionFromPoint?.(e.clientX, e.clientY));
+  if (!c || c.startContainer.nodeType !== 3 || !c.startContainer.parentElement.closest(".code")) return "";
+  const s = c.startContainer.data, w = /[\w$\u0080-\uffff]/; let a = c.startOffset, z = a; while (a > 0 && w.test(s[a - 1])) a--; while (z < s.length && w.test(s[z])) z++;
+  const x = s.slice(a, z); return /^\d/.test(x) ? "" : x;
+}
+async function goDef(name){
+  const t = curTab(); if (!t || !name) { toast("먼저 이름을 클릭하세요"); return; }
+  let r; try { r = await jget("/api/src/def", {name, path:t.path, line:t.line}); } catch(e) { toast(e.message, 3000); return; }
+  const rows = r.rows.filter(x => !(x.path === t.path && x.line === t.line));
+  if (!rows.length) { if (r.rows.length) goRefs(name); else toast(`'${name}' 의 정의를 찾지 못했습니다 (외부 라이브러리이거나 변수)`, 3000); return; }
+  if (rows.length === 1 || r.how === "graph" && rows.length < 2) { openCode(rows[0].path, rows[0].line); return; }
+  panel(`'${name}' 정의 ${rows.length}곳` + (r.how === "graph" ? " · 이 줄의 호출이 이어지는 곳" : " · 이름이 같은 것"), rows.map(x => hitRow({...x, code:x.label})).join(""));
+}
+async function goRefs(name){
+  const t = curTab(); if (!t || !name) { toast("먼저 이름을 클릭하세요"); return; }
+  panel(`'${name}' 사용처 찾는 중…`, "");
+  let r; try { r = await jget("/api/src/refs", {name, path:t.path, line:t.line}); } catch(e) { panel("사용처", `<div class="empty">${esc(e.message)}</div>`); return; }
+  const seen = new Set(r.calls.map(x => x.path + ":" + x.line)), txt = r.text.rows.filter(x => !seen.has(x.path + ":" + x.line));
+  panel(`'${name}' 사용처 — 호출 ${r.calls.length} · 글자 일치 ${txt.length}${r.text.stopped ? "+" : ""}`, (r.calls.length ? `<div class="res-group">이 함수를 부르는 곳 (분석기가 이은 호출)</div>` + r.calls.map(x => hitRow(x, name)).join("") : "")
+    + (txt.length ? `<div class="res-group">글자가 같은 곳 (다른 것일 수 있음)</div>` + txt.map(x => hitRow(x, name)).join("") : "") || `<div class="empty">없음</div>`);
+}
+const fnHere = () => { const t = curTab(); return t && (t.f.functions || []).filter(f => f.line <= t.line && (f.end_line || f.line) >= t.line).pop(); };
+$("#cinner").addEventListener("click", e => {
+  const t = curTab(), row = e.target.closest(".cl"); if (!t || !row) return;
+  const ck = e.target.closest("[data-ck]"); if (ck) { show("review"); openCand(ck.dataset.ck); return; }
+  const s = getSelection(); if (s && !s.isCollapsed) return;
+  const w = wordAt(e); t.line = +row.dataset.n; CO.word = KW.has(w) ? "" : w;
+  if ((e.ctrlKey || e.metaKey) && w) { const h = CO.hist[CO.hpos]; if (h) h.line = h.path === t.path ? t.line : h.line; drawCode(); goDef(w); return; }
+  drawCode();
+});
+$("#cdef").onclick = () => goDef(CO.word); $("#cref").onclick = () => goRefs(CO.word); $("#cback").onclick = () => goHist(-1); $("#cfwd").onclick = () => goHist(1);
+$("#cgraph").onclick = () => { const f = fnHere(); if (!f) { toast("함수 안의 줄을 고르세요"); return; } xHist = []; show("explore"); focusNode(f.id); };
+$("#ctrace").onclick = () => { const t = curTab(); if (t) runTrace(t.f.repo, t.f.file, t.line); };
+function findIn(d){
+  const t = curTab(), q = $("#cfq").value; if (!t || !t.f.lines) return;
+  if (q !== CO.find || !CO.hits.length) { CO.find = q; CO.hits = q ? t.f.lines.map((l, i) => l.toLowerCase().includes(q.toLowerCase()) ? i + 1 : 0).filter(Boolean) : []; CO.hit = CO.hits.findIndex(n => n >= t.line) - (d > 0 ? 0 : 1); if (CO.hit < 0) CO.hit = CO.hits.length ? 0 : -1; }
+  else CO.hit = (CO.hit + d + CO.hits.length) % CO.hits.length;
+  $("#cfn").textContent = q ? CO.hits.length ? `${CO.hit + 1}/${CO.hits.length}줄` : "없음" : "";
+  if (CO.hit >= 0) { t.line = CO.hits[CO.hit]; $("#cscroll").scrollTop = Math.max(0, (t.line - 1) * LH - $("#cscroll").clientHeight / 3); } drawCode();
+}
+function findBar(on){ $("#cfind").classList.toggle("on", on); if (on) { if (CO.word) $("#cfq").value = CO.word; $("#cfq").focus(); $("#cfq").select(); } else { CO.find = ""; CO.hits = []; CO.hit = -1; $("#cfn").textContent = ""; drawCode(); $("#cscroll").focus(); } }
+$("#cfq").addEventListener("input", () => { CO.hits = []; findIn(1); }); $("#cfq").addEventListener("keydown", e => { if (e.key === "Enter") findIn(e.shiftKey ? -1 : 1); if (e.key === "Escape") findBar(false); });
+$("#cfp").onclick = () => findIn(-1); $("#cfx").onclick = () => findIn(1); $("#cfc").onclick = () => findBar(false);
+let qSel = 0;
+function quick(on){ $("#cquick").classList.toggle("on", on); if (on) { $("#cqi").value = ""; $("#cqlist").innerHTML = CO.tabs.map(t => `<div class="grow" data-go="${esc(JSON.stringify([t.path, t.line]))}"><div class="p">${esc(t.path)}</div></div>`).join(""); qSel = 0; $("#cqi").focus(); } }
+const quickFind = debounce(async () => {
+  const [q, ln] = $("#cqi").value.split(":"); if (!q.trim()) { $("#cqlist").innerHTML = ""; return; }
+  let r; try { r = await jget("/api/src/find", {q}); } catch(e) { return; } if (!$("#cqi").value.startsWith(q)) return;
+  qSel = 0; $("#cqlist").innerHTML = r.map((p, i) => `<div class="grow${i ? "" : " on"}" data-go="${esc(JSON.stringify([p, +ln || 1]))}"><b>${esc(p.split("/").pop())}</b><div class="p">${esc(p)}</div></div>`).join("") || `<div class="empty">없음</div>`;
+}, 150);
+$("#cqi").addEventListener("input", quickFind);
+$("#cqi").addEventListener("keydown", e => {
+  const it = [...$("#cqlist").querySelectorAll("[data-go]")];
+  if (e.key === "Escape") quick(false);
+  else if (e.key === "Enter") { const v = $("#cqi").value; if (/^:\d+$/.test(v) && CO.cur) { quick(false); openCode(CO.cur, +v.slice(1)); } else it[qSel]?.click(); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); qSel = Math.max(0, Math.min(it.length - 1, qSel + (e.key === "ArrowDown" ? 1 : -1))); it.forEach((x, i) => x.classList.toggle("on", i === qSel)); it[qSel]?.scrollIntoView({block:"nearest"}); }
+});
+document.addEventListener("keydown", e => {
+  $("#cscroll").classList.toggle("ctrl", e.ctrlKey || e.metaKey);
+  if (curView !== "code") return;
+  const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey, go = f => { e.preventDefault(); f(); };
+  if (c && e.shiftKey && k === "f") go(() => { if (CO.word) $("#cgq").value = CO.word; quick(false); sidePane("grep"); });
+  else if (c && k === "p") go(() => quick(true)); else if (c && k === "f") go(() => findBar(true)); else if (c && k === "g") go(() => { quick(true); $("#cqi").value = ":"; });
+  else if (e.key === "F12") go(() => e.shiftKey ? goRefs(CO.word) : goDef(CO.word));
+  else if (e.altKey && e.key === "ArrowLeft") go(() => goHist(-1)); else if (e.altKey && e.key === "ArrowRight") go(() => goHist(1));
+  else if (e.key === "Escape") { quick(false); if ($("#cfind").classList.contains("on")) findBar(false); }
+});
+document.addEventListener("keyup", () => $("#cscroll").classList.remove("ctrl"));
+$("#cdrag").onmousedown = e => { e.preventDefault(); const mv = ev => $("#v-code").style.setProperty("--treew", Math.max(180, Math.min(innerWidth * .6, ev.clientX)) + "px"), up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up); }; addEventListener("mousemove", mv); addEventListener("mouseup", up); };
+async function initCode(){
+  drawCode(); drawTabs(); if (CO.init) return; CO.init = true;
+  try { await openDir(""); } catch(e) { CO.init = false; $("#ctree").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; } drawTree();
+}
+function codeReset(){ Object.assign(CO, {tabs:[], cur:null, hist:[], hpos:-1, tree:new Map(), open:new Set([""]), init:false, word:"", find:"", hits:[], hit:-1}); $("#cpanel").classList.remove("on"); $("#cgres").innerHTML = ""; if (curView === "code") initCode(); drawOutline(); }
 
 /* ================================================================ 서비스 맵 */
 let cyS = null, svcData = null;
@@ -1833,6 +2117,7 @@ async function poll(){
   loadRuns();
 }
 function onLoaded(){
+  codeReset();
   xEntries = null; xCenter = null; findingsInit = false; entriesInit = false; reviewInit = false; curF = null; curC = null; rSelected.clear(); fSelected.clear(); if (cyS) { cyS.destroy(); cyS = null; }
   toast("분석 결과가 로드되었습니다");
   if (curView === "findings") initFindings();
@@ -1854,7 +2139,8 @@ if (LIVE) setInterval(() => { if (curView === "analyze" && !document.hidden) loa
 (async () => {
   let st = null; try { st = await API.status(); } catch(e) {}
   renderStats(st && st.stats);
-  if (LIVE) { lastRun = st && st.run_id; if (st && st.job && st.job.status === "running") poll(); show(st && st.run_id ? "review" : "analyze"); }
+  if (LIVE) { lastRun = st && st.run_id; if (st && st.job && st.job.status === "running") poll(); show(st && st.run_id ? "review" : "analyze");
+    const m = /^#src=(.+?)(?::(\d+))?$/.exec(decodeURIComponent(location.hash)); if (m && st && st.run_id) openCode(m[1], m[2]); }
   else show("review");
 })();
 })();

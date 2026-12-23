@@ -798,6 +798,8 @@ class Handler(BaseHTTPRequestHandler):
                                                  int(q.get("limit", 120))))
         if path == "/api/source":
             return self._json(self._source(q.get("repo", ""), q.get("file", ""), int(q.get("line", 1) or 1)))
+        if path.startswith("/api/src/"):
+            return self._src(path[len("/api/src/"):], q)
         if path == "/api/services":
             return self._json(self._services())
         if path == "/api/entries":
@@ -1186,6 +1188,34 @@ class Handler(BaseHTTPRequestHandler):
         return {"nodes": out_nodes + extra_nodes,
                 "edges": [st.edge_info(e) for k, e in edges.items() if k[0] in nodes and k[1] in nodes] + extra_edges,
                 "truncated": len(nodes) >= limit}
+
+    def _src(self, what: str, q: dict):
+        """'소스' 메뉴 (analyzer/srcview.py)"""
+        from .srcview import SourceView
+        st = self.state
+        with st.lock:
+            v = getattr(st, "srcview", None)
+            if v is None or v.g is not st.g:
+                v = st.srcview = SourceView(st.root, st.g, st.candidates)
+            elif v.n_cands != len(st.candidates):          # AI 가 후보를 더했다
+                v.set_candidates(st.candidates)
+        p, name, line = q.get("path", ""), q.get("name", ""), int(q.get("line") or 0)
+        try:
+            if what == "tree":
+                return self._json(v.tree(p))
+            if what == "file":
+                return self._json(v.file(p))
+            if what == "find":
+                return self._json(v.find_file(q.get("q", "")))
+            if what == "grep":
+                return self._json(v.grep(q.get("q", ""), q.get("case") == "1", q.get("word") == "1", q.get("under", "")))
+            if what == "def":
+                return self._json(v.definition(name, p, line))
+            if what == "refs":
+                return self._json(v.usages(name, p, line))
+        except (ValueError, OSError) as e:
+            return self._err(str(e), 404)
+        return self._err("not found", 404)
 
     def _source(self, repo: str, file: str, line: int) -> dict:
         st, g = self.state, self.state.g

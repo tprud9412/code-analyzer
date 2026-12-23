@@ -30,6 +30,7 @@ skills/
   find_checks.py       줄 모양으로 잡는 판단·설정 자리 (주소 종류 판단, 앞·뒷부분 비교, 허용·차단 목록, 직접 만든 이스케이프,
                        서버 여는 자리, 옵션 뒤에 값을 넣는 인자 목록, XML 파서 설정 …) — find_sinks 가 불러 쓴다
   review_pack.py       볼 함수만 잘라 묶은 검토 팩 (batch_NN.md + 00_GUIDE.md) — AI 에게 저장소 대신 이것을 준다
+  feature_pack.py      남용될 수 있는 기능(로그인·인증값 확인·발송·쿠폰·잔액)을 모두 모아 제한이 있는지 묻는 자료 (features_NN.md)
   REVIEW.md            AI 에게 그대로 주는 두 지시문 (놓친 부분 점검 · 후보 오탐 걸러내기)
 ```
 
@@ -74,6 +75,7 @@ python skills/search.py --candidates output/<run>/candidates.json   # 후보마�
 python skills/find_validators.py <소스 폴더> [--json] [--out 파일]   # 검증 함수 목록
 python skills/find_sinks.py <소스 폴더> --candidates output/<run>/candidates.json   # 위험 동작 자리 목록
 python skills/review_pack.py <소스 폴더> --analysis output/<run> --out <팩 폴더>     # 검토 팩 (AI 한 번에 batch 하나)
+python skills/feature_pack.py <소스 폴더> --analysis output/<run> --out <자료 폴더> [--top 40]   # 남용 검토 자료 (AI 한 번에 features_NN.md 하나)
 ```
 
 검토 순서: (1) `ca` 후보를 본다 → 후보의 `cat`/`rule` 로 섹션을 찾아 `오탐 구분` 과 `볼 것` 으로 판정.

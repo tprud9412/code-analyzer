@@ -518,6 +518,12 @@ def write_ai_export(g, cands: list[dict], blind: dict, out: Path) -> None:
         for d in getattr(g, "dropped", None) or []:
             fh.write(dumps_line(d) + "\n")
     write_json(ai / "blindspots.json", blind)
+    try:                                                  # 남용 검토용 기능 목록 (skills/feature_pack.py 가 읽는다). 실패해도 분석 결과는 남긴다
+        from .features import feature_list
+        from .logic import LogicAnalyzer
+        write_json(ai / "features.json", feature_list(LogicAnalyzer(g)))
+    except Exception as e:  # noqa: BLE001
+        print(f"[ai] 기능 목록을 만들지 못함: {type(e).__name__}: {e}")
     guide = (Path(__file__).resolve().parent.parent / "review" / "AI_GUIDE.md")
     if guide.exists():
         (ai / "AI_GUIDE.md").write_text(guide.read_text(encoding="utf-8"), encoding="utf-8")

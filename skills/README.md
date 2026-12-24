@@ -29,6 +29,7 @@ skills/
   find_memory.py       C/C++ 함수 범위와, 크기 계산·가변 길이 복사 등 메모리를 직접 다루는 함수 고르기 (팩에는 `--memory` 일 때만 실림)
   find_checks.py       줄 모양으로 잡는 판단·설정 자리 (주소 종류 판단, 앞·뒷부분 비교, 허용·차단 목록, 직접 만든 이스케이프,
                        서버 여는 자리, 옵션 뒤에 값을 넣는 인자 목록, XML 파서 설정 …) — find_sinks 가 불러 쓴다
+  save_review.py       AI 가 소스를 직접 읽고 분석한 결과를 대시보드 'AI 분석 기록' 에 남긴다 (팩으로 분석하면 자동)
   review_pack.py       볼 함수만 잘라 묶은 검토 팩 (batch_NN.md + 00_GUIDE.md) — AI 에게 저장소 대신 이것을 준다
   feature_pack.py      인증값 확인·발송·한 번만 처리·이어지는 단계·헤더 신뢰를 종류별로 모아 묻는 자료 (features_<종류>_NN.md)
   REVIEW.md            AI 에게 그대로 주는 두 지시문 (놓친 부분 점검 · 후보 오탐 걸러내기)

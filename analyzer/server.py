@@ -32,6 +32,7 @@ from .code.trace import Tracer, trace_all
 from .repos import find_repos
 from . import history, inventory as inv_mod, webtools as WT
 from .review import store as RV
+from .review import sessions as AIS
 from .review import llm as LLM
 
 VIEWER = Path(__file__).resolve().parent / "viewer"
@@ -408,7 +409,9 @@ class State:
         """코드 후보 + AI 가 추가로 찾은 후보. 같은 key 는 코드 후보 우선."""
         code = getattr(self, "code_candidates", []) or []
         keys = {c["key"] for c in code}
-        extra = [c for c in RV.ai_candidates() if c["key"] not in keys] if RV.REVIEW_DIR else []
+        repos = {r for r, _f in self.files or ()}
+        # 스킬로 찾은 것은 그 소스를 불러왔을 때만 보인다 (다른 프로젝트 결과에 섞이지 않게)
+        extra = [c for c in RV.ai_candidates() if c["key"] not in keys and (not c.get("sid") or c["repo"] in repos)] if RV.REVIEW_DIR else []
         self.candidates = code + extra
         self.cand_by_key = {c["key"]: c for c in self.candidates}
         self.stats["candidates"] = len(self.candidates)
@@ -774,7 +777,17 @@ class Handler(BaseHTTPRequestHandler):
             d = DBM.get()
             return self._json({"path": str(d.path) if d else None, "counts": d.counts() if d else {}})
         if path == "/api/version":     # 판정/후보/보정이 바뀌었는지 (대시보드 실시간 동기화)
-            return self._json({"v": RV.VERSION, "run_id": st.run_id, "candidates": len(st.candidates)})
+            try:
+                ai = AIS.sync(st)               # 스킬로 분석한 새 답이 있으면 붙인다
+            except Exception as e:  # noqa: BLE001 — 답 하나가 이상해도 화면 동기화는 계속
+                ai = f"error {type(e).__name__}"
+                print(f"[ai] 스킬 분석 결과를 붙이지 못함: {e}")
+            return self._json({"v": RV.VERSION, "run_id": st.run_id, "candidates": len(st.candidates), "ai": ai})
+        if path == "/api/ai/sessions":
+            return self._json(AIS.listing(st))
+        if path == "/api/ai/session":
+            d = AIS.detail(st, q.get("id", ""))
+            return self._json(d) if d else self._err("기록 없음", 404)
         if path == "/api/review/status":
             rv = st.review
             off = int(q.get("log_offset", 0))
@@ -1061,6 +1074,12 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:  # noqa: BLE001
                         pass
                 return self._json(rec)
+            if u.path == "/api/ai/register":
+                p = Path(str(b.get("path") or ""))
+                if not p.is_dir() or not AIS._files(p):
+                    return self._err("이 폴더에 AI 가 쓴 답(answers_*.json)이 없습니다")
+                ix = AIS._load(p / "index.json") or {}
+                return self._json({"id": AIS.register("features" if ix.get("kinds") else "review", ix.get("source") or "", ix.get("analysis") or "", p)})
             if u.path == "/api/review/import":
                 return self._json(RV.import_jsonl(b.get("text", ""), b.get("by", "import")))
             if u.path == "/api/review/correction":

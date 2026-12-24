@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 VERDICTS = {"CONFIRMED": "취약 확인", "LIKELY": "가능성 높음", "NEEDS_DYNAMIC": "동적 확인 필요",
-            "FALSE_POSITIVE": "오탐", "UNSURE": "판단 보류"}
+            "FALSE_POSITIVE": "취약 아님", "UNSURE": "판단 보류"}
 OPS = {"add_edge", "remove_edge", "add_entry", "add_link", "alias", "add_sanitizer"}
 EDGE_TYPES = {"call", "http", "event"}
 _lock = threading.Lock()
@@ -269,7 +269,7 @@ def add_ai_candidate(c: dict, by: str = "") -> dict:
            "title": title, "repo": repo, "file": file, "line": int(c.get("line") or 0), "fid": c.get("fid", ""),
            "reason": (c.get("reason") or "")[:4000], "evidence": (c.get("evidence") or [])[:20],
            "questions": (c.get("questions") or [])[:10], "request_template": (c.get("request_template") or "")[:4000],
-           "by": by[:80], "at": time.time()}
+           "by": by[:80], "at": time.time(), **({"sid": c["sid"]} if c.get("sid") else {})}
     _append("ai_candidates.jsonl", rec)
     return rec
 
@@ -284,7 +284,7 @@ def ai_candidates() -> list[dict]:
         out.append({"key": r["key"], "type": r["type"], "cat": r["cat"], "priority": r["priority"],
                     "score": {"P1": 9, "P2": 6, "P3": 3}.get(r["priority"], 5), "title": r["title"], "repo": r["repo"],
                     "file": r["file"], "line": r["line"], "fid": r.get("fid", ""), "fn": r["file"].split("/")[-1],
-                    "entry": None, "origin": "ai", "flags": ["AI 가 추가로 찾은 후보 (" + (r.get("by") or "AI") + ")", r["reason"][:300]],
+                    "entry": None, "origin": "ai", "sid": r.get("sid", ""), "flags": ["AI 가 추가로 찾은 후보 (" + (r.get("by") or "AI") + ")", r["reason"][:300]],
                     "evidence": [{"kind": "ai", "detail": e.get("note", ""), "repo": e.get("repo", r["repo"]),
                                   "file": e.get("file", ""), "line": int(e.get("line") or 0), "code": e.get("code", "")}
                                  for e in r.get("evidence", []) if isinstance(e, dict)] or

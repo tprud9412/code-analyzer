@@ -977,7 +977,8 @@ DB·캐시에 저장됐다가 다시 읽히는 값, 다른 사용자가 바꿀 �
 ## 답 — 이 폴더에 `answers_NN.json` (NN = 받은 batch 번호). 묶음마다 한 항목, 빠짐없이.
 
 ```json
-{"packets": [
+{"model": "너의 모델 이름",
+ "packets": [
   {"packet": "P001", "steps": {"1": "…", "2": "224행, 226행", "3": "없음", "4": "…"},
    "verdict": "TP",
    "keys": ["A 묶음이면 판정한 후보 key"],
@@ -1227,7 +1228,7 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
     total = sum(len(src.lines(f)) for f in files)
     shown = sum(g["cost"] for g in packs)
     nb = max((g["batch"] for g in packs), default=0)
-    index = {"source_files": len(files), "source_lines": total, "pack_lines": shown,
+    index = {"source": str(root.resolve()), "analysis": str(analysis.resolve()), "source_files": len(files), "source_lines": total, "pack_lines": shown,
              "ratio": round(shown / total, 4) if total else 0, "batches": nb,
              "packets": [{"id": g["id"], "batch": g["batch"], "kind": g["kind"], "kinds": sorted({i["kind"] for i in g["items"]}),
                           "file": g["file"], "name": g["name"], "start": g["start"], "end": g["end"], "shown": g["shown"],
@@ -1263,6 +1264,7 @@ def main() -> int:
     ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--max-a", 300)), int(opt("--budget", 6000)),
               int(opt("--max-lines", 110)), opt("--only", ""), int(opt("--batch-lines", bl)), "--wide" in a, share,
               tuple(x.strip().upper() for x in opt("--without", "").split(",") if x.strip()), "--memory" in a)
+    L.register_pack("review", a[0], opt("--analysis", ""), opt("--out", ""))
     n = {}
     for p in ix["packets"]:
         n[p["kind"]] = n.get(p["kind"], 0) + 1

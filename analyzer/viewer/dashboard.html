@@ -468,6 +468,7 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
   <button class="tab" data-v="findings" data-group="findings explore" title="경로 그래프"><svg class="ic"><use href="#i-path"/></svg><span>경로 그래프</span><span class="n" id="nFind"></span></button>
   <button class="tab live-only" data-v="code" id="tab-code" title="소스"><svg class="ic"><use href="#i-code"/></svg><span>소스</span></button>
   <button class="tab" data-v="services" title="서비스 맵"><svg class="ic"><use href="#i-map"/></svg><span>서비스 맵</span></button>
+  <button class="tab live-only" data-v="aiwork" title="AI 분석 기록"><svg class="ic"><use href="#i-find"/></svg><span>AI 분석 기록</span><span class="n" id="nAi"></span></button>
   <div class="navt">진단</div>
   <button class="tab" data-v="entries" title="진입점 · 인증"><svg class="ic"><use href="#i-door"/></svg><span>진입점 · 인증</span></button>
   <button class="tab" data-v="blind" title="사각지대"><svg class="ic"><use href="#i-eye"/></svg><span>사각지대</span></button>
@@ -524,6 +525,11 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
     <div class="phead"><div><h2>지난 분석</h2><p>대시보드와 명령줄에서 돌린 분석이 모두 여기에 모입니다.</p></div><div class="r"><input class="f" id="runq" placeholder="이름 · 폴더로 찾기" style="width:220px"><button class="btn primary" data-go="analyze">새 분석</button></div></div>
     <div id="runs"></div></div></section>
 
+  <section class="view pg" id="v-aiwork"><div class="page">
+    <div class="phead"><div><h2>AI 분석 기록</h2><p>AI 가 한 분석이 모두 여기에 모입니다. 대시보드 밖에서 스킬로 분석한 결과도 자동으로 나타납니다.</p></div><div class="r"><button class="btn" id="aiwAdd" title="예전에 만든 팩 폴더를 등록">팩 폴더 추가</button></div></div>
+    <div class="card" id="aiwAddBox" hidden style="margin-bottom:14px"><div class="row"><input class="f" id="aiwPath" placeholder="answers_*.json 이 든 팩 폴더" style="flex:1"><button class="btn primary" id="aiwGo">추가</button></div></div>
+    <div id="aiw"></div></div></section>
+
   <section class="view" id="v-tools"><div id="toollist"></div><div id="toolbody"><div class="page" id="toolpage"></div></div></section>
 
   <!-- 검토 대상 -->
@@ -533,7 +539,7 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
         <input class="f" id="rq" placeholder="경로 · 함수 · 파일 · 레포 · 근거로 찾기">
         <div class="seg" id="rprio"></div>
         <div class="fr"><select class="f" id="rtype" aria-label="종류"><option value="">종류 전체</option></select>
-          <select class="f" id="rrev" aria-label="검증 상태"><option value="">검증 상태 전체</option><option value="none">미검증</option><option value="any">검증됨</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">오탐</option><option value="UNSURE">판단 보류</option></select>
+          <select class="f" id="rrev" aria-label="검증 상태"><option value="">판정 전체</option><option value="none">아직 판정 안 함</option><option value="any">판정함</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">취약 아님</option><option value="UNSURE">판단 보류</option></select>
           <button class="btn" id="rmore" aria-expanded="false" title="레포 · 이전 회차 비교">필터</button></div>
         <div class="fx" id="rfx" hidden><select class="f full" id="rrepo" aria-label="레포"><option value="">레포 전체</option></select>
           <select class="f live-only" id="rbase" aria-label="비교할 이전 회차" title="이전 회차와 취약점 지문(종류·위치 이름·코드)으로 비교 — 줄 번호가 밀려도 같은 취약점은 빠짐"><option value="">비교 안 함 (전체)</option></select>
@@ -576,7 +582,7 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
           <div class="row"><label>타임아웃(초)</label><input class="f" id="s_timeout" style="width:90px"><label>최대 단계</label><input class="f" id="s_steps" style="width:70px"><label>최대 토큰</label><input class="f" id="s_tokens" style="width:90px"></div>
           <div class="row"><label title="두 번째 검증 에이전트(반증 담당) 모델. 비우면 위 모델 사용. 다른 모델이면 독립성이 높아짐">검증 B 모델</label><input class="f" id="s_modelb" style="width:200px" placeholder="(비우면 같은 모델)">
             <label title="전문/검증 에이전트 동시 실행 수">동시 실행</label><input class="f" id="s_par" style="width:60px">
-            <label title="검증을 두 에이전트가 독립 수행 후 합의로 판정 (오탐 감소, 비용 2배)"><input type="checkbox" id="s_cons"> 이중 검증(합의)</label></div>
+            <label title="검증을 두 에이전트가 독립 수행 후 합의로 판정 (잘못된 보고 감소, 비용 2배)"><input type="checkbox" id="s_cons"> 이중 검증(합의)</label></div>
           <div class="row"><label>temperature</label><input class="f" id="s_temp" style="width:70px"><label>도구 모드</label><select class="f" id="s_tool" style="width:140px"><option value="auto">auto</option><option value="native">native (function calling)</option><option value="json">json (텍스트)</option></select></div>
           <div class="row"><label>TLS 검증</label><select class="f" id="s_tls" style="width:110px"><option value="true">사용</option><option value="false">끔</option></select><label>CA 파일</label><input class="f" id="s_ca" placeholder="(선택) 사내 CA 인증서 경로" style="flex:1"></div>
         </details>
@@ -590,12 +596,12 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
           다른 도구는 이 파일의 <span class="mono">v_latest_candidates</span>(최근 회차 후보 + 현재 판정) 뷰를 읽으면 됩니다. API 키는 여기 저장되지 않습니다.</div>
         <div class="mono small" id="dbpath" style="margin:6px 0;word-break:break-all"></div><div class="kgrid" id="dbcounts"></div>
       </div>
-      <div class="card"><h3>다른 AI 로 검증하기 (내보내기 / 가져오기)</h3>
-        <div class="small">분석할 때마다 <span class="mono" id="aidir">output/runs/&lt;id&gt;/ai/</span> 에 AI 용 데이터가 만들어집니다. 사용법은 <b>AI_GUIDE.md</b> 참고.</div>
+      <div class="card"><h3>다른 AI 의 판정을 파일로 받기</h3>
+        <div class="small">분석할 때마다 <span class="mono" id="aidir">output/runs/&lt;id&gt;/ai/</span> 에 AI 용 데이터가 만들어집니다. 사용법은 <b>AI_GUIDE.md</b> 참고.<br>스킬(<span class="mono">skills/</span>)로 분석한 결과는 여기 넣지 않아도 <b>AI 분석 기록</b>에 자동으로 나타납니다.</div>
         <div class="row" id="ailinks"></div>
-        <p class="sec-title" style="margin-top:10px">결과 가져오기 (verdicts.jsonl)</p>
+        <p class="sec-title" style="margin-top:10px">판정 파일 넣기 (verdicts.jsonl)</p>
         <textarea class="f" id="imp_text" rows="5" placeholder='{"key":"...","verdict":"CONFIRMED","reason":"...","evidence":[...],"corrections":[...]}  (한 줄에 하나)'></textarea>
-        <div class="row"><input type="file" id="imp_file" accept=".jsonl,.json,.txt"><button class="btn primary" id="imp_go">가져오기</button><span class="small" id="imp_state"></span></div>
+        <div class="row"><input type="file" id="imp_file" accept=".jsonl,.json,.txt"><button class="btn primary" id="imp_go">판정 반영</button><span class="small" id="imp_state"></span></div>
       </div>
       <div class="card"><h3>호출 관계 보정 <span class="small">승인한 것만 다음 분석부터 그래프에 반영</span></h3>
         <div class="row"><button class="btn primary" id="c_reanalyze">승인된 보정 반영해서 재분석</button><button class="btn" id="c_reload">새로고침</button></div>
@@ -619,7 +625,7 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
         <select class="f" id="fcat"><option value="">유형 전체</option></select>
         <select class="f" id="fauth"><option value="">인증 전체</option><option value="PUBLIC">인증 없음(공개)</option><option value="UNKNOWN">인증 미확인</option><option value="UNPROTECTED">인증 미적용(공개 추정)</option><option value="NONE">인증 장치 없음</option><option value="N/A">해당 없음(비 HTTP·테스트)</option><option value="LIKELY">인증 추정</option><option value="REQUIRED">인증 필요</option></select>
         <select class="f" id="frepo"><option value="">레포 전체</option></select>
-        <select class="f live-only" id="frev"><option value="">AI/검증 상태 전체</option><option value="none">미검증</option><option value="any">검증됨</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">오탐</option><option value="UNSURE">판단 보류</option></select>
+        <select class="f live-only" id="frev"><option value="">판정 전체</option><option value="none">아직 판정 안 함</option><option value="any">판정함</option><option value="CONFIRMED">취약 확인</option><option value="LIKELY">가능성 높음</option><option value="NEEDS_DYNAMIC">동적 확인 필요</option><option value="FALSE_POSITIVE">취약 아님</option><option value="UNSURE">판단 보류</option></select>
       </div>
       <div class="lbar"><label class="live-only" title="지금 목록 전체 선택/취소"><input type="checkbox" id="fall" aria-label="전체 선택"></label><span id="fcount"></span>
         <details class="menu live-only"><summary class="btn ghost">내보내기 ▾</summary><div class="mbox"><div class="mt">체크한 것, 없으면 지금 목록 전체</div><button data-export="csv" data-from="findings">CSV</button><button data-export="json" data-from="findings">JSON</button></div></details></div>
@@ -787,7 +793,7 @@ const toast = (m, ms) => { const t = $("#toast"); t.textContent = m; t.style.dis
 const VL = {STORED:"저장형", CONFIG:"설정 점검", CLIENT_SIDE:"브라우저 코드", EXPOSURE_UNKNOWN:"노출 미확인", UNKNOWN:"노출 미확인", EXTERNAL:"외부 노출 도달",FRONTEND_CALLED:"프론트 호출",DIRECT_FILE:"PHP 직접접근",INTERNAL_ENTRY:"내부 전용",
   NOT_ROUTED:"라우트 미포함",NO_CALLER:"끊긴 체인",LIMIT:"탐색 한도",INTERNAL:"내부 전용",SANITIZED:"sanitizer 처리",ROUTE:"라우트 설정"};
 const AL = {REQUIRED:"인증 필요",LIKELY:"인증 추정",PUBLIC:"인증 없음",UNKNOWN:"인증 미확인",NONE:"인증 장치 없음",UNPROTECTED:"인증 미적용(공개 추정)","N/A":"해당 없음(비 HTTP·테스트)"};
-const KL = {internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",
+const KL = {closure:"바깥 함수",internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",
   frontend:"프론트엔드",stop:"끊김",sanitizer:"Sanitizer"};
 const authBadge = a => a ? `<span class="badge a-${a}" title="인증 판정">${AL[a] || a}</span>` : "";
 
@@ -962,7 +968,7 @@ function show(v, isBack){
   curView = v; if (location.hash !== "#/" + v) location.hash = "#/" + v;
   if (["review", "findings", "services"].includes(v)) refreshAIState();
   if ($("#chat").classList.contains("open")) setTimeout(renderChatCtx, 0);
-  ({home:initHome, analyze:initAnalyze, runs:drawRuns, tools:initTools, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage,
+  ({home:initHome, analyze:initAnalyze, runs:drawRuns, aiwork:drawAiWork, tools:initTools, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage,
     review:initReview, blind:renderBlind, ai:initAI, explore:initExplore, code:initCode})[v]?.();
   setTimeout(() => [cyF, cyS, cyX].forEach(c => c && c.resize()), 40);
 }
@@ -1795,11 +1801,13 @@ async function renderUnresolved(){
 
 /* ================================================================ 검토 대상 */
 const TL = {ABUSE:"남용 (횟수 · 중복)", RACE:"경쟁 조건 / 트랜잭션", OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
-const RVL = {CONFIRMED:"취약 확인", LIKELY:"가능성 높음", NEEDS_DYNAMIC:"동적 확인 필요", FALSE_POSITIVE:"오탐", UNSURE:"판단 보류"};
+const RVL = {CONFIRMED:"취약 확인", LIKELY:"가능성 높음", NEEDS_DYNAMIC:"동적 확인 필요", FALSE_POSITIVE:"취약 아님", UNSURE:"판단 보류"};
 const EVK = {"auth:":"인증 근거", authz:"권한 검사", principal:"로그인 사용자", owner:"소유자 비교", sibling:"다른 진입점 비교", binding:"요청 바인딩", dto:"DTO", flow:"값 전달",
   "frontend-request":"프론트 요청", input:"입력", condition:"조건", "state-action":"상태 변경", "session-write":"세션 저장", "session-read":"세션 읽기", sink:"SINK", template:"템플릿", ai:"AI 근거"};
 const evLabel = k => { k = k || ""; if (k.startsWith("auth:")) return "인증 근거 · " + k.slice(5); if (k.startsWith("path:")) return "경로 · " + (KL[k.slice(5)] || k.slice(5)); if (k.startsWith("data-")) return "데이터 " + (k === "data-write" ? "변경" : "조회"); return EVK[k] || k; };
-const revBadge = r => r ? `<span class="badge r-${r.verdict}" title="${esc(r.source || "")}">${RVL[r.verdict] || r.verdict}${r.source === "llm" ? " · AI" : r.source === "chat" ? " · 채팅" : r.source === "import" ? " · 가져옴" : ""}</span>` : "";
+const RVD = {CONFIRMED:"실제로 취약하다고 판정했습니다", LIKELY:"취약할 가능성이 높습니다. 사람이 한 번 더 확인하세요", NEEDS_DYNAMIC:"코드만으로는 알 수 없어 실제 요청으로 확인해야 합니다", FALSE_POSITIVE:"분석기가 의심했지만 확인해 보니 취약하지 않습니다", UNSURE:"근거가 부족해 결론을 내지 못했습니다"};
+const RSRC = {llm:"AI 검증", chat:"AI 채팅", skill:"AI 스킬", import:"파일로 받음", manual:"직접 판정"};
+const revBadge = r => r ? `<span class="badge r-${r.verdict}" title="${esc((RVD[r.verdict] || "") + (RSRC[r.source] ? " — 판정한 곳: " + RSRC[r.source] : "") + (r.by ? " (" + r.by + ")" : ""))}">${RVL[r.verdict] || r.verdict}${r.source && r.source !== "manual" && RSRC[r.source] ? " · " + RSRC[r.source] : ""}</span>` : "";
 // 배지로 이미 보이는 말은 제목·근거 줄에서 덜어 낸다
 const titleOf = c => (c.type === "INJECTION" ? c.title.replace(/ \([^]*\)$/, "") : c.title).replace("<file>", baseName(c.file));
 const flagText = f => f.replace(/^신뢰도 (high|medium|low)$/, (m, v) => "신뢰도 " + ({high:"높음", medium:"중간", low:"낮음"})[v]).replace(/^(판정|인증) (\S+)$/, (m, k, v) => `${k}: ${(k === "인증" ? AL[v] : VL[v]) || v}`);
@@ -2132,9 +2140,52 @@ async function pollChat(){
   else if (chatTabs.some(t => t.conv === cid && t.running)) loadChatTabs();
 }
 
+/* ================================================================ AI 분석 기록 */
+let aiwList = null, aiwCur = null, aiwV = "";
+const aiwCounts = c => Object.keys(RVL).filter(k => (c || {})[k]).map(k => `<span class="badge r-${k}" title="${RVD[k]}">${RVL[k]} ${c[k]}</span>`).join(" ");
+const aiwName = x => x.name || baseName(x.root || "") || baseName(x.pack || "") || x.kind_label;
+async function loadAiWork(){
+  if (!LIVE) return;
+  try { aiwList = await jget("/api/ai/sessions"); } catch(e) { return; }
+  $("#nAi").textContent = aiwList.length || "";
+  if (curView === "aiwork") drawAiWork();
+}
+async function drawAiWork(){
+  if (!aiwList) { await loadAiWork(); return; }
+  if (aiwCur) return openAiWork(aiwCur);
+  $("#aiw").innerHTML = aiwList.map(x => {
+    const part = x.answered < x.expected;
+    return `<div class="rrow"><div><div class="nm">${esc(aiwName(x))}<span class="badge b-cat">${esc(x.kind_label)}</span>${part ? `<span class="badge b-medium">${x.answered ? "진행 중" : "답 기다리는 중"} ${x.answered}/${x.expected}</span>` : ""}${x.missing ? '<span class="badge b-low">팩 폴더가 지워짐</span>' : ""}</div>
+      <div class="mt">${when(x.updated)}${x.model ? " · " + esc(x.model) : ""}${x.root ? " · " + esc(x.root) : ""}</div>${x.summary ? `<div class="mt">${esc(x.summary.slice(0, 200))}</div>` : ""}
+      ${x.errors.map(e => `<div class="mt" style="color:var(--red)">${esc(e)}</div>`).join("")}<div class="row" style="margin-top:6px">${aiwCounts(x.counts)}</div></div>
+      <div class="act"><button class="btn primary" data-aiw="${esc(x.id)}">결과 보기</button></div></div>`; }).join("") ||
+    `<div class="empty">아직 AI 분석 기록이 없습니다.<br><br><span class="small">AI 에게 <span class="mono">skills/REVIEW.md</span> 대로 분석하라고 하면, 답을 쓰는 대로 여기에 나타납니다.</span></div>`;
+}
+async function openAiWork(id){
+  let x; try { x = await jget("/api/ai/session", {id}); } catch(e) { aiwCur = null; toast(e.message); return drawAiWork(); }
+  aiwCur = id;
+  const rows = x.items.filter(i => aiwV ? i.verdict === aiwV : true);
+  $("#aiw").innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn" id="aiwBack">← 목록</button><b>${esc(aiwName(x))}</b><span class="badge b-cat">${esc(x.kind_label)}</span><span class="small">${when(x.updated)}${x.model ? " · " + esc(x.model) : ""} · 답 ${x.answered}/${x.expected}</span></div>
+    ${x.summary ? `<div class="note" style="margin-bottom:12px;white-space:pre-wrap">${esc(x.summary)}</div>` : ""}${x.errors.map(e => `<div class="note" style="color:var(--red);margin-bottom:8px">${esc(e)}</div>`).join("")}
+    <div class="row" style="margin-bottom:12px"><button class="btn${aiwV ? "" : " primary"}" data-aiv="">전체 ${x.items.length}</button>${Object.keys(RVL).filter(k => x.counts[k]).map(k => `<button class="btn${aiwV === k ? " primary" : ""}" data-aiv="${k}" title="${RVD[k]}">${RVL[k]} ${x.counts[k]}</button>`).join("")}</div>
+    ${x.root && !x.loaded ? `<div class="small" style="margin-bottom:10px">이 소스의 분석을 불러오면 검토 대상에도 판정이 붙습니다.</div>` : ""}` +
+    (rows.slice(0, 400).map(i => `<div class="card" style="margin-bottom:10px"><div class="row"><span class="badge r-${i.verdict}" title="${RVD[i.verdict]}">${RVL[i.verdict]}</span>${i.cat ? `<span class="badge b-cat">${esc(i.cat)}</span>` : ""}<b>${esc(i.title || i.fn || i.id || "")}</b>${i.key ? `<button class="btn" style="margin-left:auto" data-aicand="${esc(i.key)}">검토 대상에서 보기</button>` : ""}</div>
+      ${i.file ? `<div class="mono small" style="margin-top:4px">${esc(i.file)}${i.line ? ":" + i.line : ""}</div>` : ""}<div style="margin-top:6px;white-space:pre-wrap">${esc(i.reason)}</div>
+      ${i.code ? `<details style="margin-top:6px"><summary>코드 보기</summary><pre class="snip">${i.code.map(([n, t]) => (n === i.line ? "▶" : " ") + String(n).padStart(5) + "  " + esc(t)).join("\n")}</pre></details>` : ""}</div>`).join("") || `<div class="empty">${x.items.length ? "이 판정의 항목이 없습니다" : "아직 답이 없습니다. AI 가 팩 폴더에 답을 쓰면 나타납니다."}</div>`) + (rows.length > 400 ? `<div class="small">앞의 400건만 보입니다</div>` : "");
+}
+$("#aiw").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "aiwBack") { aiwCur = null; aiwV = ""; drawAiWork(); }
+  else if (b.dataset.aiw) { aiwV = ""; openAiWork(b.dataset.aiw); }
+  else if (b.dataset.aiv !== undefined) { aiwV = b.dataset.aiv; openAiWork(aiwCur); }
+  else if (b.dataset.aicand) { show("review"); openCand(b.dataset.aicand); }
+};
+$("#aiwAdd").onclick = () => { $("#aiwAddBox").hidden = !$("#aiwAddBox").hidden; $("#aiwPath").focus(); };
+$("#aiwGo").onclick = async () => { try { await jpost("/api/ai/register", {path:$("#aiwPath").value.trim()}); $("#aiwPath").value = ""; $("#aiwAddBox").hidden = true; aiwCur = null; await loadAiWork(); toast("추가했습니다"); } catch(e) { toast(e.message, 5000); } };
+
 /* ================================================================ 실시간 동기화 */
 // 판정/후보/보정이 어디서든(채팅, AI 작업, 가져오기, 직접 판정) 바뀌면 열려 있는 화면을 갱신한다
-let dataVer = null, syncBusy = false;
+let dataVer = null, aiVer = null, syncBusy = false;
 async function syncNow(force){
   if (!LIVE) return;
   if (syncBusy) { if (force) setTimeout(() => syncNow(true), 500); return; }
@@ -2152,6 +2203,7 @@ async function syncNow(force){
       if (curView === "explore" && !xCenter) exploreHome();
       keep.forEach(([sel, t]) => { if ($(sel)) $(sel).scrollTop = t; });
     }
+    if (r.ai !== aiVer || r.v !== dataVer) { aiVer = r.ai; await loadAiWork(); }
     dataVer = r.v;
   } catch(e) {} finally { syncBusy = false; }
 }

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -183,3 +184,19 @@ def section_text(idx: dict, sid: str) -> str:
             break
         out.append(ln)
     return "\n".join(out).rstrip()
+
+
+def register_pack(kind: str, root, analysis, pack) -> str | None:
+    """만든 팩을 대시보드의 'AI 분석 기록' 에 알린다. AI 가 이 폴더에 쓴 answers_*.json 은 대시보드가 알아서 읽는다.
+    스킬 폴더만 따로 복사해 쓰면 분석기가 없으므로 조용히 넘어간다."""
+    if not pack:
+        return None
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from analyzer.review import sessions
+        sid = sessions.register(kind, root, analysis, pack)
+    except ImportError:
+        return None
+    if sid:
+        print("답(answers_*.json)을 이 폴더에 쓰면 대시보드 'AI 분석 기록' 에 자동으로 나타난다")
+    return sid

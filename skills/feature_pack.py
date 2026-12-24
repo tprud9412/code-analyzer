@@ -39,7 +39,7 @@ HEAD = """# {title}
 1. **밖에서 부를 수 있는가** — 사용자가 보낸 요청으로 이 함수까지 오는가. 테스트·명령줄·관리 스크립트·클라이언트(남의 서버를 부르는 쪽) 코드면 `N/A`.
 {ask}
 
-답은 JSON 배열 하나: `[{{"id": "{letter}01", "verdict": "MISSING|LIMITED|UNSURE|N/A", "line": "막는 줄 또는 없음을 확인한 줄 (파일:줄)", "reason": "한 문장"{extra}}}]`
+답은 이 폴더의 `answers_{kind}_NN.json` (NN = 받은 파일 번호)에 JSON 배열 하나로 쓴다: `[{{"id": "{letter}01", "verdict": "MISSING|LIMITED|UNSURE|N/A", "line": "막는 줄 또는 없음을 확인한 줄 (파일:줄)", "reason": "한 문장"{extra}}}]`
 - `MISSING`: 밖에서 부를 수 있고, 막는 줄이 함수에도 자료에도 없다. `LIMITED`: 막는 줄을 짚을 수 있다. 막는 일을 하는 함수의 본문이 자료에 없으면 `UNSURE`. **이유에 "그래도 이렇게 하면 뚫린다" 를 적게 되면 `LIMITED` 가 아니라 `MISSING` 이다.**
 """
 LIMIT_NOTE = """3. **"이 저장소에서 제한으로 보이는 줄" 을 먼저 읽는다.** 제한이 있다면 **이 기능에 걸려 있는지** 줄 번호로 확인한다. 다른 기능에만 걸려 있으면 없는 것이다. 설정 이름만 있고 켜져 있는지 모르면 `UNSURE`."""
@@ -204,7 +204,7 @@ def make(root: Path, analysis: Path, out: Path | None, top: int = 15, batch_line
             head = ["## 로그인을 끝내는 자리 (세션·토큰을 내주는 함수 전체)"] + [
                 f"- {r['fn']} `{r['file']}:{r['line']}` — 2단계 인증 낱말: {'있음' if r['mfa'] else '**안 보임**'}" for r in logins[:25]] + [""] if logins else []
         title, why, ask = GUIDE[kind]
-        head = HEAD.format(extra=', "attack": "보낼 요청 순서와 그래서 얻는 것 (MISSING 일 때만)"' if kind in ("step", "trust") else "", title=title, why=why, ask=ask, letter=LETTER[kind]) + "\n" + "\n".join(head) + "\n"
+        head = HEAD.format(extra=', "attack": "보낼 요청 순서와 그래서 얻는 것 (MISSING 일 때만)"' if kind in ("step", "trust") else "", title=title, why=why, ask=ask, letter=LETTER[kind], kind=kind) + "\n" + "\n".join(head) + "\n"
         batches, cur, size = [], [], 0
         for i, r in enumerate(use, 1):
             r["id"] = f"{LETTER[kind]}{i:02d}"
@@ -221,7 +221,7 @@ def make(root: Path, analysis: Path, out: Path | None, top: int = 15, batch_line
             if out:
                 io.open(out / made[-1], "w", encoding="utf-8", newline="\n").write(head + "\n".join(b))
         used += use
-    ix = {"features": len(rows), "used": len(used), "left_out": len(rows) - len(used), "kinds": stat, "batches": len(made), "files": made, "limit_lines": nlim,
+    ix = {"source": str(root.resolve()), "analysis": str(analysis.resolve()), "features": len(rows), "used": len(used), "left_out": len(rows) - len(used), "kinds": stat, "batches": len(made), "files": made, "limit_lines": nlim,
           "items": [{k: r[k] for k in ("id", "kind", "fn", "file", "line", "limit")} for r in used]}
     if out:
         io.open(out / "index.json", "w", encoding="utf-8", newline="\n").write(json.dumps(ix, ensure_ascii=False, indent=1))
@@ -239,6 +239,7 @@ def main() -> int:
 
     ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--top", 15)), int(opt("--batch-lines", 700)),
               tuple(k for k in KINDS if k in opt("--kinds", ",".join(KINDS)).split(",")))
+    RP.L.register_pack("features", a[0], opt("--analysis", ""), opt("--out", ""))
     print(f"기능 {ix['features']}개 중 {ix['used']}개 · 파일 {ix['batches']}개 · 넣지 못한 것 {ix['left_out']} · "
           + " · ".join(f"{k} {v['used']}/{v['features']}" for k, v in ix["kinds"].items()))
     return 0

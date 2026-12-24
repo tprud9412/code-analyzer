@@ -31,7 +31,8 @@
 
 ## 결과 돌려주기 (`verdicts.jsonl`)
 
-한 줄에 하나. 대시보드 "검토 대상" 탭 → "결과 가져오기"에 붙여넣거나 파일을 올리면 반영된다.
+한 줄에 하나로 저장하고 `python skills/save_review.py verdicts.jsonl --src <소스 폴더> --analysis <결과 폴더>` 를 부르면 대시보드 "AI 분석 기록" 에 바로 남는다.
+호출 관계 보정(`corrections`)까지 반영하려면 대시보드 "설정" → "판정 파일 넣기" 를 쓴다.
 
 ```json
 {"key": "후보 key", "verdict": "CONFIRMED", "confidence": "high",
@@ -41,7 +42,7 @@
  "by": "my-ai"}
 ```
 
-- verdict: `CONFIRMED`(취약 확인) / `LIKELY`(가능성 높음) / `NEEDS_DYNAMIC`(동적 확인 필요) / `FALSE_POSITIVE`(오탐) / `UNSURE`(보류)
+- verdict: `CONFIRMED`(취약 확인) / `LIKELY`(가능성 높음) / `NEEDS_DYNAMIC`(동적 확인 필요) / `FALSE_POSITIVE`(취약 아님) / `UNSURE`(보류)
 - corrections: 호출 관계 보정 제안. `add_edge` / `remove_edge` (src, dst) / `add_entry` (fid, method, path).
   함수는 `repo::file::Class.method` (끝의 `@line` 생략 가능) 로 지정한다.
   대시보드에서 **승인한 보정만** 다음 분석부터 그래프에 반영된다 → 경로/판정이 다시 계산된다.
@@ -51,7 +52,7 @@
 1. `blindspots.json` 으로 분석이 못 본 레포/파일을 먼저 확인 (여기 있는 곳은 후보가 없을 수 있음)
 2. `candidates.jsonl` 을 P1 부터: 후보의 `evidence`, `snippets` → 실제 파일을 열어 앞뒤 흐름 확인
 3. 호출 관계는 `edges.jsonl` 로 따라가고, 끊긴 곳은 `unresolved.jsonl` 과 소스 검색으로 이어 붙인다
-4. 판정과 보정을 `verdicts.jsonl` 로 정리해서 대시보드에 가져오기
+4. 판정과 보정을 `verdicts.jsonl` 로 정리해서 `save_review.py` 로 남기기
 5. 시간이 남으면 `dropped.jsonl` 에서 위험도 높은 유형(CMDI/SQLI/CODE/PATH 등)의 '경로를 찾지 못함' 항목을 소스로 확인 — 끊긴 호출 때문에 놓친 것이면 보정으로 연결
 6. 보정을 승인하고 다시 분석 → 새로 이어진 경로에서 생긴 후보를 다시 확인
 

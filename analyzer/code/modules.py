@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -22,6 +23,84 @@ MANIFESTS = {
     "composer.json": "composer", "pyproject.toml": "python", "setup.py": "python", "setup.cfg": "python",
     "requirements.txt": "python", "Pipfile": "python", "go.mod": "go", "Cargo.toml": "cargo", "pubspec.yaml": "dart",
 }
+# 스스로 뜨는 서비스의 표시: 모듈 폴더 바로 아래에 이 파일이 있다 (코드에서 서버를 시작하는 것은 Services.boot 로 따로 알려 준다)
+_BOOT_FILES = ("manage.py", "wsgi.py", "asgi.py", "artisan", "index.php", "public/index.php", "config.ru", "config/application.rb", "next.config.js", "next.config.mjs",
+               "next.config.ts", "nuxt.config.js", "nuxt.config.ts", "Global.asax", "src/main/webapp/WEB-INF/web.xml", "WebContent/WEB-INF/web.xml")
+_FAMILY = {"java": "jvm", "kt": "jvm", "kts": "jvm", "groovy": "jvm", "scala": "jvm", "jsp": "jvm", "jspx": "jvm", "js": "js", "mjs": "js", "cjs": "js", "jsx": "js", "ts": "js",
+           "mts": "js", "cts": "js", "tsx": "js", "vue": "js", "svelte": "js", "py": "python", "go": "go", "php": "php", "phtml": "php", "rb": "ruby", "erb": "ruby", "cs": "net",
+           "vb": "net", "cshtml": "net", "aspx": "net", "ashx": "net", "asmx": "net"}
+
+
+class Services:
+    """저장소 하나에 서비스가 여럿일 때, 어느 파일이 어느 서비스의 것인가.
+
+    모듈 = 빌드 파일이 있는 가장 가까운 폴더. 서비스 = 그중 스스로 뜨는 것.
+    한 서비스의 설정(보안 설정, 전역 가드)은 다른 서비스에 걸리지 않는다. 스스로 뜨지 않는 모듈(공용 라이브러리)은 어느 서비스가 쓰는지 모르므로 양쪽에 걸리는 것으로 본다."""
+
+    def __init__(self, root: Path):
+        self.root, self._has, self._near, self.services = Path(root), {}, {}, set()
+
+    def _module(self, repo: str, d: str) -> bool:
+        k = (repo, d)
+        if k not in self._has:
+            p = self.root / repo / d
+            try:
+                names = os.listdir(p)
+            except OSError:
+                names = []
+            self._has[k] = any(n in MANIFESTS or n in ("Gemfile", "project.json", "tsconfig.app.json", "tsconfig.lib.json", "build.xml") or n.endswith((".csproj", ".vbproj")) for n in names)
+            if self._has[k] and any((p / f).is_file() for f in _BOOT_FILES):
+                self.services.add(k)
+        return self._has[k]
+
+    def near(self, repo: str, file: str) -> str:
+        """파일이 든 모듈 폴더. 맨 위까지 빌드 파일이 없으면 "" """
+        k = (repo, file.rpartition("/")[0])
+        if k not in self._near:
+            d = k[1]
+            while d and not self._module(repo, d):
+                d = d.rpartition("/")[0]
+            if not d:
+                self._module(repo, "")
+            self._near[k] = d
+        return self._near[k]
+
+    def boot(self, repo: str, file: str) -> None:
+        self.services.add((repo, self.near(repo, file)))
+
+    def same(self, repo: str, a: str, b: str) -> bool:
+        """a 에 적힌 설정이 b 의 요청에 걸릴 수 있는가"""
+        fa, fb = (_FAMILY.get(f.rsplit(".", 1)[-1].lower()) for f in (a, b))
+        if fa and fb and fa != fb:
+            return False
+        ma, mb = self.near(repo, a), self.near(repo, b)
+        return ma == mb or not {(repo, ma), (repo, mb)} <= self.services
+
+
+_BOOT_CALLS = {"FastAPI", "Flask", "Quart", "Sanic", "Starlette", "Litestar", "Bottle", "express", "fastify", "Fastify", "Koa", "createServer", "ListenAndServe", "ListenAndServeTLS",
+               "CreateBuilder", "CreateDefaultBuilder", "UseStartup"}
+
+
+def services(g) -> Services:
+    """그래프에서 서버를 시작하는 코드를 찾아 서비스 표시까지 마친 것 (한 번만 만든다)"""
+    sv = getattr(g, "_services", None)
+    if sv is None:
+        sv = g._services = Services(g.root)
+        for lst in g.classes.values():
+            for c in lst:
+                if any(a["name"] in ("SpringBootApplication", "SpringCloudApplication", "EnableAutoConfiguration", "ApplicationPath", "QuarkusMain") for a in c.get("annotations") or []):
+                    sv.boot(c["repo"], c["file"])
+        for c in g.calls:
+            if c["name"] in _BOOT_CALLS or c["name"] == "create" and "NestFactory" in (c.get("recv") or "") or c["name"] == "run" and "Micronaut" in (c.get("recv") or ""):
+                fn = g.funcs.get(c["caller"])
+                if fn:
+                    sv.boot(fn["repo"], fn["file"])
+        for fn in g.funcs.values():
+            if fn["name"] == "main" and fn["lang"] == "go":
+                sv.boot(fn["repo"], fn["file"])
+    return sv
+
+
 _SPEC_NAME = re.compile(r"(?i)(openapi|swagger|api[-_.]?(spec|docs?|definition)?)[^/]*\.(ya?ml|json)$")
 _METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 

@@ -1309,7 +1309,7 @@ def batch_body(src: Src, mine: list, call: dict, idx: dict, share: bool = False)
 
 def all_files(root: Path) -> list:
     out = []
-    for d, dirs, files in os.walk(root):
+    for d, dirs, files in L.walk(root):
         dirs[:] = [x for x in dirs if x.lower() not in FV.SKIP_DIR and not x.startswith(".")]
         for f in files:
             if os.path.splitext(f)[1].lower() in FV.EXT and not f.lower().endswith((".min.js", ".d.ts")):

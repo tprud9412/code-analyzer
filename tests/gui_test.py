@@ -520,8 +520,27 @@ def g_runs(g: Group) -> None:
     p = g.p = g.br.page(d.url)
     src = FIXTURE
 
+    big = TD / "runs_src" / "큰 묶음"
+
+    def steady():
+        """폴더를 적으면 레포 수가 조금 뒤에 나온다. 그 사이에 '분석 시작'을 누르러 가는 손 밑에서 버튼이 움직이면 엉뚱한 곳을 누르게 된다"""
+        shutil.copytree(FIXTURE / "grp", big / "g00", dirs_exist_ok=True)
+        one = next(x.parent for x in (big / "g00").rglob("package.json"))
+        go(p, "analyze")
+        top = "Math.round(document.querySelector('#astart').getBoundingClientRect().top)"
+        p.js("(() => { const f = window.fetch; window.__f = f; window.fetch = async (u, o) => { if (String(u).includes('/api/scan')) await new Promise(r => setTimeout(r, 700)); return f(u, o); }; })()")
+        try:
+            for path, word in ((big, "찾았습니다"), (one, "레포 하나"), (TD / "없는 폴더", "")):
+                p.type("#aroot", str(path), tab=True)
+                p.sees("#ascanres", "찾는 중")
+                y = p.js(top)
+                p.wait("w => { const t = document.querySelector('#ascanres').textContent; return !t.includes('찾는 중') && t.includes(w); }", word, why="레포 찾기가 끝나기")
+                assert p.js(top) == y, f"{word or '오류'}: 버튼이 {y} → {p.js(top)} 로 움직임"
+        finally:
+            p.js("(() => { window.fetch = window.__f; })()")
+        return (400,)          # 없는 폴더를 넣은 것
+
     def stop_resume():
-        big = TD / "runs_src" / "큰 묶음"
         for i in range(4):
             shutil.copytree(FIXTURE / "grp", big / f"g{i:02d}", dirs_exist_ok=True)
         go(p, "analyze")
@@ -554,7 +573,37 @@ def g_runs(g: Group) -> None:
         p2.type("#aroot", str(src), tab=True)
         p2.sees("#ascanres", "대시보드", "꺼")
 
-    g.steps([("멈추고 이어서", stop_resume), ("대시보드 두 개 · 서버가 꺼졌을 때", two_dashboards)])
+    def on_mac():
+        """맥에서는 Ctrl+클릭이 오른쪽 클릭이라 ⌘ 로 안내한다. 한글을 조합하는 중의 Enter(사파리는 229 로만 알 수 있다)는 보내기가 아니다"""
+        m = g.br.page()
+        m.cmd("Page.addScriptToEvaluateOnNewDocument", source="Object.defineProperty(navigator, 'platform', {get: () => 'MacIntel'})")
+        m.open(d.url)
+        left = m.js("[...document.querySelectorAll('[title]')].map(e => e.title).filter(t => /Ctrl/.test(t))")
+        assert not left and "⌘클릭" in m.js("document.querySelector('#cdef').title"), left
+        assert "Ctrl+클릭" in p.js("document.querySelector('#cdef').title"), "맥이 아니면 그대로"
+        go(m, "analyze")
+        m.click('[data-pick="#aroot"]')
+        m.wait("document.querySelector('#picker').open && document.querySelector('#pkL [data-dir]')")
+        enter = "k => { const e = document.querySelector('#pkP'), at = e.value; e.value = '/없는 폴더'; e.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', keyCode:k, bubbles:true, cancelable:true})); return at; }"
+        m.js(enter, 229)
+        time.sleep(.4)
+        assert not m.js("document.querySelector('#pkS').textContent.includes('폴더가 아닙니다')"), "글자를 끝내는 Enter 를 이동으로 받았다"
+        m.js(enter, 13)
+        m.sees("#pkS", "폴더가 아닙니다")
+        return (400,)
+
+    def no_token():
+        """--no-token: 주소만으로 열리고, 서버를 껐다 켜도 열어 둔 창을 그대로 쓴다"""
+        d3 = Dash("plain", "--no-token")
+        g.closers.append(d3.close)
+        assert d3.url.endswith("/") and "t=" not in d3.url, d3.url
+        p3 = g.br.page(d3.url)
+        p3.sees("#homebody", "무엇을 분석할까요?")
+        go(p3, "analyze")
+        p3.type("#aroot", str(src), tab=True)
+        p3.sees("#ascanres", "레포 19개")
+
+    g.steps([("레포를 찾는 동안 버튼이 제자리", steady), ("맥 브라우저", on_mac), ("토큰 없이 열기", no_token), ("멈추고 이어서", stop_resume), ("대시보드 두 개 · 서버가 꺼졌을 때", two_dashboards)])
 
 
 # 글자색과 바탕색의 대비가 너무 낮은 것 (어두운 화면에서 안 보이는 글자)

@@ -6,10 +6,9 @@ import re
 import json
 import subprocess
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from .common import load_yaml_docs, read_text, walk_files
+from .common import load_yaml_docs, pool, read_text, walk_files
 
 EXT_LANG = {
     ".java": "Java", ".kt": "Kotlin", ".groovy": "Groovy", ".scala": "Scala",
@@ -147,7 +146,7 @@ def _content_type(f: Path, low: str, rel: str) -> str:
     return CONTENT_EXT.get(f.suffix.lower(), "")
 
 
-def scan_repo(repo: Path, root: Path) -> dict:
+def scan_repo(repo: Path, root: Path, commit: bool = True) -> dict:
     langs: Counter = Counter()
     build_tools: set[str] = set()
     frameworks: set[str] = set()
@@ -235,7 +234,7 @@ def scan_repo(repo: Path, root: Path) -> dict:
         primary = langs.most_common(1)[0][0] if langs else (top_content or "")
     return {
         "repo": repo.relative_to(root).as_posix(),
-        "commit": _git_commit(repo),
+        "commit": _git_commit(repo) if commit else "",
         "role": role,
         "primary_language": primary,
         "code_language": langs.most_common(1)[0][0] if langs else "",
@@ -284,8 +283,8 @@ def run_inventory(root: Path, out_dir: Path, workers: int = 4, repos: list[Path]
     if len(repos) == 1:                      # 하나뿐이면 프로세스를 새로 띄우지 않는다
         results = [scan_repo(repos[0], root)]
     else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(scan_repo, repos, [root] * len(repos)))
+        with pool(workers) as px:
+            results = list(px.map(scan_repo, repos, [root] * len(repos)))
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "inventory.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     with open(out_dir / "inventory.csv", "w", newline="", encoding="utf-8-sig") as fh:

@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -47,6 +49,17 @@ def _meta(line: str) -> dict:
         name = META_KEYS[k]
         out[name] = v.strip() if name == "summary" else [x.strip() for x in v.split(",") if x.strip()]
     return out
+
+
+def walk(root):
+    """os.walk 와 같다. 맥이 풀어쓴 꼴로 주는 한글 이름은 합친 꼴로 맞추고, 맥이 남기는 ._이름 파일은 뺀다 (analyzer/common.py 의 walk 와 같은 규칙)"""
+    mac = sys.platform == "darwin"
+    for d, dirs, files in os.walk(root):
+        files = [f for f in files if not f.startswith("._")]
+        if mac:
+            dirs[:] = [unicodedata.normalize("NFC", x) for x in dirs]
+            files = [unicodedata.normalize("NFC", x) for x in files]
+        yield d, dirs, files
 
 
 def read_source(path) -> str:

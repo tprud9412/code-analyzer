@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
+from . import modules as M
 from . import pathrules as PR
 from . import sinks as S
 
@@ -105,6 +106,8 @@ def _ev(kind, detail, file="", line=0, repo="", code=""):
 class AuthDetector:
     def __init__(self, g):
         self.g = g
+        self.sv = M.services(g)                 # 한 저장소의 서비스들: 한 서비스의 설정은 다른 서비스에 걸리지 않는다
+        self._near = {}
         self.path_rules = defaultdict(list)     # repo -> [pathrules.Rule] (적힌 순서대로)
         self.boot_apps = defaultdict(set)       # repo -> 따로 뜨는 서비스 모듈 (@SpringBootApplication 이 있는 폴더)
         self.inter_rules = defaultdict(list)    # repo -> [(include, exclude, ev)]
@@ -204,8 +207,8 @@ class AuthDetector:
         #   Servlet @WebFilter("/*") / @WebFilter(urlPatterns = {"/api/*"}) 인증 필터
         #   JAX-RS @Provider ContainerRequestFilter (이름 바인딩 없으면 전역, 있으면 그 어노테이션이 붙은 리소스만)
         #   Spring @Component OncePerRequestFilter/GenericFilterBean/Filter 인증 필터 (모든 요청에 등록됨 → 거부 여부는 본문에 달림: LIKELY)
-        self.name_bound = defaultdict(dict)     # repo -> {어노테이션 이름: ev}
-        self.global_filter = {}                  # repo -> ev (LIKELY)
+        self.name_bound = defaultdict(list)     # repo -> [(어노테이션 이름, ev)]
+        self.global_filter = defaultdict(list)   # repo -> [ev] (LIKELY)
         for lst in g.classes.values():
             for c in lst:
                 if not c["file"].endswith((".java", ".kt")):
@@ -228,25 +231,22 @@ class AuthDetector:
                              c["file"], c["line"], c["repo"])
                     if binds:
                         for b in binds:
-                            self.name_bound[c["repo"]][b] = ev
+                            self.name_bound[c["repo"]].append((b, ev))
                     else:
                         self.inter_rules[c["repo"]].append((["/**"], [], ev))
                 elif re.search(r"\b(OncePerRequestFilter|GenericFilterBean|Filter|HandlerInterceptor\w*|AbstractAuthenticationProcessingFilter)\b", bases) and \
                         anames & {"Component", "Service", "Configuration"}:
-                    self.global_filter.setdefault(c["repo"], _ev("global-filter", f"전역 등록 인증 필터 {c['name']} ({bases[:40]})",
-                                                                 c["file"], c["line"], c["repo"]))
+                    self.global_filter[c["repo"]].append(_ev("global-filter", f"전역 등록 인증 필터 {c['name']} ({bases[:40]})", c["file"], c["line"], c["repo"]))
         # ASP.NET Core 전역 인증: FallbackPolicy = RequireAuthenticatedUser / Filters.Add(new AuthorizeFilter()) /
         # MapControllers().RequireAuthorization() — [AllowAnonymous] 가 없는 모든 엔드포인트에 적용
-        self.cs_global = {}
+        self.cs_global = defaultdict(list)
         for repo, file in sorted({(f["repo"], f["file"]) for f in g.funcs.values() if f["file"].endswith(".cs")}):
-            if repo in self.cs_global:
-                continue
             lines = g._file_lines(repo, file) or []
             txt = "\n".join(lines)
             m = re.search(r"FallbackPolicy\s*=\s*[^;]*RequireAuthenticatedUser|Filters\.Add\(\s*new\s+AuthorizeFilter|"
                           r"Map(Controllers|RazorPages|ControllerRoute|DefaultControllerRoute|Hub<[^>]*>)\([^;]*\)\s*\.RequireAuthorization\(", txt)
             if m:
-                self.cs_global[repo] = _ev("aspnet-global", f"전역 인증 정책: {m.group(0)[:80]}", file, txt.count("\n", 0, m.start()) + 1, repo)
+                self.cs_global[repo].append(_ev("aspnet-global", f"전역 인증 정책: {m.group(0)[:80]}", file, txt.count("\n", 0, m.start()) + 1, repo))
         # Flask/Quart before_request (블루프린트/앱 단위 공통 검사)
         self.before_req = defaultdict(list)
         for fid, fn in g.funcs.items():
@@ -258,31 +258,31 @@ class AuthDetector:
                         self.before_req[(fn["repo"], a.get("recv") or "app")].append(
                             _ev("before_request", f"{a.get('recv') or 'app'}.{a['name']} → {fn['name']}()", fn["file"], fn["line"], fn["repo"]))
         # NestJS 전역 가드 / APP_GUARD
-        self.global_guard = {}
+        self.global_guard = defaultdict(list)
         for c in g.calls:
             fn = g.funcs.get(c["caller"])
             if not fn:
                 continue
             if c["name"] == "useGlobalGuards" and any(S.auth_like(a["text"]) for a in c["args"]):
-                self.global_guard[fn["repo"]] = _ev("nest-global-guard", c["code"][:120], fn["file"], c["line"], fn["repo"], c["code"])
+                self.global_guard[fn["repo"]].append(_ev("nest-global-guard", c["code"][:120], fn["file"], c["line"], fn["repo"], c["code"]))
             elif "APP_GUARD" in c["code"] or (c["name"] == "useClass" and "APP_GUARD" in c["code"]):
-                self.global_guard[fn["repo"]] = _ev("nest-app-guard", c["code"][:120], fn["file"], c["line"], fn["repo"], c["code"])
+                self.global_guard[fn["repo"]].append(_ev("nest-app-guard", c["code"][:120], fn["file"], c["line"], fn["repo"], c["code"]))
         for fid, fn in g.funcs.items():
             # @Module({ providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }] }) — 데코레이터 인자라 호출로 안 잡힘
-            if fn["kind"] == "file" and fn["lang"] in ("typescript", "tsx", "javascript") and fn["repo"] not in self.global_guard:
+            if fn["kind"] == "file" and fn["lang"] in ("typescript", "tsx", "javascript"):
                 txt = "\n".join(g._file_lines(fn["repo"], fn["file"]) or [])
                 gm = re.search(r"provide\s*:\s*APP_GUARD\s*,\s*use(?:Class|Existing)\s*:\s*(\w+)", txt)
                 if gm and S.auth_like(gm.group(1)):
-                    self.global_guard[fn["repo"]] = _ev("nest-app-guard", f"APP_GUARD → {gm.group(1)}", fn["file"],
-                                                        txt.count("\n", 0, gm.start()) + 1, fn["repo"], gm.group(0))
+                    self.global_guard[fn["repo"]].append(_ev("nest-app-guard", f"APP_GUARD → {gm.group(1)}", fn["file"],
+                                                             txt.count("\n", 0, gm.start()) + 1, fn["repo"], gm.group(0)))
         for fid, fn in g.funcs.items():
             if fn["kind"] == "file" and fn["lang"] in ("typescript", "tsx", "javascript"):
                 for v, asg in (fn.get("assigns") or {}).items():
                     for a in asg:
                         if "APP_GUARD" in a.get("text", "") and S.auth_like(a.get("text", "")):
-                            self.global_guard.setdefault(fn["repo"], _ev("nest-app-guard", a["text"][:120], fn["file"], a["line"], fn["repo"]))
+                            self.global_guard[fn["repo"]].append(_ev("nest-app-guard", a["text"][:120], fn["file"], a["line"], fn["repo"]))
         # Django REST framework 기본 권한 (settings.py REST_FRAMEWORK) / 로그인 미들웨어
-        self.drf_default = {}
+        self.drf_default = defaultdict(list)     # repo -> [(걸리는 뷰의 종류: drf | django | "" 모두, ev)]
         for fid, fn in g.funcs.items():
             if fn["kind"] != "file" or fn["lang"] != "python" or "settings" not in fn["file"]:
                 continue
@@ -294,10 +294,12 @@ class AuthDetector:
                     if am:
                         t = am.group(1)
                     if v == "REST_FRAMEWORK" and re.search(r"DEFAULT_PERMISSION_CLASSES[^\]]*IsAuthenticated", t):
-                        self.drf_default[fn["repo"]] = _ev("drf-settings", "REST_FRAMEWORK.DEFAULT_PERMISSION_CLASSES = IsAuthenticated",
-                                                           fn["file"], a["line"], fn["repo"])
+                        self.drf_default[fn["repo"]].append(("drf", _ev("drf-settings", "REST_FRAMEWORK.DEFAULT_PERMISSION_CLASSES = IsAuthenticated",
+                                                                        fn["file"], a["line"], fn["repo"])))
                     if v == "MIDDLEWARE" and re.search(r"(?i)LoginRequired\w*Middleware", t):
-                        self.drf_default[fn["repo"]] = _ev("django-middleware", "로그인 필수 미들웨어", fn["file"], a["line"], fn["repo"])
+                        # Django 가 주는 것은 DRF 뷰에 걸리지 않는다 (DRF 가 제 뷰를 login_required = False 로 표시한다). 직접 만든 것은 모든 뷰에 걸린다
+                        self.drf_default[fn["repo"]].append(("django" if "django.contrib.auth.middleware.LoginRequiredMiddleware" in t else "",
+                                                             _ev("django-middleware", "로그인 필수 미들웨어", fn["file"], a["line"], fn["repo"])))
         # Laravel 라우트 판정용 인덱스 (진입점마다 전체 호출을 훑던 것을 한 번만)
         self._calls_by_file_line = defaultdict(list)
         for c in g.calls:
@@ -492,6 +494,32 @@ class AuthDetector:
                                        fn["file"], a["line"], fn["repo"])
         return None
 
+    def mine(self, name: str, key, file: str, ev=lambda x: x) -> list:
+        """모아 둔 장치 가운데 이 파일이 든 서비스에 걸리는 것 (적힌 순서 그대로)"""
+        items = getattr(self, name).get(key)
+        if not items:
+            return []
+        repo = key[0] if isinstance(key, tuple) else key
+        k = (name, key, self.sv.near(repo, file), file.rsplit(".", 1)[-1])
+        if k not in self._near:
+            self._near[k] = [x for x in items if not ev(x).get("file") or self.sv.same(repo, ev(x)["file"], file)]
+        return self._near[k]
+
+    def mech_files(self) -> dict:
+        """레포 → 인증 장치가 적힌 파일들"""
+        out = defaultdict(set)
+        evs = [r.ev for rs in self.path_rules.values() for r in rs] + [x[2] for xs in self.inter_rules.values() for x in xs] + \
+              [x for d in (self.app_mw, self.global_guard, self.before_req, self.global_filter) for xs in d.values() for x in xs] + \
+              [x[1] for d in (self.router_mw, self.drf_default, self.name_bound) for xs in d.values() for x in xs]
+        for ev in evs:
+            out[ev["repo"]].add(ev["file"])
+        return out
+
+    def _is_drf(self, fn: dict, c) -> bool:
+        """Django REST framework 의 뷰인가 (장고의 로그인 미들웨어·DRF 기본 권한은 뷰의 종류에 따라 걸린다)"""
+        return any(a["name"] == "api_view" for a in fn.get("annotations") or []) or \
+            any(b.split(".")[-1].endswith(("APIView", "ViewSet", "ViewSetMixin")) for cc in (self.g._chain_of(c) if c else []) for b in cc.get("bases") or [])
+
     def decide(self, fid: str) -> dict:
         g = self.g
         fn = g.funcs[fid]
@@ -523,7 +551,8 @@ class AuthDetector:
         if d:
             return result(*d)
         # 1-1. JAX-RS 이름 바인딩 인증 필터: @Secured(사용자 정의) 가 메서드/클래스에 붙음
-        nb = self.name_bound.get(repo) or {}
+        at = e.get("file") or fn["file"]
+        nb = dict(self.mine("name_bound", repo, at, lambda x: x[1]))
         if nb:
             cann = [a["name"] for cc in (self.g._chain_of(c) if c else []) for a in cc["annotations"]]
             hit = next((x for x in [a["name"] for a in annos] + cann if x in nb), None)
@@ -615,27 +644,30 @@ class AuthDetector:
             if d:
                 return result(*d)
         # 3-1. 프레임워크 전역 설정
-        if e["framework"] == "nestjs" and repo in self.global_guard:
-            return result("REQUIRED", self.global_guard[repo])
-        if fn["file"].endswith((".cs", ".cshtml")) and repo in self.cs_global:
-            return result("REQUIRED", self.cs_global[repo])
-        if e["framework"] in ("drf", "django") and repo in self.drf_default:
-            return result("REQUIRED", self.drf_default[repo], evid)
+        glob = self.mine("global_guard", repo, at) if e["framework"] == "nestjs" else self.mine("cs_global", repo, at) if fn["file"].endswith((".cs", ".cshtml")) else []
+        if glob:
+            return result("REQUIRED", glob[0])
+        if e["framework"] in ("drf", "django"):
+            kind = "drf" if e["framework"] == "drf" or self._is_drf(fn, c) else "django"
+            dj = [x for x in self.mine("drf_default", repo, at, lambda x: x[1]) if x[0] in ("", kind)]
+            if dj:
+                return result("REQUIRED", dj[0][1], evid)
         if fn["lang"] == "python":
             for a in fn["annotations"]:
                 recv = (a.get("recv") or "").split(".")[-1]
-                br = self.before_req.get((repo, recv)) or (self.before_req.get((repo, "app")) if recv else None)
+                br = self.mine("before_req", (repo, recv), at) or (self.mine("before_req", (repo, "app"), at) if recv else None)
                 if br:
                     return result("REQUIRED", br[0], evid)
         # 4. 보안 설정 경로 규칙 (먼저 선언된 규칙 우선)
-        for r in PR.pick(self.path_rules.get(repo, []), lambda ps: any(path_match(p, path) for p in ps), PR.module_of(fn["file"]), self.boot_apps.get(repo, frozenset())):
+        for r in PR.pick(self.mine("path_rules", repo, at, lambda x: x.ev), lambda ps: any(path_match(p, path) for p in ps), PR.module_of(fn["file"]), self.boot_apps.get(repo, frozenset())):
             if PR.hits(r, self._cur_method) and any(path_match(p, path) for p in r.pats):
                 return result(r.dec, r.ev, evid)
         # 5. 인터셉터/필터
-        for inc, exc, ev in self.inter_rules.get(repo, []):
+        inter = self.mine("inter_rules", repo, at, lambda x: x[2])
+        for inc, exc, ev in inter:
             if any(path_match(p, path) for p in exc):
                 return result("PUBLIC", {**ev, "detail": "인증 인터셉터 제외 경로: " + ev["detail"]}, evid)
-        for inc, exc, ev in self.inter_rules.get(repo, []):
+        for inc, exc, ev in inter:
             if any(path_match(p, path) for p in inc):
                 return result("REQUIRED", ev, evid)
         # 6. 같은 라우터에 먼저 등록된 공통 미들웨어
@@ -646,8 +678,9 @@ class AuthDetector:
             if line == e["line"] and self._cur_method == "USE":
                 # 이 진입점이 곧 인증 미들웨어 (app.use(prefix, (req,res,next) => { 토큰 확인 … 401 })): 검사 자체
                 return result("REQUIRED", {**ev, "detail": "이 미들웨어 자체가 인증 검사: " + ev["detail"]}, evid)
-        if self.app_mw.get(repo):
-            evid.append({**self.app_mw[repo][0], "detail": "앱 전역 미들웨어 (적용 순서 확인 필요): " + self.app_mw[repo][0]["detail"]})
+        amw = self.mine("app_mw", repo, at)
+        if amw:
+            evid.append({**amw[0], "detail": "앱 전역 미들웨어 (적용 순서 확인 필요): " + amw[0]["detail"]})
         # 7. 게이트웨이 인증
         ex = g.exposure.get(fid, {})
         for m in ex.get("matches", []):
@@ -664,8 +697,9 @@ class AuthDetector:
         # 8. 추정
         if evid:
             return result("LIKELY", evid[0], evid)
-        if self.global_filter.get(repo) and fn["lang"] in ("java", "kotlin"):
-            return result("LIKELY", self.global_filter[repo])
+        gf = self.mine("global_filter", repo, at) if fn["lang"] in ("java", "kotlin") else []
+        if gf:
+            return result("LIKELY", gf[0])
         if c:
             for cc in self.g._chain_of(c)[1:]:
                 if S.auth_like(cc["name"]):
@@ -940,19 +974,25 @@ def detect_auth(g) -> None:
     for fid in g.entries:
         r = det.decide(fid)
         g.auth[fid] = r
-    # 레포 전체에서 인증 장치(보안 설정·필터·인터셉터·미들웨어·가드·데코레이터·본문 검사)를 하나도 못 찾았으면
+    # 레포(서비스가 여럿이면 이 서비스)에서 인증 장치(보안 설정·필터·인터셉터·미들웨어·가드·데코레이터·본문 검사)를 하나도 못 찾았으면
     # '미확인' 대신 '인증 장치 없음' — 적용 여부를 모르는 것이 아니라 코드에 인증 구현이 보이지 않는 것
-    has_mech = set(det.path_rules) | set(det.inter_rules) | set(det.app_mw) | {k[0] for k in det.router_mw} | \
-        set(det.global_guard) | set(det.drf_default) | {k[0] for k in det.before_req} | set(det.global_filter) | \
-        {r for r, v in det.name_bound.items() if v}
+    mech, seen = det.mech_files(), {}
     for fid, r in g.auth.items():
         if r["status"] in ("REQUIRED", "LIKELY", "PUBLIC"):
-            has_mech.add(g.funcs[fid]["repo"])
+            mech[g.funcs[fid]["repo"]].add(g.entries[fid].get("file") or g.funcs[fid]["file"])
+
+    def has_mech(repo: str, file: str) -> bool:
+        k = (repo, det.sv.near(repo, file), file.rsplit(".", 1)[-1])
+        if k not in seen:
+            seen[k] = any(det.sv.same(repo, f, file) for f in mech.get(repo, ()))
+        return seen[k]
     for fid, r in g.auth.items():
         repo = g.funcs[fid]["repo"]
-        if r["status"] == "UNKNOWN" and not r.get("sub") and repo not in has_mech:
+        at = g.entries[fid].get("file") or g.funcs[fid]["file"]
+        if r["status"] == "UNKNOWN" and not r.get("sub") and not has_mech(repo, at):
             fn = g.funcs[fid]
-            ev = _ev("no-auth-mechanism", "레포 전체에서 인증 장치(보안 설정·필터·미들웨어·가드·인증 데코레이터·로그인 검사)를 찾지 못함 — "
+            where = f"이 서비스({det.sv.near(repo, at)})" if mech.get(repo) else "레포 전체"
+            ev = _ev("no-auth-mechanism", f"{where}에서 인증 장치(보안 설정·필터·미들웨어·가드·인증 데코레이터·로그인 검사)를 찾지 못함 — "
                                           "게이트웨이/외부 프록시가 인증하는지 확인", fn["file"], fn["line"], repo)
             g.auth[fid] = {"status": "UNKNOWN", "sub": "NONE", "decisive": ev, "evidence": [ev]}
         elif r["status"] == "UNKNOWN" and not r.get("sub") and (g.entries[fid].get("framework") or "") in _MODELED_FW:

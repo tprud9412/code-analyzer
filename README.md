@@ -30,8 +30,9 @@ sh install.sh
 sh run.sh ~/work/repos
 ```
 
-- `~/work/repos` 는 **레포 폴더들이 들어 있는 상위 폴더**다. 폴더 없이 `sh run.sh` 만 실행하면 화면의 "새 분석" 에서 고를 수 있다 (홈 폴더부터 탐색).
+- `~/work/repos` 는 **레포 폴더들이 들어 있는 상위 폴더**다(레포 하나를 골라도 된다). 폴더 없이 `sh run.sh` 만 실행하면 화면의 "새 분석" 에서 고를 수 있다 (홈 폴더부터 탐색).
 - 실행하면 기본 브라우저가 열린다. 안 열리면 터미널에 찍힌 `http://127.0.0.1:8800/?t=...` 주소를 그대로 연다. 토큰이 포함된 주소여야 접속된다.
+  PC 를 혼자 쓴다면 `sh run.sh --no-token` 으로 켜고 `http://127.0.0.1:8800` 만으로 열어도 된다. 다른 PC 와 다른 웹사이트는 이때도 막힌다(같은 PC 에 함께 로그인한 사용자만 열 수 있게 된다).
 - 포트 변경: `sh run.sh --port 8900 ~/work/repos`
 - 지난 결과만 보기: `sh run.sh --load <분석 id>`
 - 종료: 터미널에서 `Ctrl+C`.
@@ -65,6 +66,7 @@ sh install.sh                                   # macOS / Linux
 .venv/bin/python tests/rules_test.py            # 룰 단위 테스트
 .venv/bin/python tests/review_pack_test.py      # 검토 팩 (skills/ — 표준 라이브러리만 쓴다. find_sinks_test · find_checks_test · skills_test 도 같다)
 .venv/bin/python tests/gui_test.py              # 대시보드 화면 시험 (Edge/Chrome 필요. 화면·AI·GitLab 연결을 이 PC 안의 가짜 서버로 실제로 눌러 본다)
+for t in tests/*_test.py; do case $t in *gui_test*) ;; *) .venv/bin/python $t || echo "실패: $t";; esac; done   # 화면 시험만 빼고 전부 (차례로 10분쯤)
 ```
 ```powershell
 .\install.ps1                                   # Windows
@@ -132,7 +134,7 @@ sh run.sh ~/work/repos        # 시작하면서 바로 분석
 # 같은 동작: .venv/bin/python cli.py serve ~/work/repos
 ```
 
-- `127.0.0.1` 에만 바인딩되고, 콘솔에 출력되는 토큰 URL 로 접속해야 한다 (다른 PC/다른 사이트에서 접근 불가).
+- `127.0.0.1` 에만 바인딩되고, 콘솔에 출력되는 토큰 URL 로 접속해야 한다 (다른 PC/다른 사이트에서 접근 불가). 토큰을 쓰지 않으려면 `--no-token`.
 - 분석 결과는 `output/runs/<id>/`에 저장되고, "지난 분석"에서 다시 불러올 수 있다.
 - 파싱 결과는 `output/cache/`에 레포별로 캐시된다 (git 커밋 또는 파일 변경 기준). 바뀐 레포만 다시 파싱한다.
 
@@ -183,7 +185,8 @@ GitLab 옵션: `--archived`(보관된 프로젝트도), `--ca-file 사내CA.pem`
 
 레포 인식: `.git` 이 있거나 빌드 파일(pom.xml, package.json, composer.json, requirements.txt …)이 있는 폴더,
 그리고 그 형제 폴더(SQL 만 있는 레포, 설정만 있는 레포 등). zip 으로 받은 폴더도 된다.
-명령줄에서는 레포 하나가 아니라 **레포들이 들어 있는 상위 폴더**를 지정한다(대시보드는 레포 하나를 골라도 된다).
+**레포들이 들어 있는 상위 폴더**를 지정하고, 레포 하나만 볼 때는 그 레포 폴더를 바로 지정해도 된다(명령줄·대시보드 모두).
+같은 소스면 git 으로 받았든 zip 으로 받았든 결과가 같다. 레포 밖에 따로 놓인 소스 파일이 있으면 분석하지 않는다고 알려 준다.
 
 ### 2-1) 모바일 앱 파일 분석 (.apk .xapk .aab .ipa)
 

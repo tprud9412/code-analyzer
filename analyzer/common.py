@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import unicodedata
 from pathlib import Path
 from typing import Iterator
 
@@ -52,16 +54,40 @@ def dumps_line(obj) -> str:
 SKIP_DIRS = {
     ".git", "node_modules", "vendor", ".gradle", ".idea", ".vscode", "__pycache__", ".venv", "venv", ".next", ".nuxt",
     "bower_components", "jspm_packages", ".terraform", ".tox", ".mypy_cache", ".pytest_cache", "site-packages",
+    "__MACOSX",          # 맥에서 만든 zip 에 딸려 오는 찌꺼기
 }
+MAC = sys.platform == "darwin"
+
+
+def pool(workers: int):
+    """레포를 나눠 읽는 일꾼 프로세스들.
+    - 리눅스의 기본 방식(fork)은 대시보드처럼 스레드가 도는 프로그램을 통째로 베끼다가 잠긴 채로 굳을 수 있다 → 맥·윈도우와 같은 spawn.
+    - Windows 는 61개를 넘기면 시작도 못 한다 (코어가 많은 서버에서 기본값으로 돌려도 걸린다)."""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    return ProcessPoolExecutor(max_workers=max(1, min(workers, 60)), mp_context=multiprocessing.get_context("spawn"))
 # 빌드 산출물 이름: 소스 패키지 안(src/main/java/.../build)에서는 제외하지 않는다
 BUILD_DIRS = {"target", "build", "dist", "out", "coverage", "bin", "obj", ".output", "storybook-static"}
 _SRC_MARK = re.compile(r"(^|/)(src/(main|test)/(java|kotlin|resources|webapp)|app/|lib/|pkg/)")
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 
+def nfc(name: str) -> str:
+    """맥은 한글 이름을 풀어쓴 꼴(ㅈㅜㅁㅜㄴ)로 돌려줄 때가 있다. 화면에는 같아 보여도 입력한 글자와 달라 검색·필터·비교가 어긋난다 → 합친 꼴로.
+    맥의 파일 시스템은 두 꼴을 같은 이름으로 열어 준다. 다른 운영체제에서는 서로 다른 파일이라 건드리지 않는다"""
+    return unicodedata.normalize("NFC", name) if MAC and not name.isascii() else name
+
+
+def walk(root):
+    """os.walk 와 같다. 이름은 nfc 로 맞추고, 맥이 남기는 ._이름 파일(원래 파일이 아니다)은 뺀다"""
+    for d, dirs, files in os.walk(root):
+        dirs[:] = map(nfc, dirs)
+        yield d, dirs, [nfc(f) for f in files if not f.startswith("._")]
+
+
 def walk_files(root: Path) -> Iterator[Path]:
     root = Path(root)
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in walk(root):
         rel = Path(dirpath).relative_to(root).as_posix() if Path(dirpath) != root else ""
         in_src = bool(_SRC_MARK.search(rel + "/")) if rel else False
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (in_src or d not in BUILD_DIRS)]

@@ -5,6 +5,8 @@ import io
 import os
 import subprocess
 import sys
+import threading
+import time
 import tmpdir
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -174,6 +176,47 @@ def t_paths():
         assert not x["ok"] and "경로" in x["error"], (bad, x)
     git("init", "-q", str(TD / "pt_repo"))
     assert "그 자체로 git" in get(gl, "pt_repo")["stop"]
+
+
+def t_dest():
+    """받을 폴더: 여럿을 한꺼번에 받을 때 다른 작업이 폴더를 만드는 순간에 걸려도 멀쩡한 프로젝트를 거절하지 않는다 (예전에는 20번에 한 번꼴로 거절했다)"""
+    bad, n, end = [], 0, time.time() + 2.5
+    while time.time() < end:
+        root, n, go = TD / "race" / f"받은 소스{n}", n + 1, threading.Barrier(6)
+
+        def one(i):
+            go.wait()
+            try:
+                d = fetch._dest(root, f"team/p{i}")
+                d.mkdir(parents=True, exist_ok=True)
+            except fetch.FetchError as e:
+                bad.append(str(e))
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(6)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    assert not bad, f"{n * 6}번 중 {len(bad)}번 거절: {bad[0]}"
+
+    def link(src, to):
+        src.parent.mkdir(parents=True, exist_ok=True)
+        to.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(to), str(src))
+        else:
+            src.symlink_to(to, target_is_directory=True)
+    root = TD / "ln" / "dest"
+    link(root / "team", TD / "ln" / "밖")
+    link(root / "grp" / "deep", TD / "ln" / "밖2")
+    link(root / "in", root / "실제")
+    for p in ("team/a", "team", "grp/deep/a", "grp/deep"):
+        try:
+            fetch._dest(root, p)
+            raise AssertionError(f"받을 폴더 밖에 쓴다: {p}")
+        except fetch.FetchError as e:
+            assert "밖을 가리키는" in str(e), e
+    assert fetch._dest(root, "in/a") and fetch._dest(root, "grp/b")
+    link(TD / "ln" / "바로가기", root)
+    assert fetch._dest(TD / "ln" / "바로가기", "grp/b") == root.resolve() / "grp" / "b", "받을 폴더 자체가 링크인 것은 괜찮다"
 
 
 def t_server_trouble():

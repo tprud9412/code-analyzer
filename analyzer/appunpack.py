@@ -16,6 +16,7 @@ import plistlib
 import shutil
 import struct
 import subprocess
+import sys
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -427,7 +428,9 @@ def find_jadx() -> str:
 def fetch_jadx(log=print) -> str:
     """jadx 공식 배포본을 ~/.code-analyzer/tools/jadx 에 받는다 (GitHub 릴리스). → 실행 파일 경로"""
     req = urllib.request.Request(JADX_RELEASE_API, headers={"User-Agent": "code-analyzer", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    from . import net
+    ctx = net.context()
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
         rel = json.load(r)
     asset = next((a for a in rel.get("assets") or [] if a["name"].startswith("jadx-") and a["name"].endswith(".zip")
                   and "gui" not in a["name"]), None)
@@ -439,7 +442,7 @@ def fetch_jadx(log=print) -> str:
     TOOLS.mkdir(parents=True, exist_ok=True)
     zp = TOOLS / asset["name"]
     log(f"[app] jadx {rel.get('tag_name')} 내려받는 중 ({asset.get('size', 0) // 1_000_000}MB) …")
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "code-analyzer"}), timeout=600) as r, open(zp, "wb") as fh:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "code-analyzer"}), timeout=600, context=ctx) as r, open(zp, "wb") as fh:
         shutil.copyfileobj(r, fh, 1024 * 1024)
     dest = TOOLS / "jadx"
     if dest.exists():
@@ -456,6 +459,30 @@ def fetch_jadx(log=print) -> str:
     if not got:
         raise UnpackError("jadx 를 받았지만 실행 파일을 찾지 못했습니다")
     return got
+
+
+BREW = ("/opt/homebrew/opt", "/usr/local/opt")
+
+
+def java_env() -> dict | None:
+    """jadx 를 부를 때 더할 환경변수. 자바가 없으면 None.
+    맥의 /usr/bin/java 는 자바가 없어도 늘 있는 껍데기이고, Homebrew 로 깐 자바는 거기에 이어지지 않는다 → 직접 찾아 JAVA_HOME 으로 넘긴다"""
+    if os.environ.get("JAVA_HOME"):
+        return {}
+    java = shutil.which("java")
+    if sys.platform != "darwin":
+        return {} if java else None
+    try:
+        r = subprocess.run(["/usr/libexec/java_home", "-v", "11+"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and (Path(r.stdout.strip()) / "bin" / "java").is_file():
+            return {"JAVA_HOME": r.stdout.strip()}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for base in BREW:
+        for d in sorted(Path(base).glob("openjdk*"), reverse=True):
+            if (d / "bin" / "java").is_file():
+                return {"JAVA_HOME": str(d)}
+    return {} if java and java != "/usr/bin/java" else None
 
 
 def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 7200, log=print, deobf: bool = False, extra=(),
@@ -482,7 +509,7 @@ def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 
     cmd += [str(x) for x in extra]
     if os.name == "nt" and jadx.lower().endswith(".bat"):
         cmd = ["cmd", "/c"] + cmd
-    env = dict(os.environ)
+    env = {**os.environ, **(java_env() or {})}
     env.setdefault("JAVA_OPTS", f"-Xmx{max(1024, heap_mb)}m")        # 사용자가 JAVA_OPTS 를 정했으면 그것을 따른다
     try:
         dest.mkdir(parents=True, exist_ok=True)
@@ -516,11 +543,22 @@ def ram_mb(free: bool = False) -> int:
             m.dwLength = ctypes.sizeof(MS)
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
                 return int((m.ullAvailPhys if free else m.ullTotalPhys) // (1024 * 1024))
+        elif free and sys.platform == "darwin":         # 맥에는 SC_AVPHYS_PAGES 가 없다
+            t = subprocess.run(["/usr/bin/vm_stat"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5).stdout
+            return vm_stat_free(t) // (1024 * 1024)
         else:
             return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES" if free else "SC_PHYS_PAGES") // (1024 * 1024))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, IndexError, AttributeError, subprocess.SubprocessError):
         pass
     return 8192
+
+
+def vm_stat_free(text: str) -> int:
+    """vm_stat 출력 → 지금 쓸 수 있는 바이트 (빈 것 + 바로 비울 수 있는 것)"""
+    head, *rows = text.strip().splitlines()
+    size = int(head.split("page size of ")[1].split()[0])
+    got = {k.strip(): int(v.strip().rstrip(".")) for k, _, v in (r.partition(":") for r in rows) if v.strip().rstrip(".").isdigit()}
+    return size * sum(got[f"Pages {k}"] for k in ("free", "inactive", "speculative") if f"Pages {k}" in got)
 
 
 def jadx_heap_mb(apk: Path) -> tuple[int, int]:
@@ -1018,8 +1056,8 @@ def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, lo
             jadx = fetch_jadx(log)
         if not jadx:
             raise UnpackError("jadx 가 없습니다. `--get-tools` 를 붙이면 받아 옵니다 (또는 PATH 에 jadx 를 두거나 환경변수 JADX 로 지정).")
-        if not shutil.which("java") and not os.environ.get("JAVA_HOME"):
-            raise UnpackError("Java(11 이상)가 없습니다 — jadx 실행에 필요합니다.")
+        if java_env() is None:
+            raise UnpackError("Java(11 이상)가 없습니다 — jadx 실행에 필요합니다." + (" 터미널에서 brew install openjdk 로 설치할 수 있습니다." if sys.platform == "darwin" else ""))
         info = unpack_bundle(path, dest, jadx, workers, log) if kind == "bundle" else unpack_apk(path, dest, jadx, workers, log)
         if kind == "aab":
             info["kind"] = "aab"

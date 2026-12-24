@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from pathlib import PurePosixPath
 
 from ..common import read_source
+from .modules import services
 
 _VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
           "all": "ANY", "any": "ANY", "route": "ANY", "websocket": "WS", "ws": "WS"}
@@ -30,6 +30,12 @@ def apply(g) -> None:
         except Exception as ex:  # noqa: BLE001  (한 프레임워크 규칙 실패가 전체 분석을 막지 않게)
             print(f"[frameworks] {step.__name__} 건너뜀: {ex}")
 
+
+
+def next_root(sv, repo: str, file: str) -> str:
+    """Next.js 가 middleware.ts(16 부터 proxy.ts)를 찾는 폴더 = app·pages 폴더가 놓인 자리. src/app 을 쓰면 src 이고, 맨 위에 둔 것은 실행되지 않는다"""
+    mod = sv.near(repo, file)
+    return f"{mod}/src".lstrip("/") if file[len(mod):].lstrip("/").startswith("src/") else mod
 
 
 def _last_ident(text: str) -> str:
@@ -432,17 +438,24 @@ class _Fw:
         exit_rx = re.compile(r"(?i)\b40[13]\b|unauthori[sz]ed|unauthenticated|HTTPUnauthorized|HTTPForbidden|forbidden|"
                              r"StatusUnauthorized|StatusForbidden|redirect\([^)]*['\"`]/(login|signin|auth)|halt\s*\(?\s*40[13]|"
                              r"NotAuthorized|AccessDenied|PermissionDenied")
+        sv = services(g)
         for (repo, file), fns in list(self.by_file.items()):
             ents = by_repo.get(repo) or []
             if not ents:
                 continue
             text = self.text(repo, file)
-            if re.match(r"^(src/)?middleware\.(js|ts|mjs)$", file) and re.search(r"(?i)next-auth|auth|token|session|clerk|redirect", text):
-                mm = re.search(r"matcher\s*:\s*(\[[^\]]*\]|['\"][^'\"]+['\"])", text)
-                pats = [re.sub(r"/:\w+[*+]|\(\.\*\)", "/**", p) for p in re.findall(r"['\"]([^'\"]+)['\"]", mm.group(1))] if mm else ["/**"]
-                for e in ents:
-                    if e["framework"] in ("nextjs", "next") and any(path_match(p, e["path"]) for p in pats):
-                        self.note(e, f"next_auth_middleware({','.join(pats)[:40]})")
+            here, _, name = file.rpartition("/")
+            under = [e for e in ents if e["framework"] in ("nextjs", "next") and next_root(sv, repo, e["file"]) == here] if re.match(r"(middleware|proxy)\.(js|ts|mjs|cjs|mts)$", name) else []
+            if under or name.startswith(("middleware.", "proxy.")) and "next/server" in text:
+                ents = under
+                if re.search(r"(?i)auth|token|session|clerk|redirect", text):
+                    mm = re.search(r"matcher\s*:\s*(\[[^\]]*\]|['\"][^'\"]+['\"])", text)
+                    pats = [re.sub(r"/:\w+[*+]|\(\.\*\)", "/**", p) for p in re.findall(r"['\"]([^'\"]+)['\"]", mm.group(1))] if mm else ["/**"]
+                    for e in ents:
+                        if any(path_match(p, e["path"]) for p in pats):
+                            self.note(e, f"next_auth_middleware({','.join(pats)[:40]})")
+            else:
+                ents = [e for e in ents if sv.same(repo, file, e["file"])]
             hookish_file = re.search(r"(^|/)(hooks\.server\.(js|ts)|server/middleware/|middleware\.(js|ts|py|go)$|middlewares?/)", file)
             for f in fns:
                 if f["id"] in g.entries:

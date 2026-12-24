@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -26,7 +25,7 @@ LIMIT = ("ratelimit", "rate_limit", "rate-limit", "throttl", "limiter", "limit_r
 LOCK = ("for update", "select_for_update", "with_for_update", "lockforupdate", "pessimistic", "optimisticlock", "@version", "redlock", "advisory_lock",
         "setnx", "synchronized", "idempoten", "on conflict", "uniqueconstraint", "unique_together", "->unique(", "unique=true", "unique index")
 CONF_EXT = (".yml", ".yaml", ".conf", ".toml", ".xml", ".properties", ".php", ".py", ".go", ".java", ".kt", ".ts", ".js", ".rb", ".cs", ".sql", ".prisma")
-SKIP_DIR = ("node_modules", "vendor", "dist", ".git", "locales", "lang", "i18n", "docs", "changelog")
+SKIP_DIR = ("node_modules", "vendor", "dist", ".git", "__macosx", "locales", "lang", "i18n", "docs", "changelog")
 PROXY = ("trustedprox", "trusted_prox", "trusted-prox", "trust proxy", "trustproxy", "trust_proxy", "proxy_set_header", "set_real_ip", "proxyheaders", "remoteaddr",
          "remote_addr", "remoteaddress", "getremoteaddr", "forwardedheaders", "x-forwarded-user", "x-remote-user", "request_header", "requestheader set")
 MAX_LIMIT_LINES = 40
@@ -175,7 +174,7 @@ def make(root: Path, analysis: Path, out: Path | None, top: int = 15, batch_line
         r["file"] = src.resolve(r["file"], r["repo"]) or r["file"]
     rows = [r for r in rows if src.lines(r["file"]) and r["kind"] in kinds]
     files = []
-    for d, _dirs, names in os.walk(root):
+    for d, _dirs, names in RP.L.walk(root):
         _dirs[:] = [x for x in _dirs if x.lower() not in SKIP_DIR and not x.startswith(".")]
         files += [(Path(d) / n).relative_to(root).as_posix() for n in names]
     files.sort()

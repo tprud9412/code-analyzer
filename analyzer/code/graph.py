@@ -12,11 +12,11 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
-from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from ..common import expand_dotted, load_yaml_docs, parse_properties, read_source, read_text, walk_files
+from ..common import expand_dotted, load_yaml_docs, parse_properties, pool as common_pool, read_source, read_text, walk_files
 from ..gateway import scan_repo_routes
+from ..inventory import scan_repo
 from . import redos as _redos
 from . import sinks as S
 from ..repos import find_repos, repo_fingerprint  # noqa: F401
@@ -26,6 +26,7 @@ from .auth import detect_auth
 from .benign import html_literal
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
+from .modules import services
 
 CACHE_VERSION = "181"
 COMMON_NAMES = {
@@ -291,7 +292,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
 def extract_all(root: Path, repos: list[Path], cache_dir: Path, workers: int) -> list[Path]:
     print(f"[analyze] {len(repos)}개 레포 추출 (캐시: {cache_dir})")
     out = []
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    with common_pool(workers) as pool:
         futs = [pool.submit(extract_repo, str(r), str(root), str(cache_dir)) for r in repos]
         for i, fut in enumerate(futs, 1):
             try:
@@ -703,8 +704,16 @@ class Graph:
     def funcs_in_repo(self, repo: str) -> list:
         return self._func_index("repo").get(repo, [])
 
-    def role(self, repo: str) -> str:
-        return self.inventory.get(repo, {}).get("role", "")
+    def role(self, repo: str, file: str = "") -> str:
+        """레포의 역할. 서버와 화면이 한 저장소에 있으면 file 이 든 모듈이 화면인지 따로 본다 (브라우저에서만 도는 코드를 서버 코드로 보지 않게)"""
+        r = self.inventory.get(repo, {}).get("role", "")
+        if r == "frontend" or not file.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs", ".vue", ".svelte")):
+            return r
+        mod = services(self).near(repo, file)
+        cache = self.__dict__.setdefault("_mod_role", {})
+        if mod and (repo, mod) not in cache:
+            cache[(repo, mod)] = scan_repo(self.root / repo / mod, self.root, False)["role"]
+        return "frontend" if mod and cache[(repo, mod)] == "frontend" else r
 
     def _add_edge(self, src: str, dst: str, etype: str, **ev) -> dict:
         e = {"src": src, "dst": dst, "type": etype, **ev}
@@ -1920,7 +1929,7 @@ class Graph:
             for t in tgt:
                 self._add_edge(call["caller"], t, "http", call_idx=idx, file=caller["file"], line=call["line"],
                                code=call["code"], confidence=conf, reason=reason, repo=caller["repo"],
-                               http_path=path, frontend=self.role(caller["repo"]) == "frontend")
+                               http_path=path, frontend=self.role(caller["repo"], caller["file"]) == "frontend")
                 n += 1
         print(f"[graph] 서비스 간 HTTP 엣지 {n}개")
 
@@ -2196,7 +2205,7 @@ class Graph:
             fn = self.funcs.get(call["caller"])
             if fn is None:
                 continue
-            role = self.role(fn["repo"])
+            role = self.role(fn["repo"], fn["file"])
             client_file = role == "frontend" and not self._SERVER_FILE.search(fn["file"])
             if fn["file"].endswith((".test.ts", ".test.js", ".spec.ts", ".spec.js")) or "/src/test/" in "/" + fn["file"] \
                     or re.search(r"(^|/)tests?/", fn["file"]) and fn["lang"] != "php":
@@ -2245,7 +2254,7 @@ class Graph:
                         continue
                 if r.get("fnctx") and not S._rx(r["fnctx"]).search(call["code"] + " " + fn["name"] + " " + (fn.get("cls") or ""))                         and not self._ctx_later_use(fn, call, r["fnctx"]):
                     continue                    # 호출 줄·함수/클래스 이름에 해당 맥락이 있을 때만 (예: 보안 값 생성)
-                if r.get("if_repo") and not self._repo_build_match(fn["repo"], r["if_repo"]):
+                if r.get("if_repo") and not self._repo_build_match(fn["repo"], fn["file"], r["if_repo"]):
                     continue
                 if r.get("if_file"):
                     key = (fn["repo"], fn["file"])
@@ -4018,7 +4027,7 @@ class Graph:
             if not caller or not call["args"]:
                 continue
             t = targets.get((caller["repo"], call["name"]))
-            if not t or t["id"] == caller["id"]:
+            if not t or t["id"] == caller["id"] or S.family(t["lang"]) != S.family(caller["lang"]):
                 continue
             k = (caller["id"], call["line"], "XXE")
             if k in seen_line:
@@ -4339,21 +4348,24 @@ class Graph:
         del lines
         return False
 
-    def _repo_build_match(self, repo: str, pat: str) -> bool:
-        cache = getattr(self, "_build_txt", None)
-        if cache is None:
-            cache = self._build_txt = {}
-        if repo not in cache:
-            txt = []
-            rp = self.root / repo
-            for name in ("pom.xml", "build.gradle", "build.gradle.kts", "gradle/libs.versions.toml"):
-                for p in [rp / name] + list(rp.glob("*/" + name))[:20]:
-                    try:
-                        txt.append(read_source(p)[:400000])
-                    except OSError:
-                        pass
-            cache[repo] = "\n".join(txt)
-        return bool(re.search(pat, cache[repo]))
+    def _repo_build_match(self, repo: str, file: str, pat: str) -> bool:
+        """이 파일의 서비스가 쓰는 라이브러리·버전인가. 파일이 든 모듈부터 맨 위까지의 빌드 파일을 보고,
+        맨 위에도 빌드 파일이 있으면(모듈이 여럿인 한 서비스) 바로 아래 모듈들의 것도 함께 본다"""
+        cache = self.__dict__.setdefault("_build_txt", {})
+        mod = services(self).near(repo, file)
+        if (repo, mod) not in cache:
+            rp, txt = self.root / repo, []
+            names = ("pom.xml", "build.gradle", "build.gradle.kts", "gradle/libs.versions.toml")
+            dirs = [rp / mod, *(rp / x for x in Path(mod).parents)] if mod else [rp]
+            if not mod or any((rp / n).is_file() for n in names[:3]):
+                dirs += [p.parent for n in names[:3] for p in list(rp.glob("*/" + n))[:20]]
+            for p in dict.fromkeys(d / n for d in dirs for n in names):
+                try:
+                    txt.append(read_source(p)[:400000])
+                except OSError:
+                    pass
+            cache[(repo, mod)] = "\n".join(txt)
+        return bool(re.search(pat, cache[(repo, mod)]))
 
     def _return_sinks(self, seen_line: set) -> None:
         """반환값 sink: Spring "redirect:"+x / 뷰 이름 조립, HTML 문자열을 직접 반환하는 핸들러 (XSS)"""

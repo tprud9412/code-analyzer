@@ -1,6 +1,7 @@
 """대시보드의 '소스' 메뉴: 분석한 폴더 전체를 편집기처럼 본다 (폴더 트리 · 파일 · 전체 검색 · 정의로 이동 · 사용처).
 
 분석에서 뺀 파일(라이브러리·설정·문서)도 보여 준다. 읽기만 하고, 분석한 폴더(root) 밖의 파일은 열지 않는다.
+레포 하나만 골라 분석했으면 root 는 그 상위 폴더이므로 고른 레포(only)만 보인다.
 정의·사용처는 먼저 분석기의 호출 관계로 찾고, 없으면 이름이 같은 함수·클래스와 글자 일치로 찾는다 (어느 쪽인지 화면에 적는다).
 """
 from __future__ import annotations
@@ -11,9 +12,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .common import decode
+from .common import decode, nfc, walk
 
-HIDE = {".git", ".svn", ".hg", "__pycache__"}
+HIDE = {".git", ".svn", ".hg", "__pycache__", "__MACOSX", ".DS_Store"}
 MAX_FILE = 4 * 1024 * 1024
 MAX_FILES = 300_000
 KEEP_BYTES = 256 * 1024 * 1024      # 검색용으로 메모리에 담아 두는 양 (두 번째 검색부터 디스크를 읽지 않는다)
@@ -56,8 +57,8 @@ def renamed(lines: list[str]) -> dict[int, str]:
 
 
 class SourceView:
-    def __init__(self, root: Path, g, candidates=()):
-        self.root, self.g = Path(root).resolve(), g
+    def __init__(self, root: Path, g, candidates=(), only: str = ""):
+        self.root, self.g, self.only = Path(root).resolve(), g, only
         self.by_file: dict[str, list] = {}
         self.by_name: dict[str, list] = {}
         self.classes: dict[str, list] = {}
@@ -97,6 +98,8 @@ class SourceView:
         p = (self.root / self._norm(rel)).resolve() if ".." not in rel.replace("\\", "/").split("/") else None
         if p is None or p != self.root and self.root not in p.parents:
             raise ValueError("허용되지 않은 경로")
+        if self.only and p != self.root and p != (one := (self.root / self.only).resolve()) and one not in p.parents:
+            raise ValueError("분석한 레포 밖입니다")
         return p
 
     def split(self, rel: str) -> tuple[str, str]:
@@ -116,10 +119,10 @@ class SourceView:
         base, dirs, files = self._norm(rel), [], []
         with os.scandir(d) as it:
             for e in it:
-                if e.name in HIDE:
+                if e.name in HIDE or e.name.startswith("._") or self.only and d == self.root and nfc(e.name) != self.only:
                     continue
                 try:
-                    (dirs if e.is_dir() else files).append(e.name)
+                    (dirs if e.is_dir() else files).append(nfc(e.name))
                 except OSError:
                     continue
         pre = base + "/" if base else ""
@@ -135,10 +138,10 @@ class SourceView:
     def files(self) -> list[str]:
         if self._files is None:
             out = []
-            for dp, dn, fn in os.walk(self.root):
+            for dp, dn, fn in walk(self.root / self.only):
                 dn[:] = sorted(x for x in dn if x not in HIDE)
                 rel = Path(dp).relative_to(self.root).as_posix()
-                out += [(n if rel == "." else rel + "/" + n) for n in sorted(fn)]
+                out += [(n if rel == "." else rel + "/" + n) for n in sorted(fn) if n != ".DS_Store"]
                 if len(out) >= MAX_FILES:
                     self.partial = True
                     break

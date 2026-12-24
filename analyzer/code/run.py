@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .. import inventory as inv_mod
 from . import sinks as S
-from ..repos import find_repos
+from .. import repos as R
 from .graph import Graph, extract_all
 from .report import build_report, write_findings
 from .trace import Tracer, trace_all
@@ -27,6 +27,17 @@ def _inventory(root: Path, out: Path, workers: int, repos: list[Path] | None = N
     return {r["repo"]: r for r in json.loads((out / "inventory.json").read_text(encoding="utf-8"))}
 
 
+def pick_repos(root: Path, only: str | None) -> list[Path]:
+    """분석할 레포들. 고를 것이 없으면 이유를 알리고 멈춘다"""
+    repos = R.select(root, only)
+    if not repos or repos == [root]:
+        raise SystemExit(f"분석할 레포를 찾지 못했습니다: {root}" + (f" (레포 필터 '{only}' 에 맞는 것이 없습니다)" if only else ""))
+    print(f"[analyze] 대상 폴더 {root} / 레포 {len(repos)}개" + (f" ({repos[0].name})" if len(repos) == 1 else ""))
+    if not only and (rest := R.outside(root, repos)):
+        print(f"[주의] 레포 밖에 따로 놓인 소스 파일 {len(rest)}개는 분석하지 않습니다: {', '.join(rest[:5])}{' …' if len(rest) > 5 else ''}")
+    return repos
+
+
 def _build(root: Path, out: Path, workers: int, only: str | None,
            cache_dir: Path | None = None) -> tuple[Graph, dict]:
     S.load_custom_rules(RULES_DIR)
@@ -35,15 +46,7 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
     RV.apply_sanitizers()        # 승인된 프로젝트 고유 검증 함수
     if not root.is_dir():
         raise SystemExit(f"폴더가 없습니다: {root}")
-    repos = find_repos(root)
-    if repos == [root]:
-        raise SystemExit(f"레포 하나를 지정했습니다. 상위 폴더를 지정하세요: {root.parent}")
-    if only:
-        rx = re.compile(only)
-        repos = [r for r in repos if rx.search(r.relative_to(root).as_posix())]
-    if not repos:
-        raise SystemExit(f"분석할 레포를 찾지 못했습니다: {root}")
-    print(f"[analyze] 대상 폴더 {root} / 레포 {len(repos)}개")
+    repos = pick_repos(root, only)
     inventory = _inventory(root, out, workers, repos)
     caches = extract_all(root, repos, cache_dir or (out / "cache"), workers)
     from . import gsnap
@@ -109,7 +112,7 @@ def _watchdog_stop(stop) -> None:
 
 def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
             cache_dir: Path | None = None) -> None:
-    root = root.resolve()
+    root, only = R.single(root, only)           # 레포 하나를 줬으면 상위 폴더 + 그 레포만
     out.mkdir(parents=True, exist_ok=True)
     from .. import history
     meta = history.run_meta(root, only)
@@ -132,9 +135,9 @@ def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
 
 
 def trace(root: Path, out: Path, locations: list[str], workers: int = 4, cache_dir: Path | None = None) -> None:
-    """locations: 'repo/path/File.java:123' 형식. 레포 경로는 --root 기준."""
-    root = root.resolve()
-    g, inventory = _build(root, out, workers, None, cache_dir)
+    """locations: 'repo/path/File.java:123' 형식. 레포 경로는 --root 기준. 레포 하나를 줬으면 그 안의 경로만 적어도 된다"""
+    root, only = R.single(root)
+    g, inventory = _build(root, out, workers, only, cache_dir)
     t = Tracer(g)
     repos = sorted({f["repo"] for f in g.funcs.values()}, key=len, reverse=True)
     results = []
@@ -145,7 +148,9 @@ def trace(root: Path, out: Path, locations: list[str], workers: int = 4, cache_d
             continue
         path, line = m.group(1), int(m.group(2))
         repo = next((r for r in repos if path.startswith(r + "/")), None)
-        if repo is None:
+        if repo is None and (repo := R.one(only)):
+            path = repo + "/" + path
+        if not repo:
             print(f"[trace] 레포를 찾지 못함: {path}")
             continue
         r = t.trace_location(repo, path[len(repo) + 1:], line)

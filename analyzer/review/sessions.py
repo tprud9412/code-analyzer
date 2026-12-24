@@ -21,6 +21,7 @@ from pathlib import Path
 
 from .. import history
 from ..common import read_source
+from ..repos import one
 from . import plain, settle
 
 MAX_FILE = 8 * 1024 * 1024
@@ -233,8 +234,12 @@ def _known(state) -> dict:
 
 
 def _same_source(rec: dict, state) -> bool:
-    return bool(rec.get("run_id") and rec["run_id"] == state.run_id or
-                rec.get("root") and state.root and str(Path(state.root).resolve()).lower() == rec["root"].lower())
+    if rec.get("run_id") and rec["run_id"] == state.run_id:
+        return True
+    if not rec.get("root") or not state.root:
+        return False
+    base = Path(state.root).resolve()           # 레포 하나를 골라 분석했으면 root 는 그 상위 폴더이고, 스킬에는 고른 폴더를 그대로 준다
+    return rec["root"].lower() in {str(base).lower(), str(base / one(getattr(state, "only", None))).lower()}
 
 
 def sync(state) -> str:
@@ -330,6 +335,8 @@ def _excerpt(root: str, file: str, line: int) -> list | None:
     base = Path(root).resolve()
     try:
         p = (base / file).resolve()
+        if not p.is_file() and file.startswith(base.name + "/"):        # 소스 폴더로 레포 하나를 줬는데 답에는 레포 이름부터 적혀 있다
+            p = (base / file[len(base.name) + 1:]).resolve()
         if not p.is_relative_to(base) or not p.is_file() or p.stat().st_size > 3 * 1024 * 1024:
             return None
         ls = read_source(p).splitlines()

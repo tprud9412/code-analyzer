@@ -23,7 +23,7 @@ import skilllib as L  # noqa: E402
 
 EXT = {".go": "go", ".php": "php", ".java": "java", ".kt": "kotlin", ".js": "js", ".ts": "js", ".jsx": "js", ".tsx": "js", ".mjs": "js",
        ".py": "py", ".rb": "rb", ".cs": "cs", ".c": "c", ".h": "c", ".cc": "c", ".cpp": "c", ".hpp": "c", ".cxx": "c", ".hh": "c", ".hxx": "c"}
-SKIP_DIR = {"node_modules", "vendor", ".git", "dist", "build", "target", "__pycache__", "third_party", "thirdparty", "testdata",
+SKIP_DIR = {"node_modules", "vendor", ".git", "dist", "build", "target", "__pycache__", "__macosx", "third_party", "thirdparty", "testdata",
             "test", "tests", "__tests__", "spec", "examples", "example", "docs", "fixtures", "mocks", "e2e", "bench", "benchmarks"}
 CONTROL = ("if", "for", "while", "switch", "return", "catch", "else", "new", "throw", "do", "try", "foreach", "elseif", "await",
            "function", "case", "typeof", "sizeof", "super", "this")
@@ -161,7 +161,7 @@ def scan(root: Path, idx: dict) -> list:
     signals = idx["inv"]["signal"]
     keys = sorted(signals, key=len, reverse=True)
     out = []
-    for d, dirs, files in os.walk(root):
+    for d, dirs, files in L.walk(root):
         dirs[:] = [x for x in dirs if x.lower() not in SKIP_DIR and not x.startswith(".")]
         for f in files:
             lang = EXT.get(os.path.splitext(f)[1].lower())

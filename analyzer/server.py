@@ -1,7 +1,7 @@
 """로컬 전용 웹 대시보드.
 
-- 127.0.0.1 에만 바인딩하고, 실행 시 출력되는 토큰 URL 로 들어와야 쿠키가 발급된다.
-- Host 헤더를 검사해서 DNS rebinding 으로 다른 사이트가 접근하는 것을 막는다.
+- 127.0.0.1 에만 바인딩하고, 실행 시 출력되는 토큰 URL 로 들어와야 쿠키가 발급된다 (--no-token 이면 토큰 없이 연다).
+- 이 PC 의 브라우저로 연 다른 사이트도 127.0.0.1 로 요청을 보낼 수 있다. Host 헤더(DNS rebinding), 보낸 곳(Sec-Fetch-Site), 바꾸는 요청의 X-CPA 헤더로 막는다.
 - 분석 결과(콜 그래프 전체)를 메모리에 올려두고 검색/그래프/역추적을 API 로 제공한다.
 - 표준 라이브러리만 사용 (추가 설치 없음).
 """
@@ -24,6 +24,7 @@ from datetime import datetime
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .code import sinks as S
@@ -31,7 +32,7 @@ from .code.graph import Graph, extract_all
 from .code.report import SnippetStore, build_report
 from .code.trace import Tracer, trace_all
 from .common import find_lines, read_source
-from .repos import find_repos
+from . import repos as R
 from . import history, inventory as inv_mod, webtools as WT
 from .review import store as RV
 from .review import sessions as AIS
@@ -167,13 +168,8 @@ class State:
             print(f"[rules] 검증 함수 반영 실패: {e}")
         if not root.is_dir():
             raise SystemExit(f"폴더가 없습니다: {root}")
-        repos = find_repos(root)
-        if only:
-            rx = re.compile(only)
-            repos = [r for r in repos if rx.search(r.relative_to(root).as_posix())]
-        if not repos or repos == [root]:
-            raise SystemExit(f"분석할 레포를 찾지 못했습니다: {root} (레포들이 들어 있는 상위 폴더를 지정하세요)")
-        print(f"[analyze] 대상 {root} / 레포 {len(repos)}개")
+        from .code.run import pick_repos
+        repos = pick_repos(root, only)
         inv_mod.run_inventory(root, run_dir, self.workers, repos)
         inventory = {r["repo"]: r for r in json.loads((run_dir / "inventory.json").read_text(encoding="utf-8"))}
         caches = extract_all(root, repos, self.out / "cache", self.workers)
@@ -226,6 +222,8 @@ class State:
             runs.append({**{k: e.get(k) for k in ("id", "kind", "root", "only", "name", "created", "out", "state", "error", "summary", "loadable")},
                          "has_report": e["loadable"] and (Path(e["out"]) / "report.html").exists(), "resumable": False,
                          "has_log": (history.folder() / (e["id"] + ".log")).exists()})
+        for r in runs:                      # 레포 하나를 골랐으면 root 는 그 상위 폴더다. 화면에는 고른 폴더를 보인다
+            r["folder"] = str(Path(r["root"]) / R.one(r.get("only"))) if r.get("root") else ""
         return sorted(runs, key=lambda r: r.get("created") or 0, reverse=True)
 
     def unfinished_run(self, root: Path, only: str | None, run_id: str | None = None):
@@ -262,6 +260,8 @@ class State:
 
     def _analyze(self, root: Path, name: str, only: str | None, resume: bool, resume_id: str | None, aliases: str | None):
         from .code import run as run_mod
+        if not resume_id:
+            root, only = R.single(root, only)           # 레포 하나를 골랐다: 상위 폴더에서 그 레포만
         run_dir, meta = self.unfinished_run(root, only, resume_id) if (resume or resume_id) else (None, None)
         if run_dir is not None:
             run_id = run_dir.name
@@ -597,14 +597,22 @@ def _ls(path: str, files: str = "") -> dict:
         raise ValueError(f"폴더가 아닙니다: {p}")
     dirs, fl = [], []
     try:
-        for d in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+        inside = sorted(p.iterdir(), key=lambda x: x.name.lower())
+    except PermissionError as e:
+        raise ValueError(f"이 폴더를 볼 권한이 없습니다: {p}" + (
+            " (맥: 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더 에서 이 명령 창 앱을 허용하세요)" if sys.platform == "darwin" else "")) from e
+    for d in inside:
+        try:                        # 하나를 못 봐도(맥의 데스크탑·문서 폴더 권한 등) 나머지는 보여 준다
             if d.is_dir() and not d.name.startswith((".", "$")):
-                kind = "git" if (d / ".git").exists() else ""
+                try:
+                    kind = "git" if (d / ".git").exists() else ""
+                except OSError:
+                    kind = ""
                 dirs.append({"name": d.name, "path": str(d), "repo": kind})
             elif ext and d.suffix.lower() in ext:
                 fl.append({"name": d.name, "path": str(d), "size": d.stat().st_size})
-    except PermissionError:
-        pass
+        except OSError:
+            continue
     parent = str(p.parent) if p.parent != p else ""
     return {"path": str(p), "parent": parent, "dirs": dirs[:2000], "files": fl[:2000]}
 
@@ -625,6 +633,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -643,6 +652,8 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self, q) -> bool:
         if self.headers.get("Host", "") not in self.allowed_hosts:
             return False
+        if not self.token:              # --no-token: 이 PC 에서 주소를 직접 연 것과 우리 화면이 보낸 것만
+            return self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")
         c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
         return self._cookie() in c and secrets.compare_digest(c[self._cookie()].value, self.token)
 
@@ -668,6 +679,8 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if self.headers.get("Host", "") not in self.allowed_hosts:
             return self._send(403, b"forbidden host", "text/plain")
+        if not self.token and u.path == "/" and ("t" in q or self.headers.get("Sec-Fetch-Mode") == "navigate" and not self._authorized(q)):
+            return self._send(200, b'<!doctype html><meta http-equiv="refresh" content="0;url=/">', "text/html")      # 예전 주소, 다른 화면의 링크로 연 것
         if "t" in q:
             if secrets.compare_digest(q["t"], self.token):
                 return self._send(302, b"", "text/plain", {
@@ -784,11 +797,12 @@ class Handler(BaseHTTPRequestHandler):
             root = Path(q.get("path", ""))
             if not root.is_dir():
                 return self._err("폴더가 아닙니다")
-            repos = find_repos(root, with_kind=True)
+            repos = R.find_repos(root, with_kind=True)
             kinds = {}
             for _, k in repos:
                 kinds[k] = kinds.get(k, 0) + 1
-            return self._json({"count": len(repos), "kinds": kinds,
+            rest = R.outside(root, [p for p, _ in repos])
+            return self._json({"count": len(repos), "kinds": kinds, "outside": rest[:5], "outside_n": len(rest),
                                "repos": [{"path": p.relative_to(root).as_posix() if p != root else ".", "kind": k}
                                          for p, k in repos[:500]]})
         if path == "/api/runs":
@@ -942,10 +956,7 @@ class Handler(BaseHTTPRequestHandler):
                         re.compile(b["only"])
                     except re.error as e:
                         return self._err(f"레포 필터 정규식이 잘못됐습니다: {e}")
-                root = root.resolve()
-                only = b.get("only") or None
-                if not only and not rid and (root / ".git").exists() and root.parent != root:   # 레포 하나를 골랐다: 상위 폴더에서 그 레포만
-                    root, only = root.parent, f"^{re.escape(root.name)}$"
+                root, only = root.resolve(), b.get("only") or None
                 al = str(b.get("aliases") or "").strip().strip('"')
                 if al and not Path(al).expanduser().is_file():
                     return self._err(f"서비스 별칭 파일이 없습니다: {al}")
@@ -1063,7 +1074,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/reanalyze":
                 if st.root is None:
                     return self._err("로드된 분석이 없습니다", 409)
-                st.start_job("analyze", st.analyze, st.root, f"{st.root.name} 재분석", st.only, False, None, st.aliases, label="재분석")
+                st.start_job("analyze", st.analyze, st.root, f"{R.one(st.only) or st.root.name} 재분석", st.only, False, None, st.aliases, label="재분석")
                 return self._json({"ok": True})
             if u.path == "/api/trace":
                 if st.g is None:
@@ -1304,7 +1315,7 @@ class Handler(BaseHTTPRequestHandler):
         with st.lock:
             v = getattr(st, "srcview", None)
             if v is None or v.g is not st.g:
-                v = st.srcview = SourceView(st.root, st.g, st.candidates)
+                v = st.srcview = SourceView(st.root, st.g, st.candidates, R.one(st.only))
             elif v.n_cands != len(st.candidates):          # AI 가 후보를 더했다
                 v.set_candidates(st.candidates)
         p, name, line = q.get("path", ""), q.get("name", ""), int(q.get("line") or 0)
@@ -1456,24 +1467,25 @@ class LocalServer(ThreadingHTTPServer):
         import socket
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        TCPServer.server_bind(self)     # HTTPServer 의 것은 이 PC 의 이름을 DNS 에 물어보는데, 맥이나 사내망에서는 그것만으로 몇십 초를 멈춘다. 쓰지 않는 값이다
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
 
 def serve(out: Path, port: int, workers: int, open_browser: bool, root: Path | None = None,
-          load: str | None = None) -> None:
+          load: str | None = None, token: bool = True) -> None:
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     RV.set_dir(out / "review")
     state = State(out, workers)
     Handler.state = state
-    Handler.token = secrets.token_urlsafe(18)
+    Handler.token = secrets.token_urlsafe(18) if token else ""
     Handler.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     try:
         httpd = LocalServer(("127.0.0.1", port), Handler)
     except OSError as e:
         raise SystemExit(f"포트 {port} 를 열 수 없습니다 (이미 실행 중인 대시보드가 있거나 다른 프로그램이 사용 중): {e}\n"
                          f"  기존 창을 종료하거나 --port 로 다른 포트를 지정하세요.")
-    url = f"http://127.0.0.1:{port}/?t={Handler.token}"
+    url = f"http://127.0.0.1:{port}/" + (f"?t={Handler.token}" if token else "")
     print("=" * 70)
     print(" Code Path Analyzer 로컬 대시보드 (이 PC에서만 접속 가능)")
     print(f" 접속 URL: {url}")

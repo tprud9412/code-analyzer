@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -134,16 +135,30 @@ def run_meta(root: Path, only: str | None, name: str = "", run_id: str | None = 
     return {"run_id": rid, "root": str(root), "only": only, "name": name or (CURRENT.rec.get("name") if CURRENT else "") or "cli", "created": time.time()}
 
 
+def _age(pid: int) -> float | None:
+    """이 프로세스가 뜬 지 몇 초인가 (맥·리눅스). ps 의 etime 은 [[일-]시:]분:초. 알 수 없으면 None"""
+    try:
+        t = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5).stdout.strip()
+        days, _, rest = t.rpartition("-")
+        sec = 0
+        for x in rest.split(":"):
+            sec = sec * 60 + int(x)
+        return int(days or 0) * 86400 + sec
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def _alive(pid: int, created: float) -> bool:
     """그때 시작한 프로세스가 아직 도는가. 번호가 다른 프로그램에 다시 쓰였으면 아니다"""
     if os.name != "nt":
         try:
             os.kill(pid, 0)
-            return True
         except PermissionError:
-            return True
+            pass
         except OSError:
             return False
+        old = _age(pid)
+        return old is None or time.time() - old <= created + 5
     import ctypes
     from ctypes import wintypes
     k = ctypes.WinDLL("kernel32", use_last_error=True)

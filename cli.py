@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -24,7 +23,7 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:  # noqa: BLE001
         pass
 
-from analyzer import fetch, gateway, inventory  # noqa: E402
+from analyzer import fetch, gateway, inventory, repos  # noqa: E402
 
 
 def recorded(run, fn) -> None:
@@ -73,7 +72,7 @@ def main() -> None:
     add_scan(sub.add_parser("gateway", help="게이트웨이/Ingress/nginx 라우트 추출"))
     p = sub.add_parser("analyze", help="콜그래프 + sink 역추적 + report.html")
     add_scan(p)
-    p.add_argument("folder", nargs="?", type=Path, help="레포들이 들어 있는 폴더 (--root 대신)")
+    p.add_argument("folder", nargs="?", type=Path, help="레포들이 들어 있는 폴더, 또는 레포 하나 (--root 대신)")
     p.add_argument("--only", help="레포 경로 정규식 (일부만 분석)")
     p.add_argument("--name", default="", help="지난 분석 목록에 보일 이름 (기본: 폴더 이름)")
     p.add_argument("--baseline", type=Path, help="이전 회차 분석 결과 폴더: 끝나면 비교해 신규 취약점만 <out>/delta/ 에 따로 저장")
@@ -90,6 +89,7 @@ def main() -> None:
     p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
     p.add_argument("--load", help="시작하면서 불러올 지난 분석 id")
     p.add_argument("--no-browser", action="store_true", help="브라우저 자동 열기 안 함")
+    p.add_argument("--no-token", action="store_true", help="접근 토큰 없이 http://127.0.0.1:<포트> 로 연다 (이 PC 에 함께 로그인한 다른 사용자도 열 수 있게 된다)")
     p.add_argument("--aliases", type=Path, help="서비스 이름 → 레포 수동 매핑 YAML")
     p = sub.add_parser("trace", help="지정 위치(repo/file:line)를 sink로 보고 역추적")
     add_scan(p)
@@ -155,17 +155,20 @@ def main() -> None:
         return
     if args.cmd == "serve":
         from analyzer.server import serve
-        serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load)
+        serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load, not args.no_token)
         return
     root = (args.dest if args.cmd == "all" else (getattr(args, "folder", None) or getattr(args, "root", None)))
     only, picked = getattr(args, "only", None), None
     if args.cmd == "all":           # 받을 폴더에 예전에 받은 다른 그룹이 있어도 이번에 받은 것만 분석한다
         only, rest = fetch.only_regex(got, root)
         if rest:
-            from analyzer.repos import find_repos
-            picked = [r for r in find_repos(root.resolve()) if re.search(only, r.relative_to(root.resolve()).as_posix())]
+            picked = repos.select(root.resolve(), only)
             print(f"[주의] 받을 폴더에 이번에 받지 않은 레포 {len(rest)}개가 있어 빼고 분석합니다: {', '.join(rest[:5])}{' …' if len(rest) > 5 else ''} "
                   f"(함께 보려면 이 폴더를 '소스 폴더'로 분석하세요: {root})")
+    label = root.resolve().name if root else ""
+    if args.cmd in ("inventory", "gateway", "analyze"):         # 레포 하나를 줬다: 상위 폴더에서 그 레포만
+        root, only = repos.single(root, only)
+        picked = repos.select(root, only) if repos.one(only) else None
     if args.cmd in ("inventory", "all"):
         inventory.run_inventory(root.resolve(), args.out, args.workers, picked)
     if args.cmd in ("gateway", "all"):
@@ -173,7 +176,7 @@ def main() -> None:
     if args.cmd in ("analyze", "all"):
         from analyzer import history
         from analyzer.code.run import analyze
-        name = getattr(args, "name", "") or (f"GitLab {fetch.target(args.gitlab, args.group)[1]}" if args.cmd == "all" else root.resolve().name)
+        name = getattr(args, "name", "") or (f"GitLab {fetch.target(args.gitlab, args.group)[1]}" if args.cmd == "all" else label)
         recorded(history.start(args.cmd, args.out, root, only, name), lambda: analyze(root, args.out, args.workers, only))
         if getattr(args, "baseline", None):
             from analyzer.delta import write_delta

@@ -12,7 +12,6 @@ import io
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -335,7 +334,7 @@ def zip_all(st, tid: str) -> bytes | None:
 # ----------------------------------------------------------------------------- 그 밖
 def info(st) -> dict:
     from . import appunpack
-    return {"jadx": bool(appunpack.find_jadx()), "java": bool(shutil.which("java") or os.environ.get("JAVA_HOME")), "cpu": os.cpu_count() or 4,
+    return {"jadx": bool(appunpack.find_jadx()), "java": appunpack.java_env() is not None, "cpu": os.cpu_count() or 4,
             "workers": st.workers, "gitlab": os.environ.get("GITLAB_URL", ""), "group": os.environ.get("GITLAB_GROUP", ""),
             "has_token": bool(os.environ.get("GITLAB_TOKEN")), "ca_file": os.environ.get("GITLAB_CA_FILE", ""), "dest": str((HOME / "repos").resolve()), "labels": LABEL}
 

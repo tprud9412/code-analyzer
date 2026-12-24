@@ -31,6 +31,10 @@ def find() -> str | None:
             p = Path(os.environ.get(d) or "?") / n
             if p.is_file():
                 return str(p)
+    for n in ("Google Chrome", "Microsoft Edge", "Chromium"):           # 맥
+        for d in (Path("/Applications"), Path.home() / "Applications"):
+            if (p := d / f"{n}.app/Contents/MacOS/{n}").is_file():
+                return str(p)
     return next((p for p in map(shutil.which, ("microsoft-edge", "google-chrome", "chromium", "chromium-browser", "chrome")) if p), None)
 
 
@@ -141,7 +145,7 @@ class Browser:
         end = time.time() + sec
         while time.time() < end:
             f = next((x for x in self.down.glob(name) if x.suffix not in (".crdownload", ".tmp")), None)
-            if f and not list(self.down.glob("*.crdownload")):
+            if f and f.stat().st_size and not list(self.down.glob("*.crdownload")):          # 브라우저는 이름을 맡아 두려고 빈 파일부터 만든다
                 data = f.read_bytes()
                 f.unlink()
                 return data

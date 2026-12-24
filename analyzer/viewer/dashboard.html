@@ -250,11 +250,12 @@ input.f,select.f,textarea.f{width:100%;padding:6px 10px;border:1px solid var(--l
 .kv dt{color:var(--muted)} .kv dd{margin:0;word-break:break-word}
 .codebox{border:1px solid var(--line);border-radius:8px;background:var(--code-bg);overflow:auto;font-family:var(--mono);font-size:12px;margin:8px 0 14px}
 .codebox .ln{display:flex;white-space:pre}
-.codebox .ln span:first-child{flex:0 0 46px;text-align:right;padding-right:10px;color:var(--muted);user-select:none;border-right:1px solid var(--line);margin-right:8px}
+.codebox .ln span:first-child{flex:0 0 46px;text-align:right;padding-right:10px;color:var(--muted);-webkit-user-select:none;user-select:none;border-right:1px solid var(--line);margin-right:8px}
 .codebox .ln.hl{background:var(--hl);box-shadow:inset 3px 0 0 var(--hl-line)}
 .note{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12.5px}
 .note.warn{background:var(--orange-soft);border-color:transparent}
 .note.ok{background:var(--green-soft);border-color:transparent}
+#ascanres .note{min-height:70px}          /* 찾는 중 · 찾음 · 오류가 같은 높이: 아래의 '분석 시작' 버튼이 누르기 직전에 밀리지 않는다 */
 .empty{color:var(--muted);padding:40px 20px;text-align:center}
 .toolbar{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line);background:var(--panel);align-items:center;flex-wrap:wrap}
 table{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);font-size:12.5px}
@@ -272,7 +273,7 @@ details summary{cursor:pointer;color:var(--muted);margin:6px 0}
 .src{font-family:var(--mono);font-size:12px;overflow:auto;flex:1;background:var(--code-bg)}
 .src .ln{display:flex;white-space:pre;position:relative}
 .src .ln:hover{background:var(--panel2)}
-.src .ln .n{flex:0 0 52px;text-align:right;padding-right:10px;color:var(--muted);user-select:none;border-right:1px solid var(--line);margin-right:8px;cursor:pointer}
+.src .ln .n{flex:0 0 52px;text-align:right;padding-right:10px;color:var(--muted);-webkit-user-select:none;user-select:none;border-right:1px solid var(--line);margin-right:8px;cursor:pointer}
 .src .ln.focus{background:var(--hl);box-shadow:inset 3px 0 0 var(--hl-line)}
 .src .ln.sinkln{box-shadow:inset 3px 0 0 var(--red)}
 .src .ln.fnstart .c{font-weight:700}
@@ -326,10 +327,10 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 .cl{position:absolute;left:0;height:19px;line-height:19px;white-space:pre;min-width:100%;display:flex}
 .cl:hover{background:var(--panel2)}
 .cl.cur{background:var(--hl)}
-.cl .no{position:sticky;left:0;z-index:1;flex:0 0 64px;text-align:right;padding-right:12px;margin-right:10px;color:var(--muted);user-select:none;cursor:pointer;background:var(--code-bg);border-right:1px solid var(--line)}
+.cl .no{position:sticky;left:0;z-index:1;flex:0 0 64px;text-align:right;padding-right:12px;margin-right:10px;color:var(--muted);-webkit-user-select:none;user-select:none;cursor:pointer;background:var(--code-bg);border-right:1px solid var(--line)}
 .cl .no.mark{box-shadow:inset 4px 0 0 var(--orange);color:var(--orange);font-weight:700}
 .cl .no.sink{box-shadow:inset 4px 0 0 var(--red)}
-.cl .orig{color:var(--muted);font-style:italic;margin-left:24px;user-select:none}
+.cl .orig{color:var(--muted);font-style:italic;margin-left:24px;-webkit-user-select:none;user-select:none}
 .cl .orig b{color:var(--teal);font-weight:600}
 .tk-k{color:var(--purple)}.tk-s{color:var(--green)}.tk-c{color:var(--muted);font-style:italic}.tk-n{color:var(--orange)}.tk-t{color:var(--teal)}.tk-f{color:var(--blue)}.tk-a{color:var(--orange)}
 .occ{background:var(--accent-soft);outline:1px solid var(--accent);border-radius:2px}
@@ -882,6 +883,10 @@ function part(name){
   return PART_CACHE[name];
 }
 const LIVE = !STATIC;
+// 한글을 조합하는 중의 Enter 는 글자를 끝내는 것이지 보내기가 아니다. 사파리는 isComposing 이 이미 꺼진 채로 오고 229 로만 알 수 있다
+const isEnter = e => e.key === "Enter" && !e.isComposing && e.keyCode !== 229;
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent), keys = s => MAC ? s.replace(/Ctrl(?=<\/kbd>)/g, "⌘").replace(/Alt(?=<\/kbd>)/g, "⌥").replace(/Ctrl\+/g, "⌘") : s;     // 맥에서 Ctrl+클릭은 오른쪽 클릭이다
+document.querySelectorAll('[title*="Ctrl+"]').forEach(x => x.title = keys(x.title));
 
 const NET_OFF = "대시보드 서버에 연결되지 않습니다. 대시보드를 켠 명령 창이 꺼졌는지 확인하세요.", NET_OLD = "이 창의 접속이 끊겼습니다. 대시보드를 다시 켰다면 명령 창에 새로 나온 주소로 여세요.";
 const online = m => { const b = $("#offline"); b.hidden = !m; b.textContent = m || ""; };
@@ -1127,7 +1132,7 @@ function graphTools(id, get, redraw){
   if (!t) { t = document.createElement("div"); t.className = "gtools"; g.append(t); }
   const add = (txt, title, fn) => { const b = document.createElement("button"); b.className = "btn z"; b.textContent = txt; b.title = title; b.setAttribute("aria-label", title); b.onclick = () => { const c = get(); if (c) fn(c, b); }; t.append(b); };
   const zoom = (c, f) => c.zoom({level:c.zoom() * f, renderedPosition:{x:c.width() / 2, y:c.height() / 2}});
-  add("−", "작게 (Ctrl+휠)", c => zoom(c, 1 / 1.25)); add("+", "크게 (Ctrl+휠)", c => zoom(c, 1.25));
+  add("−", keys("작게 (Ctrl+휠)"), c => zoom(c, 1 / 1.25)); add("+", keys("크게 (Ctrl+휠)"), c => zoom(c, 1.25));
   if (redraw) add("⇄ 방향", "가로 · 세로 바꾸기", c => { gDir[id] = c.scratch("dir") === "TB" ? "LR" : "TB"; redraw(); });
   add("넓게", "목록을 접고 그래프를 넓게 (Esc 로 되돌림)", (c, b) => { const v = g.closest(".view"), on = v.classList.toggle("gmax"); b.textContent = on ? "원래대로" : "넓게"; setTimeout(() => { c.resize(); fitRead(c); }, 60); });
 }
@@ -1592,7 +1597,7 @@ function prep(t){
 }
 function drawCode(){
   const t = curTab(), box = $("#cscroll"), inner = $("#cinner");
-  if (!t) { inner.style.height = "auto"; inner.style.minWidth = ""; inner.innerHTML = `<div class="cwelcome"><div class="ev-title">전체 소스</div>왼쪽에서 파일을 고르거나<br><kbd>Ctrl</kbd>+<kbd>P</kbd> 파일 이름으로 열기 · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> 전체 검색<br><kbd>Ctrl</kbd>+클릭 또는 <kbd>F12</kbd> 정의로 이동 · <kbd>Shift</kbd>+<kbd>F12</kbd> 사용처<br><kbd>Ctrl</kbd>+<kbd>F</kbd> 파일 안에서 찾기 · <kbd>Alt</kbd>+<kbd>←</kbd> 이전 위치<br><span class="small">줄 번호 옆 주황 표시는 검토 대상, 빨간 표시는 위험한 함수를 부르는 줄입니다. 난독화가 풀린 앱은 정의 옆에 원래 이름이 나옵니다.</span></div>`; return; }
+  if (!t) { inner.style.height = "auto"; inner.style.minWidth = ""; inner.innerHTML = keys(`<div class="cwelcome"><div class="ev-title">전체 소스</div>왼쪽에서 파일을 고르거나<br><kbd>Ctrl</kbd>+<kbd>P</kbd> 파일 이름으로 열기 · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> 전체 검색<br><kbd>Ctrl</kbd>+클릭 또는 <kbd>F12</kbd> 정의로 이동 · <kbd>Shift</kbd>+<kbd>F12</kbd> 사용처<br><kbd>Ctrl</kbd>+<kbd>F</kbd> 파일 안에서 찾기 · <kbd>Alt</kbd>+<kbd>←</kbd> 이전 위치<br><span class="small">줄 번호 옆 주황 표시는 검토 대상, 빨간 표시는 위험한 함수를 부르는 줄입니다. 난독화가 풀린 앱은 정의 옆에 원래 이름이 나옵니다.</span></div>`); return; }
   if (!t.f.lines) { inner.style.height = "auto"; inner.innerHTML = `<div class="empty">글자 파일이 아닙니다 (${(t.f.size || 0).toLocaleString()}바이트)</div>`; return; }
   const n = t.f.lines.length, ext = extOf(t.path), a = Math.max(0, Math.floor(box.scrollTop / LH) - 40), z = Math.min(n, Math.ceil((box.scrollTop + box.clientHeight) / LH) + 40);
   inner.style.height = (n * LH + 60) + "px"; inner.style.minWidth = `calc(${t.width}ch + 120px)`;
@@ -1640,7 +1645,7 @@ function drawTree(){
     const t = CO.tree.get(p); if (!t) return; const j = n => p ? p + "/" + n : n, mk = x => x.marks ? `<span class="mk" title="검토 대상 ${x.marks}건">${x.marks}</span>` : "";
     t.dirs.forEach(x => { const q = j(x.name), o = CO.open.has(q); rows.push(`<div class="trow" data-d="${esc(q)}" style="padding-left:${d * 12 + 4}px"><span class="tw">${o ? "▾" : "▸"}</span><span class="nm">${esc(x.name)}</span>${mk(x)}</div>`); if (o) walk(q, d + 1); });
     t.files.forEach(x => { const q = j(x.name); rows.push(`<div class="trow${q === CO.cur ? " on" : ""}" data-f="${esc(q)}" title="${esc(q)}" style="padding-left:${d * 12 + 18}px"><span class="nm">${esc(x.name)}</span>${mk(x)}</div>`); });
-    if (t.more) rows.push(`<div class="small" style="padding-left:${d * 12 + 18}px">… 파일 ${t.more}개 더 (Ctrl+P 로 찾기)</div>`);
+    if (t.more) rows.push(`<div class="small" style="padding-left:${d * 12 + 18}px">… 파일 ${t.more}개 더 (${keys("Ctrl+P")} 로 찾기)</div>`);
   }; walk("", 0);
   $("#ctree").innerHTML = rows.join("") || `<div class="empty">비어 있음</div>`;
 }
@@ -1675,7 +1680,7 @@ async function runGrep(){
   if (no !== grepNo) return;
   $("#cgres").innerHTML = `<div class="res-group">${r.rows.length}건${r.stopped === "limit" ? " (많아서 여기까지만)" : r.stopped === "time" ? " (20초까지 찾은 것 — 경로를 제한하면 끝까지 찾습니다)" : ""}</div>` + (r.rows.map(x => hitRow(x, q)).join("") || `<div class="empty">없음</div>`);
 }
-["#cgq", "#cgu"].forEach(s => $(s).addEventListener("keydown", e => { if (e.key === "Enter") runGrep(); }));
+["#cgq", "#cgu"].forEach(s => $(s).addEventListener("keydown", e => { if (isEnter(e)) runGrep(); }));
 ["#cgc", "#cgw"].forEach(s => $(s).addEventListener("change", runGrep));
 function panel(title, html){ $("#cpanel").classList.add("on"); $("#cptitle").textContent = title; $("#cplist").innerHTML = html; $("#cplist").scrollTop = 0; }
 document.addEventListener("mousedown", e => { if (!e.target.closest("#cquick")) $("#cquick").classList.remove("on"); });
@@ -1722,7 +1727,7 @@ function findIn(d){
   if (CO.hit >= 0) { t.line = CO.hits[CO.hit]; $("#cscroll").scrollTop = Math.max(0, (t.line - 1) * LH - $("#cscroll").clientHeight / 3); } drawCode();
 }
 function findBar(on){ $("#cfind").classList.toggle("on", on); if (on) { if (CO.word) $("#cfq").value = CO.word; $("#cfq").focus(); $("#cfq").select(); } else { CO.find = ""; CO.hits = []; CO.hit = -1; $("#cfn").textContent = ""; drawCode(); $("#cscroll").focus(); } }
-$("#cfq").addEventListener("input", () => { CO.hits = []; findIn(1); }); $("#cfq").addEventListener("keydown", e => { if (e.key === "Enter") findIn(e.shiftKey ? -1 : 1); if (e.key === "Escape") findBar(false); });
+$("#cfq").addEventListener("input", () => { CO.hits = []; findIn(1); }); $("#cfq").addEventListener("keydown", e => { if (isEnter(e)) findIn(e.shiftKey ? -1 : 1); if (e.key === "Escape") findBar(false); });
 $("#cfp").onclick = () => findIn(-1); $("#cfx").onclick = () => findIn(1); $("#cfc").onclick = () => findBar(false);
 let qSel = 0;
 function quick(on){ $("#cquick").classList.toggle("on", on); if (on) { $("#cqi").value = ""; $("#cqlist").innerHTML = CO.tabs.map(t => `<div class="grow" data-at="${esc(JSON.stringify([t.path, t.line]))}"><div class="p">${esc(t.path)}</div></div>`).join(""); qSel = 0; $("#cqi").focus(); } }
@@ -1735,7 +1740,7 @@ $("#cqi").addEventListener("input", quickFind);
 $("#cqi").addEventListener("keydown", e => {
   const it = [...$("#cqlist").querySelectorAll("[data-at]")];
   if (e.key === "Escape") quick(false);
-  else if (e.key === "Enter") { const v = $("#cqi").value; if (/^:\d+$/.test(v) && CO.cur) { quick(false); openCode(CO.cur, +v.slice(1)); } else it[qSel]?.click(); }
+  else if (isEnter(e)) { const v = $("#cqi").value; if (/^:\d+$/.test(v) && CO.cur) { quick(false); openCode(CO.cur, +v.slice(1)); } else it[qSel]?.click(); }
   else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); qSel = Math.max(0, Math.min(it.length - 1, qSel + (e.key === "ArrowDown" ? 1 : -1))); it.forEach((x, i) => x.classList.toggle("on", i === qSel)); it[qSel]?.scrollIntoView({block:"nearest"}); }
 });
 document.addEventListener("keydown", e => {
@@ -2361,7 +2366,7 @@ document.addEventListener("click", e => {
   document.addEventListener("mouseup", () => { if (dragging) { dragging = false; document.body.style.userSelect = ""; try { localStorage.setItem("cpa-chatw", getComputedStyle(document.documentElement).getPropertyValue("--chatw")); } catch(e) {} } });
   try { const w = localStorage.getItem("cpa-chatw"); if (w) document.documentElement.style.setProperty("--chatw", w); } catch(e) {}
 })();
-$("#chatIn").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); } });
+$("#chatIn").addEventListener("keydown", e => { if (isEnter(e) && !e.shiftKey) { e.preventDefault(); sendChat(); } });
 $("#chatSend").onclick = () => sendChat();
 $("#chatStop").onclick = () => chatConv && jpost("/api/chat/stop", {conv:chatConv}).then(() => $("#chatState").textContent = "멈추는 중…", e => toast(e.message, 4000));
 function fmtAnswer(t){
@@ -2640,7 +2645,7 @@ function setStats(s){
   lastStats = s && s.functions ? s : null;
   $("#nReview").textContent = lastStats && lastStats.candidates != null ? num(lastStats.candidates) : ""; $("#nFind").textContent = lastStats ? num(lastStats.findings) : "";
   const m = runMeta && runMeta.id === lastRun ? runMeta : null;
-  $("#runname").textContent = !LIVE ? "정적 보고서" : lastRun ? (m && m.name || baseName(m && m.root) || lastRun) : "불러온 분석 없음";
+  $("#runname").textContent = !LIVE ? "정적 보고서" : lastRun ? (m && m.name || baseName(runDir(m)) || lastRun) : "불러온 분석 없음";
   $("#mode").textContent = !LIVE ? "" : lastRun && m ? when(m.created) : "";
 }
 $("#runchip").onclick = () => show(LIVE ? "runs" : "home");
@@ -2679,7 +2684,7 @@ const pkEnd = v => { const f = pkDone; pkDone = null; if ($("#picker").open) $("
 $("#pkL").onclick = e => { const d = e.target.closest("[data-dir]"), f = e.target.closest("[data-file]"); if (d) pkGo(d.dataset.dir); else if (f) pkEnd(f.dataset.file); };
 $("#pkL").onkeydown = e => { if (e.key === "Enter") e.target.click(); };
 $("#pkU").onclick = () => pkCur && pkCur.parent !== null && pkGo(pkCur.parent);
-$("#pkP").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); pkGo($("#pkP").value.trim().replace(/^"|"$/g, "")); } };
+$("#pkP").onkeydown = e => { if (isEnter(e)) { e.preventDefault(); pkGo($("#pkP").value.trim().replace(/^"|"$/g, "")); } };
 $("#pkOK").onclick = () => pkEnd(pkCur.path); $("#pkC").onclick = $("#pkX").onclick = () => pkEnd(null); $("#picker").addEventListener("close", () => pkEnd(null));
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-pick]"); if (!b) return;
@@ -2709,7 +2714,7 @@ async function initHome(){
   const kpi = (k, v, sub, go, dot) => `<button class="kpi" ${go}><span class="k">${dot ? '<i class="dot"></i>' : ""}${k}</span><div class="v">${v}</div><div class="s">${sub}</div></button>`;
   const bars = (obj, attr, lab) => { const es = Object.entries(obj || {}).sort((a, b) => b[1] - a[1]), top = es.slice(0, 8), mx = top.length ? top[0][1] : 1;
     return top.map(([k, v]) => `<button class="hbar" data-${attr}="${esc(k)}" title="${esc(lab(k))} ${num(v)}건"><span class="nm">${esc(lab(k))}</span><span class="tr"><i style="width:${v / mx * 100}%"></i></span><span class="vv">${num(v)}</span></button>`).join("") + (es.length > 8 ? `<div class="small" style="padding:4px 6px">외 ${es.length - 8}개</div>` : "") || '<div class="small">없음</div>'; };
-  box.innerHTML = `<div class="phead"><div><h2>${esc($("#runname").textContent)}</h2><p>${LIVE ? esc(m.root || "") + (m.only ? ` · 필터 ${esc(m.only)}` : "") : "레포 " + num(s.repos) + "개 분석 결과"}</p></div>
+  box.innerHTML = `<div class="phead"><div><h2>${esc($("#runname").textContent)}</h2><p>${LIVE ? esc(runDir(m)) + runFilter(m) : "레포 " + num(s.repos) + "개 분석 결과"}</p></div>
     ${LIVE ? `<div class="r">${m.id ? fileMenu(m) : ""}<button class="btn" data-go="tools" data-tool="diff">이전 회차와 비교</button><button class="btn" id="hre">다시 분석</button><button class="btn primary" data-go="review">검토 시작</button></div>` : ""}</div>
     <div class="kpis">${kpi("먼저 볼 것 (P1)", num((r.prios || {}).P1 || 0), `검토 대상 ${num(all)}건 중`, 'data-hp="P1"', true)}
       ${kpi("검증 끝남", num(done), all ? `${Math.round(done / all * 100)}% · 취약 확인 ${num(rs.CONFIRMED || 0)}건` : "", 'data-hr="any"')}
@@ -2749,7 +2754,7 @@ async function initAnalyze(){
   if (!runList) await loadRuns();
   const old = $("#abase").value;
   $("#abase").innerHTML = `<option value="">비교 안 함</option>` + (runList || []).filter(x => x.summary && x.loadable !== false).map(x => `<option value="${esc(x.id)}">${esc(runTitle(x))} · ${when(x.created)}</option>`).join(""); $("#abase").value = old;
-  $("#arecent").innerHTML = [...new Set((runList || []).map(x => x.root))].slice(0, 12).map(p => `<option value="${esc(p)}">`).join("");
+  $("#arecent").innerHTML = [...new Set((runList || []).map(runDir).filter(Boolean))].slice(0, 12).map(p => `<option value="${esc(p)}">`).join("");
   if (analyzeInit) return; analyzeInit = true;
   try { const i = await getInfo(); $("#awork").value = i.workers; $("#awork").max = Math.max(64, i.cpu); $("#gurl").value = i.gitlab; $("#ggroup").value = i.group; $("#gdest").value = i.dest; $("#gca").value = i.ca_file;
     if (i.has_token) { $("#gtoken").placeholder = "환경변수 GITLAB_TOKEN 사용"; }
@@ -2762,12 +2767,13 @@ $("#aunpack").onchange = $("#gana").onchange = startLabel;
 $("#aroot").addEventListener("change", () => released().then(scanPreview));       // 폴더를 적고 바로 버튼을 누르면, 누르는 도중에 결과 상자가 끼어들어 버튼이 밀린다
 async function scanPreview(){
   const old = seq("scan"), p = $("#aroot").value.trim().replace(/^"|"$/g, ""); $("#aroot").value = p; if (!p) { $("#ascanres").innerHTML = ""; return; }
-  $("#ascanres").innerHTML = `<div class="small">레포를 찾는 중…</div>`;
-  let r; try { r = await jget("/api/scan", {path:p}); } catch(e) { if (!old()) $("#ascanres").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
-  if (old()) return;
+  $("#ascanres").innerHTML = `<div class="note">레포를 찾는 중…</div>`;
+  let r, bad; try { r = await jget("/api/scan", {path:p}); } catch(e) { bad = e.message; }
+  await released(); if (old()) return;
+  if (bad) { $("#ascanres").innerHTML = `<div class="note warn">${esc(bad)}</div>`; return; }
   const one = r.count === 1 && r.repos[0].path === ".";
   $("#ascanres").innerHTML = !r.count ? `<div class="note warn">레포를 찾지 못했습니다. 소스가 들어 있는 폴더인지 확인하세요.</div>` : one ? `<div class="note ok">레포 하나입니다. 이 레포만 분석합니다.</div>` : `<div class="note ok"><b>레포 ${num(r.count)}개</b>를 찾았습니다
-    <details><summary>목록 보기</summary><div class="mono" style="max-height:220px;overflow:auto">${r.repos.map(x => esc(x.path)).join("<br>")}</div></details></div>`;
+    <details><summary>목록 보기</summary><div class="mono" style="max-height:220px;overflow:auto">${r.repos.map(x => esc(x.path)).join("<br>")}</div></details></div>` + (r.outside_n ? `<div class="note warn">레포 밖에 따로 놓인 소스 파일 ${num(r.outside_n)}개는 분석하지 않습니다: ${r.outside.map(esc).join(", ")}${r.outside_n > r.outside.length ? " …" : ""}</div>` : "");
 }
 function drawApps(){ $("#afiles").innerHTML = appFiles.map((f, i) => `<div class="fchip"><svg class="ic"><use href="#i-phone"/></svg><span title="${esc(f)}">${esc(baseName(f))}</span><button class="btn ghost" data-rm="${i}" aria-label="빼기">✕</button></div>`).join(""); }
 const addApp = p => { if (p && !appFiles.includes(p)) appFiles.push(p); drawApps(); };
@@ -2792,7 +2798,7 @@ const stepsHtml = l => (l || []).map(s => `<div class="small" style="margin-top:
 $("#gtest").onclick = async () => {
   const b = $("#gtest"), el = $("#gtestres"); b.disabled = true; el.innerHTML = `<div class="small" style="margin-top:6px">확인 중… (최대 1분)</div>`;
   let r; try { r = await jpost("/api/gitlab/test", gitForm()); } catch(e) { r = {ok:false, steps:[{name:"입력", ok:false, detail:e.message}]}; }
-  b.disabled = false;
+  await released(); b.disabled = false;
   el.innerHTML = `<div class="note ${r.ok ? "ok" : "warn"}" style="margin-top:8px"><b>${r.ok ? `연결 정상. 프로젝트 ${num(r.projects)}개를 받을 수 있습니다` : "이대로는 받을 수 없습니다"}</b>${stepsHtml(r.steps)}${r.sample && r.sample.length ? `<div class="small mono" style="margin-top:6px">${r.sample.map(esc).join(" · ")}${r.projects > r.sample.length ? " …" : ""}</div>` : ""}</div>`;
 };
 async function showFetched(id){          // 받기만 한 뒤: 프로젝트마다 결과 + 이 폴더 분석하기
@@ -2819,11 +2825,12 @@ pickKind("folder");
 /* ================================================================ 지난 분석 */
 let runList = null;
 const RK = {app:"앱", analyze:"명령줄", all:"GitLab", dashboard:"대시보드"};
-const runTitle = x => x.name && x.name !== "cli" ? x.name : baseName(x.root) || x.id;
+const runDir = x => x && (x.folder || x.root) || "", runFilter = x => x.only && runDir(x) === x.root ? " · 필터 " + esc(x.only) : "";       // 레포 하나만 골랐으면 folder 가 그 레포다
+const runTitle = x => x.name && x.name !== "cli" ? x.name : baseName(runDir(x)) || x.id;
 function runRow(x){
   const cur = x.id === lastRun, s = x.summary, bad = {running:"진행 중", failed:"실패", stopped:"중단됨", missing:"결과 폴더가 지워짐", overwritten:"다시 분석해 덮어써짐", done:x.loadable === false ? "풀기만 함" : ""}[x.state] || (x.resumable ? "끝나지 않음" : "");
   return `<div class="rrow${cur ? " cur" : ""}"><div><div class="nm">${esc(runTitle(x))}${cur ? ' <span class="badge b-high">보는 중</span>' : ""}${RK[x.kind] ? `<span class="badge b-cat">${RK[x.kind]}</span>` : ""}${bad ? `<span class="badge ${x.state === "failed" ? "b-low" : "b-medium"}">${bad}</span>` : ""}</div>
-    <div class="mt">${when(x.created)} · ${esc(x.root)}${x.only ? " · 필터 " + esc(x.only) : ""}</div>${x.error && x.state !== "stopped" ? `<div class="mt" style="color:var(--red)">${esc(x.error)}</div>` : ""}
+    <div class="mt">${when(x.created)} · ${esc(runDir(x))}${runFilter(x)}</div>${x.error && x.state !== "stopped" ? `<div class="mt" style="color:var(--red)">${esc(x.error)}</div>` : ""}
     ${s ? `<div class="nums"><span>검토 대상 <b>${num(s.candidates)}</b></span><span>취약점 경로 <b>${num(s.findings)}</b></span><span>진입점 <b>${num(s.entries)}</b></span><span>레포 <b>${num(s.repos)}</b></span></div>` : ""}</div>
     <div class="act">${x.resumable && x.state !== "running" ? `<button class="btn primary" data-resume="${esc(x.id)}" data-root="${esc(x.root)}">이어서 분석</button>` : ""}${x.loadable !== false && !x.resumable && !cur ? `<button class="btn primary" data-load="${esc(x.id)}">열기</button>` : ""}${x.state === "done" && x.loadable === false && x.kind === "app" ? `<button class="btn primary" data-folder="${esc(x.root)}">이 폴더 분석하기</button>` : ""}${cur ? `<button class="btn" data-go="home">요약 보기</button>` : ""}${fileMenu(x)}</div></div>`;
 }
@@ -2834,7 +2841,7 @@ async function loadRuns(){
 }
 function drawRuns(){
   if (!runList || document.querySelector("#runs details[open]")) return;       // 펼친 메뉴가 갱신으로 닫히지 않게
-  const q = $("#runq").value.toLowerCase(), l = runList.filter(x => !q || (runTitle(x) + " " + x.root + " " + x.id).toLowerCase().includes(q));
+  const q = $("#runq").value.toLowerCase(), l = runList.filter(x => !q || (runTitle(x) + " " + runDir(x) + " " + x.id).toLowerCase().includes(q));
   $("#runs").innerHTML = l.map(runRow).join("") || (runList.length ? `<div class="empty">찾는 분석이 없습니다</div>` : `<div class="empty">아직 분석한 것이 없습니다</div>${STARTS}`);
 }
 $("#runq").oninput = drawRuns;
@@ -2890,7 +2897,7 @@ function openTool(id){
   const t = TOOLS.find(x => x.id === id); if (!t) return; curTool = id; curRes = null; markTool();
   $("#toolpage").innerHTML = `<div class="phead"><div><h2>${t.n}</h2><p>${t.p || t.d}</p></div></div><form class="card" id="tform" style="padding:18px 20px;margin-bottom:18px"><div class="${t.f.length > 2 ? "f2" : ""}">${t.f.map(toolField).join("")}</div><button class="btn primary big">${t.go}</button></form><div id="tres"></div><div id="tpast"></div>`;
   const runs = (runList || []).filter(x => x.loadable !== false && x.summary), cur = runs.some(x => x.id === lastRun) ? lastRun : (runs[0] || {}).id;
-  if (id === "diff" && runs.length) { const c = runs.find(x => x.id === cur), b = runs.find(x => x.id !== cur && x.root === c.root && x.created < c.created) || runs.find(x => x.id !== cur); $("#t_current").value = cur; if (b) $("#t_base").value = b.id; }
+  if (id === "diff" && runs.length) { const c = runs.find(x => x.id === cur), b = runs.find(x => x.id !== cur && runDir(x) === runDir(c) && x.created < c.created) || runs.find(x => x.id !== cur); $("#t_current").value = cur; if (b) $("#t_base").value = b.id; }
   if (id === "diff" && runs.length < 2) { $("#tform button.big").disabled = true; $("#tform").insertAdjacentHTML("beforeend", `<div class="note" style="margin:12px 0 0">비교하려면 분석이 두 번 이상 있어야 합니다. 같은 소스를 다시 분석한 뒤에 쓰세요.</div>`); }
   if ($("#t_run")) { $("#t_run").value = cur || ""; $("#t_run").onchange = fillRepos; fillRepos(); }
   if ($("#t_root") && runMeta) $("#t_root").value = runMeta.root;

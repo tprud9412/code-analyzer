@@ -8,7 +8,6 @@ submit_verdict 로 판정 + 근거 + (필요하면) 호출 관계 보정을 제�
 from __future__ import annotations
 
 import json
-import re
 import time
 from pathlib import Path
 
@@ -109,9 +108,11 @@ class Workspace:
         return self.st.fn_label(fid)
 
     def _safe(self, repo, file) -> Path:
-        p = (self.root / repo / file).resolve()
-        if self.root.resolve() not in p.parents:
-            raise ValueError("허용되지 않은 경로")
+        """분석한 레포 안의 파일만. 레포 하나만 골라 분석하면 root 는 그 상위 폴더라, root 안인지만 보면 옆 프로젝트의 파일까지 AI 서비스로 나간다"""
+        p, root = (self.root / repo / file).resolve(), self.root.resolve()
+        rel = p.relative_to(root).parts if root in p.parents else ()
+        if not any("/".join(rel[:n]) in self.g.aliases for n in range(1, len(rel))):
+            raise ValueError("허용되지 않은 경로 (분석한 레포 밖)")
         return p
 
     def place(self, a: dict, repo: str) -> dict:

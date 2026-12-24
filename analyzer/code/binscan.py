@@ -448,13 +448,13 @@ _ABI_DIRS = frozenset(("arm64-v8a", "armeabi-v7a", "armeabi", "x86", "x86_64", "
 def scan_repo(repo: str, repo_dir: Path, limit: int = 30) -> tuple[list[dict], int]:
     """레포 안의 바이너리를 찾아 요약을 만든다 → (요약 목록, 상한 때문에 뺀 개수).
     소스 순회와 달리 빌드 산출물 폴더(bin/, build/, dist/ …)도 본다. node_modules·vendor·.git·테스트 픽스처는 제외."""
-    import os
+    from ..common import walk
     out, over = [], 0
     abi_seen: set[str] = set()
     try:
-        for dirpath, dirnames, filenames in os.walk(repo_dir):
+        for dirpath, dirnames, filenames in walk(repo_dir):
             dirnames[:] = sorted(d for d in dirnames if d.lower() not in _SKIP_PARTS and not d.startswith(".")
-                                 and d not in ("__pycache__", "venv", "bower_components"))
+                                 and d not in ("__pycache__", "venv", "bower_components", "__MACOSX"))
             for name in sorted(filenames):
                 if "." in name and not candidate_name(name):
                     continue

@@ -18,6 +18,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -224,7 +225,10 @@ def list_projects(base_url: str, group: str, token: str, include_archived: bool 
 def _git_version() -> tuple[int, ...]:
     if not shutil.which("git"):
         raise FetchError("git 이 설치되어 있지 않습니다. 설치한 뒤 다시 하세요 (https://git-scm.com)")
-    out = subprocess.run(["git", "--version"], capture_output=True, text=True, errors="replace").stdout
+    r = subprocess.run(["git", "--version"], capture_output=True, text=True, errors="replace")
+    if r.returncode and sys.platform == "darwin":           # 맥에 처음부터 있는 /usr/bin/git 은 개발 도구를 깔기 전에는 껍데기다
+        raise FetchError("git 을 실행할 수 없습니다. 터미널에서 xcode-select --install 로 개발 도구를 설치한 뒤 다시 하세요")
+    out = r.stdout
     n = next((w.split(".") for w in out.split() if w[:1].isdigit() and "." in w), [])          # git version 2.45.1.windows.1
     return (int(n[0]), int(n[1])) if len(n) > 1 and n[0].isdigit() and n[1].isdigit() else (0, 0)
 
@@ -247,7 +251,9 @@ class Git:
         if not c.verify:
             conf.append(("http.sslVerify", "false"))
         elif c.ca:
-            conf += [("http.sslBackend", "openssl"), ("http.sslCAInfo", Path(c.ca).as_posix())]
+            if os.name == "nt":         # Windows 의 git 은 인증서 저장소만 볼 때가 있다. 다른 운영체제의 git 은 이 이름을 모르면 바로 멈춘다
+                conf.append(("http.sslBackend", "openssl"))
+            conf.append(("http.sslCAInfo", Path(c.ca).as_posix()))
         self.conf = conf
 
     def _call(self, args: tuple, cwd, conf: list, timeout) -> subprocess.CompletedProcess:
@@ -272,7 +278,7 @@ class Git:
             raise FetchError("git 이 제때 끝나지 않았습니다") from e
 
     def run(self, *args: str, cwd: Path | None = None, check: bool = True, remote: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
-        """remote: GitLab 에 접속하는 명령. 잠깐 끊긴 것은 다시 하고, Windows 에서 인증서를 못 믿으면 Windows 인증서 저장소로 다시 해 본다"""
+        """remote: GitLab 에 접속하는 명령. 잠깐 끊긴 것은 다시 하고, 인증서를 못 믿으면 운영체제에 등록된 인증 기관으로 다시 해 본다"""
         conf = self.conf + ([self.secret] if remote else [])
         r = self._call(args, cwd, conf, timeout)
         for n in (1, 2):
@@ -281,6 +287,8 @@ class Git:
             low = r.stderr.lower()
             if os.name == "nt" and self.c.verify and not self.c.ca and _CERT.search(low) and ("http.sslBackend", "schannel") not in conf:
                 conf = conf + [("http.sslBackend", "schannel"), ("http.schannelCheckRevoke", "false")]
+            elif self.c.verify and not self.c.ca and _CERT.search(low) and net.bundle() and not any(k == "http.sslCAInfo" for k, _ in conf):
+                conf = conf + [("http.sslCAInfo", net.bundle())]
             elif _BUSY.search(low):
                 time.sleep(2 * n)
             else:
@@ -295,7 +303,7 @@ class Git:
 
 
 _CERT = re.compile(r"ssl certificate problem|certificate verif|self.signed certificate|untrusted_root|cert_e_|unable to get local issuer|schannel: ")
-_BUSY = re.compile(r"early eof|rpc failed|connection was reset|connection reset|http 50[234]|error: 50[234]|error: 429|http 429|gnutls|timed out|recv failure|unexpected disconnect")
+_BUSY = re.compile(r"early eof|rpc failed|connection was reset|connection reset|http 50[234]|error: 50[234]|error: 429|http 429|gnutls recv error|gnutls_handshake|timed out|recv failure|unexpected disconnect")
 
 
 def _git_why(err: str) -> str:
@@ -336,10 +344,20 @@ def _dest(root: Path, rel: str) -> Path:
     if not rel or any(p in ("", ".", "..") or p[0] == "-" or p[-1] in " ." or re.search(r'[<>:"\\|?*\x00-\x1f]', p) for p in parts):
         raise FetchError(f"폴더로 만들 수 없는 프로젝트 경로입니다: {rel!r}")
     root = root.resolve()
-    d = root.joinpath(*parts)
-    if root not in d.resolve().parents:
-        raise FetchError(f"받을 폴더 밖을 가리키는 경로입니다: {rel}")
+    d = root
+    for x in parts:                 # 이름은 위에서 봤으니 밖으로 나가는 길은 이미 있는 링크뿐이다. 없는 폴더에 resolve() 를 쓰면 다른 작업이 그 폴더를
+        d = d / x                   # 막 만드는 순간 앞에 \\?\ 가 붙은 값이 돌아와(윈도우) 멀쩡한 프로젝트를 거절한다
+        if _is_link(d) and root not in Path(os.path.realpath(d)).parents:
+            raise FetchError(f"받을 폴더 밖을 가리키는 경로입니다: {rel}")
     return d
+
+
+def _is_link(p: Path) -> bool:
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1)     # 정션
 
 
 def _rmtree(d: Path) -> None:

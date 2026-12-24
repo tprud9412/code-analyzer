@@ -92,6 +92,12 @@ class Run:
             CURRENT = None
 
 
+def _given_id() -> str | None:
+    """대시보드가 띄운 명령줄 작업: 결과 폴더 이름과 회차 id 가 같게 정해 준 값"""
+    v = os.environ.get("CA_RUN_ID", "")
+    return v if re.fullmatch(r"[\w\-]+", v) else None
+
+
 def start(kind: str, out: Path, root: Path, only: str | None = None, name: str = "", run_id: str | None = None,
           analyzed: bool = True) -> Run | None:
     """kind: app / analyze / all / dashboard. analyzed=False 는 앱을 풀기만 하는 작업"""
@@ -99,6 +105,7 @@ def start(kind: str, out: Path, root: Path, only: str | None = None, name: str =
     out = Path(out).resolve()
     if _skip(out):
         return None
+    run_id = run_id or _given_id()
     d = folder()
     try:
         d.mkdir(parents=True, exist_ok=True)
@@ -123,7 +130,7 @@ def start(kind: str, out: Path, root: Path, only: str | None = None, name: str =
 
 def run_meta(root: Path, only: str | None, name: str = "", run_id: str | None = None) -> dict:
     """결과 폴더의 run.json 내용. run_id 로 그 폴더의 결과가 어느 회차 것인지 안다"""
-    rid = run_id or (CURRENT.id if CURRENT else "cli-" + time.strftime("%Y%m%d-%H%M%S"))
+    rid = run_id or (CURRENT.id if CURRENT else _given_id() or "cli-" + time.strftime("%Y%m%d-%H%M%S"))
     return {"run_id": rid, "root": str(root), "only": only, "name": name or "cli", "created": time.time()}
 
 

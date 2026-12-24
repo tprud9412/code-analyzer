@@ -30,7 +30,7 @@ from .code.graph import Graph, extract_all
 from .code.report import SnippetStore, build_report
 from .code.trace import Tracer, trace_all
 from .repos import find_repos
-from . import history, inventory as inv_mod
+from . import history, inventory as inv_mod, webtools as WT
 from .review import store as RV
 from .review import llm as LLM
 
@@ -41,10 +41,14 @@ RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
 # =========================================================================== 상태
 
 class Tee(io.TextIOBase):
-    def __init__(self, orig, sink: list):
-        self.orig, self.sink = orig, sink
+    def __init__(self, orig, job: dict):
+        self.orig, self.sink, self.job, self.owner = orig, job["log"], job, threading.get_ident()
 
     def write(self, s):
+        # 이 프로세스 안에서 도는 분석의 중지: 작업 스레드가 다음 진행 상황을 적는 순간에 멈춘다 (중간 저장분은 남아 이어서 할 수 있다)
+        if self.job.get("stop") and not self.job.get("stopping") and threading.get_ident() == self.owner:
+            self.job["stopping"] = True
+            raise WT.JobStopped
         if s:
             self.sink.append(s)
             try:
@@ -81,6 +85,7 @@ class State:
         self.blind: dict = {}
         self.run_dir: Path | None = None
         self.only: str | None = None
+        self.aliases: str | None = None      # 지금 회차에 쓴 서비스 별칭 파일 (재분석 때 그대로 쓴다)
         self.review = None       # AI 검증 작업 (분석 작업과 별도로 동시에 돌 수 있음)
         self.review_stop = False
         self._delta_cache: dict = {}   # (기준 회차, 현재 회차) → 비교 결과
@@ -109,21 +114,25 @@ class State:
         return res
 
     # ------------------------------------------------------------------ jobs
-    def start_job(self, kind: str, fn, *args) -> dict:
+    def start_job(self, kind: str, fn, *args, **meta) -> dict:
         with self.lock:
             if self.job and self.job["status"] == "running":
                 raise RuntimeError("이미 작업이 실행 중입니다")
-            self.job = {"kind": kind, "status": "running", "log": [], "started": time.time(), "error": ""}
+            self.job = {"kind": kind, "status": "running", "log": [], "started": time.time(), "error": "", **meta}
         threading.Thread(target=self._run_job, args=(fn, args), daemon=True).start()
         return self.job
 
     def _run_job(self, fn, args):
         job = self.job
         old = sys.stdout
-        sys.stdout = Tee(old, job["log"])
+        sys.stdout = Tee(old, job)
         try:
             fn(*args)
             job["status"] = "done"
+        except WT.JobStopped:
+            job["stopping"] = True
+            job["status"], job["error"] = "stopped", "사용자가 중지함"
+            print("\n[중지됨]")
         except SystemExit as e:
             job["status"], job["error"] = "failed", str(e)
             print(f"\n[오류] {e}")
@@ -133,6 +142,17 @@ class State:
         finally:
             sys.stdout = old
             job["finished"] = time.time()
+
+    def stop_job(self) -> bool:
+        with self.lock:
+            job = self.job
+            if not job or job["status"] != "running":
+                return False
+            job["stop"] = True
+            p = job.get("proc")
+        if p is not None:
+            WT.kill_tree(p)
+        return True
 
     # ------------------------------------------------------------------ build
     def _build_graph(self, root: Path, run_dir: Path, only: str | None) -> tuple[Graph, dict]:
@@ -150,7 +170,7 @@ class State:
         if not repos or repos == [root]:
             raise SystemExit(f"분석할 레포를 찾지 못했습니다: {root} (레포들이 들어 있는 상위 폴더를 지정하세요)")
         print(f"[analyze] 대상 {root} / 레포 {len(repos)}개")
-        inv_mod.run_inventory(root, run_dir, self.workers)
+        inv_mod.run_inventory(root, run_dir, self.workers, repos)
         inventory = {r["repo"]: r for r in json.loads((run_dir / "inventory.json").read_text(encoding="utf-8"))}
         caches = extract_all(root, repos, self.out / "cache", self.workers)
         from .code import gsnap
@@ -178,7 +198,8 @@ class State:
 
     def list_runs(self) -> list[dict]:
         """지난 분석 목록 (최근 것부터): 이 결과 폴더의 회차 + 명령줄·다른 결과 폴더에서 돌린 것"""
-        runs, seen = [], set()
+        runs, seen, recs = [], set(), history.entries()
+        hist = {e["id"]: e for e in recs}
         rd = self.out / "runs"
         for d in rd.iterdir() if rd.exists() else ():
             if not (d / "run.json").exists():
@@ -189,10 +210,12 @@ class State:
             except (OSError, ValueError):      # 쓰는 중이거나 깨진 회차 하나가 목록 전체를 막지 않게
                 continue
             seen.add(d.name)
-            runs.append({**meta, "id": d.name, "summary": summ, "has_report": (d / "report.html").exists(), "resumable": summ is None,
+            h = hist.get(d.name) or {}
+            runs.append({**meta, "kind": h.get("kind") or "dashboard", "name": h.get("name") or meta.get("name") or "", "out": str(d), "state": h.get("state") or "",
+                         "has_log": (history.folder() / (d.name + ".log")).exists(), "id": d.name, "summary": summ, "has_report": (d / "report.html").exists(), "resumable": summ is None,
                          "loadable": True, "created": meta.get("created") or d.stat().st_mtime})
         flat = history.flat_run(self.out)
-        for e in history.entries() + ([flat] if flat else []):
+        for e in recs + ([flat] if flat else []):
             if e["id"] in seen:
                 continue
             seen.add(e["id"])
@@ -216,11 +239,29 @@ class State:
                 return d, meta
         return None, None
 
-    def analyze(self, root: Path, name: str, only: str | None, resume: bool = False, resume_id: str | None = None):
+    def analyze(self, root: Path, name: str, only: str | None, resume: bool = False, resume_id: str | None = None,
+                aliases: str | None = None, workers: int | None = None, baseline: str | None = None):
+        """aliases·workers·baseline = 명령줄의 --aliases·--workers·--baseline"""
+        from .code import run as run_mod
+        keep = self.workers, list(run_mod.ALIAS_EXTRA)
+        try:
+            self.workers = workers or self.workers
+            self._analyze(root, name, only, resume, resume_id, aliases)
+        finally:
+            self.workers, run_mod.ALIAS_EXTRA[:] = keep
+        bd = self.run_path(baseline) if baseline else None
+        if bd is not None:
+            from .delta import write_delta
+            s = write_delta(bd, self.run_dir, self.run_dir / "delta")
+            self.job["baseline"] = baseline
+            print(f"[delta] {baseline} 대비 신규 {s['new']:,} · 코드 변경 {s['changed']:,} · 동일 {s['same']:,} · 해소 {s['gone']:,} → {self.run_dir / 'delta'}")
+
+    def _analyze(self, root: Path, name: str, only: str | None, resume: bool, resume_id: str | None, aliases: str | None):
+        from .code import run as run_mod
         run_dir, meta = self.unfinished_run(root, only, resume_id) if (resume or resume_id) else (None, None)
         if run_dir is not None:
             run_id = run_dir.name
-            root, only = Path(meta["root"]), meta.get("only") or None
+            root, only, aliases = Path(meta["root"]), meta.get("only") or None, meta.get("aliases") or aliases
             done = 0
             ck = run_dir / "trace_ckpt.sqlite"
             if ck.exists():
@@ -237,17 +278,21 @@ class State:
             run_dir = self.out / "runs" / run_id
             run_dir.mkdir(parents=True, exist_ok=True)
             (run_dir / "run.json").write_text(json.dumps({"run_id": run_id, "root": str(root), "only": only, "name": name,
-                                                          "created": time.time()}, ensure_ascii=False), encoding="utf-8")
+                                                          "aliases": aliases, "created": time.time()}, ensure_ascii=False), encoding="utf-8")
+        if aliases:
+            if not Path(aliases).is_file():
+                raise SystemExit(f"서비스 별칭 파일이 없습니다: {aliases}")
+            run_mod.ALIAS_EXTRA.append(Path(aliases))
         rec = history.start("dashboard", run_dir, root, only, name, run_id)      # 다른 결과 폴더로 연 대시보드에서도 보이게
         try:
             g, findings = self._analyze_into(run_dir, root, only)
         except BaseException as e:
             if rec:
-                rec.finish("failed", f"{type(e).__name__}: {e}")
+                rec.finish(*(("stopped", "사용자가 중지함") if isinstance(e, WT.JobStopped) else ("failed", f"{type(e).__name__}: {e}")))
             raise
         if rec:
             rec.finish("done")
-        self.run_dir, self.only = run_dir, only
+        self.run_dir, self.only, self.aliases = run_dir, only, aliases
         self._save_run_db(run_id, run_dir, g, findings)
         self._activate(run_id, root, g, findings)
         print(f"\n[완료] 분석 '{run_id}' 이(가) 대시보드에 로드됨")
@@ -290,7 +335,7 @@ class State:
                 cpath.write_text(json.dumps(g.candidates, ensure_ascii=False, indent=1), encoding="utf-8")
             g.blind_info = blind_spots(g, findings)
             gsnap.save_state(run_dir, g)
-        self.run_dir, self.only = run_dir, meta.get("only")
+        self.run_dir, self.only, self.aliases = run_dir, meta.get("only"), meta.get("aliases")
         from . import db as DBM
         if DBM.get() and not any(r["id"] == run_id for r in DBM.get().runs()):
             self._save_run_db(run_id, run_dir, g, findings)
@@ -573,25 +618,28 @@ class State:
 
 # =========================================================================== API
 
-def _ls(path: str) -> dict:
+def _ls(path: str, files: str = "") -> dict:
+    ext = WT.FILE_EXT.get(files, ())
     if not path:
         if os.name == "nt":
             drives = [f"{d}:\\" for d in string.ascii_uppercase if os.path.exists(f"{d}:\\")]
-            return {"path": "", "parent": None, "dirs": [{"name": d, "path": d, "repo": ""} for d in drives]}
+            return {"path": "", "parent": None, "files": [], "dirs": [{"name": d, "path": d, "repo": ""} for d in drives]}
         path = str(Path.home())   # macOS/Linux: 홈 폴더부터
     p = Path(path).expanduser()
     if not p.is_dir():
         raise ValueError(f"폴더가 아닙니다: {p}")
-    dirs = []
+    dirs, fl = [], []
     try:
         for d in sorted(p.iterdir(), key=lambda x: x.name.lower()):
             if d.is_dir() and not d.name.startswith((".", "$")):
                 kind = "git" if (d / ".git").exists() else ""
                 dirs.append({"name": d.name, "path": str(d), "repo": kind})
+            elif ext and d.suffix.lower() in ext:
+                fl.append({"name": d.name, "path": str(d), "size": d.stat().st_size})
     except PermissionError:
         pass
     parent = str(p.parent) if p.parent != p else ""
-    return {"path": str(p), "parent": parent, "dirs": dirs[:2000]}
+    return {"path": str(p), "parent": parent, "dirs": dirs[:2000], "files": fl[:2000]}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -632,7 +680,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 1_000_000:
+        if n > 20_000_000:
             return {}
         try:
             return json.loads(self.rfile.read(n) or b"{}")
@@ -654,7 +702,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "접근 토큰이 없습니다. 서버 콘솔에 출력된 URL로 접속하세요.".encode(), "text/plain; charset=utf-8")
         try:
             # 회차 이름의 한글은 %XX 로 온다. 푼 뒤에 정규식([\w-]+)이 .. 과 / 를 막는다
-            self._route_get(unquote(u.path) if u.path.startswith("/runs/") else u.path, q)
+            self._route_get(unquote(u.path) if u.path.startswith(("/runs/", "/tools/")) else u.path, q)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             self._err(str(e), 500)
@@ -668,20 +716,44 @@ class Handler(BaseHTTPRequestHandler):
             html = html.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script")).replace("__STATIC_DATA__", "")
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         m = re.match(r"^/runs/([\w\-]+)/(report\.html|report_data/[\w\-]+\.js|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv|"
-                     r"candidates\.csv|ai/(?:candidates|entries|functions|edges|unresolved)\.jsonl|ai/blindspots\.json|ai/AI_GUIDE\.md)$", path)
+                     r"candidates\.csv|results\.sarif|dast_targets\.json|delta/(?:new_candidates\.json|gone_candidates\.json|delta\.json|new\.csv|new\.sarif)|"
+                     r"ai/features\.json|ai/(?:candidates|entries|functions|edges|unresolved)\.jsonl|ai/blindspots\.json|ai/AI_GUIDE\.md)$", path)
         if m:
             f = (st.run_path(m.group(1)) or st.out / "runs" / m.group(1)) / m.group(2)
             if not f.exists():
                 return self._err("파일 없음", 404)
             ctype = {".html": "text/html; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".md": "text/markdown; charset=utf-8",
                      ".json": "application/json; charset=utf-8", ".jsonl": "application/x-ndjson; charset=utf-8",
-                     ".js": "application/javascript; charset=utf-8"}[f.suffix]
-            extra = {"Content-Disposition": f'attachment; filename="{f.name}"'} if f.suffix in (".jsonl", ".json", ".md", ".csv") else None
+                     ".js": "application/javascript; charset=utf-8", ".sarif": "application/sarif+json; charset=utf-8"}[f.suffix]
+            extra = {"Content-Disposition": f'attachment; filename="{f.name}"'} if f.suffix in (".jsonl", ".json", ".md", ".csv", ".sarif") else None
             return self._send(200, f.read_bytes(), ctype, extra)
         m = re.match(r"^/runs/([\w\-]+)/run\.log$", path)
         if m:
             f = history.folder() / (m.group(1) + ".log")
             return self._send(200, f.read_bytes(), "text/plain; charset=utf-8") if f.exists() else self._err("파일 없음", 404)
+        m = re.match(r"^/tools/([\w\-]+)/([^/\\]+)$", path)
+        if m:
+            if m.group(2) == "all.zip":
+                data = WT.zip_all(st, m.group(1))
+                return self._send(200, data, "application/zip", {"Content-Disposition": "attachment; filename=\"result.zip\""}) if data else self._err("없음", 404)
+            f = WT.file_path(st, m.group(1), m.group(2))
+            if f is None:
+                return self._err("파일 없음", 404)
+            return self._send(200, f.read_bytes(), "application/octet-stream", {"Content-Disposition": "attachment"})
+        if path == "/api/tools/info":
+            return self._json(WT.info(st))
+        if path == "/api/tools/jobs":
+            return self._json(WT.jobs(st))
+        if path == "/api/tools/job":
+            d = WT.detail(st, q.get("id", ""))
+            return self._json(d) if d else self._err("없음", 404)
+        if path == "/api/tools/preview":
+            f = WT.file_path(st, q.get("id", ""), q.get("name", ""))
+            return self._json(WT.preview(f)) if f else self._err("파일 없음", 404)
+        if path == "/api/tools/repos":
+            rid = q.get("run", "") or st.run_id or ""
+            rd = st.run_path(rid) if re.fullmatch(r"[\w\-]+", rid) else None
+            return self._json(WT.run_repos(rd) if rd else [])
         if path == "/api/status":
             job = st.job
             off = int(q.get("log_offset", 0))
@@ -689,11 +761,12 @@ class Handler(BaseHTTPRequestHandler):
             if job:
                 log = "".join(job["log"])
                 jl = {"kind": job["kind"], "status": job["status"], "error": job["error"],
-                      "log": log[off:], "log_len": len(log), "started": job["started"]}
+                      "log": log[off:], "log_len": len(log), "started": job["started"], "finished": job.get("finished"),
+                      "label": job.get("label"), "tool_id": job.get("tool_id"), "baseline": job.get("baseline"), "stopping": bool(job.get("stop"))}
             return self._json({"run_id": st.run_id, "root": str(st.root) if st.root else None, "stats": st.stats,
                                "job": jl, "out": str(st.out.resolve())})
         if path == "/api/ls":
-            return self._json(_ls(q.get("path", "")))
+            return self._json(_ls(q.get("path", ""), q.get("files", "")))
         if path == "/api/settings":
             return self._json(LLM.masked())
         if path == "/api/db":
@@ -851,8 +924,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized({}) or self.headers.get("X-CPA") != "1":
             return self._send(403, b"forbidden", "text/plain")
         st = self.state
+        if u.path == "/api/upload":
+            self.close_connection = True            # 거절할 때 남은 본문을 다음 요청으로 읽지 않게
+            try:
+                name = parse_qs(u.query).get("name", [""])[0]
+                return self._json({"path": str(WT.save_upload(st.out, name, self.rfile, int(self.headers.get("Content-Length") or 0)))})
+            except (ValueError, OSError) as e:
+                return self._err(str(e), 400)
         b = self._body()
         try:
+            if u.path == "/api/job/stop":
+                return self._json({"ok": st.stop_job()})
+            if u.path == "/api/tools/run":
+                plan = WT.build(st, b.get("tool", ""), b)
+                st.start_job(plan["kind"], WT.run, st, plan, label=WT.LABEL[plan["kind"]], plan_id=plan["id"])
+                return self._json({"ok": True, "id": plan["id"]})
+            if u.path == "/api/tools/search":
+                return self._json({"text": WT.search(b.get("by", ""), b.get("q", ""))})
             if u.path == "/api/analyze":
                 root = Path(b.get("root", "")).expanduser()
                 if not root.is_dir():
@@ -860,14 +948,31 @@ class Handler(BaseHTTPRequestHandler):
                 rid = b.get("resume_id") or None
                 if rid and (not re.match(r"^[\w\-]+$", rid) or not (st.out / "runs" / rid / "run.json").exists()):
                     return self._err("이어서 할 분석이 없습니다", 404)
-                st.start_job("analyze", st.analyze, root.resolve(), b.get("name", ""), b.get("only") or None,
-                             bool(b.get("resume")), rid)
+                if b.get("only"):
+                    try:
+                        re.compile(b["only"])
+                    except re.error as e:
+                        return self._err(f"레포 필터 정규식이 잘못됐습니다: {e}")
+                root = root.resolve()
+                only = b.get("only") or None
+                if not only and not rid and (root / ".git").exists() and root.parent != root:   # 레포 하나를 골랐다: 상위 폴더에서 그 레포만
+                    root, only = root.parent, f"^{re.escape(root.name)}$"
+                al = str(b.get("aliases") or "").strip().strip('"')
+                if al and not Path(al).expanduser().is_file():
+                    return self._err(f"서비스 별칭 파일이 없습니다: {al}")
+                bl = b.get("baseline") or None
+                bd = st.run_path(bl) if bl and re.fullmatch(r"[\w\-]+", bl) else None
+                if bl and (bd is None or not (bd / "candidates.json").exists()):
+                    return self._err("비교할 이전 회차의 결과가 없습니다")
+                st.start_job("analyze", st.analyze, root, b.get("name", ""), only,
+                             bool(b.get("resume")), rid, str(Path(al).expanduser().resolve()) if al else None,
+                             WT.int_arg(b.get("workers"), 0, 0, 64) or None, bl, label="분석")
                 return self._json({"ok": True})
             if u.path == "/api/load":
                 rid = b.get("id", "")
                 if not re.match(r"^[\w\-]+$", rid) or st.run_path(rid) is None:
                     return self._err("분석 결과 없음", 404)
-                st.start_job("load", st.load, rid)
+                st.start_job("load", st.load, rid, label="불러오기")
                 return self._json({"ok": True})
             if u.path == "/api/settings":
                 LLM.save_settings(b)
@@ -966,11 +1071,17 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/reanalyze":
                 if st.root is None:
                     return self._err("로드된 분석이 없습니다", 409)
-                st.start_job("analyze", st.analyze, st.root, "재분석", st.only)
+                st.start_job("analyze", st.analyze, st.root, f"{st.root.name} 재분석", st.only, False, None, st.aliases, label="재분석")
                 return self._json({"ok": True})
             if u.path == "/api/trace":
                 if st.g is None:
                     return self._err("로드된 분석이 없습니다", 409)
+                if b.get("loc"):            # 명령줄 trace 와 같은 표기: 레포/경로:줄
+                    m = re.match(r"\s*(.+):(\d+)\s*$", b["loc"].replace("\\", "/"))
+                    repo = next((r for r in sorted(st.g.aliases, key=len, reverse=True) if m and m.group(1).startswith(r + "/")), None)
+                    if repo is None:
+                        return self._err("위치를 찾지 못했습니다. '레포/경로/파일:줄번호' 로 적으세요 (예: group/repo/src/A.java:120)")
+                    b = {"repo": repo, "file": m.group(1)[len(repo) + 1:], "line": m.group(2)}
                 r = st.tracer.trace_location(b.get("repo", ""), b.get("file", ""), int(b.get("line", 0)))
                 if r is None:
                     return self._json({"result": None, "message": "추적 결과 없음: 함수 밖이거나, 이 줄에 외부 값이 흘러드는 인자가 없음"})
@@ -1061,7 +1172,7 @@ class Handler(BaseHTTPRequestHandler):
         st = self.state
         vds = RV.verdicts()
         ty, pr, repo, qq, rv, cat = (q.get(k, "") for k in ("type", "prio", "repo", "q", "review", "cat"))
-        res = []
+        res, prios = [], {}
         org = q.get("origin", "")
         from . import delta as DL
         dres = st.delta(q["base"]) if q.get("base") and q.get("base") != st.run_id else None
@@ -1072,7 +1183,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             cur = (vds.get(c["key"]) or {}).get("current")
             eff = (cur or {}).get("priority") or c["priority"]
-            if ty and c["type"] != ty or pr and eff != pr or repo and c["repo"] != repo or cat and c["cat"] != cat:
+            if ty and c["type"] != ty or repo and c["repo"] != repo or cat and c["cat"] != cat:
                 continue
             if org and (c.get("origin") or "code") != org:
                 continue
@@ -1080,18 +1191,23 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             if qq and qq.lower() not in (c["title"] + " " + c["repo"] + " " + c["file"] + " " + c["fn"] + " " + " ".join(c.get("flags", []))).lower():
                 continue
+            prios[eff] = prios.get(eff, 0) + 1          # 우선순위 단추의 건수: 다른 거르기만 반영
+            if pr and eff != pr:
+                continue
             res.append((c, cur))
         if raw:
             return [c for c, _ in res[:int(q.get("limit", 20))]]
         off, lim = int(q.get("offset", 0)), min(int(q.get("limit", 300)), 3000)
         counts: dict = {}
+        repos: dict = {}
         for c, cur in res:
             counts[c["type"]] = counts.get(c["type"], 0) + 1
+            repos[c["repo"]] = repos.get(c["repo"], 0) + 1
         rstat: dict = {}
         for c in st.candidates:
             cur = (vds.get(c["key"]) or {}).get("current")
             rstat[cur["verdict"] if cur else "미검증"] = rstat.get(cur["verdict"] if cur else "미검증", 0) + 1
-        return {"total": len(res), "counts": counts, "review_stats": rstat, "delta_stats": dres["stats"] if dres else None,
+        return {"total": len(res), "counts": counts, "prios": prios, "repo_counts": repos, "review_stats": rstat, "delta_stats": dres["stats"] if dres else None,
                 "facets": {"type": sorted({c["type"] for c in st.candidates}), "repo": sorted({c["repo"] for c in st.candidates}),
                            "cat": sorted({c["cat"] for c in st.candidates})},
                 "items": [{"key": c["key"], "delta": dstat.get(c["key"]) if dstat is not None else None,

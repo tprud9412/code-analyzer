@@ -18,11 +18,12 @@ run() { # side bench src
   o="$S/bench_out/sc_${1}_$2"; rm -rf "$o"
   while [ "$(awk '/MemFree/{print $2}' /proc/meminfo)" -lt "${MINFREE_KB:-2000000}" ]; do sleep 30; done
   (cd "$d" && "$V" cli.py analyze "$3" --out "$o" --workers 1 > "$o.log" 2>&1); grep -q Traceback "$o.log" && echo "TRACEBACK $1 $2"
+  grep -a -E '^\[analyze\]   실패' "$o.log" | sed "s/^/추출 실패 $1 $2: /"
 }
 score() { # side bench
   o="$S/bench_out/sc_${1}_$2"
   case $2 in
-    real) "$V" "$BENCH/eval_real.py" "$o" 2>&1 | grep -E "MISS|FP|전체|총" | tail -3 ;;
+    real) "$V" "$BENCH/eval_real.py" "$o" 2>&1 | grep -E "^\[|FP|전체|총" ;;   # 앱별 점수 줄을 보인다 (끝 세 줄만 보면 한 앱이 통째로 빠져도 모른다)
     real2|real3) n=${2#real}; "$V" "$BENCH/eval_r$n.py" "$o" 2>&1 | grep -E "전체|MISS" | tail -3 ;;
     real4|real5|real6|real7|real8) n=${2#real}; "$V" "$BENCH/eval_r$n.py" "$o" 2>&1 | grep -E "전체|점수|MISS|FP" | tail -3 ;;
     r10) "$V" "$BENCH/eval_strict.py" juliet "$o" "$D/r10" 2>&1 | tail -3 ;;

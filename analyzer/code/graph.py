@@ -22,6 +22,7 @@ from . import sinks as S
 from ..repos import find_repos, repo_fingerprint  # noqa: F401
 from . import links as L
 from .auth import detect_auth
+from .benign import html_literal
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
@@ -3499,6 +3500,11 @@ class Graph:
                         wkeys.add(kk[kk.find("[") + 1:-1])
             if not wkeys:
                 continue
+            uncast: dict = {}                              # 파일 안 함수 본문 (압축된 묶음 파일은 함수가 수천 개라 매번 만들면 끝나지 않는다)
+            def _b3(f3):
+                if f3 not in uncast:
+                    uncast[f3] = self._ts_uncast(self._fn_src(self.funcs[f3]) or "")
+                return uncast[f3]
             for fid in fids:
                 fn = self.funcs[fid]
                 params = [x for x in (fn.get("params") or []) if x]
@@ -3522,19 +3528,19 @@ class Graph:
                     # 같은 파일에서 이 분할기의 결과를 받는 변수들
                     held = set()
                     for f3 in fids:
-                        b3 = self._ts_uncast(self._fn_src(self.funcs[f3]) or "")
+                        b3 = _b3(f3)
                         if nm + "(" not in b3:
                             continue
                         for k3, lst3 in (self.funcs[f3].get("assigns") or {}).items():
                             if any(nm + "(" in (a3.get("text") or "") for a3 in lst3):
                                 held.add(re.sub(r"\s+", "", self._ts_uncast(k3)))
                     if not held:
-                        continue                           # 같은 파일에서 결과를 받아 쓰는 곳이 없다
+                        break                              # (함수 이름에만 달린 조건이라 다른 줄을 봐도 같다) 같은 파일에서 결과를 받아 쓰는 곳이 없다
                     # 그 변수에서 꺼낸 값이 쓰기 키인가 (V[i] / V.pop() / V.shift() / for (x of V))
                     # 분할 결과에서 '마지막 세그먼트' 를 꺼낸 변수를 모은다 (중첩 설정 관용구)
                     lastvars = set()
                     for f3 in fids:
-                        b3 = self._ts_uncast(self._fn_src(self.funcs[f3]) or "")
+                        b3 = _b3(f3)
                         for l3 in b3.split("\n"):
                             if "=" not in l3:
                                 continue
@@ -3553,7 +3559,7 @@ class Graph:
                             if tok and tok.isidentifier():
                                 lastvars.add(tok)
                     if not (lastvars & wkeys):
-                        continue                           # 마지막 세그먼트가 쓰기 키로 쓰이지 않는다
+                        break                              # 마지막 세그먼트가 쓰기 키로 쓰이지 않는다
                     line = (fn.get("line") or 1) + bi
                     if (fid, line, "PROTO") in seen_line:
                         break
@@ -6988,7 +6994,7 @@ class Graph:
             for v, lst in asg.items():
                 for a in lst:
                     t = a.get("text", "")
-                    if re.search(r"<\s*[a-zA-Z/][^<>]{0,40}>?", t) and (a.get("idents") or a.get("sources")) and \
+                    if html_literal(t) and (a.get("idents") or a.get("sources")) and \
                             not re.search(r"(?i)escape|encode|sanitiz|htmlspecialchars|textContent", t):
                         built.setdefault(v, a)
             calls_here = self._calls_by_caller.get(fid, [])
@@ -7003,7 +7009,7 @@ class Graph:
                 outv |= {re.split(r"[\[.(]", i, 1)[0] for i in (a.get("idents") or [])}
             for c in self._calls_by_caller.get(fid, []):
                 if c["name"] in ("append", "write", "extend", "push") and re.match(r"^\w+$", c.get("recv") or "") and \
-                        c["recv"] in outv and c["args"] and re.search(r"<\s*[a-zA-Z/]", c["args"][0].get("text", "")) and \
+                        c["recv"] in outv and c["args"] and html_literal(c["args"][0].get("text", "")) and \
                         c["args"][0].get("idents") and not re.search(r"(?i)escape|encode|sanitiz|textContent", c["code"]) and \
                         (fid, c["line"], "XSS") not in seen_line:
                     seen_line.add((fid, c["line"], "XSS"))

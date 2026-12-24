@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .benign import dev_only_path, label_not_secret, wordy_key
+
 SFC_EXT = {".vue", ".svelte"}
 _SCRIPT_RE = re.compile(rb"(<script\b[^>]*>)(.*?)(</script\s*>)", re.S | re.I)
 
@@ -433,7 +435,7 @@ TEMPLATE_RULES = [
      re.compile(r"\.innerHTML\s*=|document\.write\s*\(|\beval\s*\(|location\.(hash|search)"),
      "인라인 스크립트의 DOM sink / 위치 값 사용"),
 ]
-SKIP_LINE = re.compile(r"^\s*(//|<!--|\*|#)")
+SKIP_LINE = re.compile(r"^\s*(//|<!--|\*|#|/\*[^*]*$|/\*\*)")
 
 
 _SAFE_PIPE_PREV = ("json_encode", "tojson", "escape", "e", "escapejs", "url_encode", "urlencode", "striptags", "int", "float",
@@ -510,6 +512,8 @@ def _not_secret_value(line: str, rel: str = "") -> bool:
     parts = rel.replace(chr(92), "/").lower().split("/")
     if any(p in _I18N_DIRS for p in parts[:-1]) or (parts and (".lng." in parts[-1] or parts[-1].startswith("messages_"))):
         return True
+    if dev_only_path(rel):
+        return True
     v = _last_quoted(line)
     if not v:
         return False
@@ -532,6 +536,8 @@ def _not_secret_value(line: str, rel: str = "") -> bool:
         while k > 0 and (line[k - 1].isalnum() or line[k - 1] == "_"):
             k -= 1
         name = line[k:j]
+        if label_not_secret(name, v):
+            return True
         if len(name) >= 6 and name.lower().replace("_", "") == v.lower().replace("_", "").replace("-", "").replace(".", ""):
             return True
         # 이름이 KEY_/EXTRA_/ARG_ 로 시작하고 값이 짧은 소문자 낱말 (KEY_CERTPASSWD = "certpasswd") — 필드·파라미터 '이름' 상수
@@ -548,7 +554,7 @@ def _not_secret_value(line: str, rel: str = "") -> bool:
     return False
 
 
-def _benign_src_secret(line: str, m, rel: str) -> bool:
+def _benign_src_secret(line: str, m, rel: str, rid: str = "") -> bool:
     """소스 줄에서 비밀값 규칙에 걸린 자리(m)가 비밀값이 아닌가. 한 줄에 대입이 여러 개일 수 있어 줄 끝이 아니라 걸린 값만 본다."""
     g = m.group(0)
     if not g or g[-1] not in "'\"`":
@@ -565,6 +571,16 @@ def _benign_src_secret(line: str, m, rel: str) -> bool:
     e = 0
     while e < len(g) and (g[e].isalnum() or g[e] == "_"):
         e += 1
+    a = 0
+    while a < len(g) and not (g[a].isalnum() or g[a] == "_"):          # 따옴표로 시작하는 배열 키 ('password' => 'required|min:8')
+        a += 1
+    b = max(a, e)
+    while b < len(g) and (g[b].isalnum() or g[b] == "_"):
+        b += 1
+    # 이름은 걸린 조각의 왼쪽 끝까지 넓혀 본다 (정규식은 낱말 가운데에서 시작할 수 있다: var _keyStr → keyStr)
+    name = line[k:m.start()] + g[a:b] if a == 0 else g[a:b]
+    if rid == "sg-secret-60" and wordy_key(name, g[j + 1:-1]) or label_not_secret(name, g[j + 1:-1]):
+        return True
     return _not_secret_value(g[:e] + ' = "' + g[j + 1:-1] + '"', rel)
 
 
@@ -586,6 +602,15 @@ def _benign_template_hit(rid: str, line: str) -> bool:
     jinja-safe: |raw / |safe 바로 앞 필터가 이미 인코딩이거나(json_encode, e, …), 프레임워크가 만든 폼/CSRF 마크업이거나,
     인자가 리터럴뿐인 번역 호출 {{ _t('KEY')|raw }} 이다."""
     if rid == "inline-dom-sink":
+        if not any(w in line for w in (".innerHTML", "document.write", "eval")):
+            # location.hash / search 를 읽기만 하는 줄: 값의 출처일 뿐 위험한 출력이 아니다. 주소 이동·선택자·HTML 삽입과 같은 줄이면 올린다
+            low = line.replace(" ", "").lower()
+            return not any(w in low for w in ("$(", ".html(", ".append(", "location.href=", "location=", "location.replace(", "location.assign(",
+                                              "outerhtml", "insertadjacenthtml", "v-html", "href=", ".src=", "open("))
+        i = line.find("document.write(")
+        if i >= 0 and "innerHTML" not in line and "location" not in line:
+            arg = line[i + 15:].strip().rstrip(";").rstrip()
+            return arg.endswith(")") and len(arg) > 3 and arg[0] in _QS and arg[-2] == arg[0] and arg[0] not in arg[1:-2] and "{{" not in arg
         i = line.find(".innerHTML")
         if i < 0:
             return False
@@ -605,6 +630,8 @@ def _benign_template_hit(rid: str, line: str) -> bool:
             return True
         val = line.split(":", 1)[-1] if rid == "yml-secret" else line.split("=", 1)[-1]
         val = val.split(" #", 1)[0].strip().strip(_QS).lower()
+        if rid == "yml-secret" and (val[:1] in "*&" or val[:1] == "%" == val[-1:] or val.startswith(("change_me", "change-me", "changeme"))):
+            return True                                        # YAML 별칭 · 매개변수 참조 · 바꾸라는 표시
         return val in _PLACEHOLDER_SECRETS
     if rid != "jinja-safe":
         return False
@@ -809,6 +836,9 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
         if ext in exts:
             for m in rx.finditer(text):
                 at = m.start("at") if "at" in rx.groupindex else m.start()
+                if rid in _SECRET_LITERAL_RULES and (dev_only_path(rel) or label_not_secret(
+                        text[at:m.end()].split("=", 1)[0].strip(" :"), _last_quoted(text[at:m.end()]))):
+                    continue
                 out.append({"repo": repo, "file": rel, "line": text.count("\n", 0, at) + 1, "cat": cat, "rule": rid,
                             "desc": desc, "code": m.group(0)[:300]})
     if ext in SRC_SCAN_EXT and _TEST_PATH.search(rel):
@@ -822,7 +852,9 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
                     continue
                 m = rx.search(line)
                 if m and (rid in _SECRET_LITERAL_RULES or rid == "sg-secret-60"):
-                    m = next((x for x in rx.finditer(line) if not _benign_src_secret(line, x, rel)), None)
+                    m = next((x for x in rx.finditer(line) if not _benign_src_secret(line, x, rel, rid)), None)
+                if m and rid == "yml-secret" and (dev_only_path(rel) or _benign_template_hit(rid, line)):
+                    continue
                 if m:
                     rec = {"repo": repo, "file": rel, "line": no, "cat": cat, "rule": rid, "desc": desc,
                            "code": line.strip()[:300]}
@@ -848,9 +880,10 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
                 continue
             if rx.search(line):
                 if rid in ("jinja-safe", "inline-dom-sink", "blade-raw", "yml-secret", "hardcoded-secret") and \
-                        _benign_template_hit(rid, line):
+                        (_benign_template_hit(rid, line) or rid == "yml-secret" and dev_only_path(rel)):
                     continue
-                if (rid in _SECRET_LITERAL_RULES or rid.startswith("sg-secret-")) and _not_secret_value(line, rel):
+                if (rid in _SECRET_LITERAL_RULES or rid.startswith("sg-secret-")) and (_not_secret_value(line, rel) or all(
+                        _benign_src_secret(line, x, rel, rid) for x in rx.finditer(line))):
                     continue
                 if rid == "android-strings-secret" and "://" not in line:
                     # 화면 문구 (<string name="signuppass_password_hint">Enter password</string>): 공백이나 비ASCII 가 든 값은 키가 아니다

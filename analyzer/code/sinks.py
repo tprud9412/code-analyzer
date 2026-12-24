@@ -20,6 +20,8 @@ from pathlib import Path
 
 import yaml
 
+from .benign import fixed_include
+
 CATEGORIES = {
     "SQLI": "SQL Injection",
     "NOSQLI": "NoSQL Injection",
@@ -475,7 +477,8 @@ rule("js-mongo-input", "NOSQLI", "medium", "js", ["find", "findOne", "findOneAnd
      recv=r"(?i)^(?-i:[A-Z])\w*$|model|collection|coll$|(?-i:Col)$|_col$|^col$|cols$|(?-i:Coll|Docs?|Dao|DAO|Store)$|"
           r"db\.|repo|dao$|^this\.\w*(model|repo|col|coll|dao)|^this\.(db|collection)$", args=[0],
      # SQL 쿼리 빌더(TypeORM createQueryBuilder().where / knex / Sequelize)의 where 는 SQL (js-qb-concat 이 담당)
-     unless_recv=r"(?i)createQueryBuilder|QueryBuilder|\bqb\b|knex|sequelize|\.query\(",
+     # jQuery·화면 객체의 find 는 DOM 검색이다 ($tbody.find("tr"), Livewire.find(id))
+     unless_recv=r"(?i)createQueryBuilder|QueryBuilder|\bqb\b|knex|sequelize|\.query\(|\$|^(?:livewire|jquery|alpine)$",
      # 모든 필드 값을 String()/Number() 등으로 변환한 조건 객체는 연산자 객체를 넣을 수 없다
      # 모든 필드 값을 String()/Number() 로 변환한 조건 객체, 그리고 SQL ORM(TypeORM/Sequelize/Prisma)의 옵션 객체
      # find({ where: …, relations: … }) 는 몽고 연산자 인젝션이 아니다 (몽고의 $where 는 '$' 가 붙어 여기 안 걸림)
@@ -1277,6 +1280,8 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
                 _rx(r["nocode"]).search((x.get("text") or "")[:600]) for x in (call.get("args") or [])[:6])):
             continue
         ctx = call["code"] + " " + (call.get("_ctx") or "")
+        if r["id"] == "php-include" and any(fixed_include(x.get("text") or "") for x in (call.get("args") or [])[:1]):
+            continue                          # 기준 폴더 + 고정 파일 이름 — 고를 수 있는 것이 없다
         if r.get("ctx") and not _rx(r["ctx"]).search(ctx):
             continue
         if r.get("noctx") and _rx(r["noctx"]).search(ctx):

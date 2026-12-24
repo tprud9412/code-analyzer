@@ -1,0 +1,603 @@
+[
+ {
+  "cve": "CVE-2026-114607",
+  "repo": "better-auth/better-auth",
+  "pre": "69defbcabae430ca48e4ff1088c52a051566905e",
+  "post": "ac54bfd67821a7607533af2059858b12bc54e26a",
+  "kind": "step",
+  "split": "dev",
+  "summary": "better-auth: OAuth state can be used as a Magic Link to sign in as another user",
+  "funcs": [
+   [
+    "plugins/magic-link/index.ts",
+    ""
+   ],
+   [
+    "better-auth/src/state.ts",
+    "parseGenericState"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-107808",
+  "repo": "0xJacky/nginx-ui",
+  "pre": "a3999bd78a3b97ab22e6b5e9fd478ac57598a954",
+  "post": "95cd21b70814e5d9a48a359aa238aeea1ac97429",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Nginx UI: Authentication bypass: password login does not enforce a passkey-only second factor (2FA bypass)",
+  "funcs": [
+   [
+    "api/user/auth.go",
+    "Login"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-63493",
+  "repo": "grokability/snipe-it",
+  "pre": "f78ed82956b0a6cb5b9c7f4c7f560f0896813f38",
+  "post": "87c362962a670f427be071850b218e43eff5d08e",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Snipe-IT: 2FA bypass via the API token flow",
+  "funcs": [
+   [
+    "PersonalAccessTokens.php",
+    "createToken"
+   ],
+   [
+    "Api/ProfileController.php",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-68500",
+  "repo": "Sylius/MolliePlugin",
+  "pre": "7400f1489a4b699df97ced9499acde4faaa476d5",
+  "post": "01316b3ad3cf82e3c5ad160115d0a2cf89174e49",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Sylius Mollie Plugin vulnerable to payment status forgery via the payment webhook",
+  "funcs": [
+   [
+    "PaymentWebhookController.php",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-68501",
+  "repo": "Sylius/MolliePlugin",
+  "pre": "7400f1489a4b699df97ced9499acde4faaa476d5",
+  "post": "01316b3ad3cf82e3c5ad160115d0a2cf89174e49",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Sylius Mollie Plugin has unauthenticated IDOR that leaks order token and customer PII",
+  "funcs": [
+   [
+    "PageRedirectController.php",
+    "thankYouAction"
+   ],
+   [
+    "QrCodeAction.php",
+    "fetchQrCodeFromOrder"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-22594",
+  "repo": "TryGhost/Ghost",
+  "pre": "a6361f8be7bce699571b0ce71886b174ce5a87ce",
+  "post": "b59f707f670e6f175b669977724ccf16c718430b",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Ghost has Staff 2FA bypass",
+  "funcs": [
+   [
+    "endpoints/session.js",
+    "add"
+   ],
+   [
+    "session/session-service.js",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2025-30152",
+  "repo": "Sylius/PayPalPlugin",
+  "pre": "31e71b0457e5d887a6c19f8cfabb8b16125ec406",
+  "post": "5613df827a6d4fc50862229295976200a68e97aa",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Sylius PayPal Plugin has an Order Manipulation Vulnerability after PayPal Checkout",
+  "funcs": [
+   [
+    "PayPalOrderCompleteProcessor.php",
+    "completePayPalOrder"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2025-29788",
+  "repo": "Sylius/PayPalPlugin",
+  "pre": "a3159f7ab6bd5febf0a2010c5635290bed9c4094",
+  "post": "31e71b0457e5d887a6c19f8cfabb8b16125ec406",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Sylius PayPal Plugin Payment Amount Manipulation Vulnerability",
+  "funcs": [
+   [
+    "CompletePayPalOrderFromPaymentPageAction.php",
+    "__invoke"
+   ],
+   [
+    "ProcessPayPalOrderAction.php",
+    "__invoke"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2024-39325",
+  "repo": "aimeos/ai-controller-frontend",
+  "pre": "402ff4cdcef7f362e38adcf00cbbf1d7ca0b17fe",
+  "post": "16b8837d2466e3665b3c826ce87934b01a847268",
+  "kind": "step",
+  "split": "dev",
+  "summary": "ai-controller-frontend payment status in basket isn't reset",
+  "funcs": [
+   [
+    "Basket/Standard.php",
+    "store"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2024-37897",
+  "repo": "drakkan/sftpgo",
+  "pre": "7756cf9b1e6ec3415b2de4c1a4772e7ba741db4b",
+  "post": "3462bba3f41cbc75486474991b9e3ac1b5f1e583",
+  "kind": "step",
+  "split": "dev",
+  "summary": "SFTPGo has insufficient access control for password reset",
+  "funcs": [
+   [
+    "internal/httpd/api_utils.go",
+    "handleForgotPassword"
+   ],
+   [
+    "internal/httpd/api_utils.go",
+    "handleResetPassword"
+   ]
+  ]
+ },
+ {
+  "cve": "GHSA-jhmr-57cj-q6g9",
+  "repo": "komari-monitor/komari",
+  "pre": "e639238f0e56ac0ad886e5bbe920e1903969422b",
+  "post": "cc3d54bff4c6495beaa1c7483379cd04542c557f",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Komari vulnerable to 2FA Authentication Bypass",
+  "funcs": [
+   [
+    "api/login.go",
+    "Login"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-73419",
+  "repo": "nextauthjs/next-auth",
+  "pre": "db7e27de64fd7ffb97d4d04f602014954d685991",
+  "post": "5bca2399a79ba8d116ca5179b4b1ebcd152e7f05",
+  "kind": "step",
+  "split": "dev",
+  "summary": "Auth.js: OAuth state, nonce, and PKCE check cookies are not bound to the provider that created them",
+  "funcs": [
+   [
+    "oauth/checks.ts",
+    "use"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-56681",
+  "repo": "decolua/9router",
+  "pre": "db4499d6dfa7046fd9b578c3bca814de40ac6bdf",
+  "post": "efd20be8d81ef2e256a7037f3aa78e6b567b5fd3",
+  "kind": "hdr",
+  "split": "dev",
+  "summary": "9Router has an Authentication Bypass in Public LLM API via Spoofable X-9r-Real-Ip Header",
+  "funcs": [
+   [
+    "src/dashboardGuard.js",
+    "isLocalRequest"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-25119",
+  "repo": "gogs/gogs",
+  "pre": "6734dd46c3f1e7e4f6a17c84600fce620a6f2fdc",
+  "post": "0089c4c8e5b8d99eb6e5c8727f8f40d765f1f58a",
+  "kind": "hdr",
+  "split": "dev",
+  "summary": "Gogs has an Authentication Bypass via Unvalidated Reverse Proxy Headers",
+  "funcs": [
+   [
+    "internal/context/auth.go",
+    "authenticatedUser"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-42300",
+  "repo": "l3montree-dev/devguard",
+  "pre": "7846fae1c000e1098e6315d3921b8609cf2fdbca",
+  "post": "6f38310bf93b2a63df3055038f4da82b1f4e6d9a",
+  "kind": "hdr",
+  "split": "dev",
+  "summary": "DevGuard has an unauthenticated identity assertion via `X-Admin-Token` header",
+  "funcs": [
+   [
+    "middlewares/session_middleware.go",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-137182",
+  "repo": "tinyauthapp/tinyauth",
+  "pre": "be48d712ee4ccbc01cf9b8f2b8d1ee518eba524f",
+  "post": "847d8325c70b64775fdeaf61343c75fdac855009",
+  "kind": "hdr",
+  "split": "dev",
+  "summary": "Tinyauth: Nginx authentication bypass via spoofed X-Original-URL header",
+  "funcs": [
+   [
+    "proxy_controller.go",
+    "getAuthRequestContext"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2025-69203",
+  "repo": "SignalK/signalk-server",
+  "pre": "55e3574d8266fbc0ed8e453ad4557073541566f5",
+  "post": "221aff6cd89c56308084d1781b3abbf938605bd3",
+  "kind": "hdr",
+  "split": "dev",
+  "summary": "Signal K Server Vulnerable to Access Request Spoofing",
+  "funcs": [
+   [
+    "src/interfaces/ws.js",
+    "processAccessRequest"
+   ],
+   [
+    "src/serverroutes.ts",
+    "/access/requests"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-134021",
+  "repo": "tastyigniter/ti-ext-payregister",
+  "pre": "2003648f679b08803cb770780d32ddb3728b2a2b",
+  "post": "14fa38d24fdeebbcc25876e902d7c631a2e1f4cf",
+  "kind": "step",
+  "split": "held",
+  "summary": "Mollie 결제 확인에서 금액을 주문과 비교하지 않음",
+  "funcs": [
+   [
+    "Payments/Mollie.php",
+    "processReturnUrl"
+   ],
+   [
+    "Payments/Mollie.php",
+    "processNotifyUrl"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-4208",
+  "repo": "MrSilaz/mfa_email",
+  "pre": "fec090f5566e73c40644c78ee68f759a44138504",
+  "post": "0bb7e85b236a5232f7b092915453dd7c3da48f12",
+  "kind": "step",
+  "split": "held",
+  "summary": "저장된 코드가 없을 때 빈 인증번호가 통과",
+  "funcs": [
+   [
+    "Mfa/MailProvider.php",
+    "verify"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-62669",
+  "repo": "getgrav/grav-plugin-login",
+  "pre": "693c3af5fcf875e89473958efbc825f7b445f146",
+  "post": "5d1b722298cb947d8f434025d121b99152a2c630",
+  "kind": "step",
+  "split": "held",
+  "summary": "2단계 인증 대기 중에 새 비밀키를 발급받음",
+  "funcs": [
+   [
+    "classes/Controller.php",
+    "taskRegenerate2FASecret"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-58269",
+  "repo": "Sync-in/server",
+  "pre": "f48cf641daa11db5c36d04cead4b75fe66f3ca77",
+  "post": "3ec74e2ea1f538fe1a3ac9487bdf24a19e548361",
+  "kind": "step",
+  "split": "held",
+  "summary": "2단계 인증을 거치지 않고 토큰 발급 · 토큰 용도 구분 없음",
+  "funcs": [
+   [
+    "authentication/auth.controller.ts",
+    "token"
+   ],
+   [
+    "guards/auth-token-access.strategy.ts",
+    "validate"
+   ],
+   [
+    "guards/auth-token-refresh.strategy.ts",
+    "validate"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-59185",
+  "repo": "identrail/identrail",
+  "pre": "e788c1986e52507f8d576ee51446a30a266e723d",
+  "post": "835e40517509d6ef5405c27fbf14f579bedff0e7",
+  "kind": "hdr",
+  "split": "held",
+  "summary": "GitHub 설치 번호를 헤더·요청 값 그대로 믿음",
+  "funcs": [
+   [
+    "internal/api/github_connect.go",
+    "CompleteGitHubConnector"
+   ],
+   [
+    "internal/api/github_connect.go",
+    "CompleteGitHubConnection"
+   ],
+   [
+    "internal/api/router.go",
+    "registerTenancyRoutes"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2022-2818",
+  "repo": "cockpit-hq/cockpit",
+  "pre": "593d45eb4d1f7092e9075c6048311f57100e2904",
+  "post": "4bee1b903ee20818f4a8ecb9d974b9536cc54cb4",
+  "kind": "step",
+  "split": "held",
+  "summary": "2단계 인증 전 토큰에 비밀키가 실려 나감",
+  "funcs": [
+   [
+    "Controller/Auth.php",
+    "check"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2024-32977",
+  "repo": "OctoPrint/OctoPrint",
+  "pre": "87832677be259ea3a1195d778ea2304728696e56",
+  "post": "5afbec8d23508edc25b0f1bdef1620580136add4",
+  "kind": "hdr",
+  "split": "held",
+  "summary": "X-Forwarded-For 로 자동 로그인 대역을 속임",
+  "funcs": [
+   [
+    "server/util/flask.py",
+    "get_remote_address"
+   ],
+   [
+    "server/util/flask.py",
+    "passive_login"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-115770",
+  "repo": "pocket-id/pocket-id",
+  "pre": "6bd4679bab03e16b85a0591d2c95ebdd530cf785",
+  "post": "43aaccd5bfacb76283b11ce039fb3f0716196fcb",
+  "kind": "step",
+  "split": "held",
+  "summary": "확인 메일을 받은 뒤 주소를 바꿔도 확인됨",
+  "funcs": [
+   [
+    "service/user_service.go",
+    "VerifyEmail"
+   ],
+   [
+    "service/user_service.go",
+    "SendEmailVerification"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-8621",
+  "repo": "openclaw/crabbox",
+  "pre": "95cb30dc7dbaa1fef690a42ef6ac1cb6e307a191",
+  "post": "b657323f1d1c954cefc8444571fa6c45a8896e7f",
+  "kind": "hdr",
+  "split": "held",
+  "summary": "공유 토큰 요청의 소유자를 헤더로 정함",
+  "funcs": [
+   [
+    "worker/src/auth.ts",
+    "authenticateRequest"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2025-66507",
+  "repo": "1Panel-dev/1Panel",
+  "pre": "8ccf1fcbf33751e68630ecf0a111e2fb7aab5ab1",
+  "post": "ac43f00273be745f8d04b90b6e2b9c1a40ef7bca",
+  "kind": "hdr",
+  "split": "held",
+  "summary": "요청의 ignoreCaptcha 로 캡차를 건너뜀",
+  "funcs": [
+   [
+    "api/v2/auth.go",
+    "Login"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-50141",
+  "repo": "woodpecker-ci/woodpecker",
+  "pre": "a80cc21bdf95f6ab8563c90c62b4960f42c3fd97",
+  "post": "908d793652e6a1406bc4c45c2c0cdd490a11f3dd",
+  "kind": "hdr",
+  "split": "held",
+  "summary": "gRPC 메타데이터의 agent_id 를 믿음",
+  "funcs": [
+   [
+    "server/rpc/rpc.go",
+    "getAgentFromContext"
+   ],
+   [
+    "server/rpc/authorizer.go",
+    "authorize"
+   ]
+  ]
+ },
+ {
+  "cve": "GHSA-7rhv-h82h-vpjh",
+  "repo": "EC-CUBE/ec-cube",
+  "pre": "a3e7e0b2c29ecf3f346b2f0bb1cf7755503605a0",
+  "post": "094785943bfc3815c29f0cce9dbabb9bcc688474",
+  "kind": "step",
+  "split": "held",
+  "summary": "2단계 인증 전에 인증키를 다시 설정",
+  "funcs": [
+   [
+    "System/TwoFactorAuthController.php",
+    "set"
+   ],
+   [
+    "EventListener/TwoFactorAuthListener.php",
+    "onKernelController"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-102895",
+  "repo": "gpustack/gpustack",
+  "pre": "aff1b0d15153349d730ffab46969a26ee2317259",
+  "post": "53f42a6a553542974396d16a4ff6b12bcbedb48d",
+  "kind": "hdr",
+  "split": "held",
+  "summary": "접속 주소가 127.0.0.1 이면 관리자",
+  "funcs": [
+   [
+    "gpustack/api/auth.py",
+    "get_current_user"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-47696",
+  "repo": "WWBN/AVideo",
+  "pre": "6a6ff1f5bff1904f91f612db9f0da083295392b1",
+  "post": "822402444b4db4e9442779c8c789ffe5312b3627",
+  "kind": "step",
+  "split": "held",
+  "summary": "결제 확인 없이 잔액 충전",
+  "funcs": [
+   [
+    "AuthorizeNet/processPayment.json.php",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-33731",
+  "repo": "WWBN/AVideo",
+  "pre": "36dfae22059fbd66fd34bbc5568a838fc0efd66c",
+  "post": "033e83ae904cacb99495dbea7cbcfb3738cf42e4",
+  "kind": "step",
+  "split": "held",
+  "summary": "웹훅 서명이 틀려도 처리",
+  "funcs": [
+   [
+    "AuthorizeNet/webhook.php",
+    ""
+   ],
+   [
+    "AuthorizeNet/AuthorizeNet.php",
+    "parseWebhookRequest"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-39366",
+  "repo": "WWBN/AVideo",
+  "pre": "2375eb5e0a6d3cbcfb05377657d0820a7d470b1d",
+  "post": "8f53e9d9c6aaa07d51ace30691981edbbfb5ca1c",
+  "kind": "step",
+  "split": "held",
+  "summary": "정기 결제 알림을 다시 보내면 또 충전",
+  "funcs": [
+   [
+    "PayPalYPT/ipn.php",
+    ""
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-39411",
+  "repo": "lobehub/lobehub",
+  "pre": "d7e5d4645d97f57dbc343c4ecc44fefc0929b760",
+  "post": "3327b293d66c013f076cbc16cdbd05a61a3d0428",
+  "kind": "hdr",
+  "split": "held",
+  "summary": "위조할 수 있는 X-lobe-chat-auth 헤더의 apiKey 로 인증 통과",
+  "funcs": [
+   [
+    "middleware/auth/index.ts",
+    "checkAuth"
+   ],
+   [
+    "middleware/auth/utils.ts",
+    "checkAuthMethod"
+   ],
+   [
+    "middleware/auth/index.ts",
+    "<anon>"
+   ]
+  ]
+ },
+ {
+  "cve": "CVE-2026-59216",
+  "repo": "open-webui/open-webui",
+  "pre": "914039ac8111148a27f49bc0ca7ceedc5284ecb3",
+  "post": "386ac958144dbbbf0aa6e268070d72b681a318aa",
+  "kind": "step",
+  "split": "held",
+  "summary": "남의 session_id 로 이벤트 호출",
+  "funcs": [
+   [
+    "socket/main.py",
+    "get_event_call"
+   ]
+  ]
+ }
+]

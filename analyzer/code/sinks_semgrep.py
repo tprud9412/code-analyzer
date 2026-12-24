@@ -256,7 +256,7 @@ def register(rule, sanitizer) -> None:
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
     rule('sg-go-xss-2', 'XSS', 'medium', 'go', ['Write'], recv=None, kind='call', args=(0,), ctx=r'\[\]byte\(\s*fmt\.[\w$.]+\(\s*[\s\S]*?,\s*[\w$.]+,\s*[\s\S]*?\s*\)\s*\)', require_source=True, sg_src='go/lang/security/audit/net/wip-xss-using-responsewriter-and-printf.yaml#wip-xss-using-responsewriter-and-printf')
     # src: go/lang/security/audit/xss/no-direct-write-to-responsewriter.yaml#no-direct-write-to-responsewriter
-    rule('sg-go-xss-3', 'XSS', 'medium', 'go', ['Write'], recv=None, kind='call', args='all', noctx='^(?=[\\s\\S]*?(?:\\[\\]byte\\(\\s*[[\'"]"][\\s\\S]*?[[\'"]"]\\s*\\)))', require_source=True, sg_src='go/lang/security/audit/xss/no-direct-write-to-responsewriter.yaml#no-direct-write-to-responsewriter')
+    rule('sg-go-xss-3', 'XSS', 'medium', 'go', ['Write'], recv=r'(?i)^(?:w|rw|res|rsp|resp|ctx|c|response|responsewriter|httpwriter)$|\.(?:writer|resp|response|responsewriter|rw)(?:\(\))?$', kind='call', args='all', noctx='^(?=[\\s\\S]*?(?:\\[\\]byte\\(\\s*[[\'"]"][\\s\\S]*?[[\'"]"]\\s*\\)))', require_source=True, sg_src='go/lang/security/audit/xss/no-direct-write-to-responsewriter.yaml#no-direct-write-to-responsewriter')
     # src: go/lang/security/audit/xss/no-printf-in-responsewriter.yaml#no-printf-in-responsewriter
     rule('sg-go-xss-4', 'XSS', 'medium', 'go', ['Write'], recv=None, kind='call', args=(0,), ctx=r'<[\s\S]*?\s*fmt\.[\w$.]+\(\s*[\s\S]*?\s*\)\s*[\s\S]*?>', require_source=True, sg_src='go/lang/security/audit/xss/no-printf-in-responsewriter.yaml#no-printf-in-responsewriter')
     # src: go/lang/security/injection/raw-html-format.yaml#raw-html-format

@@ -6,12 +6,15 @@ abuse.py 는 "제한이 안 보인다" 까지 코드로 판정하려다 처음 �
 
   guess  비밀번호·인증번호·PIN 을 확인하는 함수
   send   문자·메일·푸시를 보내는 함수
+  step   여러 요청으로 이어지는 처리 · 로그인·결제를 끝내는 함수 (flows.py)
+  trust  요청 헤더·클라이언트 값으로 사용자·거래를 정하는 함수 (flows.py)
   once   잔액·재고·쿠폰·용량을 바꾸거나, 있는지 확인하고 만들거나, 한 번 쓰는 토큰·코드를 찾은 뒤 지우는(사용 처리하는) 함수
 
 정규식을 쓰지 않는다 (낱말 집합과 문자열 검사만).
 """
 from __future__ import annotations
 
+from . import flows
 from .abuse import ATTEMPT_TOKENS, LIMIT_TOKENS, LOOSE_TOKENS, ONCE_GUARD, _assign, _has, code_only, lost_update, send_call, use_counter, words_of
 
 SECRET = frozenset(("password", "passwd", "pwd", "passwort", "otp", "totp", "hotp", "pin", "pincode", "passcode", "mfa", "2fa", "twofactor", "tfa",
@@ -47,7 +50,7 @@ LOOK = ("exists", "count(", "findone", "find_one", "first(", "findby", "find_by"
 MAKE = (".insert(", "->insert(", "insert into", ".create(", "->create(", "::create(", ".insertone(", ".persist(", "->persist(", ".create!", "->store(")
 UI_EXT = (".tsx", ".jsx", ".vue", ".svelte", ".html")
 UI_DIR = ("static", "assets", "dist", "frontend", "locales", "migrations", "migration", "seeders", "seeds", "stubs", "docs", "examples", "example",
-          "vendor", "node_modules", "storybook", "stories", "cypress", "mocks", "third_party", "thirdparty", "behat", "phpspec")
+          "vendor", "node_modules", "storybook", "mirage", "components", "composables", "stories", "cypress", "mocks", "third_party", "thirdparty", "behat", "phpspec")
 # 한 번 쓰고 버리는 값
 TOKEN = frozenset(("token", "tokens", "code", "codes", "otp", "totp", "nonce", "ticket", "invite", "invitation", "secret", "challenge", "assertion", "recovery",
                    "voucher", "coupon", "magiclink", "intent", "grant", "share", "sharelink", "captcha", "onetime", "verification", "pin", "redemption"))
@@ -219,17 +222,28 @@ WHAT = {"guess": "인증값을 확인한다", "send": "발송한다"}
 
 def _is_ui(f: str) -> bool:
     f = f.replace("\\", "/").lower()
+    server = f.endswith((".php", ".java", ".kt", ".go", ".rb", ".cs", ".py"))      # 서버 코드의 Controller/Frontend 폴더는 화면이 아니다
     return f.endswith(UI_EXT) or any(
-        x in UI_DIR or {"test", "tests", "testing"} & set(x.replace("-", "_").replace(".", "_").split("_")) for x in f.split("/")[:-1])      # contest · latest 는 테스트가 아니다
+        x in UI_DIR and not (server and x == "frontend") or {"test", "tests", "testing"} & set(x.replace("-", "_").replace(".", "_").split("_")) for x in f.split("/")[:-1])      # contest · latest 는 테스트가 아니다
+
+
+TEST_FILE = ("_test.go", "_test.py", "_test.rb", "_spec.rb", "test.java", "tests.java", "test.kt", "test.php", "tests.cs", "test.cs", ".test.ts", ".test.js", ".spec.ts",
+             ".spec.js", ".test.mjs", ".cy.ts", ".cy.js")
+
+
+def _is_test(f: str) -> bool:
+    n = f.replace("\\", "/").rsplit("/", 1)[-1]
+    low = n.lower()
+    return low.startswith(("test_", "conftest.")) or low.endswith(TEST_FILE) and not n.endswith(("atest.php", "atest.java", "atest.cs", "atest.kt", "ntest.php"))
 
 
 def feature_list(L) -> list[dict]:
-    g, out, inner = L.g, [], {}
+    g, out, inner, keys = L.g, [], {}, {}
     for fn in g.funcs.values():
         if fn["file"].endswith(".php") and fn["name"] != "<file>":
             inner.setdefault((fn["repo"], fn["file"]), []).append((fn["line"], fn.get("end_line") or fn["line"]))
     for fid, fn in g.funcs.items():
-        if fn.get("kind") == "mybatis" or fn["name"] == "<file>" and not fn["file"].endswith(".php") or _is_ui(fn["file"]) or \
+        if fn.get("kind") == "mybatis" or fn["name"] == "<file>" and not fn["file"].endswith(".php") or _is_ui(fn["file"]) or _is_test(fn["file"]) or \
                 L._TESTPATH.search(fn["file"].replace("\\", "/")):
             continue
         calls, body = g._calls_by_caller.get(fid, []), L.src.body(fn)
@@ -256,6 +270,14 @@ def feature_list(L) -> list[dict]:
             x = (uc.get("line"), uc.get("code"), 3, "쿠폰·프로모션 사용 횟수를 올린다")
         if x:
             found.append(("once", *x))
+        try:
+            keys[fid] = flows.store_keys(calls, body)
+            for kind, find in (("step", flows.step), ("trust", flows.trust)):
+                x = find(L, fid, fn, calls, body)
+                if x:
+                    found.append((kind, *x))
+        except (IndexError, KeyError, TypeError, ValueError) as e:   # 별난 줄 하나 때문에 저장소의 목록이 통째로 빠지지 않게
+            print(f"[features] 이 함수는 건너뜀 {fn['file']}:{fn['line']} {type(e).__name__}: {e}")
         if not found:
             continue
         # 부르는 쪽 (깊이 3) — 어느 진입점의 기능인지, 거기에 제한이 보이는지
@@ -271,17 +293,34 @@ def feature_list(L) -> list[dict]:
         callers = [f"{L.label(s)} ({g.funcs[s]['file']}:{g.funcs[s]['line']})" for s in dict.fromkeys(
             e["src"] for e in g.rev.get(fid, []) if e["type"] == "call" and e.get("confidence") != "low") if s in g.funcs][:3]
         for kind, line, code, strength, what in found:
-            toks = {"guess": ATTEMPT_TOKENS, "send": LIMIT_TOKENS, "once": ONCE_GUARD}[kind]
+            toks = {"guess": ATTEMPT_TOKENS, "send": LIMIT_TOKENS, "once": ONCE_GUARD}.get(kind, ())
             lim = _has(joined, toks) or _has(notes, [t for t in toks if t not in LOOSE_TOKENS])
             name = L.label(fid)
-            out.append({"kind": kind, "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "end_line": fn.get("end_line") or fn["line"], "fn": name,
+            out.append({"_fid": fid, "_mfa": bool(_has(joined, flows.MFA)), "kind": kind, "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "end_line": fn.get("end_line") or fn["line"], "fn": name,
                         "at": line or fn["line"], "code": str(code or "")[:200], "what": what, "limit": lim, "strength": strength,
                         "entries": [f"{g.entries[e].get('method') or ''} {g.entries[e].get('path') or ''}".strip() for e in entries[:3]],
                         "callers": callers,
                         "score": strength * 2 + (3 if entries else 0) + (2 if words_of(name) & (LOGIN | ACT | SECRET | VALUE | {"consume", "consumes"}) else 0) - (3 if lim else 0)})
+    flows.link(out, keys, L.label, g.funcs)
+    asks = {r["repo"] for r in out if r["_mfa"] and r["kind"] == "step"}
+    for r in out:
+        r.pop("_fid")
+        mfa = r.pop("_mfa")
+        if r["kind"] == "step":
+            if r["what"] == flows.LOGIN_DONE:                  # 2단계 인증이 있는 저장소에서 그것이 안 보이는 로그인 경로를 앞에
+                r["mfa"] = mfa
+                r["score"] += 2 if r["repo"] in asks and not mfa else 0
+            r["score"] += 1 if r["before"] or r["after"] else 0
     out.sort(key=lambda r: (-r["score"], r["file"], r["line"]))
+    once, uniq = set(), []                                     # 바깥 함수와 안쪽 익명 함수가 같은 줄로 두 번 나오지 않게
+    for r in out:
+        k = (r["repo"], r["file"], r["kind"], r["at"])
+        if r["kind"] not in ("step", "trust") or k not in once:
+            uniq.append(r)
+        once.add(k)
+    out = uniq
     # 한 종류가 많은 저장소에서 다른 종류가 밀려나지 않게 번갈아 놓는다
-    lanes, mixed = [[r for r in out if r["kind"] == k] for k in ("guess", "once", "send")], []
+    lanes, mixed = [[r for r in out if r["kind"] == k] for k in ("guess", "once", "send", "step", "trust")], []
     for i in range(max((len(x) for x in lanes), default=0)):
         mixed += [x[i] for x in lanes if i < len(x)]
     return mixed

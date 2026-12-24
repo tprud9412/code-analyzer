@@ -1,16 +1,18 @@
-"""남용 검토 자료 만들기 — 로그인·발송·쿠폰·잔액처럼 **반복·동시 요청으로 남용될 수 있는 기능**을 전부 모아 AI 가 제한을 확인하게 한다.
+"""남용·업무 흐름 검토 자료 만들기 — 반복·동시 요청으로 남용되거나, 앞 단계를 건너뛰거나, 헤더·거래번호를 바꿔 뚫릴 수 있는 기능을 모아 AI 에게 묻는다.
 
-  python skills/feature_pack.py <소스 폴더> --analysis <분석기 결과 폴더> --out <자료 폴더> [--top 40] [--batch-lines 700]
+  python skills/feature_pack.py <소스 폴더> --analysis <분석기 결과 폴더> --out <자료 폴더> [--top 15] [--kinds guess,once,send,step,trust] [--batch-lines 700]
 
+종류마다 따로 만든다 (features_<종류>_NN.md): 한데 섞으면 로그인 함수가 수백 개인 저장소에서 다른 종류가 밀려나고, 물을 것도 종류마다 다르다.
+  guess 인증값 확인 · once 한 번만/정해진 만큼만 · send 발송 · step 여러 요청으로 이어지는 처리 · trust 헤더·클라이언트 값에 기대는 처리
 review_pack.py 와 따로 만든다: 그쪽 예산을 쓰면 다른 취약점의 정답을 밀어낸다 (docs/HANDOFF.md §38).
 입력은 분석기가 만든 ai/features.json (analyzer/code/features.py). 이것은 취약점 목록이 아니라 **확인할 기능의 목록**이다.
-제한은 기능 코드가 아니라 라우트 설정·미들웨어·설정 파일에 있는 일이 많다 → 저장소 전체에서 제한으로 보이는 줄을 모아 맨 앞에 싣는다.
---top: 저장소마다 싣는 기능 수. 넣지 못한 것은 화면과 index.json 에 개수로 남긴다.
+--top: 종류마다 싣는 기능 수. 넣지 못한 것은 화면과 index.json 에 개수로 남긴다.
 """
 from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -24,22 +26,52 @@ LOCK = ("for update", "select_for_update", "with_for_update", "lockforupdate", "
         "setnx", "synchronized", "idempoten", "on conflict", "uniqueconstraint", "unique_together", "->unique(", "unique=true", "unique index")
 CONF_EXT = (".yml", ".yaml", ".conf", ".toml", ".xml", ".properties", ".php", ".py", ".go", ".java", ".kt", ".ts", ".js", ".rb", ".cs", ".sql", ".prisma")
 SKIP_DIR = ("node_modules", "vendor", "dist", ".git", "locales", "lang", "i18n", "docs", "changelog")
+PROXY = ("trustedprox", "trusted_prox", "trusted-prox", "trust proxy", "trustproxy", "trust_proxy", "proxy_set_header", "set_real_ip", "proxyheaders", "remoteaddr",
+         "remote_addr", "remoteaddress", "getremoteaddr", "forwardedheaders", "x-forwarded-user", "x-remote-user", "request_header", "requestheader set")
 MAX_LIMIT_LINES = 40
+KINDS = ("guess", "once", "send", "step", "trust")
+LETTER = {"guess": "G", "once": "O", "send": "S", "step": "P", "trust": "H"}
 
-GUIDE = """# 남용 검토 사용법
+HEAD = """# {title}
 
-여기 있는 함수는 **취약하다는 뜻이 아니다**. 여러 번·동시에 부르면 문제가 될 수 있는 일을 하는 함수를 모은 것이다. 함수마다 아래를 답한다.
+여기 있는 함수는 **취약하다는 뜻이 아니다**. {why} 함수마다 아래를 답한다.
 
 1. **밖에서 부를 수 있는가** — 사용자가 보낸 요청으로 이 함수까지 오는가. 테스트·명령줄·관리 스크립트·클라이언트(남의 서버를 부르는 쪽) 코드면 `N/A`.
-2. **종류별 확인**
-   - `guess` (인증값 확인): 틀린 값을 계속 보내면 무엇이 막는가 — 실패 횟수 세기, 잠금, 요청 제한, 캡차. 비밀번호 변경의 현재 비밀번호 확인도 해당한다. 일회용 값이면 같은 값을 동시에 두 번 보내도 한 번만 통과하는가.
-   - `send` (발송): 같은 수신자에게 연속으로 보내면 무엇이 막는가. 수신자를 요청이 정하는가.
-   - `once` (한 번만·정해진 만큼만): 동시에 여러 요청이 오면 잔액·재고·한도 확인을 모두 통과하는가. 행 잠금, `WHERE 잔액 >= ?` 같은 조건부 갱신, 유일 조건이 있는가. **트랜잭션만으로는 막지 못한다.**
-3. **"이 저장소에서 제한으로 보이는 줄" 을 먼저 읽는다.** 제한이 있다면 **이 기능에 걸려 있는지** 줄 번호로 확인한다. 다른 기능에만 걸려 있으면 없는 것이다. 설정 이름만 있고 켜져 있는지 모르면 `UNSURE`.
+{ask}
 
-답은 JSON 배열 하나: `[{"id": "F01", "verdict": "MISSING|LIMITED|UNSURE|N/A", "line": "막는 줄 또는 없음을 확인한 줄 (파일:줄)", "reason": "한 문장"}]`
-- `MISSING`: 밖에서 부를 수 있고, 막는 줄이 함수에도 목록에도 없다. `LIMITED`: 막는 줄을 짚을 수 있다.
+답은 JSON 배열 하나: `[{{"id": "{letter}01", "verdict": "MISSING|LIMITED|UNSURE|N/A", "line": "막는 줄 또는 없음을 확인한 줄 (파일:줄)", "reason": "한 문장"{extra}}}]`
+- `MISSING`: 밖에서 부를 수 있고, 막는 줄이 함수에도 자료에도 없다. `LIMITED`: 막는 줄을 짚을 수 있다. 막는 일을 하는 함수의 본문이 자료에 없으면 `UNSURE`. **이유에 "그래도 이렇게 하면 뚫린다" 를 적게 되면 `LIMITED` 가 아니라 `MISSING` 이다.**
 """
+LIMIT_NOTE = """3. **"이 저장소에서 제한으로 보이는 줄" 을 먼저 읽는다.** 제한이 있다면 **이 기능에 걸려 있는지** 줄 번호로 확인한다. 다른 기능에만 걸려 있으면 없는 것이다. 설정 이름만 있고 켜져 있는지 모르면 `UNSURE`."""
+GUIDE = {
+    "guess": ("인증값 대입 검토", "비밀번호·인증번호를 확인하는 함수를 모은 것이다.",
+              """2. **틀린 값을 계속 보내면 무엇이 막는가** — 실패 횟수 세기, 잠금, 요청 제한, 캡차. 비밀번호 변경의 현재 비밀번호 확인도 해당한다. 일회용 값이면 같은 값을 동시에 두 번 보내도 한 번만 통과하는가.
+""" + LIMIT_NOTE),
+    "send": ("발송 남용 검토", "문자·메일·푸시를 보내는 함수를 모은 것이다.",
+             """2. **같은 수신자에게 연속으로 보내면 무엇이 막는가.** 수신자를 요청이 정하는가. 로그인 없이 부를 수 있으면 더 위험하다.
+""" + LIMIT_NOTE),
+    "once": ("중복 처리 검토", "잔액·쿠폰·한 번 쓰는 토큰처럼 한 번만, 정해진 만큼만 되어야 하는 처리를 모은 것이다.",
+             """2. **같은 요청이 동시에 여러 개 오면** 잔액·재고·한도·토큰 확인을 모두 통과하는가. 막는 것은 행 잠금, `WHERE 잔액 >= ?`·`WHERE used = false` 같은 조건부 갱신(바뀐 행 수를 확인), 유일 조건이다. **트랜잭션만으로는 막지 못한다.** 찾은 뒤 지우는 코드는 지워진 개수를 확인해야 한 번만 통과한다.
+3. **끝난 뒤 같은 값을 다시 보내면** 거절되는가. 사용 처리나 삭제가 모든 갈래에 있는가."""),
+    "step": ("이어지는 단계 검토", "여러 요청으로 나뉜 일(로그인→2단계 인증, 주문→결제→완료, 재설정 요청→코드→변경)의 뒷 단계나 마지막 단계다.",
+             """2. 공격자는 **앞 요청을 보내지 않거나, 순서를 바꾸거나, 남의 거래번호·코드를 넣어** 이 함수를 직접 부른다. 아래에서 **이 함수가 하는 일에 해당하는 것만** 확인한다. 빠진 것이 있고 **그래서 공격자가 얻는 것**(남의 계정·돈·정보, 인증 우회)을 `attack` 에 적을 수 있을 때만 `MISSING` 이다. 얻는 것이 없거나 자기 것만 바꾸면 `LIMITED` 다. `reason` 을 빠진 것의 이름으로 시작한다 (`앞 단계:` · `주인:` · `용도:` · `금액·대상:` · `재사용:`).
+   - **앞 단계**: 앞 단계를 마쳤다는 사실을 **서버에 저장된 상태**(세션·DB·캐시·서명된 값)로 확인하는가. 요청이 보낸 `verified=true`·`step=3` 이나 사용자 번호를 그대로 믿으면 없는 것이다. 확인한 결과(오류·false)를 실제로 거절에 쓰는가.
+     로그인을 끝내는 함수라면: 비밀번호와 2단계 인증을 **둘 다** 거친 뒤에만 세션·토큰을 내주는가. "로그인을 끝내는 자리" 표에서 다른 경로는 2단계 인증을 보는데 이 경로만 안 보면 `MISSING`(외부 로그인 제공자가 인증을 맡는 경로라면 그쪽에서 2단계 인증을 했는지 알 수 없으니 `UNSURE`). 2단계 인증의 종류(앱 코드·패스키·복구 코드)를 모두 보는가. 정지·만료된 계정을 막는가.
+     **앞 단계를 아예 하지 않았을 때**: 저장된 코드가 없으면 비교가 `빈 값 == 빈 값` 이 되어 통과하지 않는가. 비었는지 따로 거절하는 줄이 있어야 한다.
+     아직 끝나지 않은 단계의 응답이나 임시 토큰에 2단계 인증 비밀키·사용자 정보 전체를 담아 내주지 않는가(서명은 숨겨 주지 않는다).
+   - **주인**: 거래번호·코드로 찾은 것이 **지금 요청한 사람의 것**인지 비교하는가(로그인 사용자 또는 앞 단계의 세션과). 번호만 알면 남의 것이 처리되면 없는 것이다.
+   - **용도**: 다른 기능·다른 제공자용으로 발급한 코드가 여기서 통하지 않는가.
+   - **금액·대상**: 금액·상품·전화번호·이메일을 앞 단계에 저장한 값으로 쓰는가. 뒷 단계 요청에서 다시 받으면 바꿔치기할 수 있다. 결제라면 결제사가 알려 준 **금액과 주문번호를 이 주문과 비교**하는가. 결제를 시작한 뒤 장바구니·주문을 바꿀 수 있는가.
+   - **재사용**: 끝나면 상태를 지우거나 사용 처리해 같은 요청을 다시 보낼 수 없는가.
+3. "앞 단계" · "뒷 단계" 로 붙은 함수는 같은 상태를 넣거나 꺼내는 함수다. 앞 단계가 **무엇을 저장했는지**와 이 함수가 **무엇을 확인하는지**를 맞춰 본다."""),
+    "trust": ("헤더·클라이언트 값 신뢰 검토", "요청 헤더나 클라이언트가 보낸 상태값으로 사용자·권한·거래·접속 위치를 정하는 함수를 모은 것이다.",
+              """2. **공격자가 이 헤더(값)를 직접 적어 보내면 어떻게 되는가.** 헤더는 누구나 적을 수 있다. 아래 중 하나가 있어야 `LIMITED` 다.
+   - 믿는 프록시의 주소에서 온 요청일 때만 읽는다(실제 접속 주소로 비교), 또는 같은 저장소의 앞단이 들어온 헤더를 지우고 새로 넣는다("이 헤더를 넣거나 지우는 줄" 을 본다. 인증한 뒤 `set` 으로 덮어쓰면 들어온 값은 남지 않는다).
+   - 값에 서명이 있거나, 값이 비밀이라 비밀값과 비교한다(그냥 "있으면 통과" 는 아니다). 단, **여러 사용자가 함께 쓰는 비밀값** 하나를 통과한 뒤 "누구인지" 를 헤더로 정하면, 그 비밀값을 가진 사용자는 누구나 남이 될 수 있으므로 `MISSING` 이다(서버끼리 쓰는 값·관리자용 값은 해당하지 않는다).
+   - 접속 주소가 127.0.0.1(이 서버)이면 로그인 없이 통과시키는 코드는, 앞에 프록시가 있으면 바깥 요청도 모두 127.0.0.1 로 보인다. **기본 설정에서 켜져 있으면** `MISSING` 이다.
+   - 거래번호·세션번호라면 찾은 것이 지금 로그인한 사용자의 것인지 비교한다.
+3. 값을 기록·화면 표시·추적에만 쓰면 `N/A`. 신원·권한·통과 여부·제한 횟수의 기준·찾을 거래를 정하는 데 쓰면 확인 대상이다. "앞에 프록시가 있을 것" 이라는 주석만 있고 확인하는 코드가 없으면 `MISSING`. 그래서 얻는 것(남의 계정·권한·정보, 인증·제한 우회)을 `attack` 에 적을 수 없으면 `MISSING` 이 아니다."""),
+}
 
 
 def limit_lines(src, files: list, tokens: tuple) -> list:
@@ -75,7 +107,63 @@ def excerpt(src, r: dict, max_lines: int = 70) -> str:
     return "\n   ...\n".join("\n".join(f"{i:>5}  {ls[i - 1][:200]}" for i in range(a, b + 1)) for a, b in spans)
 
 
-def make(root: Path, analysis: Path, out: Path | None, top: int = 40, batch_lines: int = 700) -> dict:
+def partner(src, repo: str, x: dict, title: str) -> str:
+    f = src.resolve(x["file"], repo) or x["file"]
+    if not src.lines(f):
+        return ""
+    return f"\n{title} (`{x['by']}`) {x['fn']} `{f}:{x['line']}`\n```\n{excerpt(src, {**x, 'file': f, 'at': x['line'] + 12}, 36)}\n```"
+
+
+def evidence(src, files: list, rows: list) -> None:
+    """trust 항목마다 판단에 필요한 다른 파일의 줄을 붙인다: 그 헤더를 넣거나 지우는 줄(앞단이 덮어쓰는가) · 조건에 쓰인 설정의 기본값"""
+    want = {}
+    for r in rows:
+        name = r["what"].rsplit(": ", 1)[-1].strip("'\"` ").lower() if "헤더" in r["what"] else ""
+        if len(name) > 3 and " " not in name:
+            want.setdefault(name, []).append((r, "h"))
+        ls = src.lines(r["file"])
+        near = " ".join(ls[max(0, r["at"] - 3):r["at"] + 4]).replace("->", ".")
+        for x in "".join(ch if ch.isalnum() or ch in "_." else " " for ch in near).split():
+            ps = x.split(".")
+            if len(ps) > 1 and len(ps[-1]) > 7 and any(w in ps[-2].lower() for w in ("config", "conf", "cfg", "settings", "options", "opts")):
+                want.setdefault(ps[-1].lower(), []).append((r, "c"))
+        r["evidence"] = []
+    put = ("set", "del", "remove", "unset", "append", "add", "strip", "=")
+    for rel in files if want else ():
+        low_rel = rel.lower()
+        if not low_rel.endswith(CONF_EXT) or RP.is_test_file(rel) or "test" in low_rel or any(x in SKIP_DIR for x in low_rel.split("/")[:-1]):
+            continue
+        text = "\n".join(src.lines(rel)).lower()
+        for name, rs in want.items():
+            if name not in text:
+                continue
+            for i, l in enumerate(src.lines(rel), 1):
+                low = l.lower()
+                p = low.find(name)
+                if p < 0 or len(l) > 300 or low.strip().startswith(("#", "//", "*", "/*", "import ", "from ")):
+                    continue
+                head, tail = low[:p], low[p + len(name):].lstrip("'\"`")
+                # 헤더: set("X", …) · del("X") · headers["X"] = … · proxy_set_header X. 설정: 이름 = 값 · 이름: 형 = 값 (조건·읽기는 뺀다)
+                as_h = any(w in head.replace(".get(", "") for w in put[:-1]) and ".get(" not in head[-12:] or tail.startswith("]") and tail[1:].lstrip().startswith("=") and "==" not in tail[:6]
+                as_c = tail.lstrip()[:1] in (":", "=") and not tail.lstrip().startswith("==") and not head.strip().startswith(("if", "elif"))
+                for r, k in rs:
+                    if (as_h if k == "h" else as_c) and len(r["evidence"]) < 6 and (rel, i) not in [(a, b) for a, b, _ in r["evidence"]]:
+                        r["evidence"].append((rel, i, l.strip()[:160]))
+
+
+def item(src, r: dict) -> str:
+    ent = " · ".join(x for x in r["entries"] if x) or "정적으로 이어진 진입점 없음 (라우트 설정을 볼 것)"
+    t = (f"### {r['id']} [{r['kind']}] {r['fn']} — {r['what']}\n`{r['file']}:{r['line']}` · 진입점: {ent}" +
+         (f" · 근처에서 본 제한 낱말: `{r['limit']}`" if r["limit"] else "") +
+         (" · 부르는 곳: " + ", ".join(r["callers"]) if r.get("callers") else "") + f" · 볼 줄: {r['at']}\n```\n{excerpt(src, r)}\n```")
+    if r["kind"] == "step":
+        t += "".join(partner(src, r["repo"], x, "앞 단계") for x in r.get("before", [])[:2]) + "".join(partner(src, r["repo"], x, "뒷 단계") for x in r.get("after", [])[:1])
+    if r.get("evidence"):
+        t += "\n이 헤더를 넣거나 지우는 줄 · 조건에 쓰인 설정이 정해지는 줄:\n" + "\n".join(f"- `{f}:{i}` {l}" for f, i, l in r["evidence"])
+    return t + "\n"
+
+
+def make(root: Path, analysis: Path, out: Path | None, top: int = 15, batch_lines: int = 700, kinds: tuple = KINDS) -> dict:
     p = analysis / "ai" / "features.json"
     if not p.exists():
         sys.exit(f"{p} 가 없다 — 이 분석기 버전으로 다시 분석할 것")
@@ -83,41 +171,58 @@ def make(root: Path, analysis: Path, out: Path | None, top: int = 40, batch_line
     src = RP.Src(root)
     for r in rows:
         r["file"] = src.resolve(r["file"], r["repo"]) or r["file"]
-    rows = [r for r in rows if src.lines(r["file"])]
-    use, files = rows[:top], []
-    for d, _dirs, names in __import__("os").walk(root):
+    rows = [r for r in rows if src.lines(r["file"]) and r["kind"] in kinds]
+    files = []
+    for d, _dirs, names in os.walk(root):
         _dirs[:] = [x for x in _dirs if x.lower() not in SKIP_DIR and not x.startswith(".")]
         files += [(Path(d) / n).relative_to(root).as_posix() for n in names]
     files.sort()
-    lim = limit_lines(src, files, LIMIT)
-    lock = limit_lines(src, files, LOCK) if any(r["kind"] == "once" for r in use) else []
-    head = ["## 이 저장소에서 제한으로 보이는 줄" + (f" ({len(lim)}줄 중 {MAX_LIMIT_LINES}줄)" if len(lim) > MAX_LIMIT_LINES else "")]
-    head += [f"- `{f}:{n}` {t}" for f, n, t in lim[:MAX_LIMIT_LINES]] or ["- 없음 (요청 제한·잠금·캡차로 보이는 낱말이 저장소에 없다)"]
-    if any(r["kind"] == "once" for r in use):
-        head += ["", "## 잠금·유일 조건으로 보이는 줄"] + ([f"- `{f}:{n}` {t}" for f, n, t in lock[:MAX_LIMIT_LINES // 2]] or ["- 없음"])
-    batches, cur, size = [], [], 0
-    for i, r in enumerate(use, 1):
-        r["id"] = f"F{i:02d}"
-        ent = " · ".join(x for x in r["entries"] if x) or "정적으로 이어진 진입점 없음 (라우트 설정을 볼 것)"
-        t = (f"### {r['id']} [{r['kind']}] {r['fn']} — {r['what']}\n`{r['file']}:{r['line']}` · 진입점: {ent}" +
-             (f" · 근처에서 본 제한 낱말: `{r['limit']}`" if r["limit"] else "") +
-             (" · 부르는 곳: " + ", ".join(r["callers"]) if r.get("callers") else "") + f"\n```\n{excerpt(src, r)}\n```\n")
-        n = t.count("\n")
-        if cur and size + n > batch_lines:
-            batches.append(cur)
-            cur, size = [], 0
-        cur.append(t)
-        size += n
-    if cur:
-        batches.append(cur)
+
+    def lines(title, tokens, n):
+        got = limit_lines(src, files, tokens)
+        return [f"## {title}" + (f" ({len(got)}줄 중 {n}줄)" if len(got) > n else "")] + ([f"- `{f}:{i}` {t}" for f, i, t in got[:n]] or ["- 없음"]) + [""], len(got)
     if out:
         out.mkdir(parents=True, exist_ok=True)
-        for old in out.glob("features_[0-9][0-9].md"):
+        for old in [*out.glob("features_[0-9][0-9].md"), *(x for k in KINDS for x in out.glob(f"features_{k}_[0-9][0-9].md"))]:
             old.unlink()
+    used, made, stat, nlim = [], [], {}, 0
+    for kind in kinds:
+        mine = [r for r in rows if r["kind"] == kind]
+        use = mine[:top]
+        stat[kind] = {"features": len(mine), "used": len(use)}
+        if not use:
+            continue
+        if kind in ("guess", "send"):
+            head, nlim = lines("이 저장소에서 제한으로 보이는 줄", LIMIT, MAX_LIMIT_LINES)
+        elif kind == "once":
+            head, _n = lines("잠금·유일 조건으로 보이는 줄", LOCK, MAX_LIMIT_LINES // 2)
+        elif kind == "trust":
+            evidence(src, files, use)
+            head, _n = lines("프록시·접속 주소를 다루는 줄", PROXY, MAX_LIMIT_LINES // 2)
+        else:
+            logins = [r for r in mine if "mfa" in r]
+            head = ["## 로그인을 끝내는 자리 (세션·토큰을 내주는 함수 전체)"] + [
+                f"- {r['fn']} `{r['file']}:{r['line']}` — 2단계 인증 낱말: {'있음' if r['mfa'] else '**안 보임**'}" for r in logins[:25]] + [""] if logins else []
+        title, why, ask = GUIDE[kind]
+        head = HEAD.format(extra=', "attack": "보낼 요청 순서와 그래서 얻는 것 (MISSING 일 때만)"' if kind in ("step", "trust") else "", title=title, why=why, ask=ask, letter=LETTER[kind]) + "\n" + "\n".join(head) + "\n"
+        batches, cur, size = [], [], 0
+        for i, r in enumerate(use, 1):
+            r["id"] = f"{LETTER[kind]}{i:02d}"
+            t = item(src, r)
+            n = t.count("\n")
+            if cur and size + n > batch_lines:
+                batches.append(cur)
+                cur, size = [], 0
+            cur.append(t)
+            size += n
+        batches.append(cur)
         for i, b in enumerate(batches, 1):
-            io.open(out / f"features_{i:02d}.md", "w", encoding="utf-8", newline="\n").write(GUIDE + "\n" + "\n".join(head) + "\n\n" + "\n".join(b))
-    ix = {"features": len(rows), "used": len(use), "left_out": len(rows) - len(use), "batches": len(batches), "limit_lines": len(lim),
-          "items": [{k: r[k] for k in ("id", "kind", "fn", "file", "line", "limit")} for r in use]}
+            made.append(f"features_{kind}_{i:02d}.md")
+            if out:
+                io.open(out / made[-1], "w", encoding="utf-8", newline="\n").write(head + "\n".join(b))
+        used += use
+    ix = {"features": len(rows), "used": len(used), "left_out": len(rows) - len(used), "kinds": stat, "batches": len(made), "files": made, "limit_lines": nlim,
+          "items": [{k: r[k] for k in ("id", "kind", "fn", "file", "line", "limit")} for r in used]}
     if out:
         io.open(out / "index.json", "w", encoding="utf-8", newline="\n").write(json.dumps(ix, ensure_ascii=False, indent=1))
     return ix
@@ -132,8 +237,10 @@ def main() -> int:
     def opt(k, d):
         return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else d
 
-    ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--top", 40)), int(opt("--batch-lines", 700)))
-    print(f"기능 {ix['features']}개 중 {ix['used']}개 · 파일 {ix['batches']}개(features_NN.md) · 넣지 못한 것 {ix['left_out']} · 제한으로 보이는 줄 {ix['limit_lines']}")
+    ix = make(Path(a[0]), Path(opt("--analysis", "")), Path(opt("--out", "")), int(opt("--top", 15)), int(opt("--batch-lines", 700)),
+              tuple(k for k in KINDS if k in opt("--kinds", ",".join(KINDS)).split(",")))
+    print(f"기능 {ix['features']}개 중 {ix['used']}개 · 파일 {ix['batches']}개 · 넣지 못한 것 {ix['left_out']} · "
+          + " · ".join(f"{k} {v['used']}/{v['features']}" for k, v in ix["kinds"].items()))
     return 0
 
 

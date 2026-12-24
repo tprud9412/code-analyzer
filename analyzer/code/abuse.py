@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import functools
+
 # 경로·이름에 나오는 낱말 (소문자, 경로는 / - _ . 과 대소문자 경계로 나눈다)
 SEND_WORDS = frozenset(("sms", "mms", "lms", "otp", "email", "mail", "mails", "emails", "push", "notify", "notification", "notifications",
                         "invite", "invitation", "invitations", "alimtalk", "kakaotalk", "ars", "voice", "fax", "newsletter",
@@ -126,6 +128,11 @@ def code_only(lines, strings: bool = True) -> str:
 
 def words_of(s: str) -> set:
     """경로·이름을 낱말로 (send-code / sendCode / send_code → send, code + 붙인 꼴 sendcode)"""
+    return set(_words_of(s or ""))
+
+
+@functools.lru_cache(maxsize=100_000)
+def _words_of(s: str) -> frozenset:
     s = (s or "").replace("e-mail", "email").replace("E-mail", "email").replace("2FA", "2fa")
     out, cur, parts = set(), "", []
     for seg in s.replace("-", "/").replace("_", "/").replace(".", "/").replace(":", "/").replace("{", "/").replace("}", "/") \
@@ -148,7 +155,7 @@ def words_of(s: str) -> set:
     flat = [w for sub in parts for w in sub]
     for a, b in zip(flat, flat[1:]):
         out.add(a + b)
-    return out
+    return frozenset(out)
 
 
 def _has(text: str, tokens) -> str:
@@ -184,6 +191,12 @@ def send_call(c: dict) -> str:
     return ""
 
 
+def _screen_file(f: str) -> bool:
+    from .features import _is_ui
+    f = f.replace(chr(92), "/").lower()
+    return not f.endswith((".php", ".phtml", ".html")) and "/server/" not in f and "/api/" not in f and _is_ui(f)
+
+
 def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     from .logic import _ev, _key
     g, fn, e = L.g, L.g.funcs[fid], p["entry"]
@@ -193,6 +206,8 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     label = L.label(fid)
     pw = words_of(path)
     nw = pw | words_of(label.split(".")[-1])
+    if _screen_file(fn["file"]):
+        return []                                    # 브라우저에서 도는 화면 코드 · 시험용 가짜 서버
     reach = [rf for rf, d, _ in L.reach(fid) if d <= 3 and rf in g.funcs and g.funcs[rf].get("kind") != "mybatis"]
     verifyish = bool(nw & VERIFY_STRONG) or bool(nw & VERIFY_WORDS and nw & SECRET_WORDS)
     interesting = verifyish or nw & (SEND_WORDS | AUTHREQ_WORDS | BENEFIT_WORDS)
@@ -258,6 +273,14 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     send_path = pw & SEND_WORDS
     authreq = pw & AUTHREQ_WORDS
     # 경로 이름만으로 볼 때: 확인 기능(verify-otp, check-otp)은 2번이 맡고, 삭제 요청은 발송이 아니다
+    # push·pin 은 git push, 글 고정에도 쓰는 말이다. 그쪽 낱말이 같이 있으면 근거로 세지 않는다
+    if pw & {"mirror", "mirrors", "git", "commit", "commits", "branch", "pull", "repo", "registry", "stream", "publish"}:
+        send_path = send_path - {"push"}
+    if pw & {"issue", "issues", "move", "post", "posts", "comment", "comments", "board", "unpin", "message", "messages", "project", "projects"}:
+        authreq = authreq - {"pin"}
+    # PHP 파일 하나가 곧 경로인 앱: 요청을 읽지 않는 클래스·화면 조각 파일은 기능이 아니다
+    if fn["name"] == "<file>" and not sends and not any(w in text for w in ("$_post", "$_get", "$_request", "php://input", "request")):
+        send_path = authreq = frozenset()
     by_name = (send_path or authreq) and changing and method != "DELETE" and not verifyish and \
         (bool(nw & ASK_WORDS) or not nw & MANAGE_WORDS)
     if (sends or by_name) and not limit:

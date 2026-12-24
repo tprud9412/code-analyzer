@@ -16,6 +16,8 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 from . import sinks as S
+from .abuse import words_of as _words_of
+from .benign import not_state_change
 
 # ----------------------------------------------------------------------------- 패턴
 ROLE_RE = re.compile(
@@ -237,6 +239,8 @@ CLIENT_STATE_NAME_RE = re.compile(r"(?i)^(is_?)?(verified|authenticated|auth|aut
                                   r"confirmed|admin|is_?admin|step|stage|phase|status|state|passed|checked|valid|"
                                   r"success|succeeded|otp_?ok|otp_?verified|captcha_?ok|skip\w*|bypass\w*|role|"
                                   r"level|grade|trusted|owner|self|done|completed|agree\w*)$")
+_SCREEN_STATE = frozenset(("redirect", "back", "previous", "locale", "lang", "language", "theme", "sort", "filter", "filters", "page", "flash", "toast",
+                           "tab", "view", "message", "messages", "errors", "timezone", "layout", "sidebar", "breadcrumb", "start", "end", "range"))
 SENSITIVE_FIELD_RE = re.compile(
     r"(?i)^(is_?)?(admin|administrator|role|roles|role_?id|authorit(y|ies)|permissions?|perms?|privileges?|grade|"
     r"level|tier|rank|owner|owner_?id|user_?id|member_?id|account_?id|customer_?id|writer_?id|author_?id|"
@@ -1278,7 +1282,7 @@ class LogicAnalyzer:
                              "args": [a.get("text", "")[:80] for a in c["args"]][:4],
                              "via": [self.label(x["dst"]) for x in path]})
             for c in g._calls_by_caller.get(rf, []):
-                if STATE_ACT_RE.match(c["name"]) and not (c["name"] in ("reject", "resolve") and not c.get("recv")) and \
+                if STATE_ACT_RE.match(c["name"]) and not not_state_change(c, rfn.get("lang") or "") and not (c["name"] in ("reject", "resolve") and not c.get("recv")) and \
                         c["name"] not in ("transferTo", "transferFrom") and \
                         not (c["name"][:1].isupper() and (rfn.get("lang") or "") not in ("go", "csharp")):
                     # MultipartFile.transferTo = 파일 저장 · PascalCase 호출은 타입 생성(IssueService(), Issue())이지
@@ -2149,6 +2153,10 @@ class LogicAnalyzer:
                                                                      rf"\b{nm}\b\s*(==|!=|===|&&|\|\|)", l)]
             if not conds:
                 continue
+            word = inp["name"].lower().replace("_", "").removeprefix("is")
+            if inp["where"] == "path" or not p["state_actions"] and str(e.get("method") or "").upper() == "GET" and \
+                    word in ("status", "state", "owner", "level", "grade", "role", "phase", "stage", "self"):
+                continue                      # 경로의 소유자 이름(/{owner}/{repo}) · 목록을 거르는 조회 조건 (?status=active)
             score = 6 + (2 if p["state_actions"] else 0) + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0)
             out.append({
                 "key": _key("CLIENT_STATE", fn["repo"], fn["file"], self.label(fid), inp["name"]),
@@ -2962,8 +2970,8 @@ class LogicAnalyzer:
         out = []
         for (repo, key), ws in writers.items():
             rs = [r for r in readers.get((repo, key), []) if r[0] not in {w[0] for w in ws}]
-            if not rs:
-                continue
+            if not rs or _words_of(key) & _SCREEN_STATE:
+                continue                      # 돌아갈 화면·언어·정렬 같은 화면 상태는 건너뛰어도 우회할 것이 없다
             steps = [f"{profiles[w]['entry']['method']} {profiles[w]['entry']['path']}" for w, _ in ws[:4]]
             nexts = [f"{profiles[r]['entry']['method']} {profiles[r]['entry']['path']}" for r, _ in rs[:6]]
             fid = rs[0][0]

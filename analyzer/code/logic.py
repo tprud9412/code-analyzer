@@ -15,6 +15,7 @@ import re
 from collections import defaultdict, deque
 from pathlib import Path
 
+from ..common import read_source
 from . import sinks as S
 from .abuse import words_of as _words_of
 from .benign import not_state_change
@@ -364,7 +365,7 @@ class SourceCache:
         k = (repo, file)
         if k not in self.cache:
             try:
-                self.cache[k] = (self.root / repo / file).read_text(encoding="utf-8", errors="replace").splitlines()
+                self.cache[k] = read_source(self.root / repo / file).splitlines()
             except OSError:
                 self.cache[k] = []
             if len(self.cache) > 4000:
@@ -1838,7 +1839,8 @@ class LogicAnalyzer:
         e = p["entry"]
         return {"method": e.get("method"), "path": e.get("path"), "framework": e.get("framework"),
                 "file": e.get("file"), "line": e.get("line"), "exposure": p["exposure"], "auth": p["auth"]["status"],
-                "auth_detail": (p["auth"].get("decisive") or {}).get("detail", ""), "external_paths": p["ext_paths"]}
+                "auth_detail": (p["auth"].get("decisive") or {}).get("detail", ""), "external_paths": p["ext_paths"],
+                "via": [{k: m["route"].get(k) or "" for k in ("kind", "repo", "file", "path", "filters")} for m in (self.g.exposure.get(fid) or {}).get("matches", [])[:3]]}
 
     # ------------------------------------------------------------ 후보: 필드 추가 (mass assignment)
     _OWNER_FIELD_RE = re.compile(r"(?i)^(user|owner|author|creator|account|customer|client|patient|member|tenant|organization|org|"
@@ -2994,32 +2996,13 @@ class LogicAnalyzer:
 
     # ------------------------------------------------------------ 요청 템플릿 (Burp 붙여넣기용)
     def _request(self, fid, p, mode="plain", body=None, override=None) -> str:
-        e = p["entry"]
-        method = (e.get("method") or "GET").upper()
-        method = "POST" if method in ("ANY", "REQUEST", "ALL", "") else method
-        path = (p["ext_paths"] or [e.get("path") or "/"])[0]
-        q, form = [], {}
-        for i in p["inputs"]:
-            if i["whole"] or i["name"].startswith("("):
-                continue
-            v = (override or {}).get(i["name"]) or ("<다른 사용자의 값>" if mode == "idor" and i["id_like"] else _sample_value(i["name"], i["type"]))
-            if i["where"] == "path":
-                path = re.sub(r"\{" + re.escape(i["name"]) + r"(:[^}]*)?\}|:" + re.escape(i["name"]) + r"\b|<(\w+:)?" + re.escape(i["name"]) + ">",
-                              str(v), path)
-            elif i["where"] in ("query/form", "query", "form", "request"):
-                (q if method == "GET" else q).append(f"{i['name']}={v}")
-            elif i["where"] == "body":
-                form[i["name"]] = v
-        if body:
-            form.update(body)
-        url = path + (("?" + "&".join(q)) if q else "")
-        lines = [f"{method} {url} HTTP/1.1", "Host: <대상 호스트>", "Cookie: <본인 계정 세션>"]
-        if form:
-            data = json.dumps(form, ensure_ascii=False, indent=2)
-            lines += ["Content-Type: application/json", "", data]
-        else:
-            lines += ["", ""]
-        return "\n".join(lines)
+        """그대로 붙여 넣어 보낼 수 있는 요청 원문. 설명은 req_notes 에 따로 둔다 (reqbuild.py)"""
+        from .reqbuild import build
+        raw, notes = build(self, fid, p, mode, body, override)
+        if not hasattr(self, "req_notes"):
+            self.req_notes = {}
+        self.req_notes[(fid, raw)] = notes
+        return raw
 
 
 def _object_keys(text: str) -> tuple[set[str], bool]:

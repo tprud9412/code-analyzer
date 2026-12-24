@@ -69,11 +69,48 @@ def walk_files(root: Path) -> Iterator[Path]:
             yield Path(dirpath) / name
 
 
+def korean(raw: bytes) -> str | None:
+    """UTF-8 이 아니고 EUC-KR(CP949) 로 온전히 읽히면 그 글. 국내 소스에는 EUC-KR 파일이 흔하다"""
+    try:
+        raw.decode("utf-8")
+        return None
+    except UnicodeDecodeError:
+        pass
+    try:
+        return raw.decode("cp949")
+    except UnicodeDecodeError:
+        return None
+
+
+def decode(raw: bytes) -> str:
+    return korean(raw) or raw.decode("utf-8", errors="replace")
+
+
+def to_utf8(raw: bytes) -> bytes:
+    """EUC-KR 소스를 UTF-8 바이트로 바꾼다 (UTF-8 이면 그대로)"""
+    t = korean(raw)
+    return raw if t is None else t.encode("utf-8")
+
+
+def read_source(path) -> str:
+    """소스 파일의 글. 줄바꿈은 \n 으로 맞춘다"""
+    return decode(Path(path).read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def find_lines(path, low: str) -> list[tuple[int, str]]:
+    """파일에서 low(소문자) 가 들어 있는 줄들 [(줄 번호, 줄)]"""
+    try:
+        t = read_source(path)
+    except OSError:
+        return []
+    return [(n, x) for n, x in enumerate(t.split("\n"), 1) if low in x.lower()] if low in t.lower() else []
+
+
 def read_text(path: Path) -> str | None:
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
             return None
-        return path.read_text(encoding="utf-8", errors="replace")
+        return read_source(path)
     except OSError:
         return None
 

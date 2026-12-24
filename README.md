@@ -64,6 +64,7 @@ sh install.sh                                   # macOS / Linux
 .venv/bin/python tests/review_test.py           # AI 검증 흐름 테스트 (가짜 LLM 서버 사용, 실제 LLM 불필요)
 .venv/bin/python tests/rules_test.py            # 룰 단위 테스트
 .venv/bin/python tests/review_pack_test.py      # 검토 팩 (skills/ — 표준 라이브러리만 쓴다. find_sinks_test · find_checks_test · skills_test 도 같다)
+.venv/bin/python tests/gui_test.py              # 대시보드 화면 시험 (Edge/Chrome 필요. 화면·AI·GitLab 연결을 이 PC 안의 가짜 서버로 실제로 눌러 본다)
 ```
 ```powershell
 .\install.ps1                                   # Windows
@@ -172,8 +173,13 @@ sh run.sh ~/work/repos        # 시작하면서 바로 분석
 .venv/bin/python cli.py analyze ~/work/repos            # → output/report.html + output/report_data/ (오프라인, 대시보드와 같은 화면)
 .venv/bin/python cli.py analyze ~/work/repos --only "order|user"
 .venv/bin/python cli.py trace --root ~/work/repos grp/order/src/main/java/x/OrderDao.java:42
+.venv/bin/python cli.py analyze ~/work/repos --name "주문 시스템 1차"      # 지난 분석 목록에 보일 이름
 .venv/bin/python cli.py fetch --gitlab https://gitlab.example.com --group my-group   # GITLAB_TOKEN 환경변수 필요
 ```
+
+GitLab 옵션: `--archived`(보관된 프로젝트도), `--ca-file 사내CA.pem`(PC 에 등록된 인증서는 지정하지 않아도 된다), `--no-verify-tls`(꼭 필요할 때만),
+`--report 결과.csv`(프로젝트마다 받은 결과와 못 받은 이유), `--workers`. 하위 그룹까지 받고, 일부를 못 받아도 나머지는 계속 받는다.
+받은 뒤 분석까지 한 번에 하려면 `all` 을 쓴다. 대시보드에서는 새 분석 → GitLab 그룹에서 같은 옵션을 고른다.
 
 레포 인식: `.git` 이 있거나 빌드 파일(pom.xml, package.json, composer.json, requirements.txt …)이 있는 폴더,
 그리고 그 형제 폴더(SQL 만 있는 레포, 설정만 있는 레포 등). zip 으로 받은 폴더도 된다.
@@ -298,14 +304,33 @@ python cli.py app ./apps폴더 --out ./output     # 폴더 안의 앱 파일 전
    코드가 뽑은 P1/P2 후보 중 가설에 빠진 것은 자동으로 추가 (놓치지 않기)
 3. **스페셜리스트 (병렬)**: 인젝션 / 인증·인가 / 설정·암호 / 로직·동시성·DoS 전문 에이전트가 코드를 직접 따라가며 확인한 것만 보고.
    보고에는 DAST 용 요청 템플릿, **도달 핵심 조건**(함수 경계마다 통과해야 하는 조건), 페이로드 힌트가 들어간다
-4. **이중 검증 (합의)**: 증명 담당(A)과 반증 담당(B)이 서로의 결과를 모른 채 독립 검증.
-   둘 다 취약 → 확정/가능성 높음, 둘 다 오탐 → 오탐 제거, 의견이 갈리면 → 동적 확인 필요 (양쪽 근거 보존).
-   **근거 게이트**: 위치 근거(repo/file/line)가 없는 확정·오탐 판정은 UNSURE 로 낮춘다. 유형별 체크리스트(SQLI/CMDI/PATH/SSRF/…)를 함께 준다
+4. **이중 검증 (합의)**: 증명 담당(A)과 반증 담당(B)이 서로의 결과를 모른 채 독립 검증. 자세한 규칙은 아래 "한 번의 답으로 끝내지 않는다".
+   유형별 체크리스트(SQLI/CMDI/PATH/SSRF/…)와, 인증·인가 후보에는 **요청이 지나는 문**(아래)을 함께 준다
 5. **합산**: 같은 지점의 발견 병합, 유형·노출·인증·합의 결과로 심각도(critical~low)와 P1~P3 정규화
 6. **판정 메모리**: 합의되거나 사람이 근거와 함께 판정한 오탐/확정은 메모리에 남아 다음 검증 때 "참고"로만 제공 (자동 제외하지 않음 → 미탐 방지)
 
-설정 화면: 검증 B 모델(다른 모델이면 독립성 ↑), 동시 실행 수, 이중 검증 켜기/끄기. `~/.code-analyzer/settings.env` 의
+설정 화면: 검증 B 모델(다른 모델이면 독립성 ↑), 동시 실행 수, 이중 검증 켜기/끄기, 갈렸을 때 서로 확인하는 횟수, 이중 검증을 껐을 때 기각을 한 번 더 볼 범위.
+`~/.code-analyzer/settings.env` 에서는 `LLM_CONSENSUS`(기본 true), `LLM_ROUNDS`(기본 1, 0~3), `LLM_APPEAL`(기본 `p1`, `all`/`off`),
 `LLM_CACHE`(같은 요청 응답 재사용, 기본 켜짐), `LLM_BUDGET_TOKENS`(작업 1회 토큰 한도, 0=무제한).
+
+#### 한 번의 답으로 끝내지 않는다
+
+기각이 맞을 때도, 틀릴 때도 있다. 그래서 확정도 기각도 한 번의 답으로 정하지 않는다.
+
+1. 두 담당이 서로의 결과를 모른 채 따로 본다
+2. 적어 온 근거 줄을 **프로그램이 실제로 열어 확인한다**. 없는 파일·줄을 댄 확정이나 기각은 "판단 보류"로 내린다
+3. 결론이 갈리면 상대가 댄 줄(실제 코드가 붙어 있다)을 확인하고 다시 답한다. 실제 줄을 새로 대지 않고 바꾼 답은 받지 않는다
+4. 그래도 갈리면 세 번째 담당이 정한다. 셋 중 둘이 같은 쪽이고 근거 줄이 있을 때만 확정하고, 아니면 "동적 확인 필요"로 남긴다
+
+한쪽이 "취약 아님"이고 다른 쪽이 "모르겠음"이면 자동으로 기각하지 않는다. 각자의 답과 바뀐 이유는 후보 상세의 판정 기록에 그대로 남는다.
+
+#### 요청이 지나는 문 (인증·인가)
+
+인증 여부는 처리 함수만 봐서는 알 수 없다. 앞단 프록시·게이트웨이·라우팅·서비스 설정·필터·메서드 애노테이션 중 어디서든 막히거나 뚫릴 수 있다.
+인증·인가 후보에는 그 요청이 지나는 문을 바깥쪽부터 차례로 붙이고, 그 문에서 실제로 틀리기 쉬운 경우를 **해당 설정 코드 옆에** 적는다.
+안내는 `skills/gates/` 에 14종이 있다: nginx·Apache, Kubernetes Ingress, 메시·API 게이트웨이(Istio·Kong·Traefik 등), Spring Cloud Gateway·Zuul, Spring Security,
+서블릿 필터·인터셉터, Shiro·Sa-Token, Django·Flask·FastAPI, Express·NestJS·Next.js, Laravel·Symfony·순수 PHP, Rails, ASP.NET Core, Go, 넘겨받는 신원(헤더·IP).
+회사에서 쓰는 방식은 같은 형식의 파일로 추가한다(`skills/README.md`).
 
 ### AI 작업 순서
 
@@ -318,12 +343,22 @@ python cli.py app ./apps폴더 --out ./output     # 폴더 안의 앱 파일 전
 | ③ 취약 sink 재검증 | 주입/템플릿 sink 만 하나씩, **이미 판정한 것도 다시**: sink 가 정말 위험한 사용인지 · 표시된 인자가 실제 오염되는지 · 경로의 엣지가 맞는지 · 검증이 충분한지 · 외부에서 닿는지를 항목별로 기록 |
 
 **실행하는 곳**: 버튼은 **검토 대상**, **서비스 맵** 화면 안에 있다. 설정 화면은 연결 설정만 한다.
-검토 대상 상세의 **위험 지점까지의 경로 그래프 확인** / **호출 관계 보기** 로 경로·그래프·소스를 보고, 같은 자리의 **← 뒤로** 로 돌아온다.
+검토 대상 상세의 **경로 그래프 보기** / **호출 관계 보기** 로 경로·그래프·소스를 보고, 같은 자리의 **← 뒤로** 로 돌아온다.
 - 목록에서 체크해서 고른 것에만 실행된다. 맨 위 "전체" 칸 = 지금 목록 전부 선택/취소 (필터를 바꿔도 선택 유지)
-- 검토 대상: **AI 검증** / **AI 재검증**(위험 함수·템플릿 후보) / **추가 후보 찾기**(체크한 후보가 있는 레포)
+- 검토 대상: **AI 검증** / **재검증**(위험 함수·템플릿 후보) / **추가 후보 찾기**(체크한 후보가 있는 레포)
 - 서비스 맵: 레포를 누르면 **이 레포 AI 구조 분석**, 시스템 요약에서 **시스템 단위 AI 구조 분석**
 - 진행 상황은 화면 오른쪽 아래 창에 표시된다. 모서리를 끌어 크기 조절, ⤢ 로 전체 화면(Esc 로 복귀), 접기/중지 가능
 - AI 가 꺼져 있으면 버튼 옆에 "AI 꺼짐 (켜기)" 가 표시되고 실행되지 않는다
+
+**AI 판정에 남는 것** (목록·상세·AI 분석 기록이 같은 모양이다)
+
+| 칸 | 내용 |
+|---|---|
+| 요약 | 무엇을 하면 무슨 일이 생기는지 한두 문장. 코드 위치나 함수 이름은 넣지 않는다 |
+| 들어가는 길 | 화면이 있으면 메뉴 순서(`마이페이지 > 쿠폰함 > 사용하기`). 화면을 찾지 못하면 직접 보낼 요청을 준다 |
+| Burp 요청 | 실제 메서드·주소·필요 헤더·본문 구조를 맞춘 HTTP 원문. 대상 주소를 적고 `{{SESSION}}` 같은 자리만 바꾸면 Repeater 에 붙여넣어 보낼 수 있다 |
+| 코드 위치 | 파일과 줄을 역할(입력·검사·동작)과 함께 따로 모은 목록 |
+| 자세한 설명 | 코드 위치와 함께 따라가는 설명 |
 
 ### AI 구조 분석 (레포 관계 / 호출 구조)
 
@@ -411,7 +446,10 @@ AI 가 "리플렉션/DI 로 호출되는데 엣지가 없음", "엉뚱한 클래
 
 같은 내용은 `output/analyzer.db` 에도 있다 (아래 "저장소").
 
-스킬(`skills/`)로 한 AI 분석은 대시보드 밖에서 해도 **AI 분석 기록** 화면에 저절로 나타난다: 검토 팩 폴더에 AI 가 쓴 `answers_*.json` 을 대시보드가 읽고,
+Claude Code 에서는 `/ca-review <소스 폴더>` 한 번으로 분석 → 검토 팩 → 묶음마다 독립 검토 → 두 번째 검토 → 갈린 것 합의까지 한다(`.claude/skills/ca-review/`).
+다른 AI 도구를 쓰면 `skills/review_pack.py` 로 팩을 만들고 답을 받은 뒤 `python skills/cross_check.py <팩>` 을 끝날 때까지 다시 부른다(`skills/REVIEW.md`).
+
+스킬(`skills/`)로 한 AI 분석은 대시보드 밖에서 해도 **AI 분석 기록** 화면에 저절로 나타난다: 검토 팩 폴더에 AI 가 쓴 `answers_*.json`(합의까지 했으면 `final.json`)을 대시보드가 읽고,
 팩 없이 분석했으면 `python skills/save_review.py <결과.json> --src <소스 폴더>` 로 남긴다. 그 소스를 불러오면 해당 후보에 판정이 붙는다(사람이 내린 판정은 바꾸지 않는다).
 호출 관계 보정까지 담은 `verdicts.jsonl` 은 "설정" → "판정 파일 넣기" 로 반영한다.
 검토 대상 화면의 "프롬프트 복사"는 후보 하나를 다른 AI 에 바로 붙여넣을 수 있는 형태로 복사한다.

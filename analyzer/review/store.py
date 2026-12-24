@@ -13,6 +13,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import plain
+
 VERDICTS = {"CONFIRMED": "취약 확인", "LIKELY": "가능성 높음", "NEEDS_DYNAMIC": "동적 확인 필요",
             "FALSE_POSITIVE": "취약 아님", "UNSURE": "판단 보류"}
 OPS = {"add_edge", "remove_edge", "add_entry", "add_link", "alias", "add_sanitizer"}
@@ -62,7 +64,9 @@ def norm_verdict(v: str) -> str:
     v = (v or "").strip().upper().replace(" ", "_")
     alias = {"TRUE_POSITIVE": "CONFIRMED", "VULNERABLE": "CONFIRMED", "TP": "CONFIRMED", "FP": "FALSE_POSITIVE",
              "NOT_VULNERABLE": "FALSE_POSITIVE", "SAFE": "FALSE_POSITIVE", "DYNAMIC": "NEEDS_DYNAMIC",
-             "NEEDS_TEST": "NEEDS_DYNAMIC", "UNKNOWN": "UNSURE", "POSSIBLE": "LIKELY", "PROBABLE": "LIKELY"}
+             "NEEDS_TEST": "NEEDS_DYNAMIC", "UNKNOWN": "UNSURE", "POSSIBLE": "LIKELY", "PROBABLE": "LIKELY",
+             "취약": "CONFIRMED", "취약_확인": "CONFIRMED", "가능성_높음": "LIKELY", "동적_확인_필요": "NEEDS_DYNAMIC", "오탐": "FALSE_POSITIVE",
+             "취약_아님": "FALSE_POSITIVE", "안전": "FALSE_POSITIVE", "판단_보류": "UNSURE"}
     v = alias.get(v, v)
     if v not in VERDICTS:
         raise ValueError(f"판정 값 오류: {v} (가능: {', '.join(VERDICTS)})")
@@ -73,8 +77,8 @@ def add_verdict(key: str, verdict: str, reason: str = "", source: str = "manual"
                 evidence: list | None = None, extra: dict | None = None) -> dict:
     if not re.match(r"^[0-9a-f]{6,40}$", key or ""):
         raise ValueError("후보 key 형식 오류")
-    rec = {"key": key, "verdict": norm_verdict(verdict), "reason": (reason or "")[:8000], "source": source,
-           "by": (by or "")[:80], "confidence": (confidence or "")[:10], "evidence": (evidence or [])[:30],
+    rec = {"key": key, "verdict": norm_verdict(plain.text(verdict)), "reason": plain.text(reason)[:8000], "source": source,
+           "by": plain.text(by)[:80], "confidence": plain.confidence(confidence), "evidence": plain.evidence(evidence),
            "at": time.time(), **(extra or {})}
     _append("verdicts.jsonl", rec)
     return rec
@@ -98,8 +102,9 @@ def import_jsonl(text: str, by: str = "import") -> dict:
             continue
         try:
             r = json.loads(line)
+            r = plain.clean(r)
             add_verdict(r["key"], r["verdict"], r.get("reason", ""), "import", r.get("by") or by, r.get("confidence", ""),
-                        r.get("evidence"))
+                        r.get("evidence"), plain.fields(r))
             ok += 1
             for c in r.get("corrections") or []:
                 add_correction(c, by=r.get("by") or by, from_key=r["key"], status="proposed")
@@ -111,6 +116,8 @@ def import_jsonl(text: str, by: str = "import") -> dict:
 
 # ----------------------------------------------------------------------------- 보정
 def add_correction(c: dict, by: str = "", from_key: str = "", status: str = "proposed") -> dict:
+    c = {k: v if k == "cats" else plain.num(v) if k == "line" else plain.text(v) for k, v in c.items()} if isinstance(c, dict) else {}
+    c["cats"] = [c["cats"]] if isinstance(c.get("cats"), str) and c["cats"] else c.get("cats") if isinstance(c.get("cats"), list) else []
     op = c.get("op")
     if op not in OPS:
         raise ValueError(f"보정 op 오류: {op} (가능: {', '.join(sorted(OPS))})")
@@ -129,7 +136,7 @@ def add_correction(c: dict, by: str = "", from_key: str = "", status: str = "pro
            "etype": et if et in EDGE_TYPES else "call", "src_repo": c.get("src_repo", ""), "dst_repo": c.get("dst_repo", ""),
            "kind": (c.get("kind") or "")[:30], "name": (c.get("name") or "")[:200], "repo": c.get("repo", ""),
            "method": c.get("method", ""), "path": c.get("path", ""), "reason": (c.get("reason") or "")[:2000],
-           "file": c.get("file", ""), "line": int(c.get("line") or 0), "by": by[:80], "from_key": from_key,
+           "file": c.get("file", ""), "line": c.get("line") or 0, "by": by[:80], "from_key": from_key,
            "cats": [str(x).upper()[:20] for x in (c.get("cats") or [])][:10] if op == "add_sanitizer" else [],
            "recv": (c.get("recv") or "")[:200] if op == "add_sanitizer" else "",
            "lang": (c.get("lang") or "")[:20] if op == "add_sanitizer" else "",
@@ -256,6 +263,7 @@ AI_TYPES = {"INJECTION", "TEMPLATE", "AUTHZ", "MASS_ASSIGN", "CLIENT_STATE", "ST
 
 def add_ai_candidate(c: dict, by: str = "") -> dict:
     import hashlib
+    c = plain.clean(c)
     t = (c.get("type") or "OTHER").upper()
     if t not in AI_TYPES:
         t = "OTHER"
@@ -265,11 +273,12 @@ def add_ai_candidate(c: dict, by: str = "") -> dict:
         raise ValueError("repo, file, title 이 필요합니다")
     key = hashlib.sha1(f"AI|{t}|{repo}|{file}|{title}".encode("utf-8")).hexdigest()[:12]
     prio = (c.get("priority") or "P2").upper()
+    pl = plain.fields(c)
     rec = {"key": key, "type": t, "cat": (c.get("cat") or t)[:30], "priority": prio if prio in ("P1", "P2", "P3") else "P2",
-           "title": title, "repo": repo, "file": file, "line": int(c.get("line") or 0), "fid": c.get("fid", ""),
+           "title": title, "repo": repo, "file": file, "line": c.get("line") or 0, "fid": c.get("fid", ""),
            "reason": (c.get("reason") or "")[:4000], "evidence": (c.get("evidence") or [])[:20],
            "questions": (c.get("questions") or [])[:10], "request_template": (c.get("request_template") or "")[:4000],
-           "by": by[:80], "at": time.time(), **({"sid": c["sid"]} if c.get("sid") else {})}
+           "by": by[:80], "at": time.time(), **{k: pl[k] for k in ("summary", "access") if k in pl}, **({"sid": c["sid"]} if c.get("sid") else {})}
     _append("ai_candidates.jsonl", rec)
     return rec
 
@@ -285,13 +294,13 @@ def ai_candidates() -> list[dict]:
                     "score": {"P1": 9, "P2": 6, "P3": 3}.get(r["priority"], 5), "title": r["title"], "repo": r["repo"],
                     "file": r["file"], "line": r["line"], "fid": r.get("fid", ""), "fn": r["file"].split("/")[-1],
                     "entry": None, "origin": "ai", "sid": r.get("sid", ""), "flags": ["AI 가 추가로 찾은 후보 (" + (r.get("by") or "AI") + ")", r["reason"][:300]],
-                    "evidence": [{"kind": "ai", "detail": e.get("note", ""), "repo": e.get("repo", r["repo"]),
-                                  "file": e.get("file", ""), "line": int(e.get("line") or 0), "code": e.get("code", "")}
-                                 for e in r.get("evidence", []) if isinstance(e, dict)] or
+                    "evidence": [{"kind": "ai", "detail": e["note"], "repo": e.get("repo") or r["repo"],
+                                  "file": e["file"], "line": e["line"], "code": e.get("code", "")}
+                                 for e in plain.evidence(r.get("evidence"))] or
                                 [{"kind": "ai", "detail": r["reason"][:300], "repo": r["repo"], "file": r["file"], "line": r["line"], "code": ""}],
                     "facts": {"reason": r["reason"], "found_by": r.get("by")}, "questions": r.get("questions") or
                     ["AI 가 제시한 근거가 실제 코드와 맞는가?", "외부 입력이 이 지점까지 도달하는가?"],
-                    "request_template": r.get("request_template", "")})
+                    "summary": r.get("summary", ""), "ai_access": r.get("access"), "request_template": r.get("request_template", "")})
     return out
 
 
@@ -324,10 +333,11 @@ def memories(cat: str, repo: str, sink_code: str, limit: int = 4) -> list[dict]:
 
 # ----------------------------------------------------------------------------- 레포 구조 메모 (AI 구조 분석 결과)
 def add_repo_note(repo: str, note: dict, by: str = "") -> dict:
+    note = plain.clean(note)
     rec = {"repo": repo, "summary": (note.get("summary") or "")[:6000], "role": (note.get("role") or "")[:60],
            "relations": [{k: (str(v)[:400] if not isinstance(v, (int, float)) else v) for k, v in r.items()}
                          for r in (note.get("relations") or [])[:60] if isinstance(r, dict)],
-           "call_structure": (note.get("call_structure") or "")[:6000], "by": by[:80], "at": time.time()}
+           "call_structure": plain.text(note.get("call_structure"))[:6000], "by": by[:80], "at": time.time()}
     _append("repo_notes.jsonl", rec)
     return rec
 

@@ -36,13 +36,18 @@
 
 ```json
 {"key": "후보 key", "verdict": "CONFIRMED", "confidence": "high",
- "reason": "근거 요약", "evidence": [{"repo": "grp/x", "file": "src/A.java", "line": 10, "note": "조건에 사용자 id 없음"}],
+ "summary": "쉬운 말 두세 문장 (코드 위치·함수 이름 없이)", "reason": "자세한 근거",
+ "access": {"menu": "주문 관리 > 주문 목록", "url": "/order/list", "action": "취소를 누른다"},
+ "request": "POST /api/orders/1/cancel HTTP/1.1\nHost: {{HOST}}\nCookie: JSESSIONID={{SESSION}}\n…",
+ "evidence": [{"repo": "grp/x", "file": "src/A.java", "line": 10, "note": "조건에 사용자 id 없음"}],
  "corrections": [{"op": "add_edge", "src": "grp/x::src/A.java::A.run", "dst": "grp/x::src/B.java::B.exec",
                   "reason": "리플렉션 호출", "file": "src/A.java", "line": 42}],
  "by": "my-ai"}
 ```
 
 - verdict: `CONFIRMED`(취약 확인) / `LIKELY`(가능성 높음) / `NEEDS_DYNAMIC`(동적 확인 필요) / `FALSE_POSITIVE`(취약 아님) / `UNSURE`(보류)
+- summary 는 처음 보는 담당자가 읽는 글이다. 코드 위치는 `evidence`(또는 `locations`)에만 적는다. `access`·`request` 는 후보에 이미 있는 `access`·`request_template` 을 확인해서 쓴다.
+  자세한 규칙: `python skills/save_review.py --rules`
 - corrections: 호출 관계 보정 제안. `add_edge` / `remove_edge` (src, dst) / `add_entry` (fid, method, path).
   함수는 `repo::file::Class.method` (끝의 `@line` 생략 가능) 로 지정한다.
   대시보드에서 **승인한 보정만** 다음 분석부터 그래프에 반영된다 → 경로/판정이 다시 계산된다.

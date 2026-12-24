@@ -9,7 +9,9 @@
 
 묶음(packet) 하나 = 함수 하나. 그 함수가 팩에 든 이유를 전부 적는다.
   A  분석기가 올린 후보 (candidates.json) — 판정 대상
+     인증·인가 후보에는 그 요청이 지나는 문(게이트웨이·프록시·보안 설정·필터·가드)의 코드와 스택별 안내(skills/gates)를 함께 붙인다 (analyzer/review/gates.py).
   B  분석기가 올리지 않은 자리 — 놓친 것을 찾는 대상
+     B0 문 점검: 인증·인가를 정하는 설정·필터마다 하나. 그 문을 지나는 주소 목록을 붙여, 설정이 빠뜨리는 요청이 있는지 본다
      B1 값을 끼워 넣어 만든 SQL·명령·동적 코드·이동 대상·내려주는 파일 (find_sinks.py)
      B2 검증·차단·허용 판단 함수 (find_validators.py)
      B3 분석기가 "외부 입력 경로 없음" 으로 탈락시킨 고위험 자리 (dropped.jsonl)
@@ -19,13 +21,14 @@
         정답 하나에 드는 묶음이 다른 종류보다 몇 배 많아 기본값에서 뺐다. C/C++ 파서·프로토콜 코드를 볼 때 켠다.
 --model large (상위 모델): batch 를 700줄 대신 2,400줄로 묶고, 같은 batch 안에서 같은 절차(할 일·점검 항목·결론 규칙)는 처음 한 번만 싣는다.
   호출 수와 반복되는 지시문 분량이 준다. 기본값 small 은 묶음마다 절차를 코드 옆에 다시 싣는다 — 작은 모델은 위로 올라가 다시 읽지 않는다.
---without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
+--without B3 처럼 종류를 빼고 만들 수 있다 (검토 비용을 줄일 때. `--without GATES` 는 인가 후보에 붙는 문과 안내를, `B0` 는 문 점검 묶음을 뺀다). 네 CVE 세트 186개 저장소 기준, 그 종류만 닿는 정답:
   B3 4,315묶음 · B2 7,820묶음 · B1 2,920묶음 (검증 함수를 본문 모양으로 거른 뒤. 정답이 팩에 실린 사례 156건은 그대로). B3 는 위험 호출이 든 함수를 보여 줄 뿐이라 묶음당 수익이 가장 낮다.
 B1 은 싣기 전에 코드로 한 번 더 거른다: 끼워 넣는 값이 같은 함수 안에서 상수·정수 변환·바인딩으로만
 만들어졌거나, 매개변수로만 들어오는데 찾은 호출자가 전부 고정값을 넘기면 버린다. 검사가 보이는 것은 버리지 않고 근거에 그 줄을 적는다.
 매개변수·요청·설정에서 온 것을 앞에 둔다. 단계별 개수는 index.json 의 `stages` 에 남는다.
 B 는 줄 예산(--budget)까지만 싣는다.
 결과는 batch_NN.md (한 번에 읽을 분량, --batch-lines) 로 나뉜다. AI 한 번에 batch 하나를 준다.
+답을 다 받으면 cross_check.py <팩 폴더> 로 한 번 더 따로 묻고, 갈린 것은 합의로 정한다.
 넣지 못한 것은 index.json 의 `left_out` 에 개수와 함께 남긴다 — 팩이 전부라고 말하지 않는다.
 """
 from __future__ import annotations
@@ -36,19 +39,22 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import find_memory as FM  # noqa: E402
 import find_sinks as FS  # noqa: E402
 import find_validators as FV  # noqa: E402
 import search as SR  # noqa: E402
 import skilllib as L  # noqa: E402
+from analyzer.review import gates, plain  # noqa: E402
 
 MEM_CATS = ("MEMORY", "FORMAT")                              # 탈락 자리 중 --memory 일 때만 싣는 분류
 MEM_TOP = 50                                                 # --memory 로 저장소마다 싣는 함수 수
 HIGH = ("CMDI", "SQLI", "CODE", "DESER", "SSRF", "PATH", "XXE", "SSTI", "LFI", "UPLOAD", "NOSQLI", "REDIRECT", "JNDI", "REFLECT")
 SEV = {"critical": 0, "high": 1, "medium": 2, "low": 3}
-KIND_ORDER = {"A": 0, "B1": 1, "B2": 2, "B3": 3, "B4": 4, "B5": 5, "B6": 6}
-KIND_LABEL = {"A": "분석기 후보", "B1": "값을 끼워 넣는 자리", "B2": "검증 함수", "B3": "분석기가 탈락시킨 자리", "B4": "저우선 후보",
+AUTHZ_CATS = gates.AUTH_CATS
+MAX_GATES = 20                                               # B0 문 점검 묶음은 여기까지 (많으면 바깥 문과 지나는 주소가 많은 문부터)
+KIND_ORDER = {"A": 0, "B0": 0.5, "B1": 1, "B2": 2, "B3": 3, "B4": 4, "B5": 5, "B6": 6}
+KIND_LABEL = {"A": "분석기 후보", "B0": "요청이 지나는 문", "B1": "값을 끼워 넣는 자리", "B2": "검증 함수", "B3": "분석기가 탈락시킨 자리", "B4": "저우선 후보",
               "B5": "아무 표시도 없지만 위험 동작을 하는 함수", "B6": "메모리를 직접 다루는 C/C++ 함수"}
 PRI = {"P1": 0, "P2": 1, "P3": 2}
 # B5: 표시가 하나도 없는 함수 중 무엇을 먼저 실을지 정하는 낱말 (본문을 소문자로 바꿔 부분 문자열로 찾는다 — 판정이 아니라 순서)
@@ -108,7 +114,7 @@ class Src:
         if rel not in self._t:
             p = self.root / rel
             try:
-                self._t[rel] = io.open(p, encoding="utf-8", errors="replace").read().split("\n") if p.stat().st_size <= FS.MAX_BYTES else []
+                self._t[rel] = L.read_source(p).split("\n") if p.stat().st_size <= FS.MAX_BYTES else []
             except OSError:
                 self._t[rel] = []
         return self._t[rel]
@@ -485,6 +491,34 @@ def validator_shape(src: Src, rel: str, line: int) -> tuple:
     return "", False
 
 
+def entry_of(src: Src, c: dict) -> dict:
+    """후보의 진입점: 메서드·경로, 라우트를 단 자리, 지나온 게이트웨이·프록시 설정 파일 (소스 폴더 기준 경로)"""
+    e, repo = c.get("entry") if isinstance(c.get("entry"), dict) else {}, str(c.get("repo") or "")
+    f = src.resolve(str(e.get("file") or ""), repo) if e.get("file") else ""
+    return {"method": str(e.get("method") or ""), "path": str(e.get("path") or ""), "route": (f, int(e.get("line") or 0)) if f else (),
+            "via": tuple(x for x in (src.resolve(str(v.get("file") or ""), str(v.get("repo") or "")) for v in e.get("via") or [] if isinstance(v, dict)) if x)}
+
+
+def entries_in(src: Src, analysis: Path) -> list:
+    """진입점 목록 (entries.csv) → [{method, path, file, line}]. 파일 경로는 소스 폴더 기준"""
+    out, p = [], analysis / "entries.csv"
+    if p.exists():
+        import csv
+        for r in csv.DictReader(io.open(p, encoding="utf-8-sig", errors="replace")):
+            f = src.resolve(str(r.get("file") or ""), str(r.get("repo") or ""))
+            if f and str(r.get("path") or "") and not is_dev_path(f) and not is_test_file(f):
+                out.append({"method": r.get("method") or "", "path": r["path"], "file": f, "line": int(r["line"]) if str(r.get("line") or "").isdigit() else 0})
+    return out
+
+
+def gate_packs(src: Src, analysis: Path, gm) -> tuple:
+    """B0 문 점검 묶음 → (묶음 목록, 넣지 못한 수)"""
+    gs, left = gates.groups(gm, entries_in(src, analysis), MAX_GATES, is_dev_path)
+    return [{"file": g["file"], "start": g["start"], "end": g["end"], "name": f"<문: {g['title']}>", "kind": "B0", "nkind": 1, "rank": n, "shown": [], "gate": g, "gm": gm, "cost": g["cost"],
+             "items": [{"kind": "B0", "file": g["file"], "line": g["start"], "cat": "AUTHZ", "skills": [], "why": f"{g['title']} — 여러 주소가 함께 지나는 문"}]}
+            for n, g in enumerate(gs)], left
+
+
 def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = False, memory: bool = False) -> list:
     STAGES.clear()
     items = []
@@ -521,7 +555,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 next((e.get("detail", "") for e in c.get("evidence") or []), "")
             items.append({"kind": "A", "file": rel_of(c), "line": int(c.get("line") or 0), "cat": c.get("cat") or c.get("type") or "",
                           "key": c.get("key"), "skills": SR.for_candidate(idx, c)[:2], "title": str(c.get("title") or ""),
-                          "rank": PRI.get(c.get("priority"), 3) * 1000 - min(999, int(c.get("score") or 0)),
+                          "entry": entry_of(src, c), "rank": PRI.get(c.get("priority"), 3) * 1000 - min(999, int(c.get("score") or 0)),
                           "why": f"후보 {c.get('key')} [{c.get('cat') or c.get('type')}] {c.get('priority', '')} — {str(ev)[:220]}"})
     if only == "A":
         return items
@@ -807,7 +841,8 @@ def list_kind(it: dict) -> str:
     return ""
 
 
-def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_lines: int = 700) -> tuple:
+def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_lines: int = 700, gm=None, doors: tuple = (), entries: tuple = ()) -> tuple:
+    """gm: 문 지도(gates.GateMap). doors: 문 점검 묶음 (gate_packs). entries: 진입점 목록"""
     groups: dict = {}
     lists: dict = {}
     for it in items:
@@ -834,6 +869,12 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
         g["rank"] = min(i.get("rank", 0) for i in g["items"] if i["kind"] == g["kind"])
         g["nkind"] = len({i["kind"] for i in g["items"]})
     for g in packs:
+        for i in g["items"]:                                  # 진입점이 안 적힌 후보: 같은 함수에 있는 라우트에서 채운다
+            if i["kind"] == "A" and i["cat"] in AUTHZ_CATS and not (i.get("entry") or {}).get("path"):
+                near = [e for e in entries if e["file"] == g["file"] and g["start"] - 6 <= e["line"] <= g["end"]]
+                e = min(near, key=lambda e: (e["line"] > i["line"], abs(e["line"] - i["line"])), default=None)
+                if e:
+                    i["entry"] = {"method": e["method"], "path": e["path"], "route": (e["file"], e["line"]), "via": ()}
         g["shown"] = excerpt_ranges(g, max_lines)
         g["cost"] = sum(b - a0 + 1 for a0, b in g["shown"])
     for lk, its in lists.items():
@@ -871,17 +912,27 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
                     picked[k].append(g)
                     used += g["cost"]
                     moved = True
+    chosen += doors
     for k in ("B1", "B2", "B3", "B4", "B5", "B6"):
         chosen += picked[k]
     left = {"A": max(0, len(a) - max_a)}
     left.update({k: len(rest[k]) - len(picked[k]) for k in rest})
-    batch, fill, last = 1, 0, ""
+    batch, fill, last, here = 1, 0, "", set()
     for n, g in enumerate(chosen, 1):
         g["id"] = f"P{n:03d}"
         side = "A" if g["kind"] == "A" else "B"
         size = g["cost"] + 26 + len(g["items"])            # 머리말·이유·호출자 줄까지 친 실제 분량
-        if fill and (fill + size > batch_lines or side != last):
-            batch, fill = batch + 1, 0
+        it = next((i for i in g["items"] if i["kind"] == "A" and i["cat"] in AUTHZ_CATS), None) if gm and not g.get("list") else None
+        if it:                                               # 인증·인가 후보: 그 요청이 지나는 문과 안내를 함께 싣는다
+            e = it.get("entry") or {}
+            req = gates.Request(gm, g["file"], g["start"], g["end"], e.get("method", ""), e.get("path", ""), e.get("route") or (), e.get("via") or ())
+            if req:
+                g["req"], g["door"] = req, req.sig()
+        full, short = (g["req"].text().count("\n"), g["req"].text("P").count("\n")) if g.get("req") else (0, 0)
+        if fill and (fill + size + (short if g.get("door") in here else full) > batch_lines or side != last):
+            batch, fill, here = batch + 1, 0, set()
+        size += short if g.get("door") in here else full
+        here.add(g.get("door"))
         g["batch"], fill, last = batch, fill + size, side
     return chosen, left
 
@@ -954,6 +1005,9 @@ DB·캐시에 저장됐다가 다시 읽히는 값, 다른 사용자가 바꿀 �
 도구 자신의 설치 폴더, `.git` 폴더 안의 파일, 테스트·빌드·예제 스크립트, 코드에 적힌 상수.
 또 **넘을 경계가 있어야** 문제다: 누구나 볼 수 있게 만든 공개 데이터를 인증 없이 읽는 것, 원래 하라고 만든 기능을 그대로 쓰는 것은 문제가 아니다.
 
+인증·인가 묶음에는 `이 요청이 지나는 문`(게이트웨이·프록시·보안 설정·필터·가드의 코드)과 `문마다 확인할 것` 이 붙어 있다. 프레임워크가 "보통 어떻게 한다" 는 기억으로 답하지 않는다 —
+붙어 있는 규칙에 그 요청의 메서드와 경로를 직접 대 본다. `B 문 점검` 묶음은 함수가 아니라 설정 하나를 보는 묶음이다.
+
 규칙 6개:
 1. 답은 줄 번호로 한다. "문제없어 보인다", "안전해 보인다" 는 답이 아니다. 막는 줄을 못 찾았으면 "없음" 이라고 적는다.
 2. 발췌에 없는 것(값이 오는 곳, 불리는 함수 본문, 호출자)이 필요하면 묶음 머리에 적힌 파일을 열어 그 부분만 읽는다.
@@ -982,13 +1036,15 @@ DB·캐시에 저장됐다가 다시 읽히는 값, 다른 사용자가 바꿀 �
   {"packet": "P001", "steps": {"1": "…", "2": "224행, 226행", "3": "없음", "4": "…"},
    "verdict": "TP",
    "keys": ["A 묶음이면 판정한 후보 key"],
-   "finding": {"file": "…", "line": 280, "category": "SQLI", "input": "통과하는 구체적 입력", "why": "두세 문장"}}
+   "finding": {"summary": "쉬운 말 두세 문장", "file": "…", "line": 280, "category": "SQLI", "input": "통과하는 구체적 입력", "why": "자세한 설명",
+               "locations": [{"file": "…", "line": 280, "what": "그 자리가 하는 일"}], "access": {"menu": "", "url": "", "action": ""}, "request": "POST /… HTTP/1.1\\nHost: {{HOST}}\\n…"}}
 ]}
 ```
 
 `verdict` 에는 낱말 하나만 적는다: A 묶음은 `TP`·`FP`·`UNSURE` 중 하나, B 묶음은 `FINDING`·`OK`·`UNSURE` 중 하나.
 `finding` 은 verdict 가 TP·FINDING 일 때만 쓴다. 웹 검색·git 기록 조회는 하지 않는다. 아무것도 수정·실행하지 않는다.
-"""
+
+""" + plain.RULES
 
 
 IDENT_SLOT = ("ORDER BY", "GROUP BY", "LIMIT", "OFFSET", "FROM", "JOIN", "TABLE", "INTO", "UPDATE", "SELECT", "SET", "BY")
@@ -1050,7 +1106,29 @@ def _steps_core(g: dict, idx: dict) -> tuple:
     it = its[0]
     k, cat = it["kind"], it["cat"]
     lines = ", ".join(str(x) for x in sorted({i["line"] for i in its if i["kind"] == k})[:6])
-    if k == "A" and cat in ("AUTHZ", "AUTH", "IDOR", "STATE_SKIP", "MASS_ASSIGN"):
+    if k == "A" and cat in AUTHZ_CATS and g.get("req") and g["req"].parts:
+        return ([f"{lines}행의 진입점이 하는 일을 적는다: 무엇을 읽는가 / 무엇을 바꾸는가(쓰기·삭제·실행·외부 요청).",
+                 "그 데이터·동작이 **누구의 것**인지 적는다: 모두에게 공개된 것 / 로그인한 사용자 각자의 것 / 특정 조직·역할의 것 / 서버 자신의 것.",
+                 "**위 `문` 을 1번부터 하나씩 지난다.** 문마다 한 줄씩 적는다: `문 N: 막힘 / 통과 / 이 요청에는 안 걸림` + 그것을 정한 줄 번호 + 그 문이 보는 것(로그인만 / 역할 / 소유자). "
+                 "규칙이 여러 줄이면 이 요청의 메서드와 경로를 위에서부터 대 보고 **처음 맞는 줄**을 적는다. 규칙의 이름이나 있을 법한 뜻으로 답하지 않는다.",
+                 "`문마다 확인할 것` 의 `확인` 을 카드마다 하고 `뚫림 / 막힘 / 해당 없음` 과 줄 번호를 적는다. `뚫림` 이면 **실제로 보낼 요청 한 줄**(메서드, 바깥 주소, 필요한 헤더)을 적는다. "
+                 "보낼 요청을 못 쓰면 `뚫림` 이 아니다. `버전` 에서 그 동작이 맞는지도 본다.",
+                 "본문과 애너테이션에서 호출자가 **이 대상**에 권한이 있는지 확인하는 줄(소유자·조직·역할 비교)의 번호를 적는다. 없으면 \"없음\". "
+                 "있으면 셋을 더 적는다: (가) 비교에 쓰는 신원·조직 값이 세션·검증된 토큰에서 온 것인가 요청(헤더·본문·주소)이 보낸 값인가, "
+                 "(나) 같은 조직·프로젝트인지만 보는가 **이 대상 하나**의 소유자·소속까지 보는가, "
+                 "(다) 확인하는 권한의 이름이 이 동작에 맞는가(보기 권한으로 내려받기·내보내기·공유, 편집 권한으로 삭제·권한 변경을 허용하지 않는가)." + defense_note(idx, "AUTHZ"),
+                 "요청의 식별자(id, 사용자 이름, 조직, 경로)를 남의 것으로 바꿔 보내면 어디서 거절되는지 줄 번호로 적는다. 없으면 \"없음\".",
+                 "같은 요청 값이 이 함수에서 **다른 위험 동작**(서버가 보내는 요청, 파일, 명령, 역직렬화, SQL)에 닿는지 적는다."],
+                "위에서부터 보고 처음 맞는 줄로 결론을 낸다. "
+                "① 2번이 \"모두에게 공개된 것\" 이고 1번이 읽기뿐이면 `FP`. "
+                "② 4번에서 `뚫림` 과 보낼 요청을 적었고 그 요청을 본문(5번)도 막지 않으면 `TP`. "
+                "③ 3번의 문을 전부 통과하고(로그인 없이) 5번도 \"없음\" 이면 `TP`. "
+                "④ 로그인은 필요하지만 2번이 특정 역할·조직·각자의 것인데, 그 역할·소유자를 보는 문도 없고 5번이나 6번이 \"없음\" 이면 `TP`. "
+                "⑤ 5번의 (가)가 요청이 보낸 값이거나 (나)가 범위만 보거나 (다)가 다른 동작의 권한이면 `TP`. "
+                "⑥ 막는 문이나 본문의 줄이 **이 동작에 필요한 만큼**(로그인·역할·소유자) 막으면 `FP`(막는 줄 번호를 why 에). "
+                "⑦ 결정하는 설정이 이 저장소에 없어(DB 에 저장된 권한, 게이트웨이 설정 파일 없음) 끝내 모르면 `UNSURE` — 무엇을 확인해야 하는지 적는다. "
+                "7번에서 닿으면 그 분류로 `TP`/`UNSURE`.")
+    if k == "A" and cat in AUTHZ_CATS:
         return ([f"{lines}행의 진입점이 하는 일을 적는다: 무엇을 읽는가 / 무엇을 바꾸는가(쓰기·삭제·실행·외부 요청).",
                  "그 데이터·동작이 **누구의 것**인지 적는다: 모두에게 공개된 것 / 로그인한 사용자 각자의 것 / 특정 조직·역할의 것 / 서버 자신의 것.",
                  "호출자가 누구인지 확인하는 줄(인증)과, 그 호출자가 **이 대상**에 권한이 있는지 확인하는 줄(소유자·조직·역할 비교)의 번호를 적는다. "
@@ -1063,7 +1141,7 @@ def _steps_core(g: dict, idx: dict) -> tuple:
                 "2번이 \"모두에게 공개된 것\" 이고 1번이 읽기뿐이면 `FP`(공개 데이터를 인증 없이 읽는 것은 문제가 아니다). "
                 "2번이 누군가의 것인데 3번이나 4번이 \"없음\" 이면 `TP`. 3번의 (가)가 요청이 보낸 값이거나, (나)가 범위만 보거나, (다)가 다른 동작의 권한이면 `TP`. "
                 "3·4번에 줄이 있고 (가)(나)(다)가 맞으면 `FP`(줄 번호를 why 에). "
-                "5번에서 닿으면 그 분류로 `TP`/`UNSURE`. 미들웨어를 이 저장소에서 확인하지 못했으면 `UNSURE`.")
+                "5번에서 닿으면 그 분류로 `TP`/`UNSURE`. 검사하는 것의 이름은 보이는데 그 본문을 이 저장소에서 찾지 못했으면 `UNSURE`(이름을 why 에). 검사가 아예 안 보이는 것은 `UNSURE` 가 아니라 \"없음\" 이다.")
     if k == "A":
         return ([f"{lines}행의 위험 호출을 적고, 그 **인자를 전부** 나열한다(파일 이름뿐 아니라 폴더를 만든 조각, 주소의 각 부분도).",
                  "인자마다 값이 처음 생기는 줄을 적는다: 요청·매개변수·다른 서버 응답·저장된 값·설정 / 상수.",
@@ -1133,7 +1211,28 @@ def _steps_core(g: dict, idx: dict) -> tuple:
             "2번에서 위험한 곳에 쓰이는데 3번이 \"없음\" 이면 `FINDING`. 5번에 \"보장 없음\" 이고 깨는 입력을 적은 믿음이 있으면 `FINDING`. 아니면 `OK`.")
 
 
-def render(src: Src, g: dict, call: list, idx: dict, seen: dict | None = None) -> str:
+GATE_STEPS = """## 할 일 (번호 순서대로, 번호마다 답을 적는다)
+1. 문의 규칙을 위에서부터 빠짐없이 옮겨 적는다: `줄 번호 · 조건(메서드·주소·헤더) · 결정(공개/로그인/역할)`. 어디에도 안 맞는 요청이 어떻게 되는지도 적는다.
+2. `이 문을 지나는 주소` 를 하나씩 규칙에 대 보고 둘로 나눠 적는다: **로그인 없이 지나가는 것**, **로그인만으로 지나가는 것**(처음 맞는 줄 번호). 관리·내부용으로 보이는 주소와 바꾸는 요청부터 본다.
+3. `문마다 확인할 것` 의 `확인` 을 카드마다 하고 `뚫림 / 막힘 / 해당 없음` 과 줄 번호를 적는다. `뚫림` 이면 **실제로 보낼 요청 한 줄**을 적는다. 보낼 요청을 못 쓰면 `뚫림` 이 아니다.
+4. 2·3번에서 지나간 주소 가운데 누구나 써도 되는 기능(로그인, 가입, 상태 확인, 정적 파일, 공개 목록)이 아닌 것의 처리 코드를 열어, 본문·애너테이션·다른 문이 스스로 막는 줄이 있는지 적는다. 없으면 "없음".
+
+## 결론 규칙
+4번이 "없음" 인 주소가 하나라도 있으면 `FINDING`. `finding.file`·`line` 에는 잘못된 설정 줄을, `finding.locations` 에는 **지나가는 주소의 처리 코드를 전부** 하나씩(`what` 에 `메서드 주소 — 누가 지나가는가`), \
+`finding.request` 에는 그중 가장 위험한 요청을 적는다. 모든 주소가 막히거나 공개돼도 되는 것이면 `OK`(막는 줄 번호를 why 에). 결정하는 값이 저장소에 없으면 `UNSURE` — 무엇을 확인해야 하는지 적는다.
+"""
+
+
+def render_gate(gm, g: dict) -> str:
+    """B0 문 점검: 문의 코드 + 지나는 주소 목록 + 스택별 안내"""
+    return (f"# {g['id']} · B 문 점검 · `{g['file']}` · {g['name'][1:-1]}\n\n"
+            "인증·인가를 정하는 설정·필터다. 여기 빠진 곳이 있으면 아래 주소가 함께 열린다. **이 설정이 빠뜨리는 요청**을 찾는다.\n\n"
+            + gates.group_text(gm, g["gate"]) + "\n\n" + GATE_STEPS)
+
+
+def render(src: Src, g: dict, call: list, idx: dict, seen: dict | None = None, doors: dict | None = None) -> str:
+    if g.get("gate"):
+        return render_gate(g["gm"], g)
     if g.get("list"):
         label, _w, todo, rule = LIST_KINDS[g["list"]]
         out = [f"# {g['id']} · A 후보 판정 (목록) · {label} {len(g['items'])}건", "",
@@ -1171,6 +1270,11 @@ def render(src: Src, g: dict, call: list, idx: dict, seen: dict | None = None) -
     out.append("```")
     if call:
         out += ["", "## 이 함수를 부르는 곳"] + [f"- `{f}:{n}`  `{c}`" for f, n, c in call]
+    if g.get("req"):
+        was = (doors or {}).get(g["door"], "") if g["door"] else ""
+        out += ["", g["req"].text(was)]
+        if doors is not None and g["door"]:
+            doors.setdefault(g["door"], g["id"])
     secs = []
     for it in g["items"]:
         for sid in it.get("skills") or []:
@@ -1199,8 +1303,8 @@ TIERS = {"small": (700, False), "large": (2400, True)}   # 모델 급 → (batch
 
 def batch_body(src: Src, mine: list, call: dict, idx: dict, share: bool = False) -> str:
     """batch 하나의 본문. 할 일과 점검 항목은 묶음마다 코드 바로 아래에 싣는다 — 위로 올려 두면 작은 모델은 다시 찾아 읽지 않는다."""
-    seen = {} if share else None
-    return "\n---\n\n".join(render(src, g, call.get(g["id"], []), idx, seen) for g in mine)
+    seen, doors = {} if share else None, {}
+    return "\n---\n\n".join(render(src, g, call.get(g["id"], []), idx, seen, doors) for g in mine)
 
 
 def all_files(root: Path) -> list:
@@ -1222,7 +1326,14 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
     if miss:
         print(f"[review_pack] 경고: 분석 결과의 경로 {miss}개를 소스 폴더 {root} 에서 찾지 못했다 — 소스 폴더가 분석한 폴더와 같은 레포인지 확인할 것",
               file=sys.stderr)
-    packs, left = build(src, items, max_a, budget, max_lines, batch_lines)
+    gm, doors = None, []
+    if not {"GATES", "B0"} <= set(without):
+        gm = gates.GateMap(root)
+        if only != "A" and "B0" not in without:
+            doors, more = gate_packs(src, analysis, gm)
+            STAGES["B0"] = {"요청이 지나는 문을 찾은 파일": len({d.file for d in gm.doors}), "문 점검 묶음": len(doors), "넣지 못한 것": more}
+        gm = None if "GATES" in without else gm
+    packs, left = build(src, items, max_a, budget, max_lines, batch_lines, gm, tuple(doors), tuple(entries_in(src, analysis)) if gm else ())
     files = all_files(root)
     call = callers(src, files, packs) if out else {}
     total = sum(len(src.lines(f)) for f in files)
@@ -1233,6 +1344,7 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
              "packets": [{"id": g["id"], "batch": g["batch"], "kind": g["kind"], "kinds": sorted({i["kind"] for i in g["items"]}),
                           "file": g["file"], "name": g["name"], "start": g["start"], "end": g["end"], "shown": g["shown"],
                           "list": [[i["file"], i["line"]] for i in g["items"]] if g.get("list") else None,
+                          "top": g["kind"] == "A" and any(i["rank"] < 1000 for i in g["items"] if i["kind"] == "A"),          # 1순위 후보가 든 묶음
                           "keys": [i["key"] for i in g["items"] if i.get("key")], "cats": sorted({i["cat"] for i in g["items"] if i["cat"]})}
                          for g in packs],
              "left_out": left, "stages": {k: dict(v) for k, v in STAGES.items()}}
@@ -1246,6 +1358,9 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
             head = (f"<!-- 검토 팩 {b}/{nb} · {side} · 묶음 {mine[0]['id']}–{mine[-1]['id']} · 답은 answers_{b:02d}.json · 지시는 00_GUIDE.md -->\n\n")
             io.open(out / f"batch_{b:02d}.md", "w", encoding="utf-8", newline="\n").write(
                 head + batch_body(src, mine, call, idx, share))
+        with io.open(out / "packets.jsonl", "w", encoding="utf-8", newline="\n") as f:          # 묶음 하나씩 온전한 글: cross_check.py 가 일부만 골라 다시 물을 때 쓴다
+            for g in packs:
+                f.write(json.dumps({"id": g["id"], "group": g["kind"][:1], "text": render(src, g, call.get(g["id"], []), idx)}, ensure_ascii=False) + "\n")
         io.open(out / "00_GUIDE.md", "w", encoding="utf-8", newline="\n").write(GUIDE)
         io.open(out / "index.json", "w", encoding="utf-8", newline="\n").write(json.dumps(index, ensure_ascii=False, indent=1))
     return index

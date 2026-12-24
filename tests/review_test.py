@@ -126,8 +126,10 @@ class Mock(BaseHTTPRequestHandler):
             return act("finish", {"summary": "끝"})
         if "'증명 담당'" in sysm:
             return act("submit_verdict", {"verdict": "CONFIRMED", "confidence": "high", "reason": "체크리스트: 결합 확인",
-                                          "evidence": [{"repo": "grp/legacy-batch", "file": "a", "line": 3, "note": "source"},
-                                                       {"repo": "grp/legacy-batch", "file": "x", "line": 5, "note": "sink"}]})
+                                          "evidence": [{"repo": "grp/legacy-batch", "file": OLDJOB, "line": 3, "note": "source"},
+                                                       {"repo": "grp/legacy-batch", "file": OLDJOB, "line": 5, "note": "sink"}]})
+        if "[서로의 근거 확인]" in sysm or "'판정 담당'" in sysm:       # 갈린 뒤: 아무도 근거를 대지 못한다
+            return act("submit_verdict", {"verdict": "UNSURE", "reason": "모르겠음"})
         if "'반증 담당'" in sysm:                         # 근거 없이 오탐 주장 → 게이트에서 UNSURE
             return act("submit_verdict", {"verdict": "FALSE_POSITIVE", "confidence": "high", "reason": "아마 안전",
                                           "custom_sanitizers": [{"name": "cleanBatchSql", "cats": ["SQLI"], "file": "x", "line": 2,
@@ -260,6 +262,8 @@ def main() -> int:
               consensus({"verdict": "CONFIRMED"}, {"verdict": "FALSE_POSITIVE"})["verdict"] == "NEEDS_DYNAMIC", "합의 규칙")
         check(normalize_severity("SQLI", "EXTERNAL", "PUBLIC", "CONFIRMED") == ("critical", "P1") and
               normalize_severity("CONFIG", "INTERNAL", "REQUIRED", "LIKELY")[1] == "P3", "심각도 정규화")
+        global OLDJOB
+        OLDJOB = cand["file"]
         pl = Pipeline(st, log=lambda m: None)
         res = pl.run_repo(cand["repo"])
         sv = [x for x in res["saved"] if x["key"] == cand["key"]]

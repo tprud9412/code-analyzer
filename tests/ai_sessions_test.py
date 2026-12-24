@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
+import tmpdir
 import threading
 import urllib.error
 import urllib.parse
@@ -32,12 +32,12 @@ def main() -> int:
         nonlocal bad
         bad += not cond
         print(("ok   " if cond else "FAIL ") + name + ("" if cond else f" — {info}"))
-    td = Path(tempfile.mkdtemp(prefix="ca_ai_")).resolve()
+    td = tmpdir.make("ca_ai_")
     os.environ["CA_HISTORY_DIR"] = str(td / "hist")
     os.environ.pop("CA_NO_HISTORY", None)
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     from analyzer import server
-    from analyzer.review import sessions as S, store as RV
+    from analyzer.review import plain, sessions as S, store as RV
     src = td / "소스" / "shop"
     src.mkdir(parents=True)
     (src / "package.json").write_text('{"dependencies":{"express":"4"}}', encoding="utf-8")
@@ -96,6 +96,8 @@ def main() -> int:
     ai = [c for c in st.candidates if c.get("origin") == "ai"]
     ok("다른 유형의 후보에는 붙이지 않는다", k2 not in cur, cur.get(k2))
     ok("새로 찾은 것이 검토 대상에 더해진다", len(ai) == 1 and ai[0]["line"] == 4, ai)
+    y = next(i for i in get("/api/ai/session", id=ls[0]["id"])["items"] if i["key"] == k1)
+    ok("AI 가 요청을 안 적으면 분석기가 만든 것을 보여 준다", y.get("request", "").startswith("GET /item?id=") and y["access"]["found"] is False, y)
     n = len(RV._read("verdicts.jsonl"))
     st._ai_synced = None
     get("/api/version")
@@ -107,12 +109,22 @@ def main() -> int:
     ok("새 답이 생기면 화면이 알아챈다", v1["ai"] != v0["ai"], (v0, v1))
     ok("사람의 판정은 AI 답으로 바뀌지 않는다", RV.verdicts()[k2]["current"]["source"] == "manual")
 
-    res = json.dumps([{"verdict": "FINDING", "file": "shop/app.js", "line": 3, "category": "CMDI", "title": "ping 명령", "reason": "주소가 셸로 간다", "input": "; id"},
+    res = json.dumps([{"verdict": "FINDING", "file": "shop/app.js", "line": 3, "category": "CMDI", "title": "ping 명령", "reason": "주소가 셸로 간다", "input": "; id",
+                       "summary": "주소 칸에 명령을 이어 적으면 서버에서 그 명령이 실행됩니다.", "locations": ["shop/app.js:3 셸로 넘기는 곳"], "access": {"menu": "도구 > 연결 확인"},
+                       "request": "GET /run?h=1 HTTP/1.1\nHost: {{HOST}}"},
                       {"verdict": "OK", "file": "shop/app.js", "line": 4, "reason": "고정된 응답"}], ensure_ascii=False)
     p = run("skills/save_review.py", "-", "--src", str(src.parent), "--model", "m1", "--name", "직접 본 것", inp=res)
     ls = get("/api/ai/sessions")
     dr = next((x for x in ls if x["kind"] == "direct"), None)
     ok("팩 없이 분석한 결과도 남는다", p.returncode == 0 and dr and dr["name"] == "직접 본 것" and dr["counts"] == {"LIKELY": 1, "FALSE_POSITIVE": 1}, p.stdout + p.stderr)
+    x = next(i for i in get("/api/ai/session", id=dr["id"])["items"] if i["verdict"] == "LIKELY")
+    ok("요약 · 위치 · 길 · 요청이 따로 남는다", x["summary"].startswith("주소 칸") and x["locations"][0]["line"] == 3 and x["locations"][0]["repo"] == "shop"
+       and x["access"]["menu"] == "도구 > 연결 확인" and x["request"].startswith("GET /run"), x)
+    for why, q in (("요약 없음", {}), ("요약에 코드 위치", {"summary": "app.js:3 에서 실행됩니다"}), ("요청이 아님", {"summary": "실행됩니다", "request": "주소에 넣는다"})):
+        p = run("skills/save_review.py", "-", "--src", str(src.parent), inp=json.dumps([{"verdict": "FINDING", "file": "shop/app.js", "line": 3, "reason": "x", **q}]))
+        ok("고칠 점을 알려 주고 저장하지 않는다: " + why, p.returncode == 2 and "저장하지 않았다" in p.stdout, p.stdout + p.stderr)
+    ok("요약에 섞인 위치를 걷어 낸다", plain.tidy("값을 바꾸면 (src/a.java:12) 다른 주문이 보입니다. 42행 참고") == "값을 바꾸면 다른 주문이 보입니다. 해당 코드 참고",
+       plain.tidy("값을 바꾸면 (src/a.java:12) 다른 주문이 보입니다. 42행 참고"))
     get("/api/version")
     h = RV.verdicts()[k2]
     ok("이미 있는 후보와 같은 자리면 새 후보를 만들지 않는다", len([c for c in st.candidates if c.get("origin") == "ai"]) == 1 and h["current"]["source"] == "manual")

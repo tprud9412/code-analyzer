@@ -6,7 +6,9 @@
   2) 스페셜리스트: 인젝션 / 인증·인가 / 설정·암호 / 로직·동시성 전문 에이전트가 가설을 병렬로 심층 분석해
      실제 코드로 확인한 발견만 보고한다.
   3) 이중 검증: 증명 담당(A)과 반증 담당(B) 두 에이전트가 서로의 결과를 모른 채 독립 검증한다.
-     둘 다 취약 → 확정/가능성 높음, 둘 다 오탐 → 오탐 제거, 의견이 갈리면 → 동적 확인 필요 (양쪽 근거 보존).
+     둘 다 취약 → 확정/가능성 높음, 둘 다 오탐 → 오탐 제거.
+     갈리면 → 서로의 근거를 보여 주고 그 줄이 정말 맞는지 확인하게 한다 → 그래도 갈리면 세 번째 에이전트가 두 주장을 코드로 확인해 정한다 (settle.py).
+     끝까지 정해지지 않으면 → 동적 확인 필요 (양쪽 근거 보존). 한쪽이 기각했다는 이유만으로 버리지 않는다.
   4) 합산: 같은 지점(레포/파일/줄/유형)을 가리키는 발견을 합치고, 유형·노출·인증·합의 결과로 심각도를 정규화한다.
 
 모든 결과는 review 저장소(판정 기록, AI 후보)에 쌓이고 대시보드 검토 대상에 실시간으로 반영된다.
@@ -19,9 +21,10 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import store
-from .agent import TOOLS, Workspace, _loop, packet_text
+from . import gates, plain, settle, store
+from .agent import TOOLS, Workspace, _loop, ask_json, check_verdict, packet_text, review_candidate, save_proposals
 from .llm import Client, LLMError
+from ..common import read_source
 
 # ----------------------------------------------------------------------------- 스페셜리스트 정의
 FAMILY = {
@@ -75,7 +78,7 @@ COMMON_RULES = """
 - key_conditions 에 진입점 → 위험 지점 사이 함수 경계마다 통과해야 하는 조건을 적는다
   (예: "type=admin 이어야 exportReport 분기", "파일 이름에 .csv 포함", "로그인 세션 필요"). DAST 가 이 조건을 맞춰 요청한다.
 - 도구 호출 한도가 있으니 가장 의심되는 것부터 보고, 끝나면 finish 를 호출한다. 한국어로 쓴다.
-""" + FRAMEWORK_HINTS
+""" + plain.SHORT + FRAMEWORK_HINTS
 
 SPECIALIST_TOOLS = [t for t in TOOLS if t["name"] != "submit_verdict"] + [
     {"name": "list_files", "description": "레포의 파일 목록 (pattern 은 경로에 포함될 문자열).",
@@ -89,14 +92,14 @@ SPECIALIST_TOOLS = [t for t in TOOLS if t["name"] != "submit_verdict"] + [
          "exposure": {"type": "string", "enum": ["EXTERNAL", "INTERNAL", "UNKNOWN"]},
          "auth": {"type": "string", "enum": ["NONE", "REQUIRED", "UNKNOWN"]},
          "verdict_hint": {"type": "string", "enum": ["CONFIRMED", "LIKELY", "NEEDS_DYNAMIC", "FALSE_POSITIVE"]},
-         "reason": {"type": "string"},
+         **plain.PROPS, "reason": {"type": "string"},
          "evidence": {"type": "array", "items": {"type": "object", "properties": {
              "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}},
          "request_template": {"type": "string"},
          "key_conditions": {"type": "array", "items": {"type": "string"},
                             "description": "외부 입력이 위험 지점까지 가려면 만족해야 하는 조건 (함수 간 단계마다: 파라미터 값/헤더/상태/분기 조건)"},
          "payload_hint": {"type": "string", "description": "DAST 용 페이로드 종류와 예 (sentinel 값 포함)"}},
-         "required": ["cat", "title", "repo", "file", "line", "reason"]}},
+         "required": ["cat", "title", "summary", "repo", "file", "line", "reason"]}},
     {"name": "finish", "description": "이 가설 분석을 마친다.",
      "parameters": {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}},
 ]
@@ -122,13 +125,17 @@ VERIFY_B = """너는 '반증 담당' 검증 에이전트다. 보고된 발견이
 VERIFY_COMMON = """
 - 경로 중간의 프로젝트 고유 검증 함수/라이브러리는 구현을 직접 읽고 판단한다. 실제로 막는다면 submit_verdict 의 custom_sanitizers 로 제안한다
   (승인되면 다음 분석부터 정적 분석이 그 함수를 검증 함수로 인식한다).
-판정: CONFIRMED / LIKELY / NEEDS_DYNAMIC / FALSE_POSITIVE / UNSURE. 다른 검증 에이전트의 결과는 볼 수 없다. 독립적으로 판단해라.
+- '이 요청이 지나는 문' 이 붙어 있으면 1번 문부터 이 요청의 메서드와 경로를 그대로 대 보고, 문마다 막힘/통과와 그것을 정한 줄을 reason 에 적는다.
+  '문마다 확인할 것' 은 항목마다 뚫림/막힘/해당 없음으로 답한다. 뚫림이면 실제로 보낼 요청을 test_request 에 적는다.
+판정: CONFIRMED / LIKELY / NEEDS_DYNAMIC / FALSE_POSITIVE / UNSURE.
 도구로 실제 코드를 확인하고 마지막에 반드시 submit_verdict 를 호출한다. 한국어로 쓴다.
 [근거 규칙 — 지키지 않으면 판정은 UNSURE 로 처리된다]
 - CONFIRMED/LIKELY: evidence 에 (1) 외부 입력 위치 (2) 전달 경로의 각 단계 (3) 위험 지점을 repo/file/line 과 함께 모두 적는다.
   경로가 끊긴 곳이 있으면 LIKELY 이하로 하고 어디서 끊겼는지 적는다.
 - FALSE_POSITIVE: 막는 근거(검증/바인딩/인증/도달 불가/상수)가 있는 정확한 repo/file/line 을 evidence 에 적는다.
+- 적은 파일과 줄은 도구가 열어 본다. 없는 줄을 적으면 근거로 치지 않는다.
 - 체크리스트 항목마다 확인 결과를 reason 에 짧게 적는다."""
+ALONE = "\n다른 담당의 결과는 볼 수 없다. 혼자 판단한다."
 
 # CWE(유형)별 검증 체크리스트 — 각 항목에 대해 코드 위치로 답하게 한다
 CHECKLIST = {
@@ -193,7 +200,12 @@ def normalize_severity(cat: str, exposure: str, auth: str, verdict: str) -> tupl
     return sev, prio
 
 
+def _ko(v: dict | None) -> str:
+    return store.VERDICTS.get((v or {}).get("verdict"), "답 없음")
+
+
 def consensus(a: dict | None, b: dict | None) -> dict:
+    """두 판정 → 하나. 갈리면 agree=False 이고, 한쪽만 기각했으면 기각하지 않는다"""
     va = (a or {}).get("verdict", "UNSURE")
     vb = (b or {}).get("verdict", "UNSURE")
     pos = {"CONFIRMED", "LIKELY"}
@@ -204,11 +216,11 @@ def consensus(a: dict | None, b: dict | None) -> dict:
         v, agree = "FALSE_POSITIVE", True
     elif va == vb:
         v, agree = va, True
-    elif "FALSE_POSITIVE" in (va, vb) and ({va, vb} & {"UNSURE"}):
-        v, agree = "FALSE_POSITIVE", False      # 한쪽 오탐 + 한쪽 판단 보류 → 오탐 쪽 (근거 보존)
+    elif {va, vb} == {"FALSE_POSITIVE", "UNSURE"}:
+        v, agree = "UNSURE", False              # 한쪽 오탐 + 한쪽 판단 보류: 기각에 합의한 것이 아니다
     else:
         v, agree = "NEEDS_DYNAMIC", False
-    return {"verdict": v, "agree": agree, "a": va, "b": vb}
+    return {"verdict": v, "agree": agree, "a": va, "b": vb, "how": "independent" if agree else "open"}
 
 
 # ----------------------------------------------------------------------------- 모듈 패킷
@@ -261,16 +273,6 @@ def module_packet(state, repo: str, mod: dict, mods: list[dict]) -> tuple[str, l
     return "\n".join(L), cands
 
 
-def _parse_json(text: str) -> dict | None:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(0))
-    except ValueError:
-        return None
-
-
 # ----------------------------------------------------------------------------- 파이프라인
 class Pipeline:
     def __init__(self, state, log=print, stop=lambda: False, progress=None):
@@ -286,6 +288,8 @@ class Pipeline:
         self.run_id = time.strftime("pl-%Y%m%d-%H%M%S")
         self.budget = int(self.s.get("LLM_BUDGET_TOKENS") or 0)
         self.over_budget = False
+        self.fresh = False
+        self.gates_done: set = set()
         _stop = self.stop
         self.stop = lambda: _stop() or self.over_budget
 
@@ -303,19 +307,17 @@ class Pipeline:
         cl = Client()
         hyps, summary = [], ""
         try:
-            res = cl.chat([{"role": "system", "content": ORCH_SYSTEM}, {"role": "user", "content": packet}],
-                          max_tokens=max(2500, int(self.s.get("LLM_MAX_TOKENS") or 2000)))
-            self._add_usage(res["usage"])
-            d = _parse_json(res["message"].get("content") or "") or {}
-            summary = str(d.get("summary") or "")[:2000]
-            for h in d.get("hypotheses") or []:
+            d, usage = ask_json(cl, ORCH_SYSTEM, packet, "hypotheses", 2500, self.stop, self.log)
+            self._add_usage(usage)
+            summary = plain.text(d.get("summary"))[:2000]
+            for h in d["hypotheses"] if isinstance(d.get("hypotheses"), list) else []:
                 if not isinstance(h, dict) or not h.get("title"):
                     continue
-                sp = h.get("specialist") if h.get("specialist") in SPECIALIST_SYSTEM else "injection"
-                hyps.append({"specialist": sp, "title": str(h["title"])[:200], "priority": int(h.get("priority") or 5),
-                             "candidate_keys": [k for k in (h.get("candidate_keys") or []) if isinstance(k, str)][:15],
-                             "targets": [str(t)[:200] for t in (h.get("targets") or [])][:10],
-                             "rationale": str(h.get("rationale") or "")[:1000], "origin": "orchestrator"})
+                sp = h.get("specialist") if h.get("specialist") in tuple(SPECIALIST_SYSTEM) else "injection"
+                ks, ts = ([v] if isinstance(v, str) else v if isinstance(v, list) else [] for v in (h.get("candidate_keys"), h.get("targets")))
+                hyps.append({"specialist": sp, "title": plain.text(h["title"])[:200], "priority": plain.num(h.get("priority"), 5),
+                             "candidate_keys": [k for k in ks if isinstance(k, str)][:15], "targets": [plain.text(t)[:200] for t in ts][:10],
+                             "rationale": plain.text(h.get("rationale"))[:1000], "origin": "orchestrator"})
         except LLMError as e:
             self.log(f"  [오케스트레이터] 실패, 코드 후보로만 진행: {e}")
         # 커버리지 보장: 가설에 안 들어간 P1/P2 코드 후보를 스페셜리스트별로 묶어 추가
@@ -331,28 +333,45 @@ class Pipeline:
                              "priority": 8 if chunk[0]["priority"] == "P1" else 5, "candidate_keys": [c["key"] for c in chunk],
                              "targets": [f"{c['repo']}/{c['file']}:{c['line']}" for c in chunk], "rationale": "오케스트레이터 가설에 없던 코드 후보 (커버리지 보장)",
                              "origin": "coverage"})
+        hyps += self.gate_hypotheses(repo, mod, mods)
         hyps.sort(key=lambda h: -h["priority"])
         return hyps, summary
+
+    def gate_hypotheses(self, repo: str, mod: dict, mods: list[dict]) -> list[dict]:
+        """이 모듈로 오는 요청이 지나는 문(보안 설정·게이트웨이·필터)마다 '이 문이 빠뜨리는 요청' 을 묻는 가설 하나. 여러 모듈이 같이 지나는 문은 한 번만"""
+        paths, out = [m["path"] for m in mods], []
+        try:
+            gm = gates.for_state(self.st)
+            for grp in gates.for_repo(self.st, repo):
+                key = (grp["stack"], grp["file"])
+                if key in self.gates_done or not any(_in_module(e["file"][len(repo) + 1:], mod["path"], paths) for e in grp["entries"]):
+                    continue
+                self.gates_done.add(key)
+                out.append({"specialist": "authz", "title": f"문 점검: {grp['title']} 이 빠뜨리는 요청 ({grp['file'].rsplit('/', 1)[-1]})", "priority": 8 if grp["stack"] in gates.SURE else 7,
+                            "candidate_keys": [], "targets": [f"{grp['file']}:{grp['start']}"], "origin": "gate", "packet": gates.group_text(gm, grp),
+                            "rationale": "규칙을 위에서부터 주소마다 대 보고, 로그인 없이(또는 로그인만으로) 지나가면 안 되는 주소가 지나가는지 본다. "
+                                         "지나가는 주소는 처리 코드를 열어 스스로 막는 줄이 있는지 확인한 뒤, 없을 때만 주소마다 하나씩 보고한다 (entry 에 '메서드 주소', file·line 에 처리 코드)"})
+        except Exception as e:  # noqa: BLE001
+            self.log(f"  [문 점검] 건너뜀: {type(e).__name__}: {e}")
+        return out[:6]
 
     # 2) 스페셜리스트
     def specialist(self, repo: str, mod: dict, hyp: dict) -> list[dict]:
         cl = Client()
         ws = Workspace(self.st)
         found = []
-        cand_txt = []
+        cand_txt, doors = [], {}
         for k in hyp["candidate_keys"]:
             c = self.st.cand_by_key.get(k)
             if c:
-                cand_txt.append(packet_text(c, [])[:3500])
+                cand_txt.append(packet_text(c, [])[:3500] + (gates.addendum(self.st, c, doors, self.log) if hyp["specialist"] == "authz" and len(doors) < 4 else ""))
         user = (f"# 가설 (우선순위 {hyp['priority']}/10)\n{hyp['title']}\n근거: {hyp['rationale']}\n대상: {', '.join(hyp['targets'])}\n"
-                f"레포 {repo} / 모듈 {mod['path'] or '(루트)'}\n\n" + ("## 관련 코드 후보\n" + "\n\n".join(cand_txt) if cand_txt else ""))
+                f"레포 {repo} / 모듈 {mod['path'] or '(루트)'}\n\n" + (hyp["packet"] + "\n\n" if hyp.get("packet") else "") + ("## 관련 코드 후보\n" + "\n\n".join(cand_txt) if cand_txt else ""))
 
         def report(a):
-            a = {k: v for k, v in (a or {}).items()}
-            if not a.get("repo"):
-                a["repo"] = repo
-            a["specialist"] = hyp["specialist"]
-            a["hypothesis"] = hyp["title"]
+            a = {**ws.place(plain.clean(a), repo), "specialist": hyp["specialist"], "hypothesis": hyp["title"]}
+            if not a.get("title") or not a["file"] and a.get("candidate_key") not in self.st.cand_by_key:
+                return {"error": "title 과 file 을 채워서 다시 보고해라"}
             found.append(a)
             self.log(f"  [{SPECIALIST_LABEL[hyp['specialist']]}] 발견: {a.get('cat')} {a.get('title', '')[:90]} @ {a.get('file')}:{a.get('line')}"
                      + (f" (후보 {a['candidate_key']})" if a.get("candidate_key") else ""))
@@ -373,45 +392,109 @@ class Pipeline:
         return found
 
     # 3) 이중 검증
-    def _verify_one(self, packet: str, stance: str, model: str | None) -> dict | None:
+    def _verify_one(self, packet: str, system: str, model: str | None) -> dict | None:
         cl = Client(model=model)
+        cl.fresh = self.fresh
         ws = Workspace(self.st)
-        final, trace, usage = _loop(cl, (VERIFY_A if stance == "A" else VERIFY_B) + VERIFY_COMMON, packet, TOOLS, ws,
-                                    {"submit_verdict": lambda a: {"ok": True}}, {"submit_verdict"},
+        final, trace, usage = _loop(cl, system, packet, TOOLS, ws,
+                                    {"submit_verdict": check_verdict}, {"submit_verdict"},
                                     int(self.s.get("LLM_MAX_STEPS") or 15), lambda m: None, self.stop,
                                     "도구 호출 한도에 도달했다. 지금까지 확인한 내용으로 submit_verdict 를 호출해라.")
         self._add_usage(usage)
-        if final:
-            final["model"] = cl.model
-            final["steps"] = len(trace)
-        return final
+        return {**plain.clean(final), "model": cl.model, "steps": len(trace)} if final else None
 
-    @staticmethod
-    def evidence_gate(v: dict | None) -> dict | None:
-        """판정 근거 게이트: 위치 근거 없는 확정/오탐 판정은 UNSURE 로 낮춘다 (근거 없는 결론 방지)"""
+    def evidence_gate(self, v: dict | None, repo: str = "") -> dict | None:
+        """판정 근거 게이트: 근거로 든 파일과 줄을 실제로 열어 본다. 있는 줄이 하나도 없으면 확정·오탐 판정을 UNSURE 로,
+        취약 확정인데 있는 줄이 하나뿐이면(값이 들어오는 곳과 쓰이는 곳 중 하나만) '가능성 높음' 으로 낮춘다"""
         if not v:
             return v
-        ev = [e for e in (v.get("evidence") or []) if isinstance(e, dict) and e.get("file") and int(e.get("line") or 0) > 0]
-        verdict = (v.get("verdict") or "UNSURE").upper()
-        need = 2 if verdict in ("CONFIRMED",) else 1
-        if verdict in ("CONFIRMED", "LIKELY", "FALSE_POSITIVE") and len(ev) < need:
-            v = {**v, "verdict": "UNSURE", "gated": f"{verdict} 판정이었으나 위치 근거 {len(ev)}개 (필요 {need}개) → UNSURE",
-                 "confidence": "low"}
+        ws, seen = Workspace(self.st), {}
+
+        def lines_of(at):
+            if at not in seen:
+                r, _, f = at.partition("\0")
+                try:
+                    p = ws._safe(r, f)
+                    seen[at] = read_source(p).splitlines() if p.is_file() else []
+                except (OSError, ValueError):
+                    seen[at] = []
+            return seen[at]
+        ev = [e for e in ws.place({"evidence": v.get("evidence")}, repo).get("evidence") or [] if e.get("file") and e.get("line")]
+        cs = settle.checked([(f"{e['repo']}\0{e['file']}", e["line"]) for e in ev], lines_of)
+        v = {**v, "checked": [{**c, "file": c["file"].replace("\0", "/")} for c in cs]}
+        real = len({(c["file"], c["line"]) for c in cs if c["ok"]})
+        verdict = v.get("verdict") or "UNSURE"
+        gone = f", 적었지만 없는 줄 {len(cs) - sum(c['ok'] for c in cs)}개" if any(not c["ok"] for c in cs) else ""
+        if verdict in ("CONFIRMED", "LIKELY", "FALSE_POSITIVE") and not real:
+            v = {**v, "verdict": "UNSURE", "confidence": "low", "gated": f"{verdict} 판정이었으나 코드에서 확인된 근거 줄이 없음{gone} → UNSURE"}
+        elif verdict == "CONFIRMED" and real < 2:
+            v = {**v, "verdict": "LIKELY", "reason": plain.text(v.get("reason")) + f"\n(코드에서 확인된 근거 줄이 하나뿐{gone} — 확정 대신 '가능성 높음' 으로 적음)"}
         return v
 
-    def dual_verify(self, packet: str) -> dict:
+    def dual_verify(self, packet: str, repo: str = "", b: dict | None = None) -> dict:
+        """따로 두 번 → 갈리면 서로의 근거 확인 → 그래도 갈리면 세 번째가 정한다. b: 이미 받은 기각 (있으면 증명 담당만 새로 묻는다)"""
         with ThreadPoolExecutor(max_workers=2) as ex:
-            fa = ex.submit(self._verify_one, packet, "A", None)
-            fb = ex.submit(self._verify_one, packet, "B", self.model_b)
-            a, b = self.evidence_gate(fa.result()), self.evidence_gate(fb.result())
-        return {**consensus(a, b), "agent_a": a, "agent_b": b}
+            fa = ex.submit(self._verify_one, packet, VERIFY_A + VERIFY_COMMON + ALONE, self.model_b if b else None)
+            fb = None if b else ex.submit(self._verify_one, packet, VERIFY_B + VERIFY_COMMON + ALONE, self.model_b)
+            a, b = self.evidence_gate(fa.result(), repo), self.evidence_gate(b or fb.result(), repo)
+        cs = {**consensus(a, b), "talk": [{"step": "따로 검증", "a": self._say(a), "b": self._say(b)}]}
+        rounds = max(0, int(self.s.get("LLM_ROUNDS") or 0))
+        # 기각이나 판단 보류가 끼어 갈렸을 때만 더 묻는다. '취약' 과 '동적 확인 필요' 는 어느 쪽이든 사람이 본다
+        if cs["agree"] or not rounds or not {cs["a"], cs["b"]} & {"FALSE_POSITIVE", "UNSURE"}:
+            return {**cs, "agent_a": a, "agent_b": b}
+        try:
+            for _ in range(rounds if a and b else 0):
+                self.log(f"  - 결론이 갈림 ({_ko(a)} / {_ko(b)}) → 서로 상대의 근거를 확인합니다")
+                with ThreadPoolExecutor(max_workers=2) as ex:
+                    fa = ex.submit(self._verify_one, self._both(packet, a, b, "너의 의견", "상대의 의견"), VERIFY_COMMON + settle.CROSS, None)
+                    fb = ex.submit(self._verify_one, self._both(packet, b, a, "너의 의견", "상대의 의견"), VERIFY_COMMON + settle.CROSS, self.model_b)
+                    a, b = self._keep(a, self.evidence_gate(fa.result(), repo)), self._keep(b, self.evidence_gate(fb.result(), repo))
+                cs = {**consensus(a, b), "talk": cs["talk"] + [{"step": "서로의 근거 확인", "a": self._say(a), "b": self._say(b)}]}
+                if cs["agree"]:
+                    return {**cs, "how": "talk", "agent_a": a, "agent_b": b}
+            self.log(f"  - 아직 갈림 ({_ko(a)} / {_ko(b)}) → 세 번째 검토가 두 근거를 확인해 정합니다")
+            one, two = (a, b) if len(packet) % 2 else (b, a)          # 앞에 놓인 의견을 따르는 버릇이 한쪽에 몰리지 않게
+            j = self.evidence_gate(self._verify_one(self._both(packet, one, two, "의견 1", "의견 2"), settle.JUDGE + VERIFY_COMMON, None), repo)
+        except LLMError as e:
+            if self.stop():
+                raise
+            self.log(f"  - 합의 과정을 마치지 못함 ({e}) → 두 의견을 남겨 둡니다")
+            return {**cs, "agent_a": a, "agent_b": b}
+        cs = {**cs, "talk": cs["talk"] + [{"step": "세 번째 검토", "a": self._say(j)}], "judge": (j or {}).get("verdict", "UNSURE")}
+        s, back = settle.side(cs["judge"]), [x for x in (a, b) if x and settle.side(x.get("verdict")) == settle.side(cs["judge"])]
+        if s != "open" and back:                               # 셋 중 둘이 같은 쪽이고 그 근거 줄이 코드에 있다
+            v = "CONFIRMED" if cs["judge"] == "CONFIRMED" and any(x["verdict"] == "CONFIRMED" for x in back) else "LIKELY" if s == "vuln" else "FALSE_POSITIVE"
+            cs.update(verdict=v, agree=True, how="judge")
+        elif s == "vuln":
+            cs.update(verdict="NEEDS_DYNAMIC")
+        return {**cs, "agent_a": a, "agent_b": b, "agent_j": j}
 
     @staticmethod
-    def context_addendum(cat: str, repo: str, sink_code: str) -> str:
+    def _say(v: dict | None) -> dict:
+        v = v or {}
+        return {"verdict": v.get("verdict") or "UNSURE", "say": plain.tidy(plain.text(v.get("summary")))[:400] or plain.text(v.get("reason"))[:400], "model": v.get("model", "")}
+
+    @staticmethod
+    def _both(packet: str, one: dict | None, two: dict | None, t1: str, t2: str) -> str:
+        return packet + "\n\n## 갈린 두 의견\n" + "\n\n".join(
+            settle.opinion(t, _ko(v), (v or {}).get("gated", "") + "\n" + plain.text((v or {}).get("reason")), (v or {}).get("checked") or []) for t, v in ((t1, one), (t2, two)))
+
+    @staticmethod
+    def _keep(old: dict | None, new: dict | None) -> dict | None:
+        """상대의 근거를 본 뒤의 판정. 코드에 있는 줄을 대지 않고 바꿨으면 원래 판정을 지킨다. 앞서 낸 제안(검증 함수, 호출 관계 보정)은 잃지 않는다"""
+        old = old or {}
+        same = new and settle.side(new["verdict"]) == settle.side(old.get("verdict"))
+        if not new or new.get("gated") or (old and not same and not any(c["ok"] for c in new.get("checked") or [])):
+            return old or None
+        return {**new, **{k: old.get(k, []) + (new.get(k) or []) for k in ("custom_sanitizers", "corrections") if old.get(k)}, **({"gated": old["gated"]} if same and old.get("gated") else {})}
+
+    def context_addendum(self, cat: str, repo: str, sink_code: str, cand: dict | None = None) -> str:
         cat = (cat or "").upper()
         out = []
         cl = CHECKLIST.get(cat) or CHECKLIST.get({"NOSQLI": "SQLI", "LFI": "PATH", "JNDI": "DESER", "STATE_SKIP": "AUTHZ",
                                                    "CLIENT_STATE": "AUTHZ", "AUTH": "AUTHZ"}.get(cat, ""), [])
+        if cand and (doors := gates.addendum(self.st, {**cand, "cat": cat}, {}, self.log)):
+            out.append(doors.strip())
         if cl:
             out.append(f"## {cat} 검증 체크리스트 (항목마다 코드 위치로 답할 것)\n" + "\n".join(f"- {x}" for x in cl))
         try:
@@ -442,7 +525,7 @@ class Pipeline:
         merged: dict[tuple, dict] = {}
         for r in results:
             f = r["finding"]
-            key = r.get("cand_key") or (f.get("repo"), f.get("file"), int(f.get("line") or 0) // 3, family_of(f.get("cat", "")),
+            key = r.get("cand_key") or (f.get("repo"), f.get("file"), (f.get("line") or 0) // 3, family_of(f.get("cat", "")),
                                         (f.get("cat") or "").upper())
             cur = merged.get(key)
             rank = {"CONFIRMED": 5, "LIKELY": 4, "NEEDS_DYNAMIC": 3, "UNSURE": 2, "FALSE_POSITIVE": 1}
@@ -470,11 +553,12 @@ class Pipeline:
                                           "AUTHZ" if family_of(f.get("cat", "")) == "authz" else "OTHER",
                                           "cat": f.get("cat"), "priority": prio, "title": f.get("title"), "repo": f.get("repo"),
                                           "file": f.get("file"), "line": f.get("line"), "fid": f.get("fid", ""),
-                                          "reason": f.get("reason", ""), "evidence": f.get("evidence") or [],
+                                          "reason": f.get("reason", ""), "summary": f.get("summary", ""), "access": f.get("access"), "evidence": f.get("evidence") or [],
                                           "request_template": f.get("request_template", "")}, by=f"ai-pipeline:{self.run_id}")
             key = rec["key"]
-        a, b = r.get("agent_a") or {}, r.get("agent_b") or {}
-        if cs["agree"] and cs["verdict"] in ("FALSE_POSITIVE", "CONFIRMED"):
+        a, b, j = r.get("agent_a") or {}, r.get("agent_b") or {}, r.get("agent_j") or {}
+        how = cs.get("how") or ("independent" if cs["agree"] else "open")
+        if how in ("independent", "talk") and cs["agree"] and cs["verdict"] in ("FALSE_POSITIVE", "CONFIRMED"):
             try:
                 sink_code = next((e.get("code", "") for e in (c or {}).get("evidence", []) if e.get("code")), f.get("title", ""))
                 store.add_memory(f.get("cat", ""), f.get("repo", ""), sink_code, cs["verdict"],
@@ -482,17 +566,19 @@ class Pipeline:
                                  key=(c or {}).get("key", ""))
             except Exception:  # noqa: BLE001
                 pass
-        gates = [x.get("gated") for x in (a, b) if x.get("gated")]
-        reason = (f"[이중 검증 {'합의' if cs['agree'] else '불일치'}] A(증명)={cs['a']} / B(반증)={cs['b']} → {cs['verdict']}\n"
-                  + "".join(f"(근거 게이트) {g}\n" for g in gates)
+        gated = [x.get("gated") for x in (a, b, j) if x.get("gated")]
+        reason = (f"[이중 검증 {'합의' if cs['agree'] else '불일치'}] {settle.HOW[how]}. A(증명)={cs['a']} / B(반증)={cs['b']}" + (f" / 세 번째={cs['judge']}" if j else "") + f" → {cs['verdict']}\n"
+                  + "".join(f"(근거 게이트) {x}\n" for x in gated) + (f"세 번째 검토: {(j.get('reason') or '-')[:1500]}\n" if j else "")
                   + f"A: {(a.get('reason') or '-')[:1500]}\nB: {(b.get('reason') or '-')[:1500]}")
-        ev = [e for e in ((a.get("evidence") or []) + (b.get("evidence") or []) + (f.get("evidence") or [])) if isinstance(e, dict)][:30]
+        won = [x for x in (j, a, b) if x and settle.side(x.get("verdict")) == settle.side(cs["verdict"])]          # 정해진 결론과 같은 쪽의 글과 근거가 앞에 온다
+        ev = [e for d in (*won, *(x for x in (a, b, j) if x not in won), f) for e in Workspace(self.st).place({"evidence": d.get("evidence")}, f.get("repo") or "").get("evidence") or []][:30]
         return store.add_verdict(key, cs["verdict"], reason, "llm-consensus", f"{a.get('model', '')}+{b.get('model', '')}",
-                                 "high" if cs["agree"] else "low", ev,
-                                 {"mode": "pipeline", "pipeline": self.run_id, "specialist": f.get("specialist"),
+                                 {"independent": "high", "talk": "medium", "judge": "medium"}.get(how, "low"), ev,
+                                 {**{k: v for d in (*([] if cs["verdict"] == "FALSE_POSITIVE" else [b, a, f]), *reversed(won)) for k, v in plain.fields(d).items()},
+                                  "mode": "pipeline", "pipeline": self.run_id, "specialist": f.get("specialist"),
                                   "hypothesis": f.get("hypothesis"), "severity": sev, "priority": prio,
-                                  "consensus": {"agree": cs["agree"], "a": cs["a"], "b": cs["b"],
-                                                "a_model": a.get("model"), "b_model": b.get("model")},
+                                  "consensus": {"agree": cs["agree"], "a": cs["a"], "b": cs["b"], "how": how, "how_label": settle.HOW[how], "judge": cs.get("judge", ""),
+                                                "talk": cs.get("talk") or [], "a_model": a.get("model"), "b_model": b.get("model")},
                                   "test_request": (f.get("request_template") or a.get("test_request") or b.get("test_request") or "")[:4000],
                                   "key_conditions": [str(x)[:300] for x in (f.get("key_conditions") or [])][:12],
                                   "payload_hint": (f.get("payload_hint") or "")[:1000],
@@ -502,10 +588,9 @@ class Pipeline:
     def verify_finding(self, f: dict) -> dict:
         packet, c = self._finding_packet(f)
         packet += "\n\n" + self.context_addendum(f.get("cat", ""), f.get("repo", ""), (c or {}).get("title", "") if not c else
-                                                   next((e.get("code", "") for e in c.get("evidence", []) if e.get("kind") in ("sink", "SINK")), c.get("title", "")))
-        cs = self.dual_verify(packet)
-        return {"finding": f, "cand": c, "cand_key": c["key"] if c else None, "consensus": cs,
-                "agent_a": cs.get("agent_a"), "agent_b": cs.get("agent_b")}
+                                                   next((e.get("code", "") for e in c.get("evidence", []) if e.get("kind") in ("sink", "SINK")), c.get("title", "")), c or f)
+        cs = self.dual_verify(packet, f.get("repo") or (c or {}).get("repo") or "")
+        return {"finding": f, "cand": c, "cand_key": c["key"] if c else None, "consensus": cs, **{k: cs.get(k) for k in ("agent_a", "agent_b", "agent_j")}}
 
     def run_repo(self, repo: str) -> dict:
         mods = modules_for(self.st, repo)
@@ -531,7 +616,7 @@ class Pipeline:
             # 같은 후보/위치 발견은 검증 전에 1차로 합침 (검증 호출 줄이기)
             uniq = {}
             for f in findings:
-                k = f.get("candidate_key") or (f.get("repo"), f.get("file"), int(f.get("line") or 0) // 3, (f.get("cat") or "").upper())
+                k = f.get("candidate_key") or (f.get("repo"), f.get("file"), (f.get("line") or 0) // 3, (f.get("cat") or "").upper())
                 if k not in uniq or (uniq[k].get("verdict_hint") == "UNSURE" and f.get("verdict_hint") != "UNSURE"):
                     uniq[k] = f
             todo = list(uniq.values())
@@ -546,7 +631,7 @@ class Pipeline:
                         r = fu.result()
                         results.append(r)
                         cs = r["consensus"]
-                        self.log(f"  → {cs['verdict']} ({'합의' if cs['agree'] else '불일치'} A={cs['a']} B={cs['b']}) "
+                        self.log(f"  → {cs['verdict']} ({settle.HOW[cs['how']]}, A={cs['a']} B={cs['b']}) "
                                  f"{r['finding'].get('cat')} {r['finding'].get('title', '')[:80]}")
                     except Exception as e:  # noqa: BLE001
                         self.log(f"  → 검증 실패 ({futs[fu].get('title', '')[:60]}): {e}")
@@ -568,31 +653,39 @@ class Pipeline:
         return {"repo": repo, "coverage": coverage, "saved": saved, "usage": dict(self.usage)}
 
 
-def dual_verify_candidate(state, cand: dict, snippets: list[dict], log=print, stop=lambda: False, mode: str = "verify") -> dict:
-    """검토 대상에서 체크한 후보 검증을 두 에이전트 합의로 수행 (LLM_CONSENSUS=true 일 때)."""
+def dual_verify_candidate(state, cand: dict, snippets: list[dict], log=print, stop=lambda: False, mode: str = "verify", fresh: bool = False, first: dict | None = None) -> dict:
+    """검토 대상에서 체크한 후보 검증을 두 에이전트 합의로 수행 (LLM_CONSENSUS=true 일 때).
+    first: 한 번 검증에서 이미 받은 기각 — 그것을 반증 담당의 답으로 두고 증명 담당만 새로 묻는다"""
     pl = Pipeline(state, log=log, stop=stop)
+    pl.fresh = fresh
     packet = packet_text(cand, snippets)
     sink_code = next((e.get("code", "") for e in cand.get("evidence", []) if e.get("code")), cand.get("title", ""))
-    packet += "\n\n" + pl.context_addendum(cand.get("cat", ""), cand.get("repo", ""), sink_code)
+    packet += "\n\n" + pl.context_addendum(cand.get("cat", ""), cand.get("repo", ""), sink_code, cand)
     if mode == "sink":
         from .agent import SINK_ADDENDUM
         packet += "\n\n" + SINK_ADDENDUM
-    cs = pl.dual_verify(packet)
+    cs = pl.dual_verify(packet, cand["repo"], first)
     f = {"cat": cand["cat"], "title": cand["title"], "repo": cand["repo"], "file": cand["file"], "line": cand["line"],
          "fid": cand.get("fid", ""), "specialist": family_of(cand["cat"], cand["type"]), "hypothesis": f"검토 대상 {mode}",
          "request_template": cand.get("request_template", "")}
-    rec = pl.save({"finding": f, "cand": cand, "consensus": cs, "agent_a": cs.get("agent_a"), "agent_b": cs.get("agent_b")})
-    for ag in (cs.get("agent_a") or {}, cs.get("agent_b") or {}):
-        for cz in ag.get("custom_sanitizers") or []:
-            try:
-                store.add_correction({"op": "add_sanitizer", "name": cz.get("name"), "recv": cz.get("recv", ""), "cats": cz.get("cats") or [],
-                                      "file": cz.get("file", ""), "line": cz.get("line", 0), "reason": cz.get("reason", ""),
-                                      "lang": cand.get("lang", "")}, by=f"ai:{ag.get('model', '')}", from_key=cand["key"], status="proposed")
-            except (ValueError, TypeError):
-                pass
-        for c in ag.get("corrections") or []:
-            try:
-                store.add_correction(c, by=f"ai:{ag.get('model', '')}", from_key=cand["key"], status="proposed")
-            except ValueError:
-                pass
+    rec = pl.save({"finding": f, "cand": cand, "consensus": cs, **{k: cs.get(k) for k in ("agent_a", "agent_b", "agent_j")}})
+    for ag in (cs.get("agent_a") or {}, cs.get("agent_b") or {}, cs.get("agent_j") or {}):
+        save_proposals(ag, cand, ag.get("model", ""))
+    return rec
+
+
+def verify_candidate(state, cand: dict, snippets: list[dict], log=print, stop=lambda: False, mode: str = "verify", fresh: bool = False) -> dict:
+    """설정대로 후보 하나를 검증한다. 이중 검증이면 둘이 따로 보고 합의한다. 아니면 한 번만 보되, 중요한 후보를 기각했으면 한 번 더 따로 보고 합의한다 (LLM_APPEAL)"""
+    s = Client().s
+    if str(s.get("LLM_CONSENSUS", "true")).lower() in ("true", "1", "yes", "on"):
+        return dual_verify_candidate(state, cand, snippets, log, stop, mode, fresh)
+    rec = review_candidate(state, cand, snippets, log=log, stop=stop, mode=mode, fresh=fresh)
+    if rec["verdict"] == "FALSE_POSITIVE" and (s.get("LLM_APPEAL") == "all" or s.get("LLM_APPEAL") == "p1" and cand.get("priority") == "P1"):
+        log("  - 1순위 후보를 기각함 → 다른 담당이 한 번 더 따로 확인합니다" if cand.get("priority") == "P1" else "  - 기각함 → 다른 담당이 한 번 더 따로 확인합니다")
+        try:
+            return dual_verify_candidate(state, cand, snippets, log, stop, mode, fresh, first={**rec, "model": rec.get("by", "")})
+        except LLMError as e:
+            if stop():
+                raise
+            log(f"  - 두 번째 확인을 마치지 못함 ({e}) → 첫 판정을 그대로 둡니다")
     return rec

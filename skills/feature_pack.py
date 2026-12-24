@@ -16,8 +16,9 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import review_pack as RP  # noqa: E402
+from analyzer.review import plain  # noqa: E402
 
 LIMIT = ("ratelimit", "rate_limit", "rate-limit", "throttl", "limiter", "limit_req", "bucket4j", "slowdown", "toomanyrequests", "too_many_requests",
          "captcha", "turnstile", "lockout", "locked_until", "lockeduntil", "max_attempts", "maxattempts", "login_attempt", "loginattempt", "failed_login",
@@ -40,6 +41,7 @@ HEAD = """# {title}
 {ask}
 
 답은 이 폴더의 `answers_{kind}_NN.json` (NN = 받은 파일 번호)에 JSON 배열 하나로 쓴다: `[{{"id": "{letter}01", "verdict": "MISSING|LIMITED|UNSURE|N/A", "line": "막는 줄 또는 없음을 확인한 줄 (파일:줄)", "reason": "한 문장"{extra}}}]`
+`MISSING` 이면 `summary`, `locations`, `access`, `request` 도 적는다(맨 아래 "기록하는 법"). `reason` 이 자세한 설명(`why`) 자리다.
 - `MISSING`: 밖에서 부를 수 있고, 막는 줄이 함수에도 자료에도 없다. `LIMITED`: 막는 줄을 짚을 수 있다. 막는 일을 하는 함수의 본문이 자료에 없으면 `UNSURE`. **이유에 "그래도 이렇게 하면 뚫린다" 를 적게 되면 `LIMITED` 가 아니라 `MISSING` 이다.**
 """
 LIMIT_NOTE = """3. **"이 저장소에서 제한으로 보이는 줄" 을 먼저 읽는다.** 제한이 있다면 **이 기능에 걸려 있는지** 줄 번호로 확인한다. 다른 기능에만 걸려 있으면 없는 것이다. 설정 이름만 있고 켜져 있는지 모르면 `UNSURE`."""
@@ -185,7 +187,7 @@ def make(root: Path, analysis: Path, out: Path | None, top: int = 15, batch_line
         out.mkdir(parents=True, exist_ok=True)
         for old in [*out.glob("features_[0-9][0-9].md"), *(x for k in KINDS for x in out.glob(f"features_{k}_[0-9][0-9].md"))]:
             old.unlink()
-    used, made, stat, nlim = [], [], {}, 0
+    used, made, stat, nlim, texts = [], [], {}, 0, []
     for kind in kinds:
         mine = [r for r in rows if r["kind"] == kind]
         use = mine[:top]
@@ -206,10 +208,12 @@ def make(root: Path, analysis: Path, out: Path | None, top: int = 15, batch_line
         title, why, ask = GUIDE[kind]
         head = HEAD.format(extra=', "attack": "보낼 요청 순서와 그래서 얻는 것 (MISSING 일 때만)"' if kind in ("step", "trust") else "", title=title, why=why, ask=ask, letter=LETTER[kind], kind=kind) + "\n" + "\n".join(head) + "\n"
         batches, cur, size = [], [], 0
+        texts.append({"group": kind, "head": head})
         for i, r in enumerate(use, 1):
             r["id"] = f"{LETTER[kind]}{i:02d}"
             t = item(src, r)
             n = t.count("\n")
+            texts.append({"id": r["id"], "group": kind, "text": "#" + t.lstrip("#")})
             if cur and size + n > batch_lines:
                 batches.append(cur)
                 cur, size = [], 0
@@ -219,12 +223,13 @@ def make(root: Path, analysis: Path, out: Path | None, top: int = 15, batch_line
         for i, b in enumerate(batches, 1):
             made.append(f"features_{kind}_{i:02d}.md")
             if out:
-                io.open(out / made[-1], "w", encoding="utf-8", newline="\n").write(head + "\n".join(b))
+                io.open(out / made[-1], "w", encoding="utf-8", newline="\n").write(head + "\n".join(b) + "\n\n" + plain.RULES)
         used += use
     ix = {"source": str(root.resolve()), "analysis": str(analysis.resolve()), "features": len(rows), "used": len(used), "left_out": len(rows) - len(used), "kinds": stat, "batches": len(made), "files": made, "limit_lines": nlim,
           "items": [{k: r[k] for k in ("id", "kind", "fn", "file", "line", "limit")} for r in used]}
     if out:
         io.open(out / "index.json", "w", encoding="utf-8", newline="\n").write(json.dumps(ix, ensure_ascii=False, indent=1))
+        io.open(out / "packets.jsonl", "w", encoding="utf-8", newline="\n").write("".join(json.dumps(t, ensure_ascii=False) + "\n" for t in texts))          # cross_check.py 가 쓴다
     return ix
 
 

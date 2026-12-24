@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
+from . import pathrules as PR
 from . import sinks as S
 
 REQ_ANNOS = {"PreAuthorize", "PostAuthorize", "Secured", "RolesAllowed", "Authenticated", "RequiresAuthentication",
@@ -104,7 +105,8 @@ def _ev(kind, detail, file="", line=0, repo="", code=""):
 class AuthDetector:
     def __init__(self, g):
         self.g = g
-        self.path_rules = defaultdict(list)     # repo -> [(patterns, decision, ev)] (순서 유지)
+        self.path_rules = defaultdict(list)     # repo -> [pathrules.Rule] (적힌 순서대로)
+        self.boot_apps = defaultdict(set)       # repo -> 따로 뜨는 서비스 모듈 (@SpringBootApplication 이 있는 폴더)
         self.inter_rules = defaultdict(list)    # repo -> [(include, exclude, ev)]
         self.router_mw = defaultdict(list)      # (repo, file, recv) -> [(line, ev)]
         self.app_mw = defaultdict(list)         # repo -> [ev]
@@ -121,36 +123,16 @@ class AuthDetector:
         # 수신자 텍스트가 짧은(체인 앞쪽) 호출이 먼저 오도록 정렬한다 → 선언 순서 = 평가 순서
         calls_sorted = sorted(enumerate(g.calls), key=lambda x: (g.funcs.get(x[1]["caller"], {}).get("file", ""),
                                                                  x[1]["line"], len(x[1]["recv"])))
-        inter_lines, bare_inter = set(), []
+        inter_lines, bare_inter, spring = set(), [], set()
         for _, c in calls_sorted:
             fn = g.funcs.get(c["caller"])
             if fn is None:
                 continue
             repo, recv = fn["repo"], c["recv"]
-            # Spring Security DSL
-            if c["name"] in DECISIONS and re.search(r"(?i)(ant|request|mvc|regex|path|security)Matchers?\(|"
-                                                   r"anyRequest\(\)|anyExchange\(\)", recv):
-                last = max(recv.rfind("Matchers("), recv.rfind("matchers("))
-                if "anyRequest()" in recv[-20:] or "anyExchange()" in recv[-20:]:
-                    pats = ["/**"]
-                else:
-                    seg = recv[last:] if last >= 0 else recv
-                    pats = [p for p in re.findall(r"[\"']([^\"']+)[\"']", seg) if p.startswith("/")]
-                if pats:
-                    self.path_rules[repo].append((pats, DECISIONS[c["name"]], _ev(
-                        "spring-security", f"{', '.join(pats)} → {c['name']}()", fn["file"], c["line"], repo, c["code"])))
-            # Kotlin Spring Security DSL: authorizeHttpRequests { authorize("/api/public/**", permitAll); authorize(anyRequest, authenticated) }
-            if c["name"] == "authorize" and len(c["args"]) >= 2 and fn["file"].endswith(".kt"):
-                tgt, acc = c["args"][0]["text"].strip(), c["args"][-1]["text"].strip()
-                pats = ["/**"] if tgt in ("anyRequest", "anyExchange") else ([_strip(tgt)] if c["args"][0]["literal"] else [])
-                dec = DECISIONS.get(re.split(r"[(\s]", acc)[0]) or ("REQUIRED" if re.match(r"has\w+\(", acc) else None)
-                if pats and dec:
-                    self.path_rules[repo].append((pats, dec, _ev("spring-security", f"authorize({tgt}, {acc})", fn["file"],
-                                                                 c["line"], repo, c["code"])))
-            if c["name"] in ("antMatchers", "requestMatchers", "mvcMatchers") and "ignoring()" in recv:
-                pats = [_strip(a["text"]) for a in c["args"] if a["literal"]]
-                self.path_rules[repo].insert(0, (pats, "PUBLIC", _ev(
-                    "spring-security", f"web.ignoring() {', '.join(pats)}", fn["file"], c["line"], repo, c["code"])))
+            # Spring Security: 보안 체인을 만드는 함수의 본문을 순서대로 읽는다 (함수마다 한 번)
+            if (c["name"] in PR.MATCHERS or c["name"] == "authorize") and fn["lang"] in ("java", "kotlin") and fn["id"] not in spring:
+                spring.add(fn["id"])
+                self._spring_chain(fn)
             # Spring MVC 인터셉터
             if c["name"] in ("addPathPatterns", "excludePathPatterns") and "addInterceptor" in recv:
                 im = re.search(r"addInterceptor\(\s*(?:new\s+)?([\w.]+)", recv)
@@ -179,7 +161,7 @@ class AuthDetector:
                 pat, chain = _strip(c["args"][0]["text"]), _strip(c["args"][1]["text"])
                 dec = _shiro_decision(chain)
                 if dec and pat.startswith("/"):
-                    self.path_rules[repo].append(([pat], dec, _ev("shiro", f"Shiro 필터 체인 {pat} = {chain}", fn["file"], c["line"], repo, c["code"])))
+                    self.path_rules[repo].append(PR.Rule([pat], dec, _ev("shiro", f"Shiro 필터 체인 {pat} = {chain}", fn["file"], c["line"], repo, c["code"])))
             # Spring Boot FilterRegistrationBean: reg.setFilter(new JwtFilter()); reg.addUrlPatterns("/api/*")
             if c["name"] in ("addUrlPatterns", "setUrlPatterns") and fn["lang"] in ("java", "kotlin"):
                 body = " ".join(x["code"] for x in g._calls_by_caller.get(fn["id"], []))
@@ -228,6 +210,8 @@ class AuthDetector:
             for c in lst:
                 if not c["file"].endswith((".java", ".kt")):
                     continue
+                if any(a["name"] in ("SpringBootApplication", "SpringCloudApplication", "EnableAutoConfiguration") for a in c["annotations"]):
+                    self.boot_apps[c["repo"]].add(PR.module_of(c["file"]))
                 anames = {a["name"] for a in c.get("annotations", [])}
                 bases = " ".join(c.get("bases") or [])
                 if not S.auth_like(c["name"]) and not re.search(r"(?i)auth|login|token|jwt|session|security|sso|permission", c["name"]):
@@ -325,8 +309,9 @@ class AuthDetector:
                     self._calls_by_file_line[(cf["repo"], cf["file"], c["line"] - nl)].append(c)
         for repo, xc in g.xconf.items():
             for s in xc.get("security", []):
-                self.path_rules[repo].append((s["patterns"], s["decision"], _ev(s["kind"], s["code"], s["file"],
-                                                                                 s["line"], repo, s["code"])))
+                ch = PR.Chain(s["chain"], s.get("scope") or [], s.get("order", PR.LAST), PR.module_of(s["file"])) if s.get("chain") else None
+                self.path_rules[repo].append(PR.Rule(s["patterns"], s["decision"], _ev(s["kind"], s["code"], s["file"], s["line"], repo, s["code"]),
+                                                     frozenset(s.get("verbs") or ()), ch))
             for f in xc.get("filters", []):
                 if S.auth_like(f["name"]) or S.auth_like(f["cls"].split(".")[-1]):
                     self.inter_rules[repo].append((f["paths"], [], _ev(
@@ -425,17 +410,38 @@ class AuthDetector:
                 out += re.findall(r"[\"'](/[^\"']*|\*[^\"']*)[\"']", t)
         return out
 
+    def _spring_chain(self, fn: dict) -> None:
+        """스프링 보안 설정 함수 하나 → 경로 규칙. 체인이 맡은 주소(securityMatcher)와 @Order 도 함께 둔다"""
+        repo, file = fn["repo"], fn["file"]
+        ls = self.g._file_lines(repo, file)[max(0, fn["line"] - 1):fn["end_line"]]
+        scope, rules, ignored = PR.spring_chain("\n".join(ls), lambda a: [p for p in self._pattern_args(repo, file, [a]) if p.startswith("/")], DECISIONS)
+        c = self.classes_by_fid.get(fn["id"]) or {}
+        order = next((o for annos in (fn["annotations"], c.get("annotations") or []) for a in annos if a["name"] == "Order" and
+                      (o := _order(" ".join(map(str, a.get("args") or [])) + str((a.get("kv") or {}).get("value", "")))) is not None), None)
+        if order is None:
+            bases = " ".join(map(str, c.get("bases") or []))
+            order = 3 if "ResourceServerConfigurerAdapter" in bases else 100 if "WebSecurityConfigurerAdapter" in bases else PR.LAST
+        ch = PR.Chain(fn["id"], scope, order, PR.module_of(file))
+
+        def rule(pats, dec, verbs, ln, what, chain):
+            says = (",".join(sorted(verbs)) + " " if verbs else "") + ", ".join(pats)
+            return PR.Rule(pats, dec, _ev("spring-security", f"web.ignoring() {says}" if chain is None else f"{says} → {what}", file, fn["line"] + ln, repo,
+                                          ls[ln].strip()[:200] if ln < len(ls) else ""), verbs, chain)
+        self.path_rules[repo] += [rule(*r, ch) for r in rules]
+        self.path_rules[repo][:0] = [rule(*r, None) for r in ignored]
+
     def _const_strings(self, repo: str, file: str, name: str) -> list:
         """상수 이름의 문자열 값(들): static final String X = "/api/**"; / String[] X = {"/a", "/b"}; / List.of(...) / Arrays.asList(...)
-        같은 파일 먼저, 없으면 레포의 Java/Kotlin 파일 (캐시)"""
+        같은 파일 먼저, 다음은 같은 모듈, 없으면 레포의 Java/Kotlin 파일 (캐시)"""
         cache = self.__dict__.setdefault("_cs_cache", {})
-        k = (repo, name)
+        k = (repo, file, name)
         if k in cache:
             return cache[k]
         rx = re.compile(rf"\b{re.escape(name)}\s*(?::\s*[\w<>\[\]]+\s*)?=\s*(?:new\s+String\s*\[\s*\]\s*)?"
                         r"(\"[^\"]*\"|\{[^}]*\}|(?:List|Set|Arrays|Lists|ImmutableList|Sets)\.\w+\([^)]*\)|(?:listOf|arrayOf|setOf)\([^)]*\))")
+        mod = PR.module_of(file)
         files = [file] + sorted({f["file"] for f in self.g.funcs_in_repo(repo) if f["file"].endswith((".java", ".kt"))
-                                 and f["kind"] == "file" and f["file"] != file})
+                                 and f["kind"] == "file" and f["file"] != file}, key=lambda x: (PR.module_of(x) != mod, x))
         out = []
         for fl in files:
             txt = "\n".join(self.g._file_lines(repo, fl) or [])
@@ -622,9 +628,9 @@ class AuthDetector:
                 if br:
                     return result("REQUIRED", br[0], evid)
         # 4. 보안 설정 경로 규칙 (먼저 선언된 규칙 우선)
-        for pats, dec, ev in self.path_rules.get(repo, []):
-            if any(path_match(p, path) for p in pats):
-                return result(dec, ev, evid)
+        for r in PR.pick(self.path_rules.get(repo, []), lambda ps: any(path_match(p, path) for p in ps), PR.module_of(fn["file"]), self.boot_apps.get(repo, frozenset())):
+            if PR.hits(r, self._cur_method) and any(path_match(p, path) for p in r.pats):
+                return result(r.dec, r.ev, evid)
         # 5. 인터셉터/필터
         for inc, exc, ev in self.inter_rules.get(repo, []):
             if any(path_match(p, path) for p in exc):
@@ -905,6 +911,14 @@ class AuthDetector:
 
 def _strip(s: str) -> str:
     return (s or "").strip().strip("\"'`")
+
+
+def _order(s: str):
+    """@Order 값 → 숫자. 상수면 앞·뒤만 가린다"""
+    s = s.strip()
+    if s.lstrip("-").isdigit():
+        return int(s)
+    return -PR.LAST if "HIGHEST" in s else PR.LAST if "LOWEST" in s else None
 
 
 def _mw_auth(text: str) -> bool:

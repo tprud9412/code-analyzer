@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import copy
 import io
 import json
 import os
@@ -29,6 +30,7 @@ from .code import sinks as S
 from .code.graph import Graph, extract_all
 from .code.report import SnippetStore, build_report
 from .code.trace import Tracer, trace_all
+from .common import find_lines, read_source
 from .repos import find_repos
 from . import history, inventory as inv_mod, webtools as WT
 from .review import store as RV
@@ -37,6 +39,7 @@ from .review import llm as LLM
 
 VIEWER = Path(__file__).resolve().parent / "viewer"
 RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
+MAX_BODY = 20_000_000
 
 
 # =========================================================================== 상태
@@ -213,7 +216,7 @@ class State:
             seen.add(d.name)
             h = hist.get(d.name) or {}
             runs.append({**meta, "kind": h.get("kind") or "dashboard", "name": h.get("name") or meta.get("name") or "", "out": str(d), "state": h.get("state") or "",
-                         "has_log": (history.folder() / (d.name + ".log")).exists(), "id": d.name, "summary": summ, "has_report": (d / "report.html").exists(), "resumable": summ is None,
+                         "has_log": (history.folder() / (d.name + ".log")).exists(), "id": d.name, "summary": summ, "has_report": (d / "report.html").exists(), "has_projects": (d / "projects.csv").exists(), "resumable": summ is None,
                          "loadable": True, "created": meta.get("created") or d.stat().st_mtime})
         flat = history.flat_run(self.out)
         for e in recs + ([flat] if flat else []):
@@ -409,9 +412,15 @@ class State:
         """코드 후보 + AI 가 추가로 찾은 후보. 같은 key 는 코드 후보 우선."""
         code = getattr(self, "code_candidates", []) or []
         keys = {c["key"] for c in code}
-        repos = {r for r, _f in self.files or ()}
-        # 스킬로 찾은 것은 그 소스를 불러왔을 때만 보인다 (다른 프로젝트 결과에 섞이지 않게)
-        extra = [c for c in RV.ai_candidates() if c["key"] not in keys and (not c.get("sid") or c["repo"] in repos)] if RV.REVIEW_DIR else []
+        repos = {r for r, _f in self.files or ()} | set(self.g.aliases if self.g else ())
+        # AI 가 찾은 후보는 결과 폴더 하나에 모이므로, 지금 불러온 소스의 것만 보인다 (다른 프로젝트 결과에 섞이지 않게)
+        extra = [c for c in RV.ai_candidates() if c["key"] not in keys and c["repo"] in repos] if RV.REVIEW_DIR else []
+        from .review.sessions import borrow
+        for c in extra:
+            b = borrow(self, c["repo"], c["file"], c["line"])
+            c["access"] = b.get("access")
+            if b.get("request") and not c.get("request_template"):
+                c["request_template"], c["request_note"] = b["request"], b.get("request_note")
         self.candidates = code + extra
         self.cand_by_key = {c["key"]: c for c in self.candidates}
         self.stats["candidates"] = len(self.candidates)
@@ -431,148 +440,103 @@ class State:
                            "found": 0, "current": "", "started": time.time(), "results": {}}
         return self.review
 
+    def snapshot(self) -> "State":
+        """지금 불러온 분석을 붙잡은 사본. AI 가 일하는 동안 다른 분석을 불러와도 코드와 후보가 바뀌지 않는다. 새 후보는 화면에 보이는 쪽에 합친다"""
+        s = copy.copy(self)
+        s._merge_ai_candidates = self._merge_ai_candidates
+        return s
+
+    def _ai_job(self, kind: str, title: str, items: list, name, one) -> dict:
+        """AI 작업 하나: items 를 차례로 one(항목, 붙잡은 분석, 기록, 중지 확인) 에 넘긴다. 어떤 오류에도 '실행 중'으로 남지 않는다"""
+        rv = self._begin(kind, len(items))
+        st, stop = self.snapshot(), lambda: self.review_stop
+
+        def log(m):
+            rv["log"].append(m + "\n")
+
+        def work():
+            log(f"[{title}] {len(items)}건")
+            for n, it in enumerate(items, 1):
+                if stop():
+                    break
+                rv["current"] = name(it)
+                log(f"[{n}/{rv['total']}] {name(it)}")
+                try:
+                    one(it, st, log, stop)
+                    rv["done"] += 1
+                except Exception as e:  # noqa: BLE001
+                    if stop():
+                        break
+                    dead = getattr(e, "dead", False)
+                    rv["failed"] += rv["total"] - n + 1 if dead else 1
+                    log(f"  → 실패: {e if isinstance(e, (ValueError, LLM.LLMError)) else f'{type(e).__name__}: {e}'}"
+                        + (f"\n[중단] 남은 {rv['total'] - n}건도 같은 이유로 실패하므로 여기서 멈춥니다" if dead and n < rv["total"] else ""))
+                    if dead:
+                        break
+            if stop():
+                log("[중지됨]")
+            rv.update(status="stopped" if stop() else "done", finished=time.time(), current="")
+        threading.Thread(target=work, daemon=True).start()
+        return rv
+
     def start_review(self, keys: list[str], mode: str = "verify") -> dict:
-        keys = [k for k in keys if k in self.cand_by_key]
-        self._begin("sink" if mode == "sink" else "verify", len(keys))
-        threading.Thread(target=self._run_review, args=(keys, mode), daemon=True).start()
-        return self.review
+        cons = str(LLM.load_settings().get("LLM_CONSENSUS", "true")).lower() in ("true", "1", "yes", "on")
+        cands = [self.cand_by_key[k] for k in keys if k in self.cand_by_key]
+        # AI 판정이 이미 있는 것을 골라 다시 검증하면 새로 묻는다 (여러 건이면 같은 질문은 전에 받은 답을 써서 비용을 아낀다)
+        fresh = len(cands) == 1 and ((RV.verdicts().get(cands[0]["key"]) or {}).get("current") or {}).get("source") in ("llm", "llm-consensus")
+
+        def one(c, st, log, stop):
+            from .code.candidates import _snippets
+            from .code.logic import SourceCache
+            from .review.pipeline import verify_candidate
+            rec = verify_candidate(st, c, _snippets(SourceCache(st.root), c), log=log, stop=stop, mode=mode, fresh=fresh)
+            cs = rec.get("consensus")
+            if cs:
+                ko = lambda v: RV.VERDICTS.get(v, v or "답 없음")  # noqa: E731
+                log(f"  {cs.get('how_label') or '두 번 따로 검증'}: 증명 담당 {ko(cs.get('a'))} / 반증 담당 {ko(cs.get('b'))}" + (f" / 세 번째 {ko(cs['judge'])}" if cs.get("judge") else ""))
+            self.review["results"][c["key"]] = rec["verdict"]
+            extra = (f" · 우선순위 → {rec['priority']}" if rec.get("priority") else "") + (f" · 중복: {rec['duplicate_of']}" if rec.get("duplicate_of") else "")
+            sure = {"high": "높음", "medium": "중간", "low": "낮음"}.get(rec.get("confidence") or "")
+            log(f"  → {RV.VERDICTS[rec['verdict']]}" + (f" (신뢰도 {sure})" if sure else "") + extra + "\n" + "\n".join("     " + x for x in (rec.get("summary") or rec["reason"]).splitlines()))
+        return self._ai_job("sink" if mode == "sink" else "verify", ("위험 지점 재검증" if mode == "sink" else "후보 검증") + (" · 두 번 따로 검증하고 갈리면 합의" if cons else ""),
+                            cands, lambda c: c["title"], one)
+
+    def _repos(self, repos: list[str]) -> list[str]:
+        return [r for r in repos if r in self.g.aliases] if self.g else []
 
     def start_discover(self, repos: list[str]) -> dict:
-        repos = [r for r in repos if r in self.g.aliases] if self.g else []
-        self._begin("discover", len(repos))
-        threading.Thread(target=self._run_discover, args=(repos,), daemon=True).start()
-        return self.review
-
-    def start_pipeline(self, repos: list[str]) -> dict:
-        repos = [r for r in repos if r in self.g.aliases] if self.g else []
-        self._begin("pipeline", len(repos))
-        threading.Thread(target=self._run_pipeline, args=(repos,), daemon=True).start()
-        return self.review
-
-    def _run_pipeline(self, repos):
-        from .review.pipeline import Pipeline
-        rv = self.review
-        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
-        log(f"[AI 전체 분석] 레포 {len(repos)}개 — 오케스트레이터 → 스페셜리스트(병렬) → 이중 검증(합의) → 합산")
-        try:
-            pl = Pipeline(self, log=log, stop=lambda: self.review_stop)
-        except Exception as e:  # noqa: BLE001
-            log(f"  → 시작 실패: {e}")
-            rv["failed"] = len(repos)
-            self._finish_job(rv)
-            return
-        for r in repos:
-            if self.review_stop:
-                log("[중지됨]")
-                break
-            rv["current"] = r
-            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {r}")
-            try:
-                res = pl.run_repo(r)
-                rv["done"] += 1
-                kept = [x for x in res["saved"] if x["verdict"] in ("CONFIRMED", "LIKELY", "NEEDS_DYNAMIC")]
-                rv["found"] += len(kept)
-                fp = sum(1 for x in res["saved"] if x["verdict"] == "FALSE_POSITIVE")
-                log(f"  → 저장 {len(res['saved'])}건 (취약/가능성/동적확인 {len(kept)}, 합의로 제거된 오탐 {fp}) · 토큰 {res['usage']}")
-                with self.lock:
-                    self._merge_ai_candidates()
-            except Exception as e:  # noqa: BLE001
-                rv["failed"] += 1
-                log(f"  → 실패: {e}")
-        self._finish_job(rv)
+        def one(r, st, log, stop):
+            from .review.agent import discover_repo
+            res = discover_repo(st, r, log=log, stop=stop)
+            self.review["found"] += len(res["found"])
+            log(f"  → 새 후보 {len(res['found'])}개 (도구 {res['steps']}회)\n     {res['summary']}")
+            with self.lock:
+                self._merge_ai_candidates()
+        return self._ai_job("discover", "추가 후보 찾기", self._repos(repos), str, one)
 
     def start_structure(self, repos: list[str]) -> dict:
-        repos = [r for r in repos if r in self.g.aliases] if self.g else []
-        self._begin("structure", len(repos))
-        threading.Thread(target=self._run_structure, args=(repos,), daemon=True).start()
-        return self.review
+        def one(r, st, log, stop):
+            from .review.structure import structure_repo
+            res = structure_repo(st, r, log=log, stop=stop)
+            self.review["found"] += len(res["proposals"])
+            log(f"  → 보정 제안 {len(res['proposals'])}개 (도구 {res['steps']}회)\n     " + res["note"]["summary"].replace("\n", "\n     "))
+        return self._ai_job("structure", "구조 분석", self._repos(repos), str, one)
 
-    def _run_structure(self, repos):
-        from .review.structure import structure_repo
-        rv = self.review
-        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
-        log(f"[구조 분석] 레포 {len(repos)}개")
-        for r in repos:
-            if self.review_stop:
-                log("[중지됨]")
-                break
-            rv["current"] = r
-            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {r}")
-            try:
-                res = structure_repo(self, r, log=log, stop=lambda: self.review_stop)
-                rv["done"] += 1
-                rv["found"] += len(res["proposals"])
-                log(f"  → 보정 제안 {len(res['proposals'])}개 (도구 {res['steps']}회)\n     " +
-                    (res["note"].get("summary") or "").replace("\n", "\n     "))
-            except Exception as e:  # noqa: BLE001
-                rv["failed"] += 1
-                log(f"  → 실패: {e}")
-        self._finish_job(rv)
+    def start_pipeline(self, repos: list[str]) -> dict:
+        pl = []
 
-    def _run_review(self, keys, mode):
-        from .code.candidates import _snippets
-        from .code.logic import SourceCache
-        from .review.agent import review_candidate
-        rv = self.review
-        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
-        from .review.llm import load_settings
-        from .review.pipeline import dual_verify_candidate
-        consensus_on = str(load_settings().get("LLM_CONSENSUS", "true")).lower() in ("true", "1", "yes", "on")
-        log("[" + ("취약 sink 재검증" if mode == "sink" else "후보 검증·정제") + f"] {len(keys)}건" +
-            (" · 두 에이전트 독립 검증 후 합의" if consensus_on else ""))
-        src = SourceCache(self.root)
-        for k in keys:
-            if self.review_stop:
-                log("[중지됨]")
-                break
-            c = self.cand_by_key.get(k)
-            rv["current"] = c["title"] if c else k
-            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {c['type']} {c['title']}")
-            try:
-                if consensus_on:
-                    rec = dual_verify_candidate(self, c, _snippets(src, c), log=log, stop=lambda: self.review_stop, mode=mode)
-                    cs = rec.get("consensus") or {}
-                    log(f"  (이중 검증 A={cs.get('a')} B={cs.get('b')} {'합의' if cs.get('agree') else '불일치'})")
-                else:
-                    rec = review_candidate(self, c, _snippets(src, c), log=log, stop=lambda: self.review_stop, mode=mode)
-                rv["results"][k] = rec["verdict"]
-                rv["done"] += 1
-                extra = (f" · 우선순위 → {rec['priority']}" if rec.get("priority") else "") + \
-                        (f" · 중복: {rec['duplicate_of']}" if rec.get("duplicate_of") else "")
-                reason = "\n".join("     " + x for x in (rec["reason"] or "").splitlines())
-                log(f"  → {rec['verdict']} ({rec.get('confidence') or '-'}){extra}\n{reason}")
-            except Exception as e:  # noqa: BLE001
-                rv["failed"] += 1
-                log(f"  → 실패: {e}")
-        self._finish_job(rv)
-
-    def _run_discover(self, repos):
-        from .review.agent import discover_repo
-        rv = self.review
-        log = lambda m: rv["log"].append(m + "\n")  # noqa: E731
-        log(f"[추가 후보 찾기] 레포 {len(repos)}개")
-        for r in repos:
-            if self.review_stop:
-                log("[중지됨]")
-                break
-            rv["current"] = r
-            log(f"[{rv['done'] + rv['failed'] + 1}/{rv['total']}] {r}")
-            try:
-                res = discover_repo(self, r, log=log, stop=lambda: self.review_stop)
-                rv["done"] += 1
-                rv["found"] += len(res["found"])
-                log(f"  → 새 후보 {len(res['found'])}개 (도구 {res['steps']}회)\n     {res['summary']}")
-                with self.lock:
-                    self._merge_ai_candidates()
-            except Exception as e:  # noqa: BLE001
-                rv["failed"] += 1
-                log(f"  → 실패: {e}")
-        self._finish_job(rv)
-
-    def _finish_job(self, rv):
-        rv["status"] = "stopped" if self.review_stop else "done"
-        rv["finished"] = time.time()
-        rv["current"] = ""
+        def one(r, st, log, stop):
+            from .review.pipeline import Pipeline
+            if not pl:              # 토큰 한도와 사용량은 작업 전체로 센다
+                pl.append(Pipeline(st, log=log, stop=stop))
+            res = pl[0].run_repo(r)
+            kept = [x for x in res["saved"] if x["verdict"] in ("CONFIRMED", "LIKELY", "NEEDS_DYNAMIC")]
+            self.review["found"] += len(kept)
+            log(f"  → 저장 {len(res['saved'])}건 (취약/가능성/동적확인 {len(kept)}, 합의로 제거된 오탐 "
+                f"{sum(1 for x in res['saved'] if x['verdict'] == 'FALSE_POSITIVE')}) · 토큰 {res['usage']}")
+            with self.lock:
+                self._merge_ai_candidates()
+        return self._ai_job("pipeline", "AI 전체 분석: 오케스트레이터 → 스페셜리스트(병렬) → 이중 검증(합의) → 합산", self._repos(repos), str, one)
 
     # ------------------------------------------------------------------ helpers
     def fn_label(self, fid: str) -> str:
@@ -665,7 +629,10 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except ConnectionError:         # 답을 받기 전에 창을 닫았다
+            self.close_connection = True
 
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -677,18 +644,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host", "") not in self.allowed_hosts:
             return False
         c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
-        if "cpa_token" in c and secrets.compare_digest(c["cpa_token"].value, self.token):
-            return True
-        return False
+        return self._cookie() in c and secrets.compare_digest(c[self._cookie()].value, self.token)
+
+    def _cookie(self) -> str:       # 쿠키는 포트를 가리지 않는다: 대시보드를 둘 띄우면 서로 덮어쓰므로 이름에 포트를 넣는다
+        return f"cpa_token_{self.server.server_address[1]}"
 
     def _body(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 20_000_000:
-            return {}
+        if n > MAX_BODY:
+            self.close_connection = True        # 남은 본문을 다음 요청으로 읽지 않게
+            raise ValueError(f"요청이 너무 큽니다 ({n // 1_000_000}MB, 한도 {MAX_BODY // 1_000_000}MB). 나눠서 보내세요")
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
-        except ValueError:
-            return {}
+            b = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError as e:
+            raise ValueError("요청 형식이 잘못됐습니다 (JSON 이 아님)") from e
+        if not isinstance(b, dict):
+            raise ValueError("요청 형식이 잘못됐습니다 (JSON 객체가 아님)")
+        return b
 
     # ---------------------------------------------------------- GET
     def do_GET(self):
@@ -699,10 +671,10 @@ class Handler(BaseHTTPRequestHandler):
         if "t" in q:
             if secrets.compare_digest(q["t"], self.token):
                 return self._send(302, b"", "text/plain", {
-                    "Location": "/", "Set-Cookie": f"cpa_token={self.token}; HttpOnly; SameSite=Strict; Path=/"})
-            return self._send(403, b"invalid token", "text/plain")
+                    "Location": "/", "Set-Cookie": f"{self._cookie()}={self.token}; HttpOnly; SameSite=Strict; Path=/"})
+            return self._send(403, "주소의 접근 토큰이 맞지 않습니다. 대시보드를 다시 켰다면 명령 창에 새로 나온 주소로 여세요.".encode(), "text/plain; charset=utf-8")
         if not self._authorized(q):
-            return self._send(403, "접근 토큰이 없습니다. 서버 콘솔에 출력된 URL로 접속하세요.".encode(), "text/plain; charset=utf-8")
+            return self._send(403, "접근 토큰이 없습니다. 대시보드를 켠 명령 창에 나온 주소로 여세요.".encode(), "text/plain; charset=utf-8")
         try:
             # 회차 이름의 한글은 %XX 로 온다. 푼 뒤에 정규식([\w-]+)이 .. 과 / 를 막는다
             self._route_get(unquote(u.path) if u.path.startswith(("/runs/", "/tools/")) else u.path, q)
@@ -719,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
             html = html.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script")).replace("__STATIC_DATA__", "")
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         m = re.match(r"^/runs/([\w\-]+)/(report\.html|report_data/[\w\-]+\.js|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv|"
-                     r"candidates\.csv|results\.sarif|dast_targets\.json|delta/(?:new_candidates\.json|gone_candidates\.json|delta\.json|new\.csv|new\.sarif)|"
+                     r"candidates\.csv|projects\.csv|results\.sarif|dast_targets\.json|delta/(?:new_candidates\.json|gone_candidates\.json|delta\.json|new\.csv|new\.sarif)|"
                      r"ai/features\.json|ai/(?:candidates|entries|functions|edges|unresolved)\.jsonl|ai/blindspots\.json|ai/AI_GUIDE\.md)$", path)
         if m:
             f = (st.run_path(m.group(1)) or st.out / "runs" / m.group(1)) / m.group(2)
@@ -765,7 +737,7 @@ class Handler(BaseHTTPRequestHandler):
                 log = "".join(job["log"])
                 jl = {"kind": job["kind"], "status": job["status"], "error": job["error"],
                       "log": log[off:], "log_len": len(log), "started": job["started"], "finished": job.get("finished"),
-                      "label": job.get("label"), "tool_id": job.get("tool_id"), "baseline": job.get("baseline"), "stopping": bool(job.get("stop"))}
+                      "label": job.get("label"), "tool_id": job.get("tool_id"), "unpacked": bool(job.get("unpacked")), "baseline": job.get("baseline"), "stopping": bool(job.get("stop")), "warn": job.get("warn") or []}
             return self._json({"run_id": st.run_id, "root": str(st.root) if st.root else None, "stats": st.stats,
                                "job": jl, "out": str(st.out.resolve())})
         if path == "/api/ls":
@@ -804,7 +776,8 @@ class Handler(BaseHTTPRequestHandler):
             if not conv:
                 return self._json({"conv": None, "events": [], "running": False})
             since = int(q.get("since", 0))
-            return self._json({"conv": conv.id, "running": conv.running, "total": len(conv.events), "events": conv.events[since:]})
+            evs, busy = CHATS.look(conv, since)
+            return self._json({"conv": conv.id, "running": busy, "total": since + len(evs), "events": evs})
         if path == "/api/review/corrections":
             return self._json(RV.corrections()[:3000])
         if path == "/api/scan":
@@ -944,14 +917,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"path": str(WT.save_upload(st.out, name, self.rfile, int(self.headers.get("Content-Length") or 0)))})
             except (ValueError, OSError) as e:
                 return self._err(str(e), 400)
-        b = self._body()
         try:
+            b = self._body()
             if u.path == "/api/job/stop":
                 return self._json({"ok": st.stop_job()})
             if u.path == "/api/tools/run":
                 plan = WT.build(st, b.get("tool", ""), b)
                 st.start_job(plan["kind"], WT.run, st, plan, label=WT.LABEL[plan["kind"]], plan_id=plan["id"])
                 return self._json({"ok": True, "id": plan["id"]})
+            if u.path == "/api/gitlab/test":
+                url, group, token, opt = WT.gitlab_args(b)
+                return self._json(WT.fetch.check(url, group, token, **opt))
             if u.path == "/api/tools/search":
                 return self._json({"text": WT.search(b.get("by", ""), b.get("q", ""))})
             if u.path == "/api/analyze":
@@ -991,15 +967,9 @@ class Handler(BaseHTTPRequestHandler):
                 LLM.save_settings(b)
                 return self._json(LLM.masked())
             if u.path == "/api/settings/test":
-                if b:
-                    s = {**LLM.load_settings(), **{k: v for k, v in b.items() if k in LLM.KEYS and v not in (None, "")}}
-                    if not b.get("LLM_API_KEY") or "****" in str(b.get("LLM_API_KEY")) or set(str(b.get("LLM_API_KEY"))) <= {"*", "•"}:
-                        s["LLM_API_KEY"] = LLM.load_settings().get("LLM_API_KEY", "")
-                else:
-                    s = LLM.load_settings()
                 try:
-                    return self._json(LLM.Client(s, require_enabled=False).health())
-                except LLM.LLMError as e:
+                    return self._json(LLM.Client(LLM.merged(b), require_enabled=False).health())
+                except (ValueError, LLM.LLMError) as e:
                     return self._json({"ok": False, "steps": [{"name": "설정", "ok": False, "detail": str(e)}]})
             if u.path == "/api/review/run":
                 mode = "sink" if b.get("mode") == "sink" else "verify"
@@ -1010,16 +980,16 @@ class Handler(BaseHTTPRequestHandler):
                         f.pop("review", None)
                         f.pop("type", None)
                         keys = [c["key"] for c in self._candidates({**f, "limit": "100000"}, raw=True)
-                                if c["type"] in ("INJECTION", "TEMPLATE")][:int(b.get("limit", 20))]
+                                if c["type"] in ("INJECTION", "TEMPLATE")][:WT.int_arg(b.get("limit"), 20, 1, 2000)]
                     else:
-                        keys = [c["key"] for c in self._candidates({**f, "limit": str(b.get("limit", 20))}, raw=True)]
+                        keys = [c["key"] for c in self._candidates({**f, "limit": str(WT.int_arg(b.get("limit"), 20, 1, 2000))}, raw=True)]
                 st.start_review(keys, mode)
                 return self._json({"ok": True, "total": st.review["total"]})
             if u.path == "/api/chat":
                 if st.g is None:
                     return self._err("로드된 분석이 없습니다", 409)
                 from .review.chat import CHATS
-                conv = CHATS.send(st, b.get("conv"), b.get("text", ""), b.get("context") or {})
+                conv = CHATS.send(st.snapshot(), b.get("conv"), b.get("text", ""), b.get("context") or {})
                 return self._json({"conv": conv.id, "total": len(conv.events)})
             if u.path == "/api/chat/delete":
                 from .review.chat import CHATS
@@ -1043,7 +1013,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._err("로드된 분석이 없습니다", 409)
                 repos = b.get("repos") or []
                 if not repos:
-                    rx = re.compile(b.get("repo_re") or ".")
+                    try:
+                        rx = re.compile(b.get("repo_re") or ".")
+                    except re.error as e:
+                        return self._err(f"레포 필터 정규식이 잘못됐습니다: {e}")
                     blind = (st.blind or {}).get("repos", {})
                     cand_repos = [r for r in sorted(st.g.aliases) if rx.search(r) and st.g.role(r) not in ("infra",)]
                     if b.get("blind_first", True):   # 사각지대가 큰 레포 먼저
@@ -1052,7 +1025,7 @@ class Handler(BaseHTTPRequestHandler):
                             return -(sum((x.get("unsupported") or {}).values()) + x.get("unresolved_calls", 0) + x.get("http_unlinked", 0)
                                      + sum((x.get("skipped") or {}).values()) + x.get("entries", 0))
                         cand_repos.sort(key=weight)
-                    repos = cand_repos[:int(b.get("limit", 5))]
+                    repos = cand_repos[:WT.int_arg(b.get("limit"), 5, 1, 500)]
                 st.start_discover(repos)
                 return self._json({"ok": True, "total": st.review["total"], "repos": repos})
             if u.path == "/api/review/pipeline":
@@ -1109,6 +1082,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(str(e), 409)
         except (ValueError, LLM.LLMError) as e:
             return self._err(str(e), 400)
+        except Exception as e:  # noqa: BLE001 — 예상 못 한 오류도 화면에 이유를 보인다
+            traceback.print_exc()
+            return self._err(f"서버 오류 ({type(e).__name__}): {e}", 500)
         return self._err("not found", 404)
 
     def _export(self, b: dict):  # noqa: C901
@@ -1143,6 +1119,7 @@ class Handler(BaseHTTPRequestHandler):
                 "evidence": [{"kind": e.get("kind"), "detail": e.get("detail"), "repo": e.get("repo"), "file": e.get("file"),
                               "line": e.get("line"), "code": e.get("code")} for e in c.get("evidence", [])[:20]],
                 "review_verdict": cur.get("verdict", ""), "review_confidence": cur.get("confidence", ""),
+                "review_summary": cur.get("summary", ""), "access": (c.get("access") or {}).get("text", ""),
                 "review_reason": cur.get("reason", ""), "review_by": cur.get("by", ""),
                 "review_test_request": cur.get("test_request", ""), "review_sink_check": cur.get("sink_check") or "",
                 **_dast_detail(st, c, cur),
@@ -1165,8 +1142,8 @@ class Handler(BaseHTTPRequestHandler):
             buf = io.StringIO()
             cols = (["delta"] if dres else []) + ["key", "type", "category", "origin", "title", "repo", "file", "line", "function", "method", "path",
                     "external_paths", "exposure", "auth", "inputs", "extra_fields", "sensitive_fields", "flags",
-                    "request_template", "payload_class", "oracle", "sink_code", "path_text",
-                    "review_verdict", "review_confidence", "review_reason", "review_test_request"]
+                    "access", "request_template", "payload_class", "oracle", "sink_code", "path_text",
+                    "review_verdict", "review_confidence", "review_summary", "review_reason", "review_test_request"]
             for r in rows:
                 r["payload_class"] = r["dast"].get("payload_class", "")
                 r["oracle"] = r["dast"].get("oracle", "")
@@ -1208,7 +1185,8 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             if rv == "none" and cur or rv and rv not in ("none", "any") and (not cur or cur["verdict"] != rv) or rv == "any" and not cur:
                 continue
-            if qq and qq.lower() not in (c["title"] + " " + c["repo"] + " " + c["file"] + " " + c["fn"] + " " + " ".join(c.get("flags", []))).lower():
+            en = c.get("entry") or {}
+            if qq and qq.lower() not in " ".join(map(str, (c["title"], c["repo"], c["file"], c["fn"], c["cat"], *c.get("flags", []), en.get("path") or "", *(en.get("external_paths") or [])))).lower():
                 continue
             prios[eff] = prios.get(eff, 0) + 1          # 우선순위 단추의 건수: 다른 거르기만 반영
             if pr and eff != pr:
@@ -1272,15 +1250,10 @@ class Handler(BaseHTTPRequestHandler):
             for repo, f in st.files:
                 if time.time() - t0 > 4 or len(out["code"]) >= limit:
                     break
-                try:
-                    with open(st.root / repo / f, encoding="utf-8", errors="replace") as fh:
-                        for n, line in enumerate(fh, 1):
-                            if ql in line.lower():
-                                out["code"].append({"repo": repo, "file": f, "line": n, "code": line.strip()[:240]})
-                                if len(out["code"]) >= limit:
-                                    break
-                except OSError:
-                    continue
+                for n, line in find_lines(st.root / repo / f, ql):
+                    out["code"].append({"repo": repo, "file": f, "line": n, "code": line.strip()[:240]})
+                    if len(out["code"]) >= limit:
+                        break
         return out
 
     def _neighborhood(self, fid: str, up: int, down: int, limit: int) -> dict:
@@ -1359,7 +1332,7 @@ class Handler(BaseHTTPRequestHandler):
         p = (st.root / repo / file).resolve()
         if st.root.resolve() not in p.parents:
             raise ValueError("허용되지 않은 경로")
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = read_source(p).splitlines()
         start = max(1, line - 150)
         end = min(len(lines), start + 600)
         fns = [f for f in g.funcs.values() if f["repo"] == repo and f["file"] == file and f["kind"] != "file"]

@@ -3,18 +3,17 @@ import json
 import os
 import plistlib
 import sys
-import tempfile
+import tmpdir
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(HOME))
+sys.path[:0] = [str(HOME), str(HOME / "tests")]
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -25,8 +24,11 @@ app.post('/login', (req, res) => { if (users[req.body.id].password === req.body.
 JS2 = JS + "app.get('/run', (req, res) => { require('child_process').exec('ping ' + req.query.h); });\n"
 
 
+from mock_gitlab import GitLab  # noqa: E402
+
+
 def main():
-    td = Path(tempfile.mkdtemp(prefix="ca_webtools_")).resolve()
+    td = tmpdir.make("ca_webtools_")
     os.environ["CA_HISTORY_DIR"] = str(td / "hist")
     os.environ.pop("CA_NO_HISTORY", None)
     os.environ.pop("GITLAB_TOKEN", None)
@@ -142,26 +144,51 @@ def main():
     ls = get("/api/ls", path=str(td), files="app")[1]
     assert [f["name"] for f in ls["files"]] == ["x.ipa"] and get("/api/ls", path=str(td))[1]["files"] == []
 
-    # ---- GitLab: 토큰은 요청에만 쓰이고 어디에도 남지 않는다
-    seen = []
-
-    class GL(BaseHTTPRequestHandler):
-        def do_GET(self):
-            seen.append(self.headers.get("PRIVATE-TOKEN"))
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"[]")
-
-        def log_message(self, *a):
-            pass
-    gl = HTTPServer(("127.0.0.1", 0), GL)
-    threading.Thread(target=gl.serve_forever, daemon=True).start()
-    secret = "glpat-비밀아님-test".encode("ascii", "ignore").decode() + "XYZ123"
+    # ---- GitLab: 연결 확인 → 받기 → 받아서 분석. 토큰은 요청에만 쓰이고 어디에도 남지 않는다
     os.environ["NO_PROXY"] = "127.0.0.1"
-    tid, j = tool(tool="fetch", gitlab=f"http://127.0.0.1:{gl.server_address[1]}", group="g", token=secret, dest=str(td / "받은것"))
-    assert j["status"] == "done" and seen == [secret], "".join(j["log"])[-800:]
+    secret = "glpat-fake-XYZ123"
+    gl = GitLab(td / "gl", secret)
+    gl.project("team/shop", {"app.js": JS, "package.json": '{"dependencies":{"express":"4"}}'})
+    gl.project("team/sub/pay", {"pay.js": JS2, "package.json": '{"dependencies":{"express":"4"}}'})
+    gl.project("team/secret", {"a.js": JS})
+    gl.project("team/old", {"old.js": JS}, archived=True)
+    gl.no_repo["team/secret"] = 403
+    home = gl.start()
+    form = {"gitlab": home + "/groups/team", "group": "", "token": secret, "dest": str(td / "받은것")}      # 그룹 화면 주소를 그대로 붙여 넣었다
+    c, r = post("/api/gitlab/test", **form)
+    assert c == 200 and r["ok"] and r["projects"] == 3, r
+    c, r = post("/api/gitlab/test", **{**form, "token": "틀림"})
+    assert c == 400 and "글자" in r["error"], r
+    c, r = post("/api/gitlab/test", **{**form, "token": "wrong"})
+    assert c == 200 and not r["ok"] and "토큰" in r["steps"][-1]["detail"], r
+    c, r = post("/api/gitlab/test", **{**form, "gitlab": home + "/groups/none"})
+    assert c == 200 and not r["ok"] and "none" in json.dumps(r["steps"]), r
+
+    def projects(url):
+        c, b = raw(url)
+        assert c == 200, b
+        rows = b.decode("utf-8-sig").splitlines()[1:]
+        return {x.split(",")[0]: x.split(",")[1] for x in rows}
+    tid, j = tool(tool="fetch", **form)
+    assert j["status"] == "done" and projects(f"/tools/{tid}/projects.csv") == {"team/shop": "새로 받음", "team/sub/pay": "새로 받음", "team/secret": "실패"}, "".join(j["log"])[-800:]
+    warn = get("/api/status")[1]["job"]["warn"]
+    assert any("team/secret" in w or "1개" in w for w in warn), warn
+    # 받아서 분석: 같은 폴더에 원래 있던 다른 레포는 섞지 않고, 뺐다고 알린다
+    other = td / "받은것" / "내것"
+    (other / ".git").mkdir(parents=True)
+    (other / "x.js").write_text(JS, encoding="utf-8")
+    gl.commit("team/shop", {"new.js": JS2})
+    rid, j = tool(tool="all", **form)
+    assert j["status"] == "done" and st.run_id == rid and {r for r, _ in st.files} == {"team/shop", "team/sub/pay"}, "".join(j["log"])[-1500:]
+    assert ("team/shop", "new.js") in st.files, "새 커밋까지 받아서 분석한다"
+    assert projects(f"/runs/{urllib.parse.quote(rid)}/projects.csv")["team/shop"] == "최신으로 맞춤" and any("내것" in w for w in j["warn"]), j.get("warn")
+    assert next(x for x in get("/api/runs")[1] if x["id"] == rid)["has_projects"]
     left = [str(p) for d in (out, td / "hist", td / "받은것") for p in d.rglob("*") if p.is_file() and secret.encode() in p.read_bytes()]
     assert not left and secret not in "".join(j["log"]) and secret not in json.dumps(get("/api/status")[1]), left
+    # 하나도 못 받으면 실패로 끝나고 이유가 보인다
+    tid, j = tool(tool="all", **{**form, "token": "wrong"})
+    assert j["status"] == "failed" and "토큰" in "".join(j["log"]) + j["error"] and st.run_id == rid, (j["status"], j["error"], "".join(j["log"])[-500:])
+    gl.stop()
 
     # ---- 잘못된 입력은 실행하지 않는다
     for b in ({"tool": "rm"}, {"tool": "app", "files": []}, {"tool": "app", "files": [str(src / "app.js")]}, {"tool": "diff", "base": second, "current": second},
@@ -170,7 +197,7 @@ def main():
         assert post("/api/tools/run", **b)[0] == 400, b
     assert post("/api/analyze", root=str(src), only="(")[0] == 400 and post("/api/analyze", root=str(src), aliases=str(td / "no.yml"))[0] == 400
     plan = WT.build(st, "fetch", {"gitlab": "http://h", "group": "--dest=/", "token": "t", "dest": str(td)})
-    assert "--group=--dest=/" in plan["argv"], "값이 옵션으로 읽히지 않는다"
+    assert "--group=--dest=" in plan["argv"], "값이 옵션으로 읽히지 않는다"
 
     # ---- 중지: 자식 프로세스 작업과 이 프로세스 안의 분석
     slow = td / "slow.py"

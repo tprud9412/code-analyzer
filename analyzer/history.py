@@ -131,7 +131,7 @@ def start(kind: str, out: Path, root: Path, only: str | None = None, name: str =
 def run_meta(root: Path, only: str | None, name: str = "", run_id: str | None = None) -> dict:
     """결과 폴더의 run.json 내용. run_id 로 그 폴더의 결과가 어느 회차 것인지 안다"""
     rid = run_id or (CURRENT.id if CURRENT else _given_id() or "cli-" + time.strftime("%Y%m%d-%H%M%S"))
-    return {"run_id": rid, "root": str(root), "only": only, "name": name or "cli", "created": time.time()}
+    return {"run_id": rid, "root": str(root), "only": only, "name": name or (CURRENT.rec.get("name") if CURRENT else "") or "cli", "created": time.time()}
 
 
 def _alive(pid: int, created: float) -> bool:

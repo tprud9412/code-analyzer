@@ -12,7 +12,8 @@ import re
 import time
 from pathlib import Path
 
-from . import store
+from ..common import find_lines, read_source, walk_files
+from . import plain, store
 from .llm import Client, LLMError
 
 MAX_READ_LINES = 220
@@ -37,7 +38,7 @@ SYSTEM = """너는 소스코드 보안 검증 담당이다. 정적 분석 도구
 
 판정: CONFIRMED(취약 확인) / LIKELY(가능성 높음) / NEEDS_DYNAMIC(동적 확인 필요) / FALSE_POSITIVE(오탐) / UNSURE(판단 보류)
 도구 호출 횟수에 제한이 있으니 필요한 것부터 확인하고, 마지막에는 반드시 submit_verdict 를 호출해라.
-답변(reason)은 한국어로 쓴다."""
+답변(reason)은 한국어로 쓴다.""" + plain.SHORT
 
 TOOLS = [
     {"name": "read_file", "description": "파일의 일부를 줄 번호와 함께 읽는다 (최대 220줄).",
@@ -53,8 +54,9 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"fid": {"type": "string"}}, "required": ["fid"]}},
     {"name": "callees", "description": "이 함수가 부르는 곳(엣지 근거 포함) + 연결 못 한 호출.",
      "parameters": {"type": "object", "properties": {"fid": {"type": "string"}}, "required": ["fid"]}},
-    {"name": "search_code", "description": "모든 레포 소스에서 문자열을 찾는다 (대소문자 무시, 최대 40건).",
-     "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "repo": {"type": "string"}},
+    {"name": "search_code", "description": "모든 레포의 소스·화면·설정 파일에서 문자열을 찾는다 (대소문자 무시, 최대 40건). path 로 파일을 좁힐 수 있다.",
+     "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "repo": {"type": "string"},
+                                                     "path": {"type": "string", "description": "파일 경로에 들어 있는 글자. 예: .jsp, nginx, SecurityConfig"}},
                     "required": ["text"]}},
     {"name": "entry_profile", "description": "진입점의 인증 판정 근거, 외부 입력, 로그인 사용자 사용, 데이터 접근, 세션 값 요약.",
      "parameters": {"type": "object", "properties": {"fid": {"type": "string"}}, "required": ["fid"]}},
@@ -64,7 +66,8 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {
          "verdict": {"type": "string", "enum": list(store.VERDICTS)},
          "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
-         "reason": {"type": "string", "description": "판단 근거 요약 (한국어)"},
+         **plain.PROPS,
+         "reason": {"type": "string", "description": "자세한 판단 근거 (한국어)"},
          "evidence": {"type": "array", "items": {"type": "object", "properties": {
              "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}},
          "custom_sanitizers": {"type": "array", "description": "경로 중간에서 발견한 프로젝트 고유 입력 검증/변환 함수 (규칙에 없는 것). 실제 구현을 읽고 확인한 것만",
@@ -79,14 +82,19 @@ TOOLS = [
              "src": {"type": "string"}, "dst": {"type": "string"}, "fid": {"type": "string"},
              "method": {"type": "string"}, "path": {"type": "string"}, "reason": {"type": "string"},
              "file": {"type": "string"}, "line": {"type": "integer"}}}},
-         "test_request": {"type": "string", "description": "동적 확인용 HTTP 요청 (선택)"},
+         "test_request": {"type": "string", "description": "Burp 에 붙여 넣어 세션만 바꾸면 보낼 수 있는 요청 원문 (NEEDS_DYNAMIC 이면 필수)"},
          "priority": {"type": "string", "enum": ["P1", "P2", "P3"], "description": "우선순위 조정이 필요할 때만"},
          "duplicate_of": {"type": "string", "description": "같은 문제를 가리키는 다른 후보 key (선택)"},
          "sink_check": {"type": "object", "description": "재검증 모드: sink/인자/경로/검증/도달 각각의 점검 결과",
                         "properties": {"sink": {"type": "string"}, "tainted_arg": {"type": "string"}, "path": {"type": "string"},
                                        "sanitizer": {"type": "string"}, "reachability": {"type": "string"}}}},
-         "required": ["verdict", "reason"]}},
+         "required": ["verdict", "summary", "reason"]}},
 ]
+
+
+NOT_TEXT = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg", ".webp", ".bmp", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".jar", ".war", ".class", ".so", ".dll", ".exe",
+            ".zip", ".gz", ".tar", ".tgz", ".7z", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".hwp", ".mp3", ".mp4", ".avi", ".mov", ".map", ".lock", ".min.js",
+            ".pyc", ".o", ".a", ".bin", ".db", ".sqlite", ".jks", ".p12", ".pfx", ".keystore", ".apk", ".ipa", ".dex"}
 
 
 class Workspace:
@@ -106,13 +114,25 @@ class Workspace:
             raise ValueError("허용되지 않은 경로")
         return p
 
+    def place(self, a: dict, repo: str) -> dict:
+        """모델이 적은 위치를 실제 레포·파일로 맞춘다. 레포 칸을 비우거나 파일 칸에 레포 이름까지 쓰는 일이 많다"""
+        r, f = a.get("repo") or repo, (a.get("file") or "").strip("/` ")
+        if r not in self.g.aliases:
+            r = next((x for x in sorted(self.g.aliases, key=len, reverse=True) if f.startswith(x + "/")), repo)
+        if f.startswith(r + "/") and not (self.root / r / f).is_file():
+            f = f[len(r) + 1:]
+        out = {**a, "repo": r, "file": f}
+        if a.get("evidence"):
+            out["evidence"] = [self.place(e, r) if e.get("file") else e for e in plain.evidence(a["evidence"])]
+        return out
+
     def read_file(self, repo, file, start_line=1, end_line=None):
         p = self._safe(repo, file)
         if not p.is_file():
             return {"error": f"파일 없음: {repo}/{file}"}
-        ls = p.read_text(encoding="utf-8", errors="replace").splitlines()
-        s = max(1, int(start_line or 1))
-        e = min(len(ls), int(end_line or s + 80), s + MAX_READ_LINES - 1)
+        ls = read_source(p).splitlines()
+        s = max(1, plain.num(start_line, 1))
+        e = min(len(ls), plain.num(end_line) or s + 80, s + MAX_READ_LINES - 1)
         return {"repo": repo, "file": file, "total_lines": len(ls),
                 "code": "\n".join(f"{i:>5}: {ls[i - 1]}" for i in range(s, e + 1))}
 
@@ -161,26 +181,34 @@ class Workspace:
                  for u in self.g.unresolved if u.get("caller") == fid][:30]
         return {"callees": self._edges(self.g.fwd.get(fid, []), "dst"), "unresolved_calls": unres}
 
-    def search_code(self, text, repo=""):
-        text = (text or "").lower()
-        if len(text) < 3:
-            return {"error": "3자 이상"}
-        out, t0 = [], time.time()
-        for r, f in self.st.files:
-            if repo and r != repo:
+    def _texts(self) -> list:
+        """검색할 파일: 분석한 소스가 먼저, 그다음 화면·설정 파일(JSP, HTML, Vue, XML, YAML, nginx.conf …)"""
+        t = getattr(self.g, "_ai_texts", None)
+        if t is None:
+            t, seen = list(self.st.files), set(self.st.files)
+            for r in sorted(self.g.aliases):
+                base = self.root / r
+                for f in walk_files(base):
+                    k = (r, f.relative_to(base).as_posix())
+                    if k not in seen and f.suffix.lower() not in NOT_TEXT and f.stat().st_size < 1_000_000:
+                        t.append(k)
+            self.g._ai_texts = t
+        return t
+
+    def search_code(self, text, repo="", path=""):
+        text, path = (text or "").strip().lower(), (path or "").strip().lower()
+        if len(text) < 2:
+            return {"error": "2자 이상"}
+        out, t0, files = [], time.time(), self._texts()
+        for i, (r, f) in enumerate(files):
+            if repo and r != repo or path and path not in f.lower():
                 continue
-            if time.time() - t0 > 6 or len(out) >= 40:
-                break
-            try:
-                with open(self.root / r / f, encoding="utf-8", errors="replace") as fh:
-                    for n, line in enumerate(fh, 1):
-                        if text in line.lower():
-                            out.append(f"{r}/{f}:{n}: {line.strip()[:200]}")
-                            if len(out) >= 40:
-                                break
-            except OSError:
-                continue
-        return {"hits": out}
+            out += [f"{r}/{f}:{n}: {x.strip()[:200]}" for n, x in find_lines(self.root / r / f, text)]
+            if len(out) >= 40:
+                return {"hits": out[:40], "note": "40건까지만 보인다. repo 나 path 로 좁혀 다시 찾아라"}
+            if time.time() - t0 > 8:
+                return {"hits": out, "note": f"시간이 다 돼 파일 {len(files)}개 중 {i + 1}개까지만 찾았다. repo 나 path 로 좁혀 다시 찾아라"}
+        return {"hits": out} if out else {"hits": [], "note": f"파일 {len(files)}개에 없다"}
 
     def entry_profile(self, fid):
         fid = self._fid(fid)
@@ -213,7 +241,6 @@ class Workspace:
         base = self._safe(repo, ".")
         if not base.is_dir():
             return {"error": "레포 없음"}
-        from ..common import walk_files
         out = []
         for f in walk_files(base):
             rel = f.relative_to(base).as_posix()
@@ -239,7 +266,7 @@ class Workspace:
 
 def packet_text(c: dict, snippets: list[dict]) -> str:
     keep = {k: c.get(k) for k in ("key", "type", "cat", "priority", "title", "repo", "file", "line", "fid", "fn",
-                                  "entry", "flags", "facts", "questions", "request_template")}
+                                  "entry", "access", "flags", "facts", "questions", "request_template")}
     ev = [f"- [{e.get('kind')}] {e.get('detail')} @ {e.get('repo')}/{e.get('file')}:{e.get('line')}  {e.get('code', '')[:160]}"
           for e in c.get("evidence", [])[:40]]
     sn = [f"### {s['repo']}/{s['file']} (기준 {s['focus']}행)\n{s['code']}" for s in snippets[:8]]
@@ -288,12 +315,12 @@ DISCOVER_TOOLS = [t for t in TOOLS if t["name"] != "submit_verdict"] + [
          "cat": {"type": "string", "description": "예: SQLI, CMDI, PATH, SSRF, XSS, SSTI, XXE, DESER, AUTHZ, IDOR, MASS_ASSIGN, STATE, CRYPTO"},
          "priority": {"type": "string", "enum": ["P1", "P2", "P3"]},
          "title": {"type": "string"}, "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"},
-         "fid": {"type": "string"}, "reason": {"type": "string"},
+         "fid": {"type": "string"}, **plain.PROPS, "reason": {"type": "string"},
          "evidence": {"type": "array", "items": {"type": "object", "properties": {
              "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}},
          "questions": {"type": "array", "items": {"type": "string"}},
          "request_template": {"type": "string"}},
-         "required": ["type", "title", "repo", "file", "line", "reason"]}},
+         "required": ["type", "title", "summary", "repo", "file", "line", "reason"]}},
     {"name": "finish", "description": "이 레포 점검을 마친다.",
      "parameters": {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}},
 ]
@@ -305,115 +332,261 @@ def _json_protocol_prompt(tools) -> str:
             '{"tool": "도구이름", "args": {...}}\n사용 가능한 도구:\n' + lines)
 
 
-def _parse_json_action(text: str):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        return None
-    try:
-        d = json.loads(m.group(0))
-        return d if isinstance(d, dict) and "tool" in d else None
-    except ValueError:
-        return None
+# ----------------------------------------------------------------------------- 모델의 답 읽기
+_DEC = json.JSONDecoder(strict=False)        # 문자열 안의 줄바꿈을 그대로 쓰는 모델이 많다
+MAX_ANSWER = 16_000                          # 잘린 답을 다시 물을 때 늘리는 한도 (토큰)
+
+
+def json_objects(text: str) -> list[dict]:
+    """글 속의 JSON 객체들을 차례로. 앞뒤에 설명이나 다른 중괄호가 섞여 있어도 된다. 추론 과정(<think>)은 뺀다"""
+    t = str(text or "")
+    if "</think>" in t:
+        t = t.rsplit("</think>", 1)[1]
+    out, i = [], t.find("{")
+    while i >= 0:
+        try:
+            d, end = _DEC.raw_decode(t, i)
+            if isinstance(d, dict):
+                out.append(d)
+            i = t.find("{", end)
+        except (ValueError, RecursionError):
+            i = t.find("{", i + 1)
+    return out
+
+
+def json_action(text: str, names) -> dict | None:
+    """글로 적은 도구 호출 → {"tool", "args"}. names 에 있는 도구만 (답에 든 예시 JSON 을 호출로 착각하지 않게)"""
+    for d in json_objects(text):
+        n = d.get("tool") or d.get("name")
+        if isinstance(n, str) and n in names:
+            a = next((d[k] for k in ("args", "arguments", "parameters") if k in d), None)
+            a = args_of(a) if a is not None else {k: v for k, v in d.items() if k not in ("tool", "name")}
+            return {"tool": n, "args": a}
+    return None
+
+
+def args_of(v) -> dict | None:
+    """도구 인자 → dict. 읽을 수 없으면(깨졌거나 중간에 잘림) None"""
+    for _ in range(2):
+        if isinstance(v, dict):
+            return v
+        t = str(v or "").strip()
+        if not t or t == "null":
+            return {}
+        if t.startswith("```"):
+            t = t.strip("`").split("\n", 1)[-1]
+        try:
+            v = _DEC.raw_decode(t.lstrip())[0]
+        except ValueError:
+            return None
+    return v if isinstance(v, dict) else None
+
+
+def to_text(msgs: list[dict]) -> list[dict]:
+    """도구 호출이 섞인 대화를 글만으로: 도구를 못 쓰는 모델에 이어 묻거나, 도구 없이 마지막 답을 받을 때. 같은 역할이 이어지면 합친다"""
+    names, out = {}, []
+    for m in msgs:
+        role, text = m["role"], m.get("content") or ""
+        if role == "assistant" and m.get("tool_calls"):
+            for tc in m["tool_calls"]:
+                names[tc["id"]] = tc["function"]["name"]
+                text += ("\n" if text else "") + json.dumps({"tool": tc["function"]["name"], "args": args_of(tc["function"]["arguments"]) or {}}, ensure_ascii=False)
+        elif role == "tool":
+            role, text = "user", f"[{names.get(m.get('tool_call_id'), '도구')} 결과]\n{text}"
+        if out and out[-1]["role"] == role:
+            out[-1] = {"role": role, "content": out[-1]["content"] + "\n\n" + text}
+        else:
+            out.append({"role": role, "content": text or "(내용 없음)"})
+    return out
+
+
+def shrink(msgs: list[dict]) -> bool:
+    """문맥 한도를 넘었을 때: 먼저 읽은 도구 결과의 절반을 줄인다. 줄일 것이 없으면 예전 질문의 첨부·처음 자료의 뒷부분. 더 줄일 게 없으면 False"""
+    note = "\n...(문맥 한도 때문에 줄임. 필요하면 다시 읽어라)"
+    big = [i for i, m in enumerate(msgs) if len(m.get("content") or "") > 1200 and (m["role"] == "tool" or m["role"] == "user" and "결과]" in m["content"][:60])]
+    if len(big) > 1 or big and big[-1] < len(msgs) - 1:
+        for i in big[:max(1, len(big) // 2)]:
+            msgs[i] = {**msgs[i], "content": msgs[i]["content"][:500] + note}
+        return True
+    old = [i for i, m in enumerate(msgs[:-1]) if m["role"] == "user" and len(m.get("content") or "") > 3000]
+    for i in old or range(len(msgs) - 1, -1, -1):
+        c = msgs[i].get("content") or ""
+        if len(c) > 3000:
+            head, _, q = c.rpartition("\n\n## 질문\n")
+            msgs[i] = {**msgs[i], "content": (c[:len(c) // 2] + note) + (("\n\n## 질문\n" + q) if head else "")}
+            return True
+    return False
+
+
+class Talk:
+    """모델과 주고받기. 도구를 못 쓰는 모델 · 한도에서 잘린 답 · 문맥 초과를 알아서 처리한다"""
+
+    def __init__(self, cl: Client, system: str, tools: list[dict], how=_json_protocol_prompt, log=lambda m: None, stop=lambda: False, max_tokens: int = 0):
+        self.cl, self.system, self.tools, self.how, self.log = cl, system, tools, how, log
+        cl.stop = stop
+        self.spec = [{"type": "function", "function": t} for t in tools]
+        self.names = {t["name"] for t in tools}
+        self.native = cl.tool_mode in ("auto", "native") and not (cl.tool_mode == "auto" and cl.quirks.get("no_tools"))
+        self.max_tokens = max(int(cl.s.get("LLM_MAX_TOKENS") or 2000), max_tokens)
+        self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
+
+    def _reused(self) -> None:
+        if not self.usage.get("reused"):
+            self.log("  - 같은 질문이라 전에 받은 답을 다시 씁니다 (토큰 0)")
+        self.usage["reused"] = self.usage.get("reused", 0) + 1
+
+    def ask(self, msgs: list[dict], tools: bool = True) -> tuple[dict, list[tuple]]:
+        """→ (모델의 답, [(호출 id, 도구, 인자 — 읽을 수 없으면 None)]). tools=False: 도구 없이 글로만 답하게"""
+        while True:
+            native = self.native and tools
+            system = self.system + (self.how(self.tools) if tools and not native else "")
+            try:
+                res = self.cl.chat([{"role": "system", "content": system}] + (msgs if native else to_text(msgs)), tools=self.spec if native else None,
+                                   max_tokens=self.max_tokens)
+            except LLMError as e:
+                if native and self.cl.tool_mode == "auto" and e.no_tools and not e.too_long:
+                    self.log("  - 모델이 도구 호출을 지원하지 않아 JSON 모드로 전환")
+                    self.native, self.cl.quirks["no_tools"] = False, True
+                    continue
+                if e.too_long and shrink(msgs):
+                    self.log("  - 대화가 모델의 문맥 한도를 넘어 먼저 읽은 코드를 줄이고 이어 갑니다")
+                    continue
+                raise
+            if res.get("cached"):
+                self._reused()
+            for k in ("prompt_tokens", "completion_tokens"):
+                self.usage[k] += int(res["usage"].get(k) or 0)
+            m = res["message"]
+            calls = [(tc["id"], tc["function"]["name"], args_of(tc["function"]["arguments"])) for tc in m.get("tool_calls") or []] if native else []
+            if not calls and tools:
+                act = json_action(m.get("content") or "", self.names)
+                calls = [(None, act["tool"], act["args"])] if act else []
+            if res["finish"] in ("length", "max_tokens") and self.max_tokens < MAX_ANSWER and (not calls or any(a is None for *_, a in calls)):
+                self.max_tokens = min(MAX_ANSWER, max(4000, self.max_tokens * 2))       # 답이 중간에 잘렸다: 한도를 늘려 다시
+                self.log(f"  - 답이 길이 한도에서 잘려 한도를 {self.max_tokens:,} 토큰으로 늘려 다시 묻습니다")
+                continue
+            return m, calls
+
+
+def reply(msgs: list[dict], m: dict, calls: list[tuple], results: list[str]) -> None:
+    """모델의 답과 도구 결과를 대화에 붙인다"""
+    if calls and calls[0][0] is not None:
+        bad = {i for i, _, a in calls if a is None}         # 깨진 인자를 그대로 돌려보내면 다음 요청을 거절하는 서버가 있다
+        tcs = [{**tc, "function": {**tc["function"], "arguments": "{}"}} if tc["id"] in bad else tc for tc in m["tool_calls"]]
+        msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": tcs})
+        msgs.extend({"role": "tool", "tool_call_id": i, "content": r} for (i, _, _), r in zip(calls, results))
+    else:
+        msgs.append({"role": "assistant", "content": m.get("content") or "(내용 없음)"})
+        msgs.extend({"role": "user", "content": f"[{n} 결과]\n{r}"} for (_, n, _), r in zip(calls, results))
+
+
+def clip(out) -> str:
+    txt = json.dumps(out, ensure_ascii=False, default=str)
+    return txt if len(txt) <= MAX_TOOL_OUT else txt[:MAX_TOOL_OUT] + "...(잘림)"
+
+
+BAD_ARGS = {"error": "인자를 읽지 못했다 (JSON 이 깨졌거나 중간에 잘림). 같은 도구를 올바른 JSON 인자로 다시 호출해라. 글이 길면 줄여라"}
+
+
+def ask_json(cl: Client, system: str, user: str, key: str, max_tokens: int, stop=lambda: False, log=lambda m: None) -> tuple[dict, dict]:
+    """도구 없이 JSON 하나를 받는다 → (key 가 든 객체, 토큰 사용량). 못 받으면 빈 객체"""
+    t = Talk(cl, system, [], log=log, stop=stop, max_tokens=max_tokens)
+    msgs = [{"role": "user", "content": user}]
+    for _ in range(2):
+        m, _ = t.ask(msgs, tools=False)
+        got = next((d for d in json_objects(m.get("content") or "") if key in d), None)
+        if got is not None:
+            return got, t.usage
+        msgs += [{"role": "assistant", "content": m.get("content") or "(내용 없음)"}, {"role": "user", "content": f'다른 글 없이 "{key}" 가 들어 있는 JSON 객체 하나만 출력해라.'}]
+    return {}, t.usage
 
 
 def _loop(cl: Client, system: str, user: str, tools: list[dict], ws: Workspace, handlers: dict, finish_names: set,
           max_steps: int, log, stop, force_msg: str) -> tuple[dict | None, list, dict]:
     """도구 호출 루프. handlers: 종료/기록용 도구 이름 -> fn(args) (반환값은 도구 결과로 모델에 전달)."""
-    mode = cl.tool_mode
-    native = mode in ("auto", "native")
-    spec = [{"type": "function", "function": t} for t in tools]
-    msgs = [{"role": "system", "content": system + ("" if native else _json_protocol_prompt(tools))},
-            {"role": "user", "content": user}]
-    trace, usage, final = [], {"prompt_tokens": 0, "completion_tokens": 0}, None
+    talk = Talk(cl, system, tools, log=log, stop=stop)
+    need = {t["name"]: t["parameters"].get("required") or [] for t in tools}
+    msgs = [{"role": "user", "content": user}]
+    trace, final, nagged = [], None, False
     for step in range(max_steps + 2):
         if stop():
             raise LLMError("중지됨")
         if step >= max_steps:
-            msgs.append({"role": "user", "content": force_msg + ("" if native else " (JSON 형식으로)")})
-        try:
-            res = cl.chat(msgs, tools=spec if native else None)
-        except LLMError as e:
-            if native and mode == "auto" and re.search(r"(?i)tool|function", str(e)):
-                log("  [ai] 모델이 도구 호출을 지원하지 않아 JSON 모드로 전환")
-                native = False
-                msgs[0]["content"] = system + _json_protocol_prompt(tools)
-                continue
-            raise
-        for k in usage:
-            usage[k] += int(res["usage"].get(k) or 0)
-        m = res["message"]
-        calls = []
-        if native and m.get("tool_calls"):
-            msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": m["tool_calls"]})
-            for tc in m["tool_calls"]:
-                try:
-                    args = json.loads(tc["function"].get("arguments") or "{}")
-                except ValueError:
-                    args = {}
-                calls.append((tc.get("id"), tc["function"]["name"], args))
-        else:
-            act = _parse_json_action(m.get("content") or "")
-            msgs.append({"role": "assistant", "content": m.get("content") or ""})
-            if not act:
-                msgs.append({"role": "user", "content": "도구를 호출해서 진행하거나, 끝났으면 " + "/".join(sorted(finish_names)) + " 를 호출해라."})
-                if step >= max_steps + 1:
-                    break
-                continue
-            calls.append((None, act["tool"], act.get("args") or {}))
-        for tid, name, args in calls:
-            if name in handlers:
+            msgs.append({"role": "user", "content": force_msg + ("" if talk.native else " (JSON 형식으로)")})
+        m, calls = talk.ask(msgs)
+        if not calls:
+            msgs += [{"role": "assistant", "content": m.get("content") or "(내용 없음)"},
+                     {"role": "user", "content": "도구를 호출해서 진행하거나, 끝났으면 " + "/".join(sorted(finish_names)) + " 를 호출해라."}]
+            continue
+        results = []
+        for _, name, args in calls:
+            if args is None:
+                out = BAD_ARGS
+            elif name in finish_names and (lack := [k for k in need.get(name, ()) if args.get(k) in (None, "")]) and (not nagged or "verdict" in lack):
+                nagged, out = True, {"error": f"빠진 항목이 있다: {', '.join(lack)}. 채워서 {name} 를 다시 호출해라"}
+            elif name in handlers:
                 out = handlers[name](args)
-                if name in finish_names:
+                if name in finish_names and ("error" not in out or nagged):
                     final = args
                     break
+                nagged = nagged or name in finish_names
             else:
                 out = ws.call(name, args)
-                log(f"  [ai] {name}({json.dumps(args, ensure_ascii=False)[:120]})")
-            txt = json.dumps(out, ensure_ascii=False, default=str)
-            if len(txt) > MAX_TOOL_OUT:
-                txt = txt[:MAX_TOOL_OUT] + "...(잘림)"
+                log("  - " + plain.step(name, args))
+            txt = clip(out)
+            results.append(txt)
+            if name in finish_names:        # 고쳐서 다시 내라고 돌려보낸 제출은 조사 횟수가 아니다
+                continue
             trace.append({"tool": name, "args": {k: (v if len(str(v)) < 200 else str(v)[:200]) for k, v in (args or {}).items()},
                           "result_chars": len(txt)})
-            if native and tid is not None:
-                msgs.append({"role": "tool", "tool_call_id": tid, "content": txt})
-            else:
-                msgs.append({"role": "user", "content": f"[{name} 결과]\n{txt}"})
         if final is not None:
             break
-    return final, trace, usage
+        reply(msgs, m, calls, results)
+    return final, trace, talk.usage
 
 
-def review_candidate(state, cand: dict, snippets: list[dict], log=print, stop=lambda: False, mode: str = "verify") -> dict:
-    """mode: verify(검증+정제) / sink(취약 sink 재검증)"""
+def check_verdict(a: dict) -> dict:
+    """제출한 판정을 정해진 값으로 맞춘다. 알 수 없는 값이면 모델에 돌려줄 오류 (두 번째에도 그러면 판단 보류로 남는다)"""
+    try:
+        a["verdict"] = store.norm_verdict(plain.text(a.get("verdict")))
+        return {"ok": True}
+    except ValueError as e:
+        a["verdict"] = "UNSURE"
+        return {"error": str(e)}
+
+
+def review_candidate(state, cand: dict, snippets: list[dict], log=print, stop=lambda: False, mode: str = "verify", fresh: bool = False) -> dict:
+    """mode: verify(검증+정제) / sink(취약 sink 재검증). fresh: 저장해 둔 답을 쓰지 않고 새로 묻는다"""
     cl = Client()
+    cl.fresh = fresh
     ws = Workspace(state)
     system = SYSTEM + (SINK_ADDENDUM if mode == "sink" else REFINE_ADDENDUM)
-    final, trace, usage = _loop(cl, system, packet_text(cand, snippets), TOOLS, ws, {"submit_verdict": lambda a: {"ok": True}},
+    from . import gates
+    final, trace, usage = _loop(cl, system, packet_text(cand, snippets) + gates.addendum(state, cand, {}, log), TOOLS, ws, {"submit_verdict": check_verdict},
                                 {"submit_verdict"}, int(cl.s.get("LLM_MAX_STEPS") or 15), log, stop,
                                 "도구 호출 한도에 도달했다. 지금까지 확인한 내용으로 submit_verdict 를 호출해라.")
     if final is None:
         raise LLMError("AI 가 판정을 제출하지 않았습니다")
-    prio = (final.get("priority") or "").upper()
-    rec = store.add_verdict(cand["key"], final.get("verdict", "UNSURE"), final.get("reason", ""), "llm",
-                            cl.model, final.get("confidence", ""), final.get("evidence"),
-                            {"mode": mode, "test_request": (final.get("test_request") or "")[:4000], "steps": len(trace),
+    final = plain.clean(final)
+    prio = final.get("priority") or ""
+    rec = store.add_verdict(cand["key"], final["verdict"], final.get("reason", ""), "llm",
+                            cl.model, final.get("confidence", ""), ws.place({"evidence": final.get("evidence")}, cand["repo"]).get("evidence"),
+                            {**plain.fields(final), "mode": mode, "test_request": (final.get("test_request") or "")[:4000], "steps": len(trace),
                              "tools": trace[:40], "usage": usage, "type": cand["type"], "title": cand["title"],
                              "priority": prio if prio in ("P1", "P2", "P3") else "",
                              "duplicate_of": (final.get("duplicate_of") or "")[:40],
                              "sink_check": final.get("sink_check") if isinstance(final.get("sink_check"), (dict, list, str)) else None})
-    for cz in final.get("custom_sanitizers") or []:
-        try:
-            store.add_correction({"op": "add_sanitizer", "name": cz.get("name"), "recv": cz.get("recv", ""), "cats": cz.get("cats") or [],
-                                  "file": cz.get("file", ""), "line": cz.get("line", 0), "reason": cz.get("reason", "")},
-                                 by=f"ai:{cl.model}", from_key=cand["key"], status="proposed")
-        except (ValueError, TypeError) as e:
-            log(f"  [ai] 검증 함수 제안 무시: {e}")
-    for c in final.get("corrections") or []:
-        try:
-            store.add_correction(c, by=f"ai:{cl.model}", from_key=cand["key"], status="proposed")
-        except ValueError as e:
-            log(f"  [ai] 보정 무시: {e}")
+    save_proposals(final, cand, cl.model, log)
     return rec
+
+
+def save_proposals(a: dict, cand: dict, model: str, log=lambda m: None) -> None:
+    """AI 가 함께 낸 '프로젝트 검증 함수'와 호출 관계 보정: 제안으로만 저장한다 (사람이 승인해야 반영)"""
+    for c in [{**z, "op": "add_sanitizer", "lang": cand.get("lang", "")} for z in a.get("custom_sanitizers") or [] if isinstance(z, dict)] + (a.get("corrections") or []):
+        try:
+            store.add_correction(c, by=f"ai:{model}", from_key=cand["key"], status="proposed")
+        except ValueError as e:
+            log(f"  - 보정 제안 무시: {e}")
 
 
 def repo_packet(state, repo: str) -> str:
@@ -440,6 +613,11 @@ def repo_packet(state, repo: str) -> str:
     hu = [h for h in g.http_unlinked if h["repo"] == repo][:30]
     if hu:
         lines.append("- 대상 모르는 HTTP 호출: " + "; ".join(f"{h['file']}:{h['line']} {h['url'][:60]}" for h in hu))
+    try:
+        from . import gates
+        lines.append("\n" + gates.overview(state, repo))
+    except Exception:  # noqa: BLE001  (문 목록은 도움말이다. 못 만들어도 점검은 한다)
+        pass
     files = sorted({f for r, f in state.files if r == repo})
     lines.append(f"\n## 분석된 파일 {len(files)}개 (일부)\n" + "\n".join(files[:300]))
     return "\n".join(lines)
@@ -452,17 +630,18 @@ def discover_repo(state, repo: str, log=print, stop=lambda: False) -> dict:
     existing = {(c["file"], c["title"]) for c in state.candidates if c["repo"] == repo}
 
     def report(a):
-        if (a.get("file"), a.get("title")) in existing:
+        a = ws.place(plain.clean(a), repo)
+        if (a["file"], a.get("title")) in existing:
             return {"ok": False, "error": "이미 있는 후보"}
         try:
-            rec = store.add_ai_candidate({**a, "repo": a.get("repo") or repo}, by=f"ai:{cl.model}")
+            rec = store.add_ai_candidate(a, by=f"ai:{cl.model}")
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         found.append(rec)
-        log(f"  [ai] + 후보 [{rec['priority']}] {rec['type']}/{rec['cat']} {rec['title']} @ {rec['file']}:{rec['line']}")
+        log(f"  + 새 후보 {rec['priority']} {rec['title']} ({rec['file']}:{rec['line']})")
         return {"ok": True, "key": rec["key"]}
     final, trace, usage = _loop(cl, DISCOVER_SYSTEM, repo_packet(state, repo), DISCOVER_TOOLS, ws,
                                 {"report_candidate": report, "finish": lambda a: {"ok": True}}, {"finish"},
                                 int(cl.s.get("LLM_DISCOVER_STEPS") or 30), log, stop,
                                 "도구 호출 한도에 도달했다. 남은 후보가 있으면 report_candidate 로 보고하고 finish 를 호출해라.")
-    return {"repo": repo, "found": found, "summary": (final or {}).get("summary", ""), "steps": len(trace), "usage": usage}
+    return {"repo": repo, "found": found, "summary": plain.text((final or {}).get("summary")), "steps": len(trace), "usage": usage}

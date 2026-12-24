@@ -12,7 +12,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from ..common import dumps_bytes, write_json
+from ..common import dumps_bytes, read_source, write_json
 from .graph import Graph
 
 VIEWER_DIR = Path(__file__).resolve().parent.parent / "viewer"
@@ -22,7 +22,7 @@ MAX_EXPLORER_NODES = 25000
 PART_DIR = "report_data"            # report.html 옆에 두는 데이터 조각 폴더 (필요할 때만 브라우저가 읽음)
 FIND_CHUNK, CAND_CHUNK = 300, 1000  # 상세(경로·근거) 조각 크기
 F_HEAVY = ("paths", "pruned")                                       # 목록에는 필요 없는 큰 필드 → 상세 조각으로
-C_HEAVY = ("evidence", "facts", "questions", "request_template")
+C_HEAVY = ("evidence", "facts", "questions", "request_template", "request_note", "access")
 
 
 def _gzb64(obj) -> bytes:
@@ -57,7 +57,7 @@ class SnippetStore:
         if key not in self.files:
             p = self.root / repo / file
             try:
-                self.files[key] = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                self.files[key] = read_source(p).splitlines()
             except OSError:
                 self.files[key] = None
         return self.files[key]

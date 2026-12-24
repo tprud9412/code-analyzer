@@ -319,13 +319,18 @@ def _merge_same_function(cands: list[dict]) -> list[dict]:
             head[k] = c
             out.append(c)
             continue
-        ev = (c.get("evidence") or [{}])[0]
-        h.setdefault("also", []).append({"line": c["line"], "rule": (c.get("facts") or {}).get("rule"),
-                                         "code": (ev.get("code") or "")[:200], "detail": (ev.get("detail") or "")[:200]})
+        h.setdefault("also", []).extend([_also(c)] + (c.get("also") or []))
     for h in head.values():
         if h.get("also"):
-            h["flags"] = list(h.get("flags") or []) + [f"같은 함수에 같은 유형 {len(h['also'])}곳 더 (also 참고)"]
+            ln = sorted({a["line"] for a in h["also"]} - {h["line"]})
+            h["flags"] = list(h.get("flags") or []) + [f"같은 함수에 같은 유형 {len(h['also'])}곳 더 ({', '.join(map(str, ln[:8]))}{' …' if len(ln) > 8 else ''}행)"]
     return out
+
+
+def _also(c: dict, same: bool = False) -> dict:
+    ev = (c.get("evidence") or [{}])[0]
+    return {"line": c["line"], "rule": (c.get("facts") or {}).get("rule"), "code": (ev.get("code") or "")[:200], "detail": (ev.get("detail") or "")[:200],
+            **({"same": True} if same else {})}
 
 
 _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -340,7 +345,7 @@ def _review_order(cands: list[dict]) -> list[dict]:
     for c in cands:
         if c.get("type") == "INJECTION":
             k = (c["repo"], (c.get("facts") or {}).get("rule"))
-            n[k] = n.get(k, 0) + 1 + len(c.get("also") or [])
+            n[k] = n.get(k, 0) + 1 + sum(not a.get("same") for a in c.get("also") or [])
     rank = {"P1": 0, "P2": 1, "P3": 2}
 
     def key(c):
@@ -371,18 +376,26 @@ def _is_inventory(c: dict) -> bool:
 
 
 def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
+    from .screens import Screens, attach
+    try:
+        g._ui = Screens(g)
+    except Exception as e:  # noqa: BLE001 — 화면을 못 읽어도 분석은 계속
+        print(f"[screens] 화면 코드를 읽지 못함: {e}")
+        g._ui = None
     logic = analyze_logic(g, ckpt_dir)
     inj = _injection_candidates(g, findings)
     _attach_requests(g, inj)
     cands = inj + _template_candidates(g) + logic
     rank = {"P1": 0, "P2": 1, "P3": 2}
-    seen, out = set(), []
+    seen, out = {}, []
     for c in sorted(cands, key=lambda c: (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])):
-        if c["key"] in seen:
+        if h := seen.get(c["key"]):
+            if c["type"] == "INJECTION" and c["line"] != h["line"]:          # 한 함수에 똑같은 코드가 또 있다: 줄 번호는 남긴다
+                h.setdefault("also", []).append(_also(c, same=True))
             continue
         if _mcp_inventory_noise(c):
             continue
-        seen.add(c["key"])
+        seen[c["key"]] = c
         out.append(c)
     # 근거 없는 '기본 인가 확인' (진입점마다 하나씩 생기는 전수 점검 목록) 은 검토 대기열이 아니라 목록이다 — 따로 둔다.
     # 검토 후보의 약 20% 였고, 세 검증 세트에서 정답에 닿은 것이 하나도 없었다. DAST 전수 점검(dast_targets_all.json)에는 계속 쓴다.
@@ -398,6 +411,12 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     g.candidates_low = low
     out = [c for c in out if c.get("tier") != "low"]
     out = _review_order(out)
+    if g._ui is not None:
+        try:
+            attach(g, out + low)
+        except Exception as e:  # noqa: BLE001
+            print(f"[screens] 메뉴 경로를 붙이지 못함: {e}")
+    g._ui = None
     g.candidates = out
     return out
 

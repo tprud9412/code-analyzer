@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ..common import read_source
 from .benign import dev_only_path, label_not_secret, wordy_key
 
 SFC_EXT = {".vue", ".svelte"}
@@ -804,7 +805,7 @@ def _struts_actions(repo: str, rel: str, path: Path, text: str) -> list[dict]:
         crel = hits[0].relative_to(root).as_posix()
         line = 1
         try:
-            for i, ln in enumerate(hits[0].read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for i, ln in enumerate(read_source(hits[0]).splitlines(), 1):
                 if re.search(r"\bset" + re.escape(rm.group(2)[:1].upper() + rm.group(2)[1:]) + r"\s*\(", ln):
                     line = i
                     break

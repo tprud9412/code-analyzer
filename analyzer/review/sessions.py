@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 
 from .. import history
+from ..common import read_source
+from . import plain, settle
 
 MAX_FILE = 8 * 1024 * 1024
 # 스킬이 쓰는 답 → 대시보드 판정. FINDING/MISSING 은 AI 혼자 본 것이라 '취약 확인' 이 아니라 '가능성 높음' 으로 둔다
@@ -119,7 +121,13 @@ def norm(a: dict, ref: dict) -> dict:
     if not why[0] and isinstance(a.get("steps"), dict):
         why[0] = " / ".join(f"{k}) {_s(x, 400)}" for k, x in a["steps"].items())
     cat = _s(f.get("category") or f.get("cat") or a.get("category") or a.get("cat") or (ref.get("cats") or [ref.get("kind", "")] if ref else [""])[0], 30)
-    return {"id": _s(a.get("packet") or a.get("id"), 40), "answer": raw, "verdict": v, "keys": keys, "file": file,
+    if a.get("steps") and why[0] and isinstance(a["steps"], dict):
+        why.append("확인한 순서: " + " / ".join(f"{k}) {_s(x, 300)}" for k, x in a["steps"].items()))
+    how = a.get("how") if a.get("how") in settle.HOW else ""             # skills/cross_check.py 가 여러 답을 맞춘 결론
+    if how in ("independent", "judge") and v == "LIKELY":               # 혼자 본 것이 아니라 두 번 이상 확인했다
+        v = "CONFIRMED"
+    cs = {"consensus": {"how": how, "how_label": settle.HOW[how], "agree": how in ("independent", "judge"), "talk": a["talk"][:6]}} if how and isinstance(a.get("talk"), list) else {}
+    return {**plain.fields(a, f), **cs, "id": _s(a.get("packet") or a.get("id"), 40), "answer": raw, "verdict": v, "keys": keys, "file": file,
             "line": ln or int(ref.get("start") or ref.get("line") or 0), "cat": cat.upper(), "fn": _s(ref.get("name") or ref.get("fn"), 200),
             "title": _s(a.get("title") or f.get("title"), 200), "reason": "\n".join(x for x in why if x)}
 
@@ -129,6 +137,17 @@ def _files(pack: Path) -> list[Path]:
         return sorted(p for p in pack.iterdir() if p.is_file() and re.fullmatch(r"(answers|verdicts|findings)[\w\-]*\.jsonl?", p.name))
     except OSError:
         return []
+
+
+def _stage(pack: Path) -> str:
+    """다시 보기(cross_check.py)가 어디까지 왔는지"""
+    if (pack / "final.json").is_file():
+        return "합의까지 마침"
+    for sub, label in (("settle", "갈린 결론 합의"), ("second", "두 번째 검토")):
+        n = (_load(pack / sub / "index.json") or {}).get("batches")
+        if n:
+            return f"{label} 중 ({len(_files(pack / sub))}/{n})"
+    return ""
 
 
 def _rows(d) -> list:
@@ -145,8 +164,9 @@ def _rows(d) -> list:
 def read(rec: dict) -> dict:
     """기록 하나의 지금 상태 + 항목. 파일이 그대로면 앞서 읽은 것을 쓴다"""
     pack = Path(rec["pack"]) if rec.get("pack") else None
-    files = _files(pack) if pack else []
-    sig = [len(rec.get("items") or []), rec.get("created")]
+    files = _files(pack) + [p for p in [pack / "final.json"] if p.is_file()] if pack else []          # 맞춘 결론이 뒤에 와서 앞의 답을 대신한다
+    stage = _stage(pack) if pack else ""
+    sig = [len(rec.get("items") or []), rec.get("created"), stage]
     for p in files + ([pack / "index.json"] if pack else []):
         try:
             st = p.stat()
@@ -170,7 +190,7 @@ def read(rec: dict) -> dict:
                 d = parse(src.read_text(encoding="utf-8", errors="replace"))
                 at = max(at, st.st_mtime)
                 if isinstance(d, dict):
-                    models.append(_s(d.get("model") or d.get("by"), 80))
+                    models = (models if src.name != "final.json" else []) + [_s(d.get("model") or d.get("by"), 200)]
                 rows = _rows(d)
             except (OSError, ValueError) as e:
                 errors.append(f"{src.name}: 읽지 못함 ({str(e)[:120]}) — 쓰는 중이면 다음에 다시 읽습니다")
@@ -188,7 +208,7 @@ def read(rec: dict) -> dict:
     n: dict = {}
     for x in items:
         n[x["verdict"]] = n.get(x["verdict"], 0) + 1
-    res = {"sig": sig, "items": items, "errors": errors, "counts": n, "answered": len(items),
+    res = {"sig": sig, "stage": stage, "items": items, "errors": errors, "counts": n, "answered": len(items),
            "expected": len(refs) if pack else len(items), "updated": at,
            "model": " · ".join(dict.fromkeys(m for m in models if m)) or rec.get("model", ""), "missing": bool(pack and not pack.is_dir())}
     _cache[rec["id"]] = res
@@ -239,7 +259,7 @@ def sync(state) -> str:
                 files = files if files is not None else _known(state)
                 keys = [c["key"] for c in state.code_candidates if (c["repo"], c["file"]) == files.get(x["file"]) and c.get("cat") == x["cat"]
                         and abs((c.get("line") or 0) - x["line"]) <= 1][:1]
-            extra = {"sid": f"{rec['id']}#{x['id'] or i}#{hashlib.sha1((x['verdict'] + x['reason']).encode()).hexdigest()[:8]}", "session": rec["id"]}
+            extra = {"sid": f"{rec['id']}#{x['id'] or i}#{hashlib.sha1((x['verdict'] + x['reason']).encode()).hexdigest()[:8]}", "session": rec["id"], **{k: x[k] for k in ("summary", "locations", "access", "request", "consensus") if x.get(k)}}
             if not keys and same and x["verdict"] in BAD and x["file"] and extra["sid"] not in done:
                 files = files if files is not None else _known(state)
                 at = files.get(x["file"])
@@ -248,7 +268,7 @@ def sync(state) -> str:
                 title = x["title"] or f"{x['cat'] or 'AI'} {x['fn'] or at[1].rsplit('/', 1)[-1]}:{x['line']}"
                 c = RV.add_ai_candidate({"type": "INJECTION" if x["cat"] in _INJ else "OTHER", "cat": x["cat"] or "OTHER", "title": title, "repo": at[0],
                                          "file": at[1], "line": x["line"], "reason": x["reason"], "priority": "P1" if x["verdict"] == "CONFIRMED" else "P2",
-                                         "sid": rec["id"]}, by=d["model"] or "AI 스킬")
+                                         "sid": rec["id"], "summary": x.get("summary", ""), "access": x.get("access"), "request_template": x.get("request", "")}, by=d["model"] or "AI 스킬")
                 keys, added = [c["key"]], added + 1
             for k in keys:
                 if extra["sid"] in done and any(h.get("sid") == extra["sid"] for h in cur.get(k, {}).get("history", [])):
@@ -271,7 +291,7 @@ KIND = {"review": "검토 팩", "features": "기능 점검 팩", "direct": "직�
 
 def _head(r: dict, d: dict) -> dict:
     return {**{k: r.get(k) for k in ("id", "kind", "name", "root", "pack", "run_id", "created", "summary")}, "kind_label": KIND.get(r.get("kind"), "AI 분석"),
-            **{k: d[k] for k in ("counts", "answered", "expected", "updated", "model", "errors", "missing")}}
+            "stage": d.get("stage", ""), **{k: d[k] for k in ("counts", "answered", "expected", "updated", "model", "errors", "missing")}}
 
 
 def _inside(state) -> list[tuple[dict, dict]]:
@@ -280,8 +300,9 @@ def _inside(state) -> list[tuple[dict, dict]]:
     g: dict = {}
     for k, v in (RV.verdicts() if RV.REVIEW_DIR else {}).items():
         for h in v["history"]:
-            if h.get("source") in ("llm", "chat", "import"):
-                g.setdefault((h["source"], time.strftime("%Y-%m-%d", time.localtime(h.get("at") or 0))), {})[k] = h
+            src = "llm" if h.get("source") == "llm-consensus" else h.get("source")
+            if src in ("llm", "chat", "import"):
+                g.setdefault((src, time.strftime("%Y-%m-%d", time.localtime(h.get("at") or 0))), {})[k] = h
     out = []
     for (src, day), hs in g.items():
         items, n = [], {}
@@ -289,7 +310,7 @@ def _inside(state) -> list[tuple[dict, dict]]:
             c = (state.cand_by_key if state.g is not None else {}).get(k) or {}
             n[h["verdict"]] = n.get(h["verdict"], 0) + 1
             items.append({"id": "", "answer": "", "verdict": h["verdict"], "keys": [k], "file": "/".join(x for x in (c.get("repo"), c.get("file")) if x),
-                          "line": c.get("line") or 0, "cat": c.get("cat", ""), "fn": "", "title": c.get("title", ""), "reason": h.get("reason", "")})
+                          "line": c.get("line") or 0, "at": [c["repo"], c["file"]] if c else None, "cat": c.get("cat", ""), "fn": "", "title": c.get("title", ""), "reason": h.get("reason", ""), **plain.fields(h)})
         t = max(h.get("at") or 0 for h in hs.values())
         out.append(({"id": f"in-{src}-{day}", "kind": src, "name": "", "root": "", "created": t}, {
             "items": items, "errors": [], "counts": n, "answered": len(items), "expected": len(items), "updated": t, "missing": False,
@@ -311,11 +332,23 @@ def _excerpt(root: str, file: str, line: int) -> list | None:
         p = (base / file).resolve()
         if not p.is_relative_to(base) or not p.is_file() or p.stat().st_size > 3 * 1024 * 1024:
             return None
-        ls = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        ls = read_source(p).splitlines()
     except (OSError, ValueError):
         return None
     a = max(1, line - 6)
     return [[i, ls[i - 1][:400]] for i in range(a, min(len(ls), line + 8) + 1)]
+
+
+def borrow(state, repo: str, file: str, line: int) -> dict:
+    """같은 함수에 있는 분석기 후보가 이미 알아낸 들어가는 길과 보낼 요청 → {access, request, request_note}"""
+    if state.g is None:
+        return {}
+    for c in getattr(state, "code_candidates", None) or []:
+        if (c["repo"], c["file"]) == (repo, file) and (c.get("access") or c.get("request_template")):
+            fn = state.g.funcs.get(c.get("fid") or "") or {}
+            if fn.get("line", c["line"]) <= line <= (fn.get("end_line") or c["line"]):
+                return {"access": c.get("access"), "request": c.get("request_template") or "", "request_note": c.get("request_note") or []}
+    return {}
 
 
 def detail(state, sid: str) -> dict | None:
@@ -335,8 +368,18 @@ def detail(state, sid: str) -> dict | None:
     for x in sorted(d["items"], key=lambda x: order.get(x["verdict"], 9))[:3000]:
         y = {**x, "key": next((k for k in x["keys"] if state.g is not None and k in state.cand_by_key), None)}
         at = known.get(x["file"])
+        if at:
+            y["at"] = list(at)          # 화면에서 눌러 소스를 열 수 있게
         if not y["key"] and at:
             y["key"] = ai.get((*at, x["line"]))
+        if x["verdict"] != "FALSE_POSITIVE":
+            c = (state.cand_by_key.get(y["key"]) if state.g is not None else None) or {}
+            b = {"access": c.get("access"), "request": c.get("request_template"), "request_note": c.get("request_note")} if c.get("access") else borrow(state, *at, x["line"]) if at else {}
+            if b.get("access") and (b["access"].get("found") or not y.get("access")):       # 코드에서 확인한 길이 AI 가 적은 것보다 우선
+                y["access"] = b["access"]
+            if b.get("request") and not y.get("request"):
+                y["request"], y["request_note"] = b["request"], b.get("request_note")
+        y["locations"] = [{**p, **(dict(zip(("repo", "file"), known[p["file"]])) if p["file"] in known else {})} for p in y.get("locations") or []]
         if x["verdict"] != "FALSE_POSITIVE" and n < 300:
             y["code"], n = _excerpt(r.get("root", ""), x["file"], x["line"]), n + 1
         rows.append(y)

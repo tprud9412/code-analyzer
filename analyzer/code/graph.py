@@ -15,18 +15,19 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from ..common import expand_dotted, load_yaml_docs, parse_properties, read_text, walk_files
+from ..common import expand_dotted, load_yaml_docs, parse_properties, read_source, read_text, walk_files
 from ..gateway import scan_repo_routes
 from . import redos as _redos
 from . import sinks as S
 from ..repos import find_repos, repo_fingerprint  # noqa: F401
 from . import links as L
+from . import weakcheck
 from .auth import detect_auth
 from .benign import html_literal
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 
-CACHE_VERSION = "179"
+CACHE_VERSION = "181"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -210,7 +211,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
         ext = f.suffix.lower()
         if is_template(f):
             try:
-                txt = f.read_text(encoding="utf-8", errors="replace") if f.stat().st_size < 3_000_000 else ""
+                txt = read_source(f) if f.stat().st_size < 3_000_000 else ""
             except OSError:
                 txt = ""
             templates.extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt))
@@ -223,7 +224,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
                 head = b""
             if head[:2] == b"#!" and is_shell_shebang(head.decode("utf-8", errors="replace")):
                 try:
-                    txt = f.read_text(encoding="utf-8", errors="replace") if f.stat().st_size < 3_000_000 else ""
+                    txt = read_source(f) if f.stat().st_size < 3_000_000 else ""
                 except OSError:
                     txt = ""
                 templates.extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt, ext=".sh"))
@@ -1198,7 +1199,7 @@ class Graph:
                      if "node_modules" not in p.parts and p.stat().st_size < 2_000_000]
             for sp in specs:
                 try:
-                    txt = sp.read_text(encoding="utf-8", errors="replace")
+                    txt = read_source(sp)
                 except OSError:
                     continue
                 if "operationId" not in txt or not re.search(r"(?m)^\s*(openapi|swagger)\s*:|\"(openapi|swagger)\"\s*:", txt):
@@ -1607,7 +1608,7 @@ class Graph:
                 if "get_urls" in own:
                     gf = self.funcs[own["get_urls"]]
                     try:
-                        lines = (Path(self.root) / repo / gf["file"]).read_text(encoding="utf-8", errors="replace").split("\n")
+                        lines = read_source(Path(self.root) / repo / gf["file"]).split("\n")
                     except OSError:
                         lines = []
                     body = "\n".join(lines[gf["line"] - 1: gf.get("end_line") or gf["line"]])
@@ -1760,7 +1761,7 @@ class Graph:
             p = self.root / fn["repo"] / fn["file"]
             if p.stat().st_size > 400_000:
                 return False
-            txt = p.read_text(encoding="utf-8", errors="replace")
+            txt = read_source(p)
         except OSError:
             return False
         if "$this->" not in txt:
@@ -2237,7 +2238,7 @@ class Graph:
                     if key not in file_code:
                         file_code[key] = "\n".join(c["code"] for c in self._calls_by_caller.get(fn["id"], []))
                         try:
-                            file_code[key] = (self.root / fn["repo"] / fn["file"]).read_text(encoding="utf-8", errors="replace")
+                            file_code[key] = read_source(self.root / fn["repo"] / fn["file"])
                         except OSError:
                             pass
                     if re.search(r["unless_file"], file_code[key]) and self._guard_applies(fn, call, r["unless_file"], file_code[key]):
@@ -2250,7 +2251,7 @@ class Graph:
                     key = (fn["repo"], fn["file"])
                     if key not in file_code:
                         try:
-                            file_code[key] = (self.root / fn["repo"] / fn["file"]).read_text(encoding="utf-8", errors="replace")
+                            file_code[key] = read_source(self.root / fn["repo"] / fn["file"])
                         except OSError:
                             file_code[key] = ""
                     if not re.search(r["if_file"], file_code[key]):
@@ -2323,6 +2324,7 @@ class Graph:
         self._jenkins_tool_perm_sinks()
         self._unawaited_auth_sinks()
         self._optional_sig_sinks()
+        self._weak_check_sinks()
         self._optional_authz_sinks()
         self._fail_open_secret_sinks()
         self._wp_missing_capability_sinks()
@@ -2496,7 +2498,7 @@ class Graph:
         k = (repo, file)
         if k not in cache:
             try:
-                cache[k] = (self.root / repo / file).read_text(encoding="utf-8", errors="replace").split("\n")
+                cache[k] = read_source(self.root / repo / file).split("\n")
             except OSError:
                 cache[k] = []
         return cache[k]
@@ -2597,7 +2599,7 @@ class Graph:
                 if "vendor" in vp.parts:
                     continue
                 try:
-                    txt = vp.read_text(encoding="utf-8", errors="replace")
+                    txt = read_source(vp)
                 except OSError:
                     continue
                 for m in re.finditer(r"<\?(?:php\s+echo|=)\s*\$(\w+)\s*;?\s*\?>|<\?php\s+print\s+\$(\w+)", txt):
@@ -3979,7 +3981,7 @@ class Graph:
                 vals = {}
                 for p in list((self.root / fn["repo"]).glob("**/res/values*/strings.xml"))[:20]:
                     try:
-                        for k, v in re.findall(r"<string\s+name=\"(\w+)\"[^>]*>([^<]*)</string>", p.read_text(encoding="utf-8", errors="replace")):
+                        for k, v in re.findall(r"<string\s+name=\"(\w+)\"[^>]*>([^<]*)</string>", read_source(p)):
                             vals.setdefault(k, v)
                     except OSError:
                         pass
@@ -4300,7 +4302,7 @@ class Graph:
         k = (fn["repo"], fn["file"])
         if k not in self._flask_cache:
             try:
-                txt = (self.root / fn["repo"] / fn["file"]).read_text(encoding="utf-8", errors="replace")[:20000]
+                txt = read_source(self.root / fn["repo"] / fn["file"])[:20000]
             except OSError:
                 txt = ""
             self._flask_cache[k] = bool(re.search(r"(?m)^\s*(from\s+flask\b|import\s+flask\b|from\s+django\.http\s+import)", txt))
@@ -4347,7 +4349,7 @@ class Graph:
             for name in ("pom.xml", "build.gradle", "build.gradle.kts", "gradle/libs.versions.toml"):
                 for p in [rp / name] + list(rp.glob("*/" + name))[:20]:
                     try:
-                        txt.append(p.read_text(encoding="utf-8", errors="replace")[:400000])
+                        txt.append(read_source(p)[:400000])
                     except OSError:
                         pass
             cache[repo] = "\n".join(txt)
@@ -5253,6 +5255,25 @@ class Graph:
     _OS_SRC = ("request", "req.", "self.data", "self.request", "data", "params", "args", "headers", "form", "query",
                "GET", "POST", "META", "kwargs", "payload", "body", "event")
     _OS_REJECT = ("raise ", "raise(", "throw ", "return ", "abort(", "res.status(", "reply.code(")
+
+    def _weak_check_sinks(self) -> None:
+        """있지만 뚫리는 검사 (weakcheck.py): 파일 글자만 보고 찾고, 그 줄을 품은 가장 안쪽 함수에 붙인다."""
+        files = defaultdict(list)
+        for fid, fn in self.funcs.items():
+            files[(fn["repo"], fn["file"])].append((fid, fn))
+        for (repo, file), fns in sorted(files.items()):
+            if self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file) or ".min." in file:
+                continue
+            fam = S.family(fns[0][1].get("lang") or "")
+            if fam not in ("python", "js", "php", "go", "java", "kotlin"):
+                continue
+            lines = self._file_lines(repo, file)
+            for ln, rule, cat, sev, why in weakcheck.scan(fam, lines):
+                inside = [x for x in fns if x[1]["line"] <= ln <= (x[1].get("end_line") or x[1]["line"]) and x[1].get("kind") != "file"]
+                own = min(inside, key=lambda x: (x[1].get("end_line") or 0) - x[1]["line"]) if inside else \
+                    next((x for x in fns if x[1].get("kind") == "file"), fns[0])
+                self.sinks.append({"fid": own[0], "rule": rule, "cat": cat, "sev": sev, "file": file, "line": ln,
+                                   "code": lines[ln - 1].strip()[:200], "repo": repo, "args": [], "local_proof": True, "detail": why})
 
     def _optional_sig_sinks(self) -> None:
         """요청에서 꺼낸 서명/MAC 값 V 에 대해 'if V:' 블록 안에서만 비교·거부하고, V 가 없을 때 거부하는 분기

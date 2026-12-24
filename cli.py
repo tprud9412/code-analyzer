@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -53,6 +54,10 @@ def main() -> None:
         p.add_argument("--gitlab", default=os.environ.get("GITLAB_URL"), help="GitLab 주소 (또는 GITLAB_URL)")
         p.add_argument("--group", default=os.environ.get("GITLAB_GROUP"), help="그룹 경로 (또는 GITLAB_GROUP)")
         p.add_argument("--dest", default="./repos", type=Path)
+        p.add_argument("--archived", action="store_true", help="보관된(archived) 프로젝트도 받는다")
+        p.add_argument("--ca-file", default=os.environ.get("GITLAB_CA_FILE", ""), help="사내 인증서(CA) 파일 PEM (또는 GITLAB_CA_FILE). 이 PC 에 등록된 인증서는 지정하지 않아도 된다")
+        p.add_argument("--no-verify-tls", action="store_true", help="인증서를 확인하지 않는다 (가짜 서버에 토큰이 넘어갈 수 있으니 꼭 필요할 때만)")
+        p.add_argument("--report", type=Path, help="프로젝트마다 받은 결과를 적을 CSV 파일")
 
     def add_scan(p, root_arg=True):
         if root_arg:
@@ -70,6 +75,7 @@ def main() -> None:
     add_scan(p)
     p.add_argument("folder", nargs="?", type=Path, help="레포들이 들어 있는 폴더 (--root 대신)")
     p.add_argument("--only", help="레포 경로 정규식 (일부만 분석)")
+    p.add_argument("--name", default="", help="지난 분석 목록에 보일 이름 (기본: 폴더 이름)")
     p.add_argument("--baseline", type=Path, help="이전 회차 분석 결과 폴더: 끝나면 비교해 신규 취약점만 <out>/delta/ 에 따로 저장")
     p = sub.add_parser("diff", help="이전/현재 분석 결과를 취약점 지문으로 비교해 신규만 추출 (줄 번호·코드 diff 아님)")
     p.add_argument("base", type=Path, help="이전 회차 결과 폴더 (candidates.json 이 있는 곳)")
@@ -95,9 +101,11 @@ def main() -> None:
     p.add_argument("--src", type=Path, help="푼 소스를 둘 폴더 (기본: <out>/app_src)")
     p.add_argument("--get-tools", action="store_true", help="jadx 가 없으면 공식 배포본을 ~/.code-analyzer/tools 에 받는다")
     p.add_argument("--unpack-only", action="store_true", help="풀기만 하고 분석은 하지 않는다")
+    p.add_argument("--name", default="", help="지난 분석 목록에 보일 이름 (기본: 앱 파일 이름)")
     p = sub.add_parser("all", help="fetch + inventory + gateway + analyze")
     add_fetch(p)
     add_scan(p, root_arg=False)
+    p.add_argument("--name", default="", help="지난 분석 목록에 보일 이름 (기본: 그룹 이름)")
 
     args = ap.parse_args()
     if getattr(args, "aliases", None):
@@ -106,9 +114,10 @@ def main() -> None:
             ap.error(f"--aliases 파일이 없습니다: {args.aliases}")
         run_mod.ALIAS_EXTRA.append(args.aliases.resolve())
     if args.cmd in ("fetch", "all"):
-        if not args.gitlab or not args.group:
+        if not args.gitlab:
             ap.error("--gitlab 과 --group (또는 GITLAB_URL/GITLAB_GROUP) 이 필요합니다")
-        fetch.fetch_all(args.gitlab, args.group, args.dest, 8 if args.cmd == "all" else args.workers)
+        got = fetch.fetch_all(args.gitlab, args.group or "", args.dest, 8 if args.cmd == "all" else args.workers, args.archived,
+                              args.ca_file, not args.no_verify_tls, args.report)
     if args.cmd == "diff":
         from analyzer.delta import write_delta
         s = write_delta(args.base, args.current, args.out, args.mode)
@@ -141,7 +150,7 @@ def main() -> None:
                 from analyzer.code.run import analyze
                 analyze(src, args.out, args.workers, None)
 
-        name = (files[0].stem + (f"_외{len(files) - 1}" if len(files) > 1 else "")) if files else "app"
+        name = args.name or (files[0].stem + (f"_외{len(files) - 1}" if len(files) > 1 else "")) if files else "app"
         recorded(history.start("app", args.out, src, None, name, analyzed=not args.unpack_only), run_app)
         return
     if args.cmd == "serve":
@@ -149,15 +158,23 @@ def main() -> None:
         serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load)
         return
     root = (args.dest if args.cmd == "all" else (getattr(args, "folder", None) or getattr(args, "root", None)))
+    only, picked = getattr(args, "only", None), None
+    if args.cmd == "all":           # 받을 폴더에 예전에 받은 다른 그룹이 있어도 이번에 받은 것만 분석한다
+        only, rest = fetch.only_regex(got, root)
+        if rest:
+            from analyzer.repos import find_repos
+            picked = [r for r in find_repos(root.resolve()) if re.search(only, r.relative_to(root.resolve()).as_posix())]
+            print(f"[주의] 받을 폴더에 이번에 받지 않은 레포 {len(rest)}개가 있어 빼고 분석합니다: {', '.join(rest[:5])}{' …' if len(rest) > 5 else ''} "
+                  f"(함께 보려면 이 폴더를 '소스 폴더'로 분석하세요: {root})")
     if args.cmd in ("inventory", "all"):
-        inventory.run_inventory(root.resolve(), args.out, args.workers)
+        inventory.run_inventory(root.resolve(), args.out, args.workers, picked)
     if args.cmd in ("gateway", "all"):
-        gateway.run_gateway(root.resolve(), args.out)
+        gateway.run_gateway(root.resolve(), args.out, picked)
     if args.cmd in ("analyze", "all"):
         from analyzer import history
         from analyzer.code.run import analyze
-        only = getattr(args, "only", None)
-        recorded(history.start(args.cmd, args.out, root, only, root.resolve().name), lambda: analyze(root, args.out, args.workers, only))
+        name = getattr(args, "name", "") or (f"GitLab {fetch.target(args.gitlab, args.group)[1]}" if args.cmd == "all" else root.resolve().name)
+        recorded(history.start(args.cmd, args.out, root, only, name), lambda: analyze(root, args.out, args.workers, only))
         if getattr(args, "baseline", None):
             from analyzer.delta import write_delta
             s = write_delta(args.baseline, args.out, args.out / "delta")

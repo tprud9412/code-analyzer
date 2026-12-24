@@ -705,7 +705,7 @@ def scan(root: Path, cands: dict | None = None, cats: set | None = None) -> list
             try:
                 if os.path.getsize(p) > MAX_BYTES:
                     continue
-                text = io.open(p, encoding="utf-8", errors="replace").read()
+                text = FV.L.read_source(p)
             except OSError:
                 continue
             rel = os.path.relpath(p, root).replace(os.sep, "/")

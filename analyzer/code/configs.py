@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from ..common import read_text, walk_files
+from .pathrules import VERBS
 
 SQL_EXT = (".sql", ".prc", ".pks", ".pkb", ".pkg", ".fnc", ".trg", ".pls", ".plsql", ".ddl", ".tsql", ".psql")
 
@@ -97,12 +98,15 @@ def parse_spring_xml(text: str, rel: str) -> dict:
                      "framework": "spring-xml"})
     for m in re.finditer(r"<(?:security:)?intercept-url\b([^>]*)>", text):
         a = m.group(1)
-        pat, acc = _attr(a, "pattern"), _attr(a, "access")
+        pat, acc, verb = _attr(a, "pattern"), _attr(a, "access"), _attr(a, "method").upper()
         if pat:
             public = bool(re.search(r"(?i)permitAll|IS_AUTHENTICATED_ANONYMOUSLY|ROLE_ANONYMOUS|isAnonymous", acc))
+            at = max(text.rfind("<http ", 0, m.start()), text.rfind("<security:http ", 0, m.start()), text.rfind("<http>", 0, m.start()))
+            scope = _attr(text[at:text.find(">", at) + 1], "pattern") if at >= 0 else ""         # 이 규칙이 든 <http pattern="/api/**"> 묶음: 먼저 맞는 묶음 하나만 쓴다
             security.append({"patterns": [pat], "decision": "PUBLIC" if public else "REQUIRED", "file": rel,
-                             "line": _line(text, m.start()), "code": f"<intercept-url pattern=\"{pat}\" access=\"{acc}\">",
-                             "kind": "spring-security-xml"})
+                             "line": _line(text, m.start()), "code": f"<intercept-url pattern=\"{pat}\" access=\"{acc}\"" + (f" method=\"{verb}\"" if verb else "") + ">",
+                             "kind": "spring-security-xml", "verbs": [verb] if verb else [], "scope": [scope] if scope else [],
+                             "chain": f"{rel}:{max(0, at)}", "order": max(0, at)})
     for m in re.finditer(r"<(?:security:)?http\b([^>]*\bsecurity\s*=\s*[\"']none[\"'][^>]*)>", text):
         pat = _attr(m.group(1), "pattern")
         if pat:
@@ -356,39 +360,50 @@ def parse_security_conf(text: str, rel: str, low: str) -> list[dict]:
       Symfony security.yaml access_control / CodeIgniter4 Config/Filters.php $filters·$globals"""
     out = []
 
-    def add(pats, dec, kind, code, pos):
+    def add(pats, dec, kind, code, pos, verbs=()):
+        """verbs: 이 규칙이 걸리는 메서드. 비었으면 전부 — 적혀 있으면 다른 메서드로 보낸 요청은 이 규칙을 지나간다"""
         if pats:
-            out.append({"patterns": pats, "decision": dec, "kind": kind, "code": code[:160], "file": rel, "line": _line(text, pos)})
+            out.append({"patterns": pats, "decision": dec, "kind": kind, "code": code[:160], "file": rel, "line": _line(text, pos),
+                        "verbs": sorted({v.strip().strip("'\"").upper() for v in verbs} & VERBS)})
     if low.endswith(".xml") and "<security-constraint" in text:
         for m in re.finditer(r"<security-constraint>(.*?)</security-constraint>", text, re.S):
             blk = m.group(1)
             pats = [x for p in _tag(blk, "url-pattern") for x in _servlet_pat(p)]
             if "<auth-constraint" in blk:
                 roles = _tag(blk, "role-name")
-                add(pats, "REQUIRED", "web.xml", f"<security-constraint> {pats} roles={roles}", m.start())
+                only, but = _tag(blk, "http-method"), {v.upper() for v in _tag(blk, "http-method-omission")}
+                add(pats, "REQUIRED", "web.xml", f"<security-constraint> {pats} roles={roles}" + (f" {'/'.join(only)} 만" if only else ""), m.start(), only or (VERBS - but if but else ()))
     if low.endswith(".properties") and "quarkus.http.auth.permission" in text:
         perms = {}
-        for m in re.finditer(r"(?m)^\s*quarkus\.http\.auth\.permission\.([\w-]+)\.(paths|policy)\s*=\s*(.+?)\s*$", text):
-            perms.setdefault(m.group(1), {"pos": m.start()})[m.group(2)] = m.group(3)
+        pos = 0
+        for ln in text.split("\n"):                          # quarkus.http.auth.permission.<이름>.paths|policy|methods = 값
+            k, eq, v = ln.partition("=")
+            name, _, what = k.strip().removeprefix("quarkus.http.auth.permission.").rpartition(".")
+            if eq and v.strip() and k.strip().startswith("quarkus.http.auth.permission.") and what in ("paths", "policy", "methods") and name:
+                perms.setdefault(name.strip('"'), {"pos": pos})[what] = v.strip()
+            pos += len(ln) + 1
         for name, d in perms.items():
             pats = [x.strip() for x in d.get("paths", "").split(",") if x.strip()]
             pats = [p[:-2] + "/**" if p.endswith("/*") else p for p in pats]
             pol = d.get("policy", "")
             dec = "PUBLIC" if pol == "permit" else "REQUIRED" if pol else None
             if dec:
-                add(pats, dec, "quarkus", f"quarkus.http.auth.permission.{name} paths={pats} policy={pol}", d["pos"])
+                add(pats, dec, "quarkus", f"quarkus.http.auth.permission.{name} paths={pats} policy={pol}", d["pos"],
+                    d["methods"].split(",") if dec == "PUBLIC" and d.get("methods") else ())           # 막는 규칙은 적지 않은 메서드도 거절한다 (Quarkus)
     if low.endswith((".yml", ".yaml")) and "intercept-url-map" in text:
         for m in re.finditer(r"-\s*pattern\s*:\s*['\"]?([^\s'\"]+)['\"]?\s*\n(?:\s*http-method\s*:.*\n)?\s*access\s*:\s*\n((?:\s*-\s*.+\n?)+)", text):
             acc = m.group(2)
             dec = "PUBLIC" if re.search(r"isAnonymous\(\)|IS_ANONYMOUS", acc) else "REQUIRED"
-            add([m.group(1)], dec, "micronaut", f"intercept-url-map {m.group(1)} → {acc.strip()[:60]}", m.start())
+            hm = m.group(0).split("access")[0].partition("http-method")[2].partition(":")[2].split()
+            add([m.group(1)], dec, "micronaut", f"intercept-url-map {m.group(1)} → {acc.strip()[:60]}", m.start(), hm[:1])
     if low.endswith((".yml", ".yaml")) and "access_control" in text:
         for m in re.finditer(r"-\s*\{\s*path\s*:\s*([^,}]+)\s*,(.*?)\}", text):
             roles = m.group(2)
             if "roles" not in roles:
                 continue
             dec = "PUBLIC" if re.search(r"PUBLIC_ACCESS|IS_AUTHENTICATED_ANONYMOUSLY", roles) else "REQUIRED"
-            add(_rx_prefix(m.group(1)), dec, "symfony-access_control", m.group(0), m.start())
+            vs = roles.partition("methods")[2].partition("[")[2].partition("]")[0]
+            add(_rx_prefix(m.group(1)), dec, "symfony-access_control", m.group(0), m.start(), vs.split(",") if vs else ())
     if low.endswith(".php") and re.search(r"class\s+Filters\b", text) and "$filters" in text:
         # public array $filters = ['auth' => ['before' => ['admin/*']]]   /   $globals = ['before' => ['session' => ['except' => [...]]]]
         fm = re.search(r"\$filters\s*=\s*\[(.*?)\];", text, re.S)

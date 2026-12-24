@@ -10,6 +10,8 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+from ..common import read_source
+
 _VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
           "all": "ANY", "any": "ANY", "route": "ANY", "websocket": "WS", "ws": "WS"}
 
@@ -932,7 +934,7 @@ class _Fw:
                 files = []
             for p in files:
                 try:
-                    st = p.read_text(encoding="utf-8", errors="replace")
+                    st = read_source(p)
                 except OSError:
                     continue
                 for op, body in re.findall(r"(?:extend\s+)?type\s+(Query|Mutation|Subscription)\s*\{(.*?)\}", st, re.S):

@@ -13,8 +13,8 @@ import secrets
 import threading
 import time
 
-from . import store
-from .agent import DISCOVER_TOOLS, MAX_TOOL_OUT, Workspace, packet_text, _parse_json_action
+from . import plain, store
+from .agent import BAD_ARGS, DISCOVER_TOOLS, Talk, Workspace, clip, packet_text, reply
 from .llm import Client, LLMError
 
 CHAT_SYSTEM = """너는 소스코드 보안 분석을 돕는 조수다. 사용자는 여러 레포로 된 서비스를 점검하는 보안 담당자다.
@@ -46,23 +46,23 @@ CHAT_TOOLS = [t for t in DISCOVER_TOOLS if t["name"] not in ("report_candidate",
     {"name": "record_verdict", "description": "후보 하나에 대한 판정을 저장 (검증 결과로 목록에 반영).",
      "parameters": {"type": "object", "properties": {
          "key": {"type": "string"}, "verdict": {"type": "string", "enum": list(store.VERDICTS)},
-         "confidence": {"type": "string", "enum": ["high", "medium", "low"]}, "reason": {"type": "string"},
+         "confidence": {"type": "string", "enum": ["high", "medium", "low"]}, **plain.PROPS, "reason": {"type": "string"},
          "evidence": {"type": "array", "items": {"type": "object", "properties": {
              "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}},
          "test_request": {"type": "string"}, "priority": {"type": "string", "enum": ["P1", "P2", "P3"]},
          "sink_check": {"type": "object", "properties": {"sink": {"type": "string"}, "tainted_arg": {"type": "string"},
                                                          "path": {"type": "string"}, "sanitizer": {"type": "string"},
                                                          "reachability": {"type": "string"}}}},
-         "required": ["key", "verdict", "reason"]}},
+         "required": ["key", "verdict", "summary", "reason"]}},
     {"name": "add_candidate", "description": "새로 찾은 취약 후보를 검토 대상에 추가 (이미 있는지 search_candidates 로 먼저 확인).",
      "parameters": {"type": "object", "properties": {
          "type": {"type": "string", "enum": sorted(store.AI_TYPES)}, "cat": {"type": "string"},
          "priority": {"type": "string", "enum": ["P1", "P2", "P3"]}, "title": {"type": "string"},
          "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "fid": {"type": "string"},
-         "reason": {"type": "string"}, "request_template": {"type": "string"},
+         **plain.PROPS, "reason": {"type": "string"}, "request_template": {"type": "string"},
          "evidence": {"type": "array", "items": {"type": "object", "properties": {
              "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "note": {"type": "string"}}}}},
-         "required": ["type", "title", "repo", "file", "line", "reason"]}},
+         "required": ["type", "title", "summary", "repo", "file", "line", "reason"]}},
     {"name": "propose_correction", "description": "호출 관계/레포 연결/서비스 이름 보정 제안 (사람이 승인하면 재분석 때 반영).",
      "parameters": {"type": "object", "properties": {
          "op": {"type": "string", "enum": ["add_edge", "remove_edge", "add_entry", "add_link", "alias"]},
@@ -82,18 +82,21 @@ class ChatWorkspace(Workspace):
         self.by = f"chat:{model}" if model else "chat"
 
     # ---------------------------------------------------------- 데이터로 남기기
-    def record_verdict(self, key, verdict, reason="", confidence="", evidence=None, test_request="", priority="", sink_check=None):
+    def record_verdict(self, key, verdict, reason="", confidence="", evidence=None, test_request="", priority="", sink_check=None, summary="", access=None):
         c = self.st.cand_by_key.get(key)
         if not c:
             return {"error": "없는 후보 key (search_candidates 로 확인)"}
-        rec = store.add_verdict(key, verdict, reason, "chat", self.by, confidence, evidence,
-                                {"test_request": (test_request or "")[:4000], "priority": (priority or "").upper()[:2],
+        a = self.place(plain.clean({"evidence": evidence, "test_request": test_request, "priority": priority, "summary": summary}), c["repo"])
+        rec = store.add_verdict(key, verdict, reason, "chat", self.by, confidence, a["evidence"],
+                                {**plain.fields({**a, "access": access}),
+                                 "test_request": a["test_request"][:4000], "priority": a["priority"] if a["priority"] in ("P1", "P2", "P3") else "",
                                  "sink_check": sink_check if isinstance(sink_check, dict) else None,
                                  "mode": "sink" if sink_check else "verify", "type": c["type"], "title": c["title"]})
         self.on_data({"kind": "data", "op": "verdict", "key": key, "text": f"판정 저장: {c['title']} → {VERDICT_LABEL.get(rec['verdict'], rec['verdict'])}"})
         return {"ok": True, "saved": rec["verdict"]}
 
     def add_candidate(self, **a):
+        a = self.place(plain.clean(a), "")
         existing = {(x["repo"], x["file"], x["title"]) for x in self.st.candidates}
         if (a.get("repo"), a.get("file"), a.get("title")) in existing:
             return {"ok": False, "error": "이미 있는 후보"}
@@ -141,7 +144,7 @@ class ChatWorkspace(Workspace):
             return {"error": "후보 없음"}
         vd = (store.verdicts().get(key) or {}).get("current")
         return {"candidate": {k: c.get(k) for k in ("key", "type", "cat", "priority", "title", "repo", "file", "line", "fid", "fn",
-                                                     "entry", "flags", "facts", "questions", "request_template")},
+                                                     "entry", "access", "flags", "facts", "questions", "request_template")},
                 "evidence": c.get("evidence", [])[:30], "review": vd}
 
     def repo_overview(self, repo):
@@ -182,7 +185,7 @@ def context_text(state, ctx: dict) -> str:
     parts = []
     loc = ctx.get("file")
     if loc and isinstance(loc, list) and len(loc) >= 2:
-        repo, file, line = loc[0], loc[1], int(loc[2] if len(loc) > 2 else 1)
+        repo, file, line = loc[0], loc[1], plain.num(loc[2] if len(loc) > 2 else 1, 1)
         r = Workspace(state).read_file(repo, file, max(1, line - 25), line + 25)
         parts.append(f"## 사용자가 첨부한 코드 위치: {repo}/{file}:{line}\n" + (r.get("code") or r.get("error", "")))
     k = ctx.get("candidate")
@@ -210,6 +213,11 @@ def _json_prompt(tools) -> str:
             '답할 준비가 되면 JSON 없이 답만 써라.\n사용 가능한 도구:\n' + lines)
 
 
+def _plain(text: str) -> str:
+    """추론 모델이 답 앞에 붙이는 생각 과정은 화면에 보이지 않게"""
+    return text.rsplit("</think>", 1)[-1].strip()
+
+
 class Conversation:
     def __init__(self, cid: str):
         self.id = cid
@@ -217,6 +225,7 @@ class Conversation:
         self.events: list[dict] = []      # 화면 표시용: user / tool / answer / error
         self.running = False
         self.stop = False
+        self.deleted = False              # 답하는 중에 지우면, 답이 끝나면서 저장소에 다시 적지 않는다
         self.created = time.time()
         self.updated = self.created
 
@@ -260,11 +269,12 @@ class ChatManager:
                 continue
 
     def save(self, c: Conversation):
-        d = self._db()
-        if d is None or not c.events:
-            return
-        d.save_chat(c.id, c.created, c.updated, c.title, {"id": c.id, "created": c.created, "updated": c.updated,
-                                                           "msgs": c.msgs, "events": c.events})
+        with self.lock:
+            d = self._db()
+            if d is None or not c.events or c.deleted:
+                return
+            d.save_chat(c.id, c.created, c.updated, c.title, {"id": c.id, "created": c.created, "updated": c.updated,
+                                                               "msgs": c.msgs, "events": c.events})
 
     def list(self) -> list[dict]:
         with self.lock:
@@ -281,7 +291,7 @@ class ChatManager:
             self._load()
             c = self.convs.pop(cid, None)
             if c:
-                c.stop = True
+                c.stop = c.deleted = True
             d = self._db()
             if d is not None:
                 d.delete_chat(cid)
@@ -308,82 +318,65 @@ class ChatManager:
         ctxt = context_text(state, ctx or {})
         ctx = ctx or {}
         label = " · ".join(it.get("label", "") for it in ctx["items"][:10]) if ctx.get("items") else ctx.get("label", "")
-        conv.events.append({"kind": "user", "text": text, "context": label, "at": time.time()})
-        conv.msgs.append({"role": "user", "content": (ctxt + "\n\n## 질문\n" + text) if ctxt else text})
-        conv.running, conv.stop = True, False
-        conv.updated = time.time()
+        with self.lock:
+            if conv.running:           # 창 두 개에서 거의 동시에 보낸 경우
+                raise RuntimeError("이전 질문에 답하는 중입니다")
+            conv.running, conv.stop, conv.updated = True, False, time.time()
+            conv.events.append({"kind": "user", "text": text, "context": label, "at": time.time()})
+            conv.msgs.append({"role": "user", "content": (ctxt + "\n\n## 질문\n" + text) if ctxt else text})
         self.save(conv)
         threading.Thread(target=self._run, args=(state, conv), daemon=True).start()
         return conv
+
+    def look(self, conv: Conversation, since: int = 0) -> tuple:
+        """화면에 새로 보일 것과 아직 답하는 중인지. 답이 붙는 것과 끝난 것이 같은 순간에 보이도록 함께 읽는다"""
+        with self.lock:
+            return conv.events[since:], conv.running
+
+    def _end(self, conv: Conversation, ev: dict) -> None:
+        with self.lock:
+            conv.events.append({**ev, "at": time.time()})
+            conv.running, conv.updated = False, time.time()
 
     def _run(self, state, conv: Conversation):
         try:
             cl = Client()
             ws = ChatWorkspace(state, on_data=lambda ev: conv.events.append({**ev, "at": time.time()}), model=cl.model)
-            native = cl.tool_mode in ("auto", "native")
-            spec = [{"type": "function", "function": t} for t in CHAT_TOOLS]
+            talk = Talk(cl, CHAT_SYSTEM, CHAT_TOOLS, how=_json_prompt, stop=lambda: conv.stop, max_tokens=3000)
             max_steps = max(int(cl.s.get("LLM_MAX_STEPS") or 15), 8)
             work = list(conv.msgs)
             answer = None
             for step in range(max_steps + 1):
                 if conv.stop:
                     raise LLMError("중지됨")
-                sysmsg = CHAT_SYSTEM + ("" if native else _json_prompt(CHAT_TOOLS))
                 if step == max_steps:
                     work.append({"role": "user", "content": "도구 호출은 여기까지. 지금까지 확인한 내용으로 답해라."})
-                try:
-                    res = cl.chat([{"role": "system", "content": sysmsg}] + work,
-                                  tools=spec if native and step < max_steps else None,
-                                  max_tokens=max(int(cl.s.get("LLM_MAX_TOKENS") or 2000), 3000))
-                except LLMError as e:
-                    if native and cl.tool_mode == "auto" and re.search(r"(?i)tool|function", str(e)):
-                        native = False
-                        continue
-                    raise
-                m = res["message"]
-                calls = []
-                if native and m.get("tool_calls"):
-                    work.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": m["tool_calls"]})
-                    for tc in m["tool_calls"]:
-                        try:
-                            args = json.loads(tc["function"].get("arguments") or "{}")
-                        except ValueError:
-                            args = {}
-                        calls.append((tc.get("id"), tc["function"]["name"], args))
-                else:
-                    act = None if native else _parse_json_action(m.get("content") or "")
-                    if not act:
-                        answer = (m.get("content") or "").strip()
+                m, calls = talk.ask(work, tools=step < max_steps)
+                if not calls:
+                    answer = _plain(m.get("content") or "")
+                    if answer or step == max_steps:
                         break
-                    work.append({"role": "assistant", "content": m.get("content") or ""})
-                    calls.append((None, act["tool"], act.get("args") or {}))
-                for tid, name, args in calls:
-                    conv.events.append({"kind": "tool", "text": f"{name}({json.dumps(args, ensure_ascii=False)[:160]})", "at": time.time()})
-                    out = ws.call(name, args)
-                    txt = json.dumps(out, ensure_ascii=False, default=str)
-                    if len(txt) > MAX_TOOL_OUT:
-                        txt = txt[:MAX_TOOL_OUT] + "...(잘림)"
-                    if native and tid is not None:
-                        work.append({"role": "tool", "tool_call_id": tid, "content": txt})
-                    else:
-                        work.append({"role": "user", "content": f"[{name} 결과]\n{txt}"})
+                    work += [{"role": "assistant", "content": "(내용 없음)"}, {"role": "user", "content": "답이 비어 있다. 확인한 내용을 글로 답해라."}]
+                    continue
+                results = []
+                for _, name, args in calls:
+                    conv.events.append({"kind": "tool", "text": plain.step(name, args), "at": time.time()})
+                    results.append(clip(BAD_ARGS if args is None else ws.call(name, args)))
+                reply(work, m, calls, results)
             answer = answer or "(답을 만들지 못했습니다)"
             conv.msgs.append({"role": "assistant", "content": answer})
-            conv.events.append({"kind": "answer", "text": answer, "at": time.time(), "model": cl.model})
             if store.REVIEW_DIR:
                 q = next((e["text"] for e in reversed(conv.events) if e["kind"] == "user"), "")
                 store._append("chats.jsonl", {"conv": conv.id, "q": q, "a": answer, "model": cl.model, "at": time.time()})
+            self._end(conv, {"kind": "answer", "text": answer, "model": cl.model})      # 이 뒤로는 다음 질문이 시작될 수 있다
         except Exception as e:  # noqa: BLE001
-            conv.events.append({"kind": "error", "text": str(e), "at": time.time()})
             if conv.msgs and conv.msgs[-1]["role"] == "user":
                 conv.msgs.pop()     # 실패한 질문은 대화 이력에서 뺀다 (다시 물어볼 수 있게)
-        finally:
-            conv.running = False
-            conv.updated = time.time()
-            try:
-                self.save(conv)
-            except OSError:
-                pass
+            self._end(conv, {"kind": "error", "text": str(e)})
+        try:
+            self.save(conv)
+        except OSError:
+            pass
 
 
 CHATS = ChatManager()

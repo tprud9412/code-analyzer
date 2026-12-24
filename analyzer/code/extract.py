@@ -21,6 +21,8 @@ import tree_sitter_python
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
+from ..common import to_utf8
+
 _LANGS = {
     "java": Language(tree_sitter_java.language()),
     "python": Language(tree_sitter_python.language()),
@@ -2313,7 +2315,7 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
     if lang is None and not sfc:
         return None
     try:
-        src = path.read_bytes()
+        src = to_utf8(path.read_bytes())
     except OSError:
         return skip("읽기 실패")
     if len(src) > 1_500_000:

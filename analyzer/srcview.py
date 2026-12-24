@@ -11,6 +11,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .common import decode
+
 HIDE = {".git", ".svn", ".hg", "__pycache__"}
 MAX_FILE = 4 * 1024 * 1024
 MAX_FILES = 300_000
@@ -19,12 +21,7 @@ RENAMED = "renamed from: "
 
 
 def _decode(raw: bytes) -> str:
-    for enc in ("utf-8-sig", "cp949"):
-        try:
-            return raw.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("utf-8", errors="replace")
+    return decode(raw).removeprefix("\ufeff")
 
 
 def _is_word(ch: str) -> bool:

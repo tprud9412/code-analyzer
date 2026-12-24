@@ -144,7 +144,7 @@ def structure_repo(state, repo: str, log=print, stop=lambda: False) -> dict:
             props.append(rec)
             frm = rec.get("src_repo") or rec.get("name") or rec.get("src")
             to = rec.get("dst_repo") or rec.get("repo") or rec.get("dst")
-            log(f"  [ai] + 보정 제안 {rec['op']}: {frm} -> {to}  ({rec['reason']})")
+            log(f"  + 연결 보정 제안: {frm} → {to} ({rec['reason']})")
             return {"ok": True, "id": rec["id"]}
         return handler
 

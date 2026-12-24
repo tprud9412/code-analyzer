@@ -8,8 +8,12 @@
 분석기를 돌린 적이 없어도 된다. 본 것은 전부 적는다 — 문제가 없다고 본 것도 남아야 무엇을 봤는지 알 수 있다.
 
 결과.json 은 배열 하나:
-  [{"verdict": "FINDING", "file": "src/a.py", "line": 12, "category": "SQLI", "title": "주문 조회의 SQL 조립",
-    "reason": "왜 그런가 (막는 줄이 없음을 확인한 줄 번호)", "input": "통과하는 구체적 입력", "key": "분석기 후보면 그 key"}]
+  [{"verdict": "FINDING", "file": "src/a.py", "line": 12, "category": "SQLI", "title": "주문 목록에서 다른 고객 주문까지 조회됨",
+    "summary": "쉬운 말 두세 문장. 코드 위치·함수 이름은 넣지 않는다", "why": "자세한 설명 (막는 줄이 없음을 확인한 줄 번호)",
+    "locations": [{"file": "src/a.py", "line": 12, "what": "값을 그대로 이어 붙이는 곳"}],
+    "access": {"menu": "주문 관리 > 주문 목록", "url": "/order/list", "action": "정렬을 누른다"}, "request": "POST /api/orders HTTP/1.1\\nHost: {{HOST}}\\n…",
+    "input": "통과하는 구체적 입력", "key": "분석기 후보면 그 key"}]
+문제로 본 항목(TP · FINDING)은 summary 가 있어야 저장된다. 적는 법은 --rules
 verdict: TP(분석기 후보가 진짜) · FINDING(새로 찾음) · FP · OK(문제없음) · UNSURE(더 봐야 함). file 은 소스 폴더 기준 경로.
 """
 from __future__ import annotations
@@ -25,6 +29,10 @@ def main(a: list[str]) -> int:
         return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else d
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
+        return 0
+    if a[0] == "--rules":
+        from analyzer.review.plain import RULES
+        print(RULES)
         return 0
     from analyzer.review import sessions as S
     if "--pack" in a:
@@ -47,6 +55,14 @@ def main(a: list[str]) -> int:
         if not rows or bad:
             print(f"verdict 가 없거나 모르는 값인 항목: {bad}" if bad else "항목이 없다")
             print("verdict 는 TP · FINDING · FP · OK · UNSURE 중 하나. 형식은 --help")
+            return 2
+        from analyzer.review import plain
+        fix = [(i, p) for i, r in enumerate(rows, 1) if S.VERDICT[str(r["verdict"]).upper()] in S.BAD and (p := plain.problems(r))]
+        if fix:
+            print("저장하지 않았다. 아래 항목을 고쳐 다시 부른다:")
+            for i, p in fix:
+                print(f"  {i}번째: {' · '.join(p)}")
+            print("\n" + plain.RULES)
             return 2
         sid = opt("--session")
         if not sid and not Path(opt("--src") or "?").is_dir():

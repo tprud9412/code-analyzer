@@ -19,6 +19,7 @@
 ```
 skills/
   types/<유형>.md      유형별 파일. 섹션 하나가 이슈 하나
+  gates/<스택>.md      인증·인가에서 요청이 지나는 문: 스택마다 어디를 보고, 무엇이 뚫리고, 무엇이 막는지 (스프링 시큐리티, 게이트웨이, nginx, 쿠버네티스 …)
   index.json           역색인 (자동 생성)
   INDEX.md             사람이 보는 목차 (자동 생성)
   skilllib.py          형식 파서 · 색인 작성
@@ -32,6 +33,7 @@ skills/
   save_review.py       AI 가 소스를 직접 읽고 분석한 결과를 대시보드 'AI 분석 기록' 에 남긴다 (팩으로 분석하면 자동)
   review_pack.py       볼 함수만 잘라 묶은 검토 팩 (batch_NN.md + 00_GUIDE.md) — AI 에게 저장소 대신 이것을 준다
   feature_pack.py      인증값 확인·발송·한 번만 처리·이어지는 단계·헤더 신뢰를 종류별로 모아 묻는 자료 (features_<종류>_NN.md)
+  cross_check.py       받은 답을 맞춰 본다: 첫 답을 숨기고 다시 묻고, 갈린 것만 두 의견과 확인된 근거 줄을 붙여 합의로 정한다 (final.json)
   REVIEW.md            AI 에게 그대로 주는 두 지시문 (놓친 부분 점검 · 후보 오탐 걸러내기)
 ```
 
@@ -64,6 +66,10 @@ skills/
 `types/assume.md`(개발자 가정)는 분류가 아니라 **절차**다: 함수가 하는 일을 적고 → 그 일이 기대는 믿음을 적고 → 믿음마다 보장하는 줄을 찾고 →
 줄이 없으면 그 믿음을 깨는 입력을 적는다. 위험한 호출도 틀린 검사도 안 보이는 권고(인가 정책, 값의 의미, 호출 순서)를 찾을 때 쓴다.
 
+`gates/<스택>.md` 는 형식이 다르다 (`skilllib.parse_gate` 가 강제한다). 머리말: `확장자`, `신호`(이 스택을 쓰는지), `층`(1 바깥 ~ 6 함수 본문), `문`(문의 코드가 있는 줄을 찾는 낱말), `순서`(요청이 지나는 차례).
+카드(`## <스택>.<이름> — 제목`) 하나에 `확인`(볼 것) · `뚫림`(이러면 지나간다) · `막힘`(이러면 막는다)을 한 줄씩 적는다.
+카드는 `신호` 낱말이 그 문의 코드에 있을 때만 붙고, `없음` 을 적은 카드는 저장소에 그 낱말이 **없을 때만** 붙는다(애너테이션을 켜는 설정이 없는 경우처럼).
+
 ## 쓰는 법
 
 ```
@@ -76,6 +82,7 @@ python skills/search.py --candidates output/<run>/candidates.json   # 후보마�
 python skills/find_validators.py <소스 폴더> [--json] [--out 파일]   # 검증 함수 목록
 python skills/find_sinks.py <소스 폴더> --candidates output/<run>/candidates.json   # 위험 동작 자리 목록
 python skills/review_pack.py <소스 폴더> --analysis output/<run> --out <팩 폴더>     # 검토 팩 (AI 한 번에 batch 하나)
+python skills/cross_check.py <팩 폴더>             # 답을 다 받은 뒤: 다시 묻기 → 합의 → final.json (끝날 때까지 같은 명령)
 python skills/feature_pack.py <소스 폴더> --analysis output/<run> --out <자료 폴더> [--top 15] [--kinds step,trust]   # 남용·업무 흐름 검토 자료 (AI 하나에 features_<종류>_NN.md 하나)
 ```
 

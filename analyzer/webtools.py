@@ -22,10 +22,12 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from . import fetch, net
+
 HOME = Path(__file__).resolve().parent.parent
 CLI, SKILLS = HOME / "cli.py", HOME / "skills"
 APP_EXT = (".apk", ".xapk", ".apks", ".aab", ".ipa")
-FILE_EXT = {"app": APP_EXT, "yml": (".yml", ".yaml")}
+FILE_EXT = {"app": APP_EXT, "yml": (".yml", ".yaml"), "pem": (".pem", ".crt", ".cer")}
 FEATURE_KINDS = ("guess", "send", "once", "step", "trust")
 LABEL = {"app": "앱 분석", "fetch": "GitLab 받기", "all": "GitLab 받아서 분석", "inventory": "레포 목록", "gateway": "라우트 목록", "diff": "회차 비교",
          "review_pack": "AI 검토 팩", "feature_pack": "남용·업무 흐름 자료", "find_validators": "검증 함수 찾기", "find_sinks": "위험 동작 자리 찾기",
@@ -90,6 +92,18 @@ def run_repos(rd: Path) -> list[str]:
     return sorted(repos, key=lambda r: (-n[r], r))
 
 
+def gitlab_args(b: dict) -> tuple[str, str, str, dict]:
+    """화면에서 받은 GitLab 입력 → (주소, 그룹, 토큰, {ca, verify, include_archived})"""
+    url, group = fetch.target(b.get("gitlab") or os.environ.get("GITLAB_URL") or "", b.get("group") or ("" if b.get("gitlab") else os.environ.get("GITLAB_GROUP")) or "")
+    token = str(b.get("token") or "").strip() or os.environ.get("GITLAB_TOKEN", "").strip()
+    if not token:
+        raise ValueError("GitLab 토큰이 필요합니다 (read_api, read_repository 권한)")
+    if not re.fullmatch(r"[\x21-\x7e]+", token):
+        raise ValueError("토큰에 쓸 수 없는 글자가 있습니다. GitLab 에서 토큰만 다시 복사해 넣으세요")
+    return url, group, token, {"ca": net.ca_file(b.get("ca_file") or os.environ.get("GITLAB_CA_FILE", "")), "verify": not b.get("no_verify"),
+                               "include_archived": bool(b.get("archived"))}
+
+
 # ----------------------------------------------------------------------------- 명령 만들기
 def build(st, kind: str, b: dict) -> dict:
     """→ {argv, env, out, id, load(끝나면 불러올 회차), params(기록에 남길 값)}. 잘못된 값이면 ValueError"""
@@ -98,6 +112,7 @@ def build(st, kind: str, b: dict) -> dict:
     py, cli, env = sys.executable, str(CLI), {}
     workers = "--workers=" + str(int_arg(b.get("workers"), st.workers, 1, 64))
     runs, tools = st.out / "runs", st.out / "tools"
+    name = ["--name=" + str(b["name"]).strip()[:80]] if str(b.get("name") or "").strip() else []       # 지난 분석 목록에 보일 이름
     load, params = None, {}
     if kind == "app":
         files = []
@@ -118,26 +133,20 @@ def build(st, kind: str, b: dict) -> dict:
         rid = new_id(runs, "app", b.get("name") or files[0].stem)
         out = runs / rid
         argv = [py, cli, "app", *map(str, files), "--out", str(out), workers]
-        argv += ["--get-tools"] * bool(b.get("get_tools")) + ["--unpack-only"] * only_unpack
+        argv += ["--get-tools"] * bool(b.get("get_tools")) + ["--unpack-only"] * only_unpack + name
         load = None if only_unpack else rid
         params = {"files": [str(f) for f in files], "unpack_only": only_unpack}
     elif kind in ("fetch", "all"):
-        url, group = str(b.get("gitlab") or os.environ.get("GITLAB_URL") or "").strip(), str(b.get("group") or os.environ.get("GITLAB_GROUP") or "").strip()
-        if not re.match(r"https?://[^\s/]", url):
-            raise ValueError("GitLab 주소는 http:// 또는 https:// 로 시작해야 합니다")
-        if not group:
-            raise ValueError("그룹 경로를 입력하세요")
+        url, group, token, opt = gitlab_args(b)
         if not str(b.get("dest") or "").strip():
             raise ValueError("받을 폴더를 지정하세요")
-        token = str(b.get("token") or "").strip() or os.environ.get("GITLAB_TOKEN", "")
-        if not token:
-            raise ValueError("GitLab 토큰이 필요합니다 (read_api, read_repository 권한)")
         env["GITLAB_TOKEN"] = token
         dest = Path(str(b["dest"]).strip().strip('"')).expanduser().resolve()
         base = runs if kind == "all" else tools
         rid = new_id(base, "gitlab", group)
         out = base / rid
-        argv = [py, cli, kind, "--gitlab=" + url, "--group=" + group, "--dest", str(dest)] + (["--out", str(out), workers] if kind == "all" else [])
+        argv = [py, cli, kind, "--gitlab=" + url, "--group=" + group, "--dest", str(dest), "--report", str(out / "projects.csv")] + (["--out", str(out), workers] if kind == "all" else [])
+        argv += name * (kind == "all") + ["--ca-file", opt["ca"]] * bool(opt["ca"]) + ["--no-verify-tls"] * (not opt["verify"]) + ["--archived"] * opt["include_archived"]
         load = rid if kind == "all" else None
         params = {"gitlab": url, "group": group, "dest": str(dest)}
     elif kind in ("inventory", "gateway"):
@@ -229,6 +238,8 @@ def run(st, plan: dict) -> None:
         for raw in (p.stderr if res else p.stdout):
             line = raw.decode("utf-8", errors="replace")
             print(line, end="")
+            if line.startswith("[주의] "):       # 끝까지 돌았지만 알아야 할 것 (일부 프로젝트를 받지 못함 등)
+                job.setdefault("warn", []).append(line[5:].strip())
             if log:
                 log.write(line)
         rc = p.wait()
@@ -248,6 +259,7 @@ def run(st, plan: dict) -> None:
         if is_tool:
             _record(plan, status=status, error=error, finished=time.time())
     job["tool_id"] = plan["id"] if is_tool else None
+    job["unpacked"] = kind == "app" and not plan["load"]
     if plan["load"]:
         if not (out / "candidates.json").exists():
             raise SystemExit("분석 결과가 만들어지지 않았습니다 (로그를 확인하세요)")
@@ -325,7 +337,7 @@ def info(st) -> dict:
     from . import appunpack
     return {"jadx": bool(appunpack.find_jadx()), "java": bool(shutil.which("java") or os.environ.get("JAVA_HOME")), "cpu": os.cpu_count() or 4,
             "workers": st.workers, "gitlab": os.environ.get("GITLAB_URL", ""), "group": os.environ.get("GITLAB_GROUP", ""),
-            "has_token": bool(os.environ.get("GITLAB_TOKEN")), "dest": str((HOME / "repos").resolve()), "labels": LABEL}
+            "has_token": bool(os.environ.get("GITLAB_TOKEN")), "ca_file": os.environ.get("GITLAB_CA_FILE", ""), "dest": str((HOME / "repos").resolve()), "labels": LABEL}
 
 
 def search(by: str, q: str) -> str:

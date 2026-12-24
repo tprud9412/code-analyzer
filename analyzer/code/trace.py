@@ -491,7 +491,8 @@ def _collection_get(fn: dict, a: dict):
 
 
 def _empty():
-    return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": []}
+    # outer: 화살표/중첩 함수 안에서 쓴 값이 바깥 함수의 인자였을 때 {바깥 함수 id: 인자 번호들}. 그 함수의 호출자로 이어 간다
+    return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": [], "outer": {}}
 
 
 def _has(cl) -> bool:
@@ -742,6 +743,10 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                 res["via"].extend(c2["via"][:4])
                 if c2["params"] or c2["unknown"]:
                     res["unknown"].add(v)
+                if c2["params"]:
+                    res["outer"].setdefault(enc["id"], set()).update(c2["params"])
+                for k, ps in c2["outer"].items():
+                    res["outer"].setdefault(k, set()).update(ps)
             elif _module_literal(fn, base):
                 continue        # 파일 수준에서 리터럴로만 정해지는 이름 (const grepBin = '/usr/bin/grep'): 외부 값이 아니다
             elif _config_field(fn, base):
@@ -932,6 +937,15 @@ class Tracer:
         q = deque()
 
         def push(fid, ncl, path, conf, src_hit):
+            # PROTO 는 잇지 않는다: 도구 분배 함수 하나로 `out[k] = v` 같은 한 겹 대입이 모두 걸려 검토만 늘었다
+            if not (ncl["sources"] or src_hit) and cat != "PROTO":
+                for oid in sorted(ncl["outer"]):          # 화살표 함수가 잡아 쓴 바깥 함수의 인자: 그 함수에서부터 이어 간다
+                    ofn = g.funcs[oid]
+                    names = ", ".join(ofn["params"][i] for i in sorted(ncl["outer"][oid]) if i < len(ofn["params"]))
+                    q.append((oid, "taint", frozenset(ncl["outer"][oid]), path + [{
+                        "kind": "closure", "fid": oid, "repo": ofn["repo"], "file": ofn["file"], "line": ofn["line"], "code": "",
+                        "confidence": "high", "label": self._fn_label(oid), "flow": f"안쪽 함수가 바깥 함수의 인자를 그대로 씀: {names}"}],
+                        conf, False))
             if ncl["sources"] or src_hit:
                 q.append((fid, "reach", frozenset(), path, conf, True))
             elif ncl["params"]:
@@ -1190,6 +1204,11 @@ class Tracer:
 
     def trace_location(self, repo: str, file: str, line: int) -> dict | None:
         """사용자가 지정한 위치(repo/file:line)를 sink로 보고 추적."""
+        # 분석기가 이미 위험 지점으로 아는 줄이면 그 지점을 추적한다: 다르게 추적하면 같은 줄인데 결과가 달라진다
+        # (MyBatis ${} 처럼 호출이 아닌 자리는 아예 '결과 없음'이 됐다)
+        known = [self.trace_sink(dict(s)) for s in self.g.sinks if s["line"] == line and s["file"] == file and s["repo"] == repo]
+        if known := [r for r in known if r]:
+            return max(known, key=lambda r: r.get("score", 0))
         cands = [f for f in self.g.funcs_in_file(repo, file)
                  if f["line"] <= line <= f["end_line"]]
         if not cands:

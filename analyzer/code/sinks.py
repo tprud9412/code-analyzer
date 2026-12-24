@@ -328,6 +328,9 @@ rule("py-django-raw", "SQLI", "critical", "python", ["raw"], recv=r"(?i)objects|
 rule("py-django-extra", "SQLI", "critical", "python", ["extra"], recv=r"(?i)objects|manager|queryset|\)$|^\w*(qs|queryset|query|results)$", args=[],
      kw=["where", "select", "tables", "order_by"])
 rule("py-django-rawsql", "SQLI", "critical", "python", ["RawSQL"], args=[0])
+# SQL 문자열을 API 인자로 받는 관리형 DB (Databricks SQL · RDS/Redshift Data API · Athena)
+rule("py-cloud-sql-api", "SQLI", "high", "python", ["execute_statement", "batch_execute_statement", "start_query_execution"], args=[],
+     kw=["statement", "sql", "Sql", "QueryString"], concat=True)
 rule("py-sqlalchemy-text", "SQLI", "high", "python", ["text", "literal_column", "TextClause"],
      recv=r"^(sqlalchemy|sa|sql|)$")
 rule("py-peewee", "SQLI", "critical", "python", ["raw", "execute_sql", "SQL"], recv=r"(?i)^(\w+|db|database|)$",

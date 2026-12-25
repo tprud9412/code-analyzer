@@ -6,9 +6,9 @@
 > 순서: 미들웨어 → 라우트(먼저 맞는 것) → 데코레이터·의존성·권한 클래스 → 본문
 
 ## python.drf-default — 권한 클래스를 안 적으면 설정의 기본값이다
-> 신호: rest_framework, APIView, ViewSet, api_view, permission_classes, REST_FRAMEWORK
+> 신호: rest_framework, APIView, ViewSet, api_view, permission_classes, authentication_classes, REST_FRAMEWORK
 - **확인**: 이 뷰에 `permission_classes` 가 있는지 본다. 없으면 `settings` 의 `DEFAULT_PERMISSION_CLASSES` 를 찾는다. 그것도 없으면 `AllowAny` 다. 뷰에 적은 것은 기본값에 더하는 것이 아니라 **대신한다**.
-- **뚫림**: 둘 다 없다. 빈 목록 `[]` 이거나 `AllowAny`, 읽기 요청에 `...OrReadOnly` 다.
+- **뚫림**: 둘 다 없다. 빈 목록 `[]` 이거나 `AllowAny`, 읽기 요청에 `...OrReadOnly` 다. `authentication_classes` 만 적혀 있다(누구인지 읽기만 하고 토큰 없는 요청을 거절하지 않는다).
 - **막힘**: `IsAuthenticated` 류가 걸린다(소유자 확인은 따로 본다).
 
 ## python.drf-object — 객체 권한은 get_object() 를 불러야 돈다
@@ -38,7 +38,7 @@
 ## python.flask-before — before_request 가 걸리는 범위
 > 신호: before_request, before_app_request, request.endpoint, request.path
 - **확인**: 블루프린트의 `before_request` 는 그 블루프린트의 라우트에만 걸린다. 응답을 `return` 하거나 `abort` 해야 멈춘다. 예외 목록(`request.path.startswith`, `request.endpoint in`)에 이 주소를 넣어 본다.
-- **뚫림**: 이 라우트는 다른 블루프린트에 있다. 검사 함수가 결과를 돌려주지 않는다. 예외 모양에 이 주소가 들어간다.
+- **뚫림**: 이 라우트는 다른 블루프린트에 있다. 검사 함수가 `g.user` 만 채우고 거절하지 않거나, 결과를 돌려주지 않는다. 예외 모양에 이 주소가 들어간다. `"/login" in request.url`(`full_path`)은 `?x=/login` 으로 통과한다(물음표 뒤까지 들어 있다).
 - **막힘**: `app.before_request` 이거나 같은 블루프린트이고, 거절하면 `return`·`abort` 한다.
 
 ## python.fastapi-scope — 의존성이 이 라우트까지 내려오나
@@ -52,6 +52,18 @@
 - **확인**: `HTTPBearer(auto_error=False)`, `@jwt_required(optional=True)` 처럼 토큰이 없어도 통과하는 설정인지 본다. 그렇다면 뒤에서 `None` 을 거절하는지 본다.
 - **뚫림**: `None` 인 채로 처리한다.
 - **막힘**: `None` 이면 401 을 낸다.
+
+## python.token-only — 토큰을 꺼내기만 하고 맞는지는 보지 않는다
+> 신호: OAuth2PasswordBearer, HTTPBearer(, APIKeyHeader(, HTTPAuthorizationCredentials, AuthenticationMiddleware
+- **확인**: `OAuth2PasswordBearer`·`HTTPBearer`·`APIKeyHeader` 는 헤더에서 글자를 꺼내 줄 뿐이다. 그 글자를 서명까지 확인하거나 저장된 값과 비교하는 함수가 이 라우트에 걸리는지 본다. Starlette 의 `AuthenticationMiddleware` 도 `request.user` 를 채우기만 한다.
+- **뚫림**: `Depends(oauth2_scheme)` 만 있다. 아무 글자나 적은 `Authorization: Bearer x` 로 지나간다. 확인하는 함수가 `verify_signature: False` 로 내용만 푼다.
+- **막힘**: 확인하는 함수가 걸려 있고 실패하면 예외를 낸다. Starlette 는 `@requires(...)` 가 붙어 있다.
+
+## python.login-required-middleware — 전체에 건 로그인 확인이 DRF 에는 걸리지 않는다
+> 신호: LoginRequiredMiddleware, login_not_required
+- **확인**: Django 5.1 의 `LoginRequiredMiddleware` 가 `MIDDLEWARE` 에 있는지, 이 뷰에 `@login_not_required` 가 있는지 본다. DRF 의 뷰(`APIView`, `@api_view`)는 이 미들웨어의 대상이 아니다.
+- **뚫림**: DRF 뷰인데 권한 클래스도 기본 권한도 없다. `@login_not_required` 가 붙어 있다.
+- **막힘**: 보통의 Django 뷰이고 표시가 없다. DRF 뷰면 권한 클래스가 따로 걸린다.
 
 ## python.middleware-list — 직접 만든 미들웨어의 예외
 > 신호: MIDDLEWARE, process_request, process_view, BaseHTTPMiddleware, @app.middleware, EXEMPT, exempt

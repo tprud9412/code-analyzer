@@ -11,7 +11,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ..common import read_text, walk_files
+from .. import mesh
+from ..common import expand_dotted, load_yaml_docs, parse_properties, read_text, walk_files
+from . import serverless, sqlkeys, struts
 from .pathrules import VERBS
 
 SQL_EXT = (".sql", ".prc", ".pks", ".pkb", ".pkg", ".fnc", ".trg", ".pls", ".plsql", ".ddl", ".tsql", ".psql")
@@ -30,45 +32,110 @@ def _attr(tag_text: str, name: str) -> str:
     return m.group(1) if m else ""
 
 
+def bean_props(text: str) -> list:
+    """<bean class="…AuthInterceptor"><property name="permittedURL"><set><value>/open/.*</value>… → [{cls, name, vals}]. <util:list id=…> 를 가리키는 것도 따라간다"""
+    out, beans, lists, at, box, start = [], [], {}, None, None, 0
+    for m in struts._TAG.finditer(text):
+        body = m.group()[1:-1].strip()
+        shut, own, tag = body.startswith("/"), body.endswith("/"), body.strip("/ ").split(None, 1)[0].split(":")[-1] if body.strip("/ ") else ""
+        if tag == "bean":
+            if shut:
+                beans = beans[:-1]
+            elif not own:
+                beans = [*beans, _attr(body, "class").split(".")[-1]]
+        elif tag in ("list", "set") and body.startswith("util:"):
+            box = lists.setdefault(_attr(body, "id"), [])
+        elif tag == "list" and shut and body.startswith("/util:"):
+            box = None
+        elif tag in ("property", "constructor-arg"):
+            if shut:
+                at = box = None
+            elif beans and beans[-1]:
+                box, to = [], _attr(body, "ref")
+                if (v := _attr(body, "value")):
+                    box.append(v)
+                at = {"cls": beans[-1], "name": _attr(body, "name") or "#" + _attr(body, "index"), "vals": box, "to": to}
+                out.append(at)
+                if own:
+                    at = box = None
+        elif tag == "ref" and at is not None:
+            at["to"] = _attr(body, "bean")
+        elif tag == "value" and box is not None:
+            if not shut:
+                start = m.end()
+            elif len(box) < 300:
+                box.append(text[start:m.start()].strip().removeprefix("<![CDATA[").removesuffix("]]>").strip()[:300])
+        elif tag in ("entry", "prop", "map", "props"):
+            box = None
+    for x in out:
+        x["vals"] = x["vals"] or lists.get(x.pop("to", ""), [])
+    return [{k: x[k] for k in ("cls", "name", "vals")} for x in out if x["vals"]][:4000]
+
+
+def _blocks(text: str, tag: str):
+    """<tag …>안</tag> 들 → (시작 자리, 여는 태그의 속성, 안). 같은 태그가 안에 또 있으면 바깥 것의 끝까지"""
+    def opens(i: int) -> tuple:
+        """i 부터 첫 여는 태그 → (시작, 여는 태그가 끝나는 자리, 비어 있는가)"""
+        while (i := text.find("<" + tag, i)) >= 0:
+            z = text.find(">", i)
+            if z >= 0 and text[i + len(tag) + 1] in "> \t\r\n/":
+                return i, z, text[z - 1] == "/"
+            i += 1
+        return -1, -1, False
+
+    i, a, empty = opens(0)
+    while i >= 0:
+        depth, at, z = 0 if empty else 1, a, -1
+        j, b, void = opens(a)
+        while depth:
+            z = z if z >= at else text.find(f"</{tag}>", at)
+            if z < 0:
+                return
+            if 0 <= j < z:
+                depth, at = depth + (not void), b
+                j, b, void = opens(b)
+            else:
+                depth, at = depth - 1, z + 1
+        if not empty:
+            yield i, text[i + len(tag) + 1:a], text[a + 1:at - 1]
+        i, a, empty = opens(at)
+
+
 def parse_webxml(text: str, rel: str) -> dict:
-    out = {"servlets": [], "filters": []}
-    cls_by_name = {}
-    for m in re.finditer(r"<servlet>(.*?)</servlet>", text, re.S):
-        n, c = _tag(m.group(1), "servlet-name"), _tag(m.group(1), "servlet-class")
+    out = {"servlets": [], "filters": [], "init_params": []}
+    cls_by_name, served = {}, {}
+    for at, _a, blk in _blocks(text, "servlet"):
+        n, c = _tag(blk, "servlet-name"), _tag(blk, "servlet-class")
         if n and c:
-            cls_by_name[n[0]] = (c[0], _line(text, m.start()))
-    for m in re.finditer(r"<servlet-mapping>(.*?)</servlet-mapping>", text, re.S):
-        n = _tag(m.group(1), "servlet-name")
+            cls_by_name[n[0]] = (c[0], _line(text, at))
+    for at, _a, blk in _blocks(text, "servlet-mapping"):
+        n = _tag(blk, "servlet-name")
+        if n:
+            served.setdefault(n[0], []).extend(_tag(blk, "url-pattern"))
         if n and n[0] in cls_by_name:
             cls, _ = cls_by_name[n[0]]
-            out["servlets"].append({"cls": cls.split(".")[-1], "fqcn": cls, "paths": _tag(m.group(1), "url-pattern"),
-                                    "file": rel, "line": _line(text, m.start()), "name": n[0]})
+            out["servlets"].append({"cls": cls.split(".")[-1], "fqcn": cls, "paths": _tag(blk, "url-pattern"),
+                                    "file": rel, "line": _line(text, at), "name": n[0]})
     fcls = {}
-    for m in re.finditer(r"<filter>(.*?)</filter>", text, re.S):
-        n, c = _tag(m.group(1), "filter-name"), _tag(m.group(1), "filter-class")
+    for _at, _a, blk in _blocks(text, "filter"):
+        n, c = _tag(blk, "filter-name"), _tag(blk, "filter-class")
+        ps = {k[0]: v[0] for p in _tag(blk, "init-param") if (k := _tag(p, "param-name")) and (v := _tag(p, "param-value"))}
+        if n:                                                # DelegatingFilterProxy 는 이름이 같은 빈에게 넘긴다
+            fcls[n[0]] = c[0] if c and not c[0].endswith(".DelegatingFilterProxy") else "bean:" + ps.get("targetBeanName", n[0]) if c else ""
+            if ps:
+                out["init_params"].append({"cls": fcls[n[0]].split(".")[-1], "params": ps})
+    for at, _a, blk in _blocks(text, "filter-mapping"):
+        n = _tag(blk, "filter-name")
         if n:
-            fcls[n[0]] = c[0] if c else ""
-    for m in re.finditer(r"<filter-mapping>(.*?)</filter-mapping>", text, re.S):
-        n = _tag(m.group(1), "filter-name")
-        if n:
-            out["filters"].append({"name": n[0], "cls": fcls.get(n[0], ""), "paths": _tag(m.group(1), "url-pattern"),
-                                   "file": rel, "line": _line(text, m.start())})
+            to = [p for s in _tag(blk, "servlet-name") for p in served.get(s, [])]
+            out["filters"].append({"name": n[0], "cls": fcls.get(n[0], ""), "paths": _tag(blk, "url-pattern") + to,
+                                   "file": rel, "line": _line(text, at)})
     return out
 
 
-def parse_struts(text: str, rel: str) -> list[dict]:
+def parse_struts1(text: str, rel: str) -> list[dict]:
+    """Struts 1: <action path="/login" type="com.x.LoginAction" parameter="method">"""
     out = []
-    # Struts2: <package namespace="/x"> <action name="login" class="..." method="...">
-    for pm in re.finditer(r"<package\b([^>]*)>(.*?)</package>", text, re.S):
-        ns = _attr(pm.group(1), "namespace").rstrip("/")
-        for am in re.finditer(r"<action\b([^>]*)>", pm.group(2)):
-            a = am.group(1)
-            name, cls = _attr(a, "name"), _attr(a, "class")
-            if name and cls:
-                out.append({"path": f"{ns}/{name}.action", "cls": cls.split(".")[-1],
-                            "method": _attr(a, "method") or "execute", "file": rel,
-                            "line": _line(text, pm.start(2) + am.start()), "framework": "struts2"})
-    # Struts1: <action path="/login" type="com.x.LoginAction" parameter="method">
     for am in re.finditer(r"<action\b([^>]*\bpath\s*=[^>]*)>", text):
         a = am.group(1)
         path, cls = _attr(a, "path"), _attr(a, "type")
@@ -113,15 +180,49 @@ def parse_spring_xml(text: str, rel: str) -> dict:
             security.append({"patterns": [pat], "decision": "PUBLIC", "file": rel, "line": _line(text, m.start()),
                              "code": f"<http pattern=\"{pat}\" security=\"none\">", "kind": "spring-security-xml"})
     interceptors = []
-    for m in re.finditer(r"<mvc:interceptor>(.*?)</mvc:interceptor>", text, re.S):
-        blk = m.group(1)
+    for at, a, blk in [*_blocks(text, "mvc:interceptors"), *(x for x in _blocks(text, "property") if _attr(x[1], "name") == "interceptors")]:                       # 주소를 적지 않고 바로 넣은 것: 모든 요청
+        for _i, _b, one in _blocks(blk, "mvc:interceptor"):
+            blk = blk.replace(one, "")
+        for part in blk.split("<")[1:]:
+            to = _attr(part, "class") if part.startswith("bean ") else _attr(part, "bean") if part.startswith("ref ") else ""
+            if to:
+                interceptors.append({"cls": to.split(".")[-1], "include": ["/**"], "exclude": [], "file": rel, "line": _line(text, at)})
+    for at, _a, blk in _blocks(text, "mvc:interceptor"):
         cm = re.search(r"<bean\b[^>]*class\s*=\s*[\"']([^\"']+)", blk) or re.search(r"<ref\b[^>]*bean\s*=\s*[\"']([^\"']+)", blk)
         if cm:
             interceptors.append({"cls": cm.group(1).split(".")[-1],
                                  "include": re.findall(r"<mvc:mapping\s+path\s*=\s*[\"']([^\"']+)", blk),
                                  "exclude": re.findall(r"<mvc:exclude-mapping\s+path\s*=\s*[\"']([^\"']+)", blk),
-                                 "file": rel, "line": _line(text, m.start())})
-    return {"beans": beans, "urls": urls, "security": security, "interceptors": interceptors}
+                                 "file": rel, "line": _line(text, at)})
+    msec = []
+    for m in re.finditer(r"<(?:security:|sec:)?(global-)?method-security\b", text):
+        a, old = text[m.end():].partition(">")[0], bool(m.group(1))
+        on = lambda k, dflt: (_attr(a, k) or dflt).lower() in ("enabled", "true")
+        msec.append({"file": rel, "line": _line(text, m.start()), "aspectj": _attr(a, "mode") == "aspectj",
+                     "on": {"pre": on("pre-post-annotations", "disabled") if old else on("pre-post-enabled", "true"),
+                            "secured": on("secured-annotations", "disabled") if old else on("secured-enabled", "false"),
+                            "jsr": on("jsr250-annotations", "disabled") if old else on("jsr250-enabled", "false")}})
+    return {"beans": beans, "urls": urls, "security": security, "interceptors": interceptors, "method_sec": msec, "bean_props": bean_props(text)}
+
+
+_CTX_KEYS = ("server.servlet.context-path", "server.servlet.contextpath", "server.context-path", "server.contextpath", "spring.webflux.base-path")
+
+
+def context_paths(text: str, rel: str, low: str) -> list:
+    """application*.yml·properties 에 적힌 서비스의 기본 주소 → [(파일, 값)]"""
+    out = []
+    for d in [parse_properties(text)] if low.endswith(".properties") else load_yaml_docs(text):
+        for k in _CTX_KEYS:
+            v = expand_dotted(d) if isinstance(d, dict) else None
+            for part in k.split("."):
+                v = next((x for kk, x in v.items() if str(kk).lower().replace("_", "-") == part), None) if isinstance(v, dict) else None
+            v = str(v or "").strip().strip("'\"") if not isinstance(v, dict) else ""
+            if v.startswith("${"):                           # ${BASE:/api} → 적힌 기본값
+                v = v[2:].rstrip("}").partition(":")[2]
+            if v.startswith("/") and v.strip("/") and "$" not in v:
+                out.append((rel, "/" + v.strip("/")))
+                break
+    return out
 
 
 # ----------------------------------------------------------------- 저장 프로시저
@@ -265,6 +366,14 @@ def _find_envs(obj, depth=0) -> dict:
     return out
 
 
+def _find_images(obj) -> list[str]:
+    if isinstance(obj, list):
+        return [x for o in obj for x in _find_images(o)]
+    if not isinstance(obj, dict):
+        return []
+    return [str(v) for k, v in obj.items() if k == "image" and isinstance(v, str)] + [x for k, v in obj.items() if k != "image" for x in _find_images(v)]
+
+
 def scan_deploy_env(repo_dir: Path) -> list[dict]:
     """배포 설정에서 '워크로드 이름 → 환경변수' 를 모은다.
     다른 레포(인프라/배포 레포)에 정의된 값이 서비스 코드의 ${X}, process.env.X 해석에 쓰인다."""
@@ -282,7 +391,7 @@ def scan_deploy_env(repo_dir: Path) -> list[dict]:
             continue
         rel = f.relative_to(repo_dir).as_posix()
         text = read_text(f) or ""
-        if "env" not in text and "environment" not in text and "image" not in text:
+        if "env" not in text and "environment" not in text and "image" not in text and "build" not in text:
             continue
         docs = load_yaml_docs(text)
         for d in docs:
@@ -292,7 +401,7 @@ def scan_deploy_env(repo_dir: Path) -> list[dict]:
             if d.get("kind") in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Rollout"):
                 name = str((d.get("metadata") or {}).get("name", ""))
                 env = _find_envs(d.get("spec") or {})
-                images = re.findall(r"image:\s*['\"]?([^\s'\"]+)", text)
+                images = _find_images(d.get("spec"))         # 이 문서의 것만: 한 파일에 배포가 여럿이면 서로의 이미지가 섞인다
                 if name and "HELM:" not in name:
                     out.append({"workload": name, "env": env, "file": rel, "kind": d["kind"],
                                 "images": [i.split("/")[-1].split(":")[0] for i in images]})
@@ -301,8 +410,12 @@ def scan_deploy_env(repo_dir: Path) -> list[dict]:
                 for sname, s in d["services"].items():
                     if isinstance(s, dict):
                         img = str(s.get("image", "")).split("/")[-1].split(":")[0]
+                        b = s.get("build")
+                        b = b.get("context", ".") if isinstance(b, dict) else b
                         out.append({"workload": str(sname), "env": _env_pairs(s.get("environment") or {}),
-                                    "file": rel, "kind": "compose", "images": [img] if img else []})
+                                    "file": rel, "kind": "compose", "images": [img] if img else [], "build": str(b) if b else "",
+                                    "names": [str(sname), *([str(s["container_name"])] if s.get("container_name") else [])],
+                                    "ports": [str(p) for p in (s.get("ports") if isinstance(s.get("ports"), list) else []) if isinstance(p, (str, int)) and not str(p).startswith(("127.", "localhost"))]})
             # helm values
             elif low.startswith("values"):
                 chart = chart_names.get(f.parent) or chart_names.get(f.parent.parent) or ""
@@ -446,7 +559,7 @@ def _shiro_decision(chain: str):
 def scan_configs(repo_dir: Path) -> dict:
     res = {"servlets": [], "filters": [], "struts": [], "beans": {}, "xml_urls": [], "security": [], "procedures": [],
            "interceptors": []}
-    res["tsconfig"], res["npm"] = [], []
+    res.update({k: [] for k in ("init_params", "bean_props", "tsconfig", "npm", "method_sec", "context_paths", "serverless", "mesh", "htaccess", "web_server", "php_prepend", "sql_ns", "sql_map", "azure_prefix", "struts_packs", "struts_ext")})
     for f in walk_files(repo_dir):
         low = f.name.lower()
         rel = f.relative_to(repo_dir).as_posix()
@@ -467,6 +580,25 @@ def scan_configs(repo_dir: Path) -> dict:
                 res["npm"].append({"name": cfg["name"], "dir": "" if d == "." else d,
                                    "main": cfg.get("main") or cfg.get("module") or cfg.get("types") or ""})
             continue
+        if low.endswith((".ini", ".htaccess", ".conf")) or low.startswith("dockerfile"):
+            for n, l in enumerate((read_text(f) or "").split("\n"), 1):          # 모든 PHP 파일보다 먼저 도는 공통 파일
+                v = l.partition("auto_prepend_file")[2].strip(" =\t\"'").replace('"', " ").replace("'", " ").split()[:1] if l.lstrip()[:1] not in (";", "#") else []
+                if v and v[0].rstrip(";").endswith((".php", ".inc")):
+                    res["php_prepend"].append({"dir": rel.rpartition("/")[0] if low in (".htaccess", ".user.ini") else "", "file": rel, "line": n, "to": v[0].rstrip(";")})
+        if low == ".htaccess":
+            for n, l in enumerate((read_text(f) or "").split("\n"), 1):
+                w = l.strip().lower().split()
+                if w[:1] == ["require"] and w[1:3] != ["all", "granted"] and w[1:2] != ["not"] or w == ["deny", "from", "all"]:
+                    res["htaccess"].append({"dir": rel.rpartition("/")[0], "file": rel, "line": n, "text": l.strip()[:80]})
+                    break
+            continue
+        if low.startswith("dockerfile") or low.endswith(".conf"):
+            text = read_text(f) or ""
+            if "fastcgi_pass" in text:
+                res["web_server"].append(["nginx", rel])
+            elif "apache" in text.lower() or "<VirtualHost" in text:
+                res["web_server"].append(["apache", rel])
+            continue
         if (low.endswith(".ini") or ".ini." in low) and "shiro" in low:
             text = read_text(f) or ""
             if "[urls]" in text:
@@ -477,28 +609,63 @@ def scan_configs(repo_dir: Path) -> dict:
             if text and re.search(r"(?i)\b(PROCEDURE|FUNCTION)\b", text):
                 res["procedures"] += parse_procedures(text, rel)
             continue
+        if low == "struts.properties":
+            res["struts_ext"] += [l.partition("=")[2].split(",")[0].strip() for l in (read_text(f) or "").split("\n") if l.replace(" ", "").startswith("struts.action.extension=")]
         if low.endswith((".properties", ".yml", ".yaml")) or (low == "filters.php" and "config" in rel.lower()):
             text = read_text(f) or ""
             if re.search(r"quarkus\.http\.auth\.permission|intercept-url-map|access_control|class\s+Filters\b", text):
                 res["security"] += parse_security_conf(text, rel, low)
+            if low.startswith(("application", "bootstrap")) and any(w in text.lower() for w in ("context-path", "contextpath", "context_path", "base-path")):
+                res["context_paths"] += context_paths(text, rel, low)
+            if serverless.wants(low, text):
+                res["serverless"] += serverless.parse(text, rel)
+            if "security.istio.io" in text:
+                res["mesh"] += [x for d in load_yaml_docs(text) if isinstance(d, dict) and (x := mesh.parse(d, rel, text))]
+            continue
+        if low == "host.json":                               # Azure Functions: 주소 앞부분 (기본 api)
+            v = _load_jsonc(read_text(f) or "")
+            for k in ("extensions", "http", "routePrefix"):
+                v = v.get(k) if isinstance(v, dict) else None
+            if isinstance(v, str):
+                res["azure_prefix"].append([rel.rpartition("/")[0], v.strip("/")])
+            continue
+        if low == "function.json":
+            text = read_text(f) or ""
+            if serverless.wants(low, text):
+                res["serverless"] += serverless.parse(text, rel)
             continue
         if not low.endswith(".xml"):
             continue
-        text = read_text(f)
+        text = struts.plain(read_text(f) or "")              # 주석 처리한 필터 · 인터셉터는 걸려 있지 않다
         if not text:
             continue
         if "<security-constraint" in text:
             res["security"] += parse_security_conf(text, rel, low)
+        for tag in ("<mapper", "<sqlMap"):                   # 매퍼 파일의 이름공간: 이 저장소에 있는 구문인지 가릴 때 쓴다
+            head = text.partition(tag)[2].partition(">")[0]
+            if "namespace" in head:
+                res["sql_ns"].append(head.partition("namespace")[2].strip(" =\t\r\n").strip("\"'").split("\"")[0].split("'")[0])
+                res["sql_map"] += sqlkeys.statements(text, rel)
         if low == "web.xml" or "<web-app" in text[:3000]:
             w = parse_webxml(text, rel)
             res["servlets"] += w["servlets"]
             res["filters"] += w["filters"]
+            res["init_params"] += w["init_params"]
         if "<struts" in text[:3000] or "struts-config" in low:
-            res["struts"] += parse_struts(text, rel)
+            acts, packs, ext = struts.parse(text, rel)
+            res["struts"] += acts + parse_struts1(text, rel)
+            res["struts_packs"] += packs
+            res["struts_ext"] += [ext] if ext else []
         if "<beans" in text[:5000] or "springframework" in text[:5000]:
             sx = parse_spring_xml(text, rel)
             res["beans"].update(sx["beans"])
             res["xml_urls"] += sx["urls"]
             res["security"] += sx["security"]
             res["interceptors"] += sx["interceptors"]
+            res["method_sec"] += sx["method_sec"]
+            res["bean_props"] += sx["bean_props"]
+    for x in res["filters"] + res["init_params"]:
+        if x["cls"].startswith("bean:"):
+            x["cls"] = res["beans"].get(x["cls"][5:], "org.springframework.web.filter.DelegatingFilterProxy")
+    res["context_paths"].sort(key=lambda x: (len(x[0].rsplit("/", 1)[-1]), x[0]))      # application.yml 이 application-dev.yml 보다 먼저
     return res

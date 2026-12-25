@@ -8,7 +8,7 @@
 ## node.order — 인증 미들웨어보다 먼저 붙인 라우터는 지나친다
 > 신호: .use(
 - **확인**: `app.use(...)` 를 적힌 순서대로 나열하고, 이 라우트를 단 줄과 인증을 단 줄 중 어느 것이 먼저인지 줄 번호로 비교한다.
-- **뚫림**: 라우트(또는 그 라우터)를 단 줄이 인증보다 위에 있다. `/api` 와 `/v1` 처럼 두 번 달았는데 한쪽은 인증 위에 있다.
+- **뚫림**: 라우트(또는 그 라우터)를 단 줄이 인증보다 위에 있다. 같은 라우터를 `/api` 와 `/v1` 처럼 두 번 달았는데 한쪽에는 인증이 없거나 인증보다 위에 있다.
 - **막힘**: 인증이 먼저이고 앞부분(`app.use('/api', auth)`)이 이 주소를 포함한다. 또는 라우트 자체에 인증이 적혀 있다.
 
 ## node.per-method — 메서드마다 따로 단다
@@ -25,9 +25,21 @@
 
 ## node.path-compare — 미들웨어가 주소를 직접 비교한다
 > 신호: req.path, req.url, req.originalUrl, ctx.path, nextUrl.pathname, .unless(, publicPaths, PUBLIC_PATHS, whitelist, includes(
-- **확인**: 예외를 비교하는 식에 이 주소를 넣어 본다. Express 는 라우트를 고를 때 대소문자를 구분하지 않지만 `startsWith('/admin')` 은 구분한다. `req.originalUrl`·`req.url` 에는 물음표 뒤도 들어 있다.
-- **뚫림**: `/Admin/users` 는 검사를 지나치고 라우트에는 맞는다. `originalUrl.includes('/public')` 은 `?x=/public` 으로 통과한다. 정규식에 `^` 가 없다.
-- **막힘**: 소문자로 바꾼 `req.path` 를 정확한 목록과 비교하거나, 예외가 아닌 것은 전부 막는다.
+- **확인**: 예외를 비교하는 식에 이 주소를 넣어 본다. Express 는 라우트를 고를 때 대소문자와 끝의 `/` 를 구분하지 않지만(`/Admin`, `/admin/` 도 같은 라우트) `startsWith('/admin')`·`=== '/admin'` 은 구분한다. `req.originalUrl`·`req.url` 에는 물음표 뒤도 들어 있고 `req.path` 에는 없다.
+- **뚫림**: 막을 주소만 골라 막으면 `/Admin/users` 는 검사를 지나치고 라우트에는 맞는다. `=== '/admin'` 은 `/admin/` 으로 지나간다. `originalUrl.includes('/public')` 은 `?x=/public` 으로 통과한다. 정규식에 `^` 가 없다.
+- **막힘**: `req.path` 를 **열어 둘** 정확한 목록과 비교하고 나머지는 전부 막는다.
+
+## node.mount-path — 앞부분을 두고 붙인 미들웨어 안에서는 req.path 가 짧다
+> 신호: req.path, req.baseUrl
+- **확인**: 이 검사를 `app.use('/api', 검사)` 처럼 앞부분을 두고 붙였는지, 그 앞부분이 붙은 라우터 안에서 쓰는지 본다. 그 안의 `req.path` 는 `/api` 를 **뺀** 주소다(`req.originalUrl` 은 전체).
+- **뚫림**: 막을 주소를 `/api/admin` 처럼 전체로 적어 한 번도 맞지 않는다.
+- **막힘**: 앞부분 없이 붙였거나, 뺀 주소로 적혀 있다. 예외 목록을 전체로 적어 맞지 않는 것은 더 막힐 뿐 뚫리는 것이 아니다.
+
+## node.not-a-check — 이름은 인증 같지만 아무도 막지 않는 미들웨어
+> 신호: passport.initialize, passport.session, clerkMiddleware(, auth as middleware, express-session, helmet(, cors(
+- **확인**: 이 주소에 걸린 미들웨어마다 **거절하는 줄**(401·403·로그인 화면으로 보내기·예외)을 찾는다. `passport.initialize()`·`passport.session()`·`express-session`·`helmet`·`cors` 는 거절하지 않는다. `clerkMiddleware()` 는 안에서 `auth.protect()` 를 부르는 주소만 막고, Auth.js 의 `export { auth as middleware }` 는 설정에 `callbacks.authorized` 가 있어야 막는다.
+- **뚫림**: 걸린 것이 전부 이런 것이고, 본문도 `req.user`·세션을 보지 않는다.
+- **막힘**: 거절하는 미들웨어가 하나라도 이 주소에 걸린다.
 
 ## node.optional — 토큰이 없어도 지나가는 설정
 > 신호: credentialsRequired: false, passthrough, optionalAuth, anonymous, auto_error, jwtOptional
@@ -61,7 +73,7 @@
 
 ## node.next-matcher — Next.js 미들웨어가 이 주소에서 돌기는 하나
 > 신호: matcher, middleware.ts, middleware.js, NextResponse.redirect, withAuth
-- **확인**: `config.matcher` 에 이 주소를 넣어 본다. 흔한 모양 `/((?!api|_next/static|favicon.ico).*)` 은 `/api` 로 시작하는 주소를 **전부 뺀다**.
+- **확인**: `config.matcher` 에 이 주소를 넣어 본다. 흔한 모양 `/((?!api|_next/static|favicon.ico).*)` 은 `/api` 로 시작하는 주소를 **전부 뺀다**. 파일이 프로젝트 맨 위(또는 `src` 바로 아래, `app`·`pages` 와 같은 층)에 있어야 돈다.
 - **뚫림**: `/api/...` 가 빠져 있고, 그 처리기(`route.ts`, `pages/api/...`)가 스스로 세션을 확인하지 않는다.
 - **막힘**: 이 주소가 들어가고 미들웨어가 거절한다. 또는 처리기가 `getServerSession()`·`auth()` 결과가 없으면 끝낸다.
 
@@ -71,11 +83,11 @@
 - **뚫림**: 낮은 버전이고, 막는 일을 미들웨어만 하며, 직접 띄운 서버다.
 - **막힘**: 고친 버전이거나 처리기가 스스로 확인한다.
 
-## node.next-action — 서버 액션은 누구나 부를 수 있는 주소다
-> 신호: "use server", 'use server'
-- **확인**: 서버 액션 함수 안에서 세션과 권한을 다시 확인하는지 본다. 화면(페이지, 레이아웃)에서 한 확인은 액션에 걸리지 않는다.
-- **뚫림**: 화면에서만 확인하고 액션은 받은 `id` 로 바로 처리한다.
-- **막힘**: 액션 첫머리에서 세션을 읽고 없거나 권한이 없으면 끝낸다.
+## node.next-action — 화면에서 한 확인은 서버 액션과 route.ts 에 걸리지 않는다
+> 신호: "use server", 'use server', export async function GET(, export async function POST(, export async function PUT(, export async function PATCH(, export async function DELETE(
+- **확인**: 서버 액션 함수나 `route.ts` 의 처리기 안에서 세션과 권한을 다시 확인하는지 본다. 둘 다 누구나 바로 부를 수 있는 주소이고, 페이지·레이아웃에서 한 확인은 걸리지 않는다.
+- **뚫림**: 화면에서만 확인하고 여기서는 받은 `id` 로 바로 처리한다.
+- **막힘**: 첫머리에서 세션을 읽고 없거나 권한이 없으면 끝낸다. 또는 미들웨어가 이 주소를 막는다.
 
 ## node.fastify-scope — Fastify 훅은 그 플러그인 안에만 걸린다
 > 신호: addHook(, .register(, fastify-plugin, onRequest, preHandler

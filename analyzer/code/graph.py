@@ -9,26 +9,32 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from ..common import expand_dotted, load_yaml_docs, parse_properties, pool as common_pool, read_source, read_text, walk_files
-from ..gateway import scan_repo_routes
+from ..common import FAULTS, expand_dotted, load_yaml_docs, parse_properties, pool as common_pool, read_source, read_text, walk_files
+from ..gateway import outer_path, scan_repo_routes, served
 from ..inventory import scan_repo
 from . import redos as _redos
 from . import sinks as S
 from ..repos import find_repos, repo_fingerprint  # noqa: F401
 from . import links as L
+from . import azurefn, serverless
 from . import weakcheck
 from .auth import detect_auth
 from .benign import html_literal
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
+from .handlers import Handlers
+from .imported import FOLLOW
 from .modules import services
+from .mounts import Mounts
+from .respbody import Bodies
 
-CACHE_VERSION = "181"
+CACHE_VERSION = "218"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -68,9 +74,37 @@ def _git_head(repo_dir: Path) -> str:
         return ""
 
 
-def load_repo_config(repo_dir: Path) -> dict:
-    """application*.yml/properties, .env 를 평탄화한 key->value."""
+_WORDS_ONLY = ("message", "messages", "label", "validationmessages", "i18n", "error", "log4j", "logback", "logging", "gradle", "maven", "strings")
+
+
+def _settings_file(f: Path) -> bool:
+    """코드가 읽는 설정 파일인가: gate.properties · appsettings.json · config.yaml · config/default.json"""
+    low = f.name.lower()
+    if low.endswith(".properties"):
+        return not low.startswith(_WORDS_ONLY)
+    return low.startswith(("appsettings", "config", "settings", "conf.", "app.y", "app.toml", "application.toml")) or f.parent.name.lower() in ("config", "conf", "configs", "settings") and not low.startswith(_WORDS_ONLY)
+
+
+def _any_doc(low: str, text: str) -> list:
+    """json(주석을 적은 것도) · yaml · toml · properties → 묶음들"""
+    if low.endswith(".properties"):
+        return [parse_properties(text)]
+    if low.endswith(".json"):
+        from .configs import _load_jsonc
+        return [d for d in [_load_jsonc(text)] if d]
+    if low.endswith(".toml"):
+        try:
+            import tomllib
+            return [tomllib.loads(text)]
+        except (ImportError, ValueError, RecursionError):    # 파이썬 3.10 에는 tomllib 이 없다
+            return []
+    return [d for d in load_yaml_docs(text) if isinstance(d, dict)]
+
+
+def load_repo_config(repo_dir: Path) -> tuple[dict, list]:
+    """설정 파일을 한 줄씩 펼친 것 → (모두 합친 이름 → 값, [(파일, 이름 → 값)]). 모든 환경에 걸리는 application.yml 이 application-dev.yml 보다 먼저"""
     flat: dict[str, str] = {}
+    rows: dict[str, dict] = {}
 
     def flatten(obj, prefix=""):
         if isinstance(obj, dict):
@@ -84,6 +118,7 @@ def load_repo_config(repo_dir: Path) -> dict:
 
     for f in walk_files(repo_dir):
         low = f.name.lower()
+        flat = {}
         if low.startswith(("application", "bootstrap")) and low.endswith((".yml", ".yaml")):
             for d in load_yaml_docs(read_text(f) or ""):
                 flatten(expand_dotted(d))
@@ -94,7 +129,17 @@ def load_repo_config(repo_dir: Path) -> dict:
                 m = re.match(r"\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=\s*(.*)", line)
                 if m:
                     flat.setdefault(m.group(1), m.group(2).strip().strip("'\""))
-    return flat
+        elif low.endswith((".properties", ".json", ".yml", ".yaml", ".toml")) and _settings_file(f) and f.stat().st_size < 100_000:         # 코드가 이름으로 묻는 다른 파일: 주소를 적은 줄만
+            for d in _any_doc(low, read_text(f) or ""):
+                flatten(d)
+            keep = {k.partition("[")[0] for k, v in flat.items() if "/" in v and "://" not in v}                         # 목록은 하나라도 주소이면 통째로
+            rows[f.relative_to(repo_dir).as_posix()] = {k: v for k, v in flat.items() if k.partition("[")[0] in keep}
+            continue
+        if flat:
+            rows[f.relative_to(repo_dir).as_posix()] = flat
+    files = sorted(((k, v) for k, v in rows.items() if v), key=lambda x: (len(x[0].rsplit("/", 1)[-1]), x[0]))
+    known = [v for k, v in files if k.rsplit("/", 1)[-1].lower().startswith(("application", "bootstrap", ".env")) or k.lower().endswith(".env")]
+    return {k: v for d in reversed(known) for k, v in d.items()}, files
 
 
 def repo_aliases(repo_dir: Path, rel: str, config: dict) -> set[str]:
@@ -269,7 +314,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
                                             "uris": [d.get("example") or d["uri"] for d in c.get("deeplinks", [])][:6]}
                                 for c in surf.get("components", []) if c.get("file") and c.get("enabled", True)}
     facts["templates"] = templates[:5000]
-    config = load_repo_config(repo_dir_p)
+    config, values = load_repo_config(repo_dir_p)
     facts["meta"] = {"repo": rel, "commit": commit, "v": CACHE_VERSION}
     facts["config"] = config
     facts["aliases"] = sorted(repo_aliases(repo_dir_p, rel, config))
@@ -282,6 +327,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
             facts[key] = fn(repo_dir_p / ".없는-폴더")          # 빈 결과의 모양을 그대로 쓴다
             facts["blind"].setdefault("failed_parts", {})[key] = f"{type(e).__name__}: {e}"[:300]
             print(f"[analyze]   {rel}: {key} 읽기 실패 (코드 분석은 계속): {e}")
+    facts["configs"]["values"] = values
     cache.parent.mkdir(parents=True, exist_ok=True)
     _write_jsonl(cache, facts)
     # 캐시 유효성 확인용 메타만 따로 (수백 MB 캐시 전체를 읽지 않고 판단)
@@ -306,6 +352,13 @@ def extract_all(root: Path, repos: list[Path], cache_dir: Path, workers: int) ->
 
 # ======================================================================= 그래프
 
+_FRONT_KINDS = ("nginx", "apache", "traefik", "k8s-ingress", "k8s-httproute", "kong", "istio-virtualservice")
+# 프록시 설정이 앱과 같은 저장소에 있을 때, 그 안에서만 통하는 이름
+_LOCAL_HOST = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]", "host.docker.internal", "unix")
+_PLAIN_HOST = frozenset(("app", "web", "webapp", "website", "api", "backend", "server", "service", "application", "django", "flask", "fastapi", "node", "nodejs", "express", "nest", "next", "nextjs",
+                         "rails", "puma", "unicorn", "gunicorn", "uvicorn", "uwsgi", "wsgi", "asgi", "php", "phpfpm", "fpm", "laravel", "symfony", "tomcat", "was", "spring", "springboot", "wordpress"))
+
+
 def _norm_alias(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
@@ -320,7 +373,10 @@ def _alias_variants(s: str) -> set[str]:
 
 
 def _path_segments(p: str) -> list[str]:
-    p = p.split("?")[0].split("#")[0]
+    i = p.find("?")                                          # ?page=1 은 자르고, 주소의 한 조각인 /:id?/edit 과 /ftp(?!/tmp)/:file 은 남긴다
+    while i >= 0 and (p[i - 1:i] == "(" or p[i + 1:i + 2] == "/" and i > 0):
+        i = p.find("?", i + 1)
+    p = (p if i < 0 else p[:i]).split("#")[0]
     return [s for s in p.strip("/").split("/") if s != ""]
 
 
@@ -428,6 +484,10 @@ def _slim_args(args, intern=sys.intern) -> None:
                 a[k] = _EMPTY_LIST
             elif k in ("idents", "free") and v:
                 a[k] = [intern(x) if isinstance(x, str) else x for x in v]
+        for c in a.get("calls") or ():                       # cid 는 호출 기록의 것과 같은 문자열이다
+            for k in ("name", "recv", "cid"):
+                if c.get(k):
+                    c[k] = intern(c[k])
 
 
 def _slim_fn(fn: dict, intern=sys.intern) -> None:
@@ -466,6 +526,12 @@ def _slim_facts(facts: dict) -> None:
         _slim_cls(c)
 
 
+def in_process(e: dict) -> bool:
+    """프로그램 안에서만 오가는 이벤트(화면 클릭 · stream.on('end') …)를 받는 함수인가: 밖에서 부르는 주소가 아니다. 소켓에 건 것은 밖에서 온다"""
+    return (e.get("method") or "") == "EVENT" and str(e.get("path") or "").startswith("emit:") and \
+        not re.search(r"socket|\bio$|\bws$|websocket|client|conn|peer|channel", str(e.get("code") or "").split(".on", 1)[0].strip().lower())
+
+
 class Graph:
     def __init__(self, root: Path, inventory: dict[str, dict] | None = None, alias_files: list[Path] | None = None):
         self.root = root
@@ -491,6 +557,16 @@ class Graph:
         self.edge_routes: list[dict] = []
         self.mybatis: list[dict] = []
         self.xconf: dict[str, dict] = {}
+        self.struts = None                        # Struts 2 액션과 거기에 걸리는 인터셉터 (links.xml_entries 가 채운다)
+        self.context_paths: dict[str, list] = {}  # 레포 → [(설정 파일, 서비스의 기본 주소)]
+        self._inherits: set[str] = set()         # 물려받은 동작을 이어 준 메서드
+        self._compose_at, self._modn, self._rmods = None, {}, {}
+        self.mw_refs: dict[tuple, list] = {}      # (레포, 파일, 미들웨어 이름) → 그 함수들 (Go)
+        self._mount_lost: dict[tuple, dict] = {}  # (레포, 파일) → 바깥 앱의 dependencies 가 걸리지 않는 하위 앱
+        self._sls_ways: dict[str, list] = {}      # 서버리스 함수 → 배포 설정에 적힌 길들
+        self._sls_fronts: dict[str, list] = {}    # 레포 → 통째로 올린 앱(serverless-http · Mangum …) 앞에 놓인 길들
+        self.addr_ways: dict[str, dict] = {}      # 주소가 여럿인 진입점 → {(메서드, 주소): 그 주소로 들어오는 바깥 길}
+        self.ways: dict[str, list] = {}           # 진입점 → 바깥에서 오는 길 전부 (exposure 에는 앞의 다섯 개만 남긴다)
         self.methods_by_cls: dict[tuple, list[str]] = defaultdict(list)
         self.auth: dict[str, dict] = {}
         self.proc_index: dict = {}
@@ -556,6 +632,7 @@ class Graph:
             self.edge_routes.extend(facts.get("edge_routes", []))
             self.mybatis.extend(facts.get("mybatis", []))
             self.xconf[repo] = facts.get("configs", {})
+            self.context_paths[repo] = self.xconf[repo].get("context_paths") or []
             self.configs[repo] = facts.get("config", {})
             self.aliases[repo] = set(facts.get("aliases", []))
             for a in self.aliases[repo]:
@@ -639,14 +716,26 @@ class Graph:
         cur = self.__dict__.get("_eidx")
         if cur is None or cur[0] != ver:
             by_file, by_label = defaultdict(list), defaultdict(list)
-            for f, e in self.entries.items():
+            for e in self.registrations():
                 by_file[(e["repo"], e["file"])].append(e)
-                by_label[f"{e['method']} {e['path']}"].append(f)
+                by_label[f"{e['method']} {e['path']}"].append(e["fid"])
             cur = self._eidx = (ver, by_file, by_label)
         return cur
 
+    def registrations(self) -> list:
+        """주소마다 하나씩: 같은 함수를 여러 주소에 등록했으면 그 수만큼 (등록한 줄·미들웨어가 저마다 다르다)"""
+        return [x for e in self.entries.values() for x in (e, *(e.get("alts") or ()))]
+
+    def other_addresses(self, fid: str) -> list:
+        """이 기능을 부르는 다른 주소들 [{method, path, auth, why}] (대표 주소는 뺀다)"""
+        out = []
+        for x in self.entries[fid].get("alts") or ():
+            a = x.get("judged") or self.auth.get(fid) or {}
+            out.append({"method": x["method"], "path": x["path"], "auth": a.get("sub") or a.get("status") or "UNKNOWN", "why": (a.get("decisive") or {}).get("detail", "")})
+        return out
+
     def entries_in_file(self, repo: str, file: str) -> list:
-        """같은 (레포, 파일)의 진입점 (entries 순서). 파일마다 전체 진입점을 훑던 것을 대신한다"""
+        """같은 (레포, 파일)에 등록한 주소들 (entries 순서). 파일마다 전체 진입점을 훑던 것을 대신한다"""
         return list(self._entry_index()[1].get((repo, file), []))
 
     def entries_by_label(self, label: str) -> list:
@@ -693,6 +782,10 @@ class Graph:
             idx[e.get("call_idx")].append(e)
         cache[fid] = (len(lst), idx)
         return idx
+
+    def doors(self) -> dict:
+        """사람에게 보여 줄 진입점 {fid: 진입점}: 값 추적에만 쓰는 화면·내부 이벤트 처리기는 뺀다"""
+        return {fid: e for fid, e in self.entries.items() if not in_process(e)}
 
     def funcs_in_file(self, repo: str, file: str) -> list:
         return self._func_index("rf").get((repo, file), [])
@@ -772,27 +865,6 @@ class Graph:
                 return c["fields"][field]
         return ""
 
-    def _methods_of_type(self, repo: str, tname: str, mname: str) -> list[str]:
-        """타입 T의 메서드 + T를 구현/상속한 클래스들의 같은 이름 메서드."""
-        out = list(self.methods.get((repo, tname, mname), []))
-        if not out:
-            out = list(self.methods_any_repo.get((tname, mname), []))
-        # 상위 클래스에 정의된 메서드
-        if not out:
-            for c in self._class_chain(repo, tname)[1:]:
-                out += self.methods.get((c["repo"], c["name"], mname), [])
-        seen, stack = set(), [tname]
-        while stack:
-            t = stack.pop()
-            for impl in self.implementers.get(t, []):
-                key = (impl["repo"], impl["name"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                out += self.methods.get((impl["repo"], impl["name"], mname), [])
-                stack.append(impl["name"])
-        return list(dict.fromkeys(out))
-
     # ------------------------------------------------------------- 호출 해석
     def build_call_edges(self) -> None:
         from .resolve import Resolver
@@ -801,6 +873,10 @@ class Graph:
         for idx, call in enumerate(self.calls):
             targets, conf, reason, how = self.resolver.resolve(idx)
             self.call_how[idx] = how
+            if how in ("typed_external", "import_external"):
+                call["ext"] = 1                              # 라이브러리의 것이다: 추적기가 이름만 같은 저장소 안 함수로 읽지 않게
+            if how == "extension" and call.get("recv_arg"):  # db.Find(q) 는 DbExt.Find(db, q) 다
+                call["args"] = [call["recv_arg"], *call["args"]]
             caller = self.funcs.get(call["caller"])
             for t in targets:
                 if t == call["caller"]:
@@ -811,8 +887,41 @@ class Graph:
         print(f"[graph] 호출 엣지 {len(self.edges):,} / 모호해서 연결 안 한 호출 {len(self.unresolved):,}")
 
     # ------------------------------------------------------------- MyBatis
+    def _mapper_methods(self, repo: str, ns: str, sid: str) -> list[str]:
+        """매퍼 XML 의 namespace 가 가리키는 인터페이스의 메서드. 다른 서비스에 있는, 짧은 이름만 같은 매퍼(UserMapper)는 아니다"""
+        simple = ns.split(".")[-1]
+        mids = self.methods_any_repo.get((simple, sid), [])
+        exact = [m for m in mids if "." in ns and (self.funcs.get(self.file_scope.get((self.funcs[m]["repo"], self.funcs[m]["file"]), "")) or {}).get("package", "")
+                 + "." + simple == ns]
+        for some in (exact, mids):
+            mine = [m for m in some if self.funcs[m]["repo"] == repo]
+            if mine:
+                return mine
+        return exact
+
+    def link_sql_map(self) -> None:
+        """매퍼 XML 의 구문 → 그 구문을 부르는 인터페이스 메서드(stmt_of)와 이름을 문자열로 적은 호출(stmt_at)"""
+        self.stmt_of, self.stmt_at = {}, {}
+        own = {(r, s["ns"]) for r, xc in self.xconf.items() for s in xc.get("sql_map") or []}
+        for repo, xc in self.xconf.items():
+            for s in xc.get("sql_map") or []:
+                rec = {**s, "repo": repo}
+                for mid in self._mapper_methods(repo, s["ns"], s["id"]):
+                    self.stmt_of[mid] = rec
+                full = f"{s['ns']}.{s['id']}" if s["ns"] else s["id"]
+                for lit in dict.fromkeys((full, f"{s['ns'].rpartition('.')[2]}.{s['id']}" if s["ns"] else s["id"], s["id"])):
+                    for idx, c in self.calls_with_literal(lit):
+                        r = self.funcs[c["caller"]]["repo"]
+                        if c["name"].lower().startswith(("select", "insert", "update", "delete", "query", "list")) and (r == repo or lit == full and (r, s["ns"]) not in own):
+                            self.stmt_at.setdefault(idx, rec)
+
+    def statement(self, fid: str, idx: int) -> dict | None:
+        """이 호출이 실행하는 매퍼 XML 구문"""
+        return self.__dict__.get("stmt_at", {}).get(idx) or next((s for e in self.fwd_by_call(fid).get(idx, ()) if (s := self.__dict__.get("stmt_of", {}).get(e["dst"]))), None)
+
     def link_mybatis(self) -> None:
         n = 0
+        own = {(r, ns) for r, xc in self.xconf.items() for ns in xc.get("sql_ns", [])}
         for st in self.mybatis:
             repo = st["repo"]
             ns_simple = st["namespace"].split(".")[-1]
@@ -828,7 +937,7 @@ class Graph:
                                    "args": [], "taint_params": [0], "detail": f"MyBatis/iBatis 치환 '${{{h['var']}}}' "
                                                                               f"(바인딩 아님, 문자열 그대로 삽입)"})
             # 1) Mapper 인터페이스 메서드 (namespace.id)
-            for mid in self.methods_any_repo.get((ns_simple, st["id"]), []):
+            for mid in self._mapper_methods(repo, st["namespace"], st["id"]):
                 m = self.funcs[mid]
                 self._add_edge(mid, sid, "call", file=m["file"], line=m["line"], code=f"{ns_simple}.{st['id']}(...)",
                                confidence="high", reason=f"MyBatis namespace '{st['namespace']}' + id '{st['id']}'",
@@ -845,6 +954,8 @@ class Graph:
                         "queryForObject", "queryForMap", "select", "list", "selectByPk", "selectListWithPaging",
                         "queryForPaginatedList", "selectCursor", "queryForRowHandler")):
                     caller = self.funcs[c["caller"]]
+                    if caller["repo"] != repo and (lit != key_full or (caller["repo"], st["namespace"]) in own):
+                        continue                             # 그 저장소에 같은 이름의 매퍼 파일이 따로 있다 (common.selectCode 는 서비스마다 있다)
                     self._add_edge(c["caller"], sid, "call", call_idx=idx, file=caller["file"], line=c["line"],
                                    code=c["code"], confidence="high" if lit == key_full else "medium",
                                    reason=f"SQL 구문 id 문자열 '{lit}'", repo=caller["repo"], mybatis_args_from=1)
@@ -956,27 +1067,43 @@ class Graph:
                  and fn["line"] <= f["line"] <= fn.get("end_line", fn["line"]) and f["kind"] != "file"]
         for a in rets:
             t = a.get("text", "").strip()
-            hit = [f for f in inner if f["line"] == a["line"]] if re.match(r"^(async\s+)?(\(|function\b|[\w$]+\s*=>)", t) else                 [f for f in inner if f["name"] == t]
+            hit = [f for f in inner if f["line"] == a["line"]] if "func(" in t and fn["lang"] == "go" or re.match(r"^(async\s+)?(\(|function\b|[\w$]+\s*=>)", t) else \
+                [f for f in inner if f["name"] == t]
             if hit:
                 return hit[0]["id"]
         req = [f for f in inner if any(p in ("req", "request", "ctx", "context") for p in f.get("params", [])[:2])]
         return req[0]["id"] if req else None
 
+    def _mw_named(self, repo: str, mws: list) -> list:
+        """[(미들웨어, 그것을 적은 함수)] → [(미들웨어, 그 파일)]. Go 의 이름은 적은 함수의 변수까지 보아야 풀리므로 여기서 풀어 둔다"""
+        for x, fid in mws:
+            fn = self.funcs[fid]
+            if fn["lang"] == "go" or x.startswith("func@"):
+                self.mw_refs.setdefault((repo, fn["file"], x), self.resolver.golang.ware(fn, x))
+        return [(x, self.funcs[fid]["file"]) for x, fid in mws]
+
     def _add_entry(self, fid: str, method: str, path: str, framework: str, file: str, line: int, code: str,
-                   confidence: str = "high", note: str = "") -> None:
+                   confidence: str = "high", note: str = "", mws: list = (), on: list = ()) -> None:
+        """mws: [(미들웨어, 그것을 적은 파일)] — 라우트를 적은 파일이 아니면 어느 파일의 이름인지 따로 적어 둔다. on: 이 라우트가 지나는 라우터들의 자리 (mounts.py)"""
         fn = self.funcs[fid]
         path = re.sub(r"/{2,}", "/", path or "/")
         cur = self.entries.get(fid)
         if cur is not None and cur["path"].startswith("(") and not path.startswith("("):
             cur = None      # "(web.xml 매핑 확인 필요)" 같은 임시 경로는 실제 경로로 교체
+        one = {"fid": fid, "repo": fn["repo"], "method": method, "path": path, "framework": framework, "file": file, "line": line, "code": code,
+               "confidence": confidence, "note": "미들웨어: " + ", ".join(x for x, _f in mws) if mws else note}
+        if any(f != file for _x, f in mws):
+            one["mw_at"] = {x: f for x, f in reversed(mws) if f != file}
+        if on:
+            one["on"] = on
         if cur is not None:
-            if (method, path) != (cur["method"], cur["path"]) and (method, path) not in cur.setdefault("alt_paths", []):
-                cur["alt_paths"].append((method, path))
-            return
+            if (method, path) == (cur["method"], cur["path"]) or (method, path) in cur.setdefault("alt_paths", []):
+                return
+            cur["alt_paths"].append((method, path))
+            cur.setdefault("alts", []).append(one)           # 주소마다 등록한 줄과 거기 붙은 미들웨어가 다르다
+        else:
+            self.entries[fid] = one
         self._entries_ver = self.__dict__.get("_entries_ver", 0) + 1      # 진입점 색인 무효화
-        self.entries[fid] = {"fid": fid, "repo": fn["repo"], "method": method, "path": path,
-                             "framework": framework, "file": file, "line": line, "code": code,
-                             "confidence": confidence, "note": note}
 
     def _code(self, fn: dict, line: int) -> str:
         return f"{fn['file']}:{line}"
@@ -984,8 +1111,7 @@ class Graph:
     # ------------------------------------------------------------- 라우터 마운트 / prefix
     def _mount_index(self):
         if getattr(self, "_mi", None) is None:
-            self._mi = {"decl": defaultdict(list), "mount": defaultdict(list), "include": defaultdict(list),
-                        "group": defaultdict(list), "global": defaultdict(list)}
+            self._mi = {k: defaultdict(list) for k in ("decl", "mount", "include", "group", "global", "hand", "gives", "held")}
             for m in self.mounts:
                 k = m.get("kind")
                 if k == "decl":
@@ -994,7 +1120,56 @@ class Graph:
                     self._mi[k][m["repo"]].append(m)
                 elif k == "group":
                     self._mi["group"][(m["repo"], m["file"])].append(m)
+                elif k in ("hand", "gives", "held"):         # routers.py 가 적어 둔, 함수끼리 주고받은 라우터
+                    self._mi[k][(m["repo"], m["file"], m["cid"]) if "cid" in m else m["at"] if k != "held" else (m["repo"], m["cls"], m["field"])].append(m)
         return self._mi
+
+    def _hands(self, fid: str, slot, cid: str = "") -> list:
+        """이 함수를 부르며 slot(몇 번째 인자 · 받는 쪽 구조체의 필드 · 돌려받은 값)으로 라우터를 넘긴 자리들"""
+        mi, out = self._mount_index()["hand"], []
+        for e in self.rev.get(fid, ()):
+            c = self.calls[e["call_idx"]] if e.get("call_idx") is not None else None
+            if c is not None and (not cid or c["cid"] == cid):
+                out += [m for m in mi.get((e["repo"], e["file"], c["cid"]), ()) if m["slot"] == slot and m not in out]
+        if slot == 0:                                        # 부르지 않고 이름만 넘긴 것: r.Route("/boats", h.Routes)
+            if "_ref_hands" not in self.__dict__:
+                self._ref_hands = defaultdict(list)
+                for ms in mi.values():
+                    for m in ms:
+                        if "ref" in m:
+                            for f in self.resolver.golang.ref(self.funcs[m["at"]], m["ref"]):
+                                self._ref_hands[f].append(m)
+            out += self._ref_hands.get(fid, [])
+        return out
+
+    def _held_ways(self, root: list | None, depth: int = 0) -> list:
+        """맨 위 라우터를 다른 함수에서 받아 온 라우트: 넘겨준 자리마다 (앞 주소, [(미들웨어, 그것을 적은 함수)])"""
+        if not root or depth > 5:
+            return [("", [])]
+        mi, kind, out = self._mount_index(), root[0], {}
+
+        def add(ms, extra=()):
+            for m in ms:
+                for p, up in self._held_ways(m.get("root") if m.get("root") != root else None, depth + 1):
+                    out.setdefault(p + m["prefix"], up + [(x, m["at"]) for x in m["middlewares"]] + list(extra))
+        if kind == "param":                                  # app.MapBoats().RequireAuthorization(): 받은 것을 돌려주는 함수면 돌려받은 것에 건 규칙도 걸린다
+            given = any(m["own"] == root for m in mi["gives"].get(root[1], ()))
+            for m in self._hands(root[1], root[2]):
+                add([m], [(x, h["at"]) for h in (self._hands(root[1], "ret", m["cid"]) if given and "cid" in m else ()) for x in h["middlewares"]])
+        elif kind == "own":                                  # 여기서 만들어 돌려준 라우터를 부른 쪽이 어디에 다는가
+            given = next((m for m in mi["gives"].get(root[1], ()) if m["own"] == root), None)
+            if given:
+                wraps = [(x, given["at"]) for x in given["outer"]]
+                add(self._hands(root[1], "ret"), wraps)
+                out = out or {"": wraps}
+        elif kind == "field":
+            add(self._hands(root[1], root[3]) or [m for m in mi["held"].get((root[1].split("::")[0], root[2], root[3]), ()) if m["at"] != root[1]])
+        elif kind == "call":                                 # 다른 함수가 만들어 준 묶음에 등록한다: api := newGroup(r)
+            fn = self.funcs[root[2]]
+            i = self.resolver.cid_index.get((fn["repo"], fn["file"], root[1]))
+            for f in (self.resolver.resolve(i)[0] if i is not None else [])[:2]:
+                add(mi["gives"].get(f, ()))
+        return list(out.items())[:8] or [("", [])]
 
     def _target_files(self, repo: str, file: str, target: str) -> list[tuple[str, str, str | None]]:
         """마운트 대상 표현식 → [(repo, file, 변수명 또는 None)]"""
@@ -1018,7 +1193,7 @@ class Graph:
         try:
             # from app.api.v1 import users → users.router : 가져온 이름이 하위 모듈이면 그 모듈 파일을 먼저 (패키지 __init__ 이 아니라)
             if not m and head in imps and rest and imps[head].get("name") not in (None, "*", "default"):
-                sub = mod.rstrip(".") + ("" if mod.endswith(".") else ".") + imps[head]["name"]
+                sub = mod + ("" if mod.endswith(".") else ".") + imps[head]["name"]
                 for r, f in self.resolver.resolve_module(fs, sub):
                     if not f.endswith("__init__.py") or "/" + imps[head]["name"] + "/" in "/" + f:
                         out.append((r, f, name))
@@ -1028,33 +1203,6 @@ class Graph:
         except Exception:  # noqa: BLE001
             pass
         return out
-
-    def _router_prefix(self, repo: str, file: str, var: str, depth: int = 0) -> tuple[list[str], list[str]]:
-        """(가능한 전체 prefix 목록, 경로에 걸린 미들웨어) — app.use('/api', r) / include_router(r, prefix=) / Blueprint(url_prefix=)"""
-        if depth > 6:
-            return [""], []
-        mi = self._mount_index()
-        own = ""
-        parents, mws = [], []
-        for d in mi["decl"].get((repo, file, var), [])[:1]:
-            own = d.get("prefix") or ""
-            if d.get("deps"):
-                mws.append("dependencies=" + d["deps"])
-        for d in mi["decl"].get((repo, file, "app"), [])[:1] if var != "app" else []:
-            if d.get("deps") and d.get("ctor") in ("FastAPI", "Flask"):
-                mws.append("dependencies=" + d["deps"])
-        for m in mi["mount"].get(repo, []):
-            for r, f, v in self._target_files(m["repo"], m["file"], m.get("target", "")):
-                if r == repo and f == file and (v is None or v == var or not var):
-                    pp, pm = self._router_prefix(repo, m["file"], m.get("var") or "", depth + 1)
-                    for p in pp:
-                        parents.append(join_path(p, m.get("prefix") or ""))
-                    mws += (m.get("middlewares") or []) + pm
-                    if m.get("deps"):
-                        mws.append("dependencies=" + m["deps"])
-        if not parents:
-            parents = [""]
-        return [join_path(p, own) for p in dict.fromkeys(parents)], mws
 
     def _django_prefix(self, repo: str, file: str, depth: int = 0) -> list[str]:
         if depth > 6:
@@ -1078,17 +1226,46 @@ class Graph:
                     out.append(join_path(p, m.get("prefix") or ""))
         return out or [""]
 
-    def _laravel_groups(self, repo: str, file: str, line: int) -> tuple[str, list[str], str]:
-        gs = [g for g in self._mount_index()["group"].get((repo, file), []) if g["start"] <= line <= g["end"]]
+    def _laravel_ways(self, repo: str, file: str, line: int = 0, depth: int = 0) -> list:
+        """이 줄의 라우트에 이르는 길마다 (앞 주소, [(미들웨어, 적은 파일)], 컨트롤러, 네임스페이스). 줄을 감싼 묶음들에, 이 파일을 묶음으로 불러온 곳
+        (RouteServiceProvider 의 ->prefix('admin')->middleware('auth')->group(base_path('routes/admin.php')) · 묶음 안의 require)을 더한다"""
+        gs = [g for g in self._mount_index()["group"].get((repo, file), []) if g["start"] <= line <= g["end"]] if line else []
         gs.sort(key=lambda g: -(g["end"] - g["start"]))
-        prefix, mws, ctl = "", [], ""
+        prefix, mws, ctl, space = "", [], "", ""
         for g in gs:
             prefix = join_path(prefix, g.get("prefix") or "")
-            mws += g.get("middlewares") or []
+            mws += [(x, file) for x in g.get("middlewares") or []]
             ctl = g.get("controller") or ctl
-        if re.search(r"(^|/)routes/api\.php$", file):
-            prefix = join_path("/api", prefix)
-        return prefix, mws, ctl
+            space = "\\".join(filter(None, (space, (g.get("space") or "").strip("\\"))))
+        outer = []
+        for at, n, g in self._loads(repo).get(file, []) if depth < 4 else ():
+            for p, m, c, sp in self._laravel_ways(repo, at, n, depth + 1):
+                outer.append((join_path(p, g.get("prefix") or ""), m + [(x, at) for x in g.get("middlewares") or []], c, "\\".join(filter(None, (sp, (g.get("space") or "").strip("\\"))))))
+        if not outer:
+            outer = [("/api" if re.search(r"(^|/)routes/api\.php$", file) else "", [], "", "")]
+        return [(join_path(p, prefix), m + mws, ctl or c, "\\".join(filter(None, (sp, space)))) for p, m, c, sp in outer]
+
+    def _loads(self, repo: str) -> dict:
+        """라우트 파일 → 그것을 묶음으로 불러온 곳들 [(파일, 줄, 묶음)]. 묶음 밖에서 그냥 불러온 것은 걸리는 것이 없으므로 세지 않는다"""
+        cache = self.__dict__.setdefault("_lara_loads", {})
+        if repo not in cache:
+            out, files = defaultdict(list), [f for f in self.repo_files[repo] if f.endswith(".php")]
+
+            def target(at, text):
+                """base_path('routes/admin.php') · __DIR__ . '/admin.php' → 저장소의 파일"""
+                path = next((x for x in re.split(r"['\"]", text) if x.endswith(".php")), "").lstrip("./")
+                near = posixpath.join(posixpath.dirname(at), path)
+                return near if "__DIR__" in text and near in self.repo_files[repo] else next((f for f in files if path and (f == path or f.endswith("/" + path))), "")
+            for m in self.mounts:
+                if m["repo"] == repo and m["kind"] == "group_file" and (t := target(m["file"], m["target"])):
+                    out[t].append((m["file"], m["line"], m))
+            for (r, at), gs in self._mount_index()["group"].items():
+                for fn in self.funcs_in_file(r, at) if r == repo else ():
+                    for c in self._calls_by_caller.get(fn["id"], []):
+                        if c["kind"] == "include" and c["args"] and any(g["start"] <= c["line"] <= g["end"] for g in gs) and (t := target(at, c["args"][0]["text"])) and t != at:
+                            out[t].append((at, c["line"], {}))
+            cache[repo] = out
+        return cache[repo]
 
     def _java_const(self, repo: str, cls: str, expr: str, depth: int = 0) -> str:
         """경로 상수 풀기: ApiPaths.FILES / BASE + "/x" / "/a" """
@@ -1185,17 +1362,32 @@ class Graph:
         return n
 
     def _php_superglobal_methods(self) -> int:
-        """PHP 클래스 메서드가 $_GET/$_POST/$_REQUEST/$_COOKIE 를 직접 읽으면 요청 처리 코드 (프레임워크가 호출하는 lesson/controller)"""
+        """PHP 클래스 메서드가 $_GET/$_POST/$_REQUEST/$_COOKIE 를 직접 읽으면 요청 처리 코드 (프레임워크가 호출하는 lesson/controller).
+        비공개 메서드는 밖에서 바로 부를 수 없다: 같은 클래스에서 그것을 부르는 공개 메서드가 진입점이다"""
         n = 0
+
+        def doors(fid):
+            seen, out, stack = {fid}, [], [fid]
+            while stack:
+                for e in self.rev.get(stack.pop(), []):
+                    c = self.funcs.get(e["src"])
+                    if e["type"] == "call" and c and c["id"] not in seen and c.get("cls") == self.funcs[fid]["cls"] and c["repo"] == self.funcs[fid]["repo"]:
+                        seen.add(c["id"])
+                        (stack if c.get("visibility") in ("private", "protected") else out).append(c["id"])
+            return out
         for fid, fn in self.funcs.items():
             if fn["lang"] != "php" or fn.get("kind") == "file" or fid in self.entries or not fn.get("cls"):
                 continue
             if any(re.search(r"\$_(GET|POST|REQUEST|COOKIE|FILES)\b", a.get("text", ""))
                    for lst in (fn.get("assigns") or {}).values() for a in lst) or \
                     any(re.search(r"\$_(GET|POST|REQUEST|COOKIE|FILES)\b", c.get("code", "")) for c in (getattr(self, "_calls_by_caller", None) or {}).get(fid, [])):
-                self._add_entry(fid, "ANY", f"(요청 처리 메서드 {fn['cls']}.{fn['name']})", "php-method", fn["file"], fn["line"],
-                                f"{fn['cls']}::{fn['name']}", confidence="medium", note="슈퍼글로벌을 직접 읽는 메서드")
-                n += 1
+                up = doors(fid) if fn.get("visibility") in ("private", "protected") else []
+                for d in up or [fid]:
+                    if d not in self.entries:
+                        f = self.funcs[d]
+                        self._add_entry(d, "ANY", f"(요청 처리 메서드 {f['cls']}.{f['name']})", "php-method", f["file"], f["line"],
+                                        f"{f['cls']}::{f['name']}", confidence="medium", note="슈퍼글로벌을 읽는 비공개 메서드를 부르는 메서드" if up else "슈퍼글로벌을 직접 읽는 메서드")
+                        n += 1
         return n
 
     def _openapi_operation_entries(self) -> int:
@@ -1315,6 +1507,7 @@ class Graph:
                             kv["method"] = kv["requestMethod"]
                         d[b] = {**a, "name": b, "kv": kv}
             return d
+        routed = self.routed = Mounts(self)
         for fid, fn in self.funcs.items():
             c = classes_by_fid.get(fid)
             cannos = _expand(c["annotations"] if c else [])
@@ -1348,11 +1541,12 @@ class Graph:
                 if fid not in self.entries and c and fn["name"] in ("doGet", "doPost", "doPut", "doDelete", "service"):
                     if "HttpServlet" in [b for cc in self._chain_of(c) for b in cc["bases"]] \
                             or "WebServlet" in cannos:
-                        p = self._anno_paths(cannos.get("WebServlet"), fn["repo"], fn["cls"])[0] or "(web.xml 매핑 확인 필요)"
-                        self._add_entry(fid, fn["name"][2:].upper() or "ANY", p, "servlet", fn["file"], fn["line"],
-                                        f"{c['name']} extends HttpServlet", "medium" if "WebServlet" not in cannos else "high")
+                        for p in self._anno_paths(cannos.get("WebServlet"), fn["repo"], fn["cls"]):
+                            self._add_entry(fid, fn["name"][2:].upper() if fn["name"] != "service" else "ANY", p or "(web.xml 매핑 확인 필요)", "servlet", fn["file"], fn["line"],
+                                            f"{c['name']} extends HttpServlet", "medium" if "WebServlet" not in cannos else "high")
             elif lang == "python":
-                for a in fn["annotations"]:
+                azure = any(a["name"] == "route" for a in fn["annotations"]) and azurefn.uses(self.funcs.get(self.file_scope.get((fn["repo"], fn["file"])) or "") or {})
+                for a in fn["annotations"] if not azure else ():
                     p0 = str(a["args"][0]) if a["args"] else str(a["kv"].get("path", a["kv"].get("rule", "")))
                     if a["name"] in PY_ROUTE_DECOS and a.get("recv") and not (p0.startswith("/") or p0 == "") and \
                             re.match(r"^([A-Za-z_][\w.]*|f[\"'].*)$", p0) and \
@@ -1362,11 +1556,9 @@ class Graph:
                         method = PY_ROUTE_DECOS[a["name"]]
                         if a["name"] in ("route", "api_route") and a["kv"].get("methods"):
                             method = re.sub(r"[\[\]'\" ]", "", a["kv"]["methods"]).upper()
-                        prefixes, mws = self._router_prefix(fn["repo"], fn["file"], a["recv"].split(".")[-1])
-                        for pf in prefixes:
+                        for pf, mws, on in routed.ways(fn["repo"], fn["file"], a["recv"].split(".")[-1], a["line"]):
                             self._add_entry(fid, method, join_path(pf, p0) if p0 else (pf or "/"), "fastapi/flask",
-                                            fn["file"], a["line"], f"@{a['recv']}.{a['name']}({p0})" + (f"  [prefix {pf}]" if pf else ""),
-                                            note=("미들웨어: " + ", ".join(mws)) if mws else "")
+                                            fn["file"], a["line"], f"@{a['recv']}.{a['name']}({p0})" + (f"  [prefix {pf}]" if pf else ""), mws=mws, on=on)
                     if a["name"] == "api_view":
                         self._add_entry(fid, ",".join(a["args"]) or "ANY", "(urls.py 참조)", "drf", fn["file"],
                                         a["line"], "@api_view", "medium")
@@ -1386,7 +1578,7 @@ class Graph:
                     chain = [b for cc in self._chain_of(c) for b in cc["bases"]]
                     if ("CI_Controller" in chain or "MY_Controller" in chain) or \
                             ("/controllers/" in fn["file"].lower() and "Controller" in chain and
-                             not self._laravel_repo(fn["repo"])):
+                             not self._laravel_repo(fn["repo"], "php-router")):
                         self._add_entry(fid, "ANY", f"/{c['name'].lower()}/{fn['name']}", "codeigniter",
                                         fn["file"], fn["line"], f"class {c['name']} extends {chain[0] if chain else ''}",
                                         "medium", "규칙 기반 라우팅 (/컨트롤러/메서드), routes.php 재정의 확인 필요")
@@ -1399,34 +1591,39 @@ class Graph:
                     self._add_entry(fid, "ANY", path, "jsp-file", fn["file"], 1, "(JSP 페이지)", "medium",
                                     "웹 루트의 JSP 는 URL 로 직접 접근 가능")
         # 호출로 등록된 라우트 (Express, Laravel, Django)
+        handlers = self.handlers = Handlers(self)
         for r in self.repo_routes:
             fids = []
             conf = "high"
             r = dict(r)
-            mws_extra = []
+            if r["method"] == "USE" and (r["repo"], r["file"], r["line"]) in routed.hung:
+                continue                                     # app.use('/boats', makeBoats(db)): 처리 함수가 아니라 라우터를 달았다
             if r["framework"] in ("express", "fastify", "fastapi/flask"):
-                prefixes, mws_extra = self._router_prefix(r["repo"], r["file"], r.get("recv") or "")
+                ways = routed.ways(r["repo"], r["file"], r.get("recv") or "", r["line"])
+                r["mws"] = routed.real(r["repo"], r["file"], r["line"], r.get("middlewares") or [])
             elif r["framework"] == "django":
-                prefixes = self._django_prefix(r["repo"], r["file"])
+                ways = [(p, [], []) for p in self._django_prefix(r["repo"], r["file"])]
                 # re_path 정규식 → 경로 모양으로 (^tpl/(?P<name>\w+)$ → tpl/{name})
                 r["path"] = re.sub(r"\(\?P<(\w+)>[^)]*\)", lambda mm: "{" + mm.group(1) + "}", r["path"]).replace("^", "").replace("$", "")
             elif r["framework"] == "drf":
-                prefixes = self._drf_prefix(r["repo"], r["file"], r.get("recv") or "")
-            elif r["framework"] == "laravel":
-                lp, lmw, lctl = self._laravel_groups(r["repo"], r["file"], r["line"])
-                prefixes, mws_extra = [lp], lmw
+                ways = [(p, [], []) for p in self._drf_prefix(r["repo"], r["file"], r.get("recv") or "")]
+            elif r["framework"] in ("laravel", "php-router"):
+                got = self._laravel_ways(r["repo"], r["file"], r["line"])
+                ways, lctl, r["space"] = [(p, mws, []) for p, mws, _c, _s in got], got[0][2], got[0][3]
                 if lctl and not r.get("handler_cls") and r.get("handler_ref"):
-                    r["handler_cls"] = lctl
+                    r["handler_cls"], r["handler"] = lctl.split("\\")[-1], lctl
+            elif r.get("root"):
+                ways = [(p, self._mw_named(r["repo"], ms), []) for p, ms in self._held_ways(r["root"])]
             else:
-                prefixes = [""]
+                ways = [("", [], [])]
             if r.get("viewset") or r.get("as_view"):
-                self._class_routes(r, prefixes)
+                self._class_routes(r, ways)
                 continue
-            r["paths"] = [join_path(p, r["path"]) for p in prefixes]
-            if r.get("middlewares") or mws_extra:
-                r["middlewares"] = list(r.get("middlewares") or []) + mws_extra
-            if r.get("handler_id"):
-                fids = [r["handler_id"]]
+            exact = [] if r.get("handler_id") else handlers.find(r)[0]
+            if r.get("at"):
+                self._mw_named(r["repo"], [(x, r["at"]) for x in r["middlewares"]])
+            if r.get("handler_id") or exact:
+                fids = [r["handler_id"]] if r.get("handler_id") else exact
             elif r.get("factory") and r.get("handler_ref"):
                 fids = []
             elif r.get("handler_cls"):
@@ -1435,7 +1632,12 @@ class Graph:
                 if not fids and r["framework"] == "django":
                     for m in ("get", "post", "put", "delete", "patch", "dispatch"):
                         fids += self.methods.get((r["repo"], r["handler_cls"], m), [])
-            if not fids and r.get("handler_ref"):
+                if not fids:                                 # 물려받은 것
+                    fids = self.resolver.methods_of(self.classes.get((r["repo"], r["handler_cls"].split("\\")[-1].split("::")[-1]), []), r["handler_ref"])[:1]
+            if not fids and r.get("handler_ref") and r.get("handler_cls") and r["framework"] in ("rails", "laravel", "codeigniter"):
+                cls = r["handler_cls"].split("\\")[-1].split("::")[-1]           # 컨트롤러를 아는데 그 함수가 없다: 다른 컨트롤러의 같은 이름 함수에 붙이지 않는다
+                fids = [f for f in self.by_name.get((r["repo"], r["handler_ref"]), []) if (self.funcs[f].get("cls") or "").split("\\")[-1].split("::")[-1] == cls]
+            elif not fids and r.get("handler_ref"):
                 same = self.file_funcs.get((r["repo"], r["file"], r["handler_ref"]), [])
                 fids = same
                 if not fids and r.get("handler_qual"):
@@ -1444,16 +1646,19 @@ class Graph:
                         fids += self.file_funcs.get((rr, ff, r["handler_ref"]), [])
                         fids += [m for m in self.by_name.get((rr, r["handler_ref"]), []) if self.funcs[m]["file"] == ff]
                     fids = fids or self.methods.get((r["repo"], r["handler_qual"], r["handler_ref"]), [])
-                fids = fids or self.by_name.get((r["repo"], r["handler_ref"]), [])
+                fids = fids or ([] if self._library_handler(r) else self.by_name.get((r["repo"], r["handler_ref"]), []))
                 conf = "high" if same else ("medium" if len(fids) == 1 else "low")
             if r.get("factory"):
                 fids = [self._factory_returned(f) or f for f in fids]
             for fid in fids[:4]:
                 if fid in self.funcs:
-                    mw = r.get("middlewares") or []
-                    for p in r.get("paths") or [r["path"]]:
-                        self._add_entry(fid, r["method"], p, r["framework"], r["file"], r["line"], r["code"],
-                                        conf, ("미들웨어: " + ", ".join(mw)) if mw else "")
+                    verb = self._view_verbs(self.funcs[fid]) if r["framework"] == "django" and r["method"] == "ANY" else ""
+                    for p, mws, on in ways:
+                        self._add_entry(fid, verb or r["method"], join_path(p, r["path"]), r["framework"], r["file"], r["line"], r["code"], conf,
+                                        mws=(r.get("mws") or [(x, r["file"]) for x in r.get("middlewares") or []]) + mws, on=on)
+                    for x in (self.entries[fid], *(self.entries[fid].get("alts") or ())) if r.get("missed") else ():
+                        if (x["file"], x["line"]) == (r["file"], r["line"]):
+                            x["missed"] = r["missed"]
         self._java_inherited_entries(classes_by_fid)
         self._functional_routes()
         self._django_admin_entries()
@@ -1468,15 +1673,118 @@ class Graph:
     _VIEWSET_ACTIONS = [("list", "GET", ""), ("create", "POST", ""), ("retrieve", "GET", "/{pk}"), ("update", "PUT", "/{pk}"),
                         ("partial_update", "PATCH", "/{pk}"), ("destroy", "DELETE", "/{pk}")]
     _VIEW_VERBS = ("get", "post", "put", "patch", "delete", "head", "options")
+    # 메서드를 하나도 적지 않아도 도는 제네릭 뷰의 기본 동작: 이름 → (동사, ViewSet 의 주소 꼬리, 읽기·쓰기, 직접 적었으면 대신하는 메서드들)
+    _AUTO_ACTS = {"Retrieve": ("GET", "/{pk}", "read", ("retrieve", "get")), "Update": ("PUT", "/{pk}", "write", ("update", "put", "patch")),
+                  "Destroy": ("DELETE", "/{pk}", "write", ("destroy", "delete")), "List": ("GET", "", "read", ("list", "get")),
+                  "Create": ("POST", "", "write", ("create", "post"))}
+    _AUTO_VIEWS = {"ModelViewSet": tuple(_AUTO_ACTS), "ReadOnlyModelViewSet": ("Retrieve", "List"), "ListView": ("List",), "DetailView": ("Retrieve",),
+                   "CreateView": ("Create",), "UpdateView": ("Update",), "DeleteView": ("Destroy",)}
+    _AUTO_HOOKS = ("get_queryset", "get_object", "filter_queryset", "perform_create", "perform_update", "perform_destroy", "get_permissions", "get_serializer_class",
+                   "form_valid", "get_context_data", "check_object_permissions")
 
-    def _class_routes(self, r: dict, prefixes: list[str]) -> None:
+    def _auto_view(self, chain: list, mnames: dict) -> tuple[str, list]:
+        """제네릭 뷰(ListAPIView·ModelViewSet·장고 ListView …)가 물려받은 기본 동작을 대신하는 함수 하나.
+        클래스 본문의 속성 부분(queryset · model)이 곧 코드다. (함수 id, 기본 동작 이름들). 없으면 ("", [])"""
+        if not chain or not chain[0].get("end_line"):
+            return "", []
+        c, acts = chain[0], []
+        for b in [b.split(".")[-1] for cc in chain for b in cc["bases"]]:
+            acts += self._AUTO_VIEWS.get(b) or ([a for a in self._AUTO_ACTS if a in b] if b.endswith(("APIView", "ModelMixin")) else [])
+        acts = [a for a in self._AUTO_ACTS if a in acts and not any(m in mnames for m in self._AUTO_ACTS[a][3])]
+        src = self._view_source(chain)
+        hooks = [mnames[h] for h in self._AUTO_HOOKS if h in mnames]
+        if not acts or not (src or hooks):
+            return "", []
+        hooks += self._object_perms(chain, mnames) if {"Retrieve", "Update", "Destroy"} & set(acts) else []
+        first = min([self.funcs[m]["line"] for m in c["methods"] if m in self.funcs] + [c["end_line"] + 1])
+        ls = self._file_lines(c["repo"], c["file"]) or []
+        while first - 2 > c["line"] and (ls[first - 2].strip().startswith("@") or not ls[first - 2].strip()):
+            first -= 1
+        fid = f"{c['repo']}::{c['file']}::{c['name']}.<기본 동작>@{c['line']}"
+        if fid not in self.funcs:
+            self.funcs[fid] = {"id": fid, "repo": c["repo"], "file": c["file"], "lang": "python", "name": "<기본 동작>", "cls": c["name"], "line": c["line"],
+                               "end_line": max(c["line"], first - 1), "params": [], "kind": "method", "annotations": [], "param_types": {}, "param_annos": [],
+                               "assigns": {}, "local_types": {}, "has_body": True}
+            c["methods"].append(fid)
+            for h in hooks:
+                hf = self.funcs[h]
+                self._add_edge(fid, h, "call", call_idx=None, file=c["file"], line=c["line"], code=f"{hf['name']}(...)", confidence="high",
+                               reason="프레임워크가 기본 동작에서 부르는 메서드", repo=c["repo"], how="framework")
+            if src:
+                cc, key = src
+                text = cc["attrs"][key]
+                line = next((n for n, l in enumerate((self._file_lines(cc["repo"], cc["file"]) or [])[cc["line"] - 1:cc["end_line"]], cc["line"])
+                             if l.strip().startswith(key) and l.strip()[len(key):].lstrip().startswith("=")), cc["line"]) if cc is c else c["line"]
+                for op in dict.fromkeys(self._AUTO_ACTS[a][2] for a in acts):
+                    self._view_data(fid, op, text, line, f"{key} = {text}")
+        return fid, acts
+
+    @staticmethod
+    def _view_source(chain: list):
+        """제네릭 뷰가 다루는 모델이 적힌 속성: (클래스, queryset · model)"""
+        return next(((cc, k) for cc in chain for k in ("queryset", "model") if (cc.get("attrs") or {}).get(k, "None") != "None"), None)
+
+    def _view_data(self, fid: str, op: str, text: str, line: int, code: str) -> None:
+        """제네릭 뷰의 기본 동작이 하는 데이터 접근 (코드에는 부르는 글이 없다)"""
+        self._calls_by_caller[fid].append({"caller": fid, "name": "get" if op == "read" else "save", "recv": text.split(".")[0].split("(")[0].strip() + ".objects", "args": [],
+                                           "line": line, "code": code[:200], "kind": "call", "cid": ""})
+
+    def _object_perms(self, chain: list, mnames: dict) -> list:
+        """get_object() 가 부르는 권한 클래스의 has_object_permission 들"""
+        text = next((cc["attrs"]["permission_classes"] for cc in chain if (cc.get("attrs") or {}).get("permission_classes")), "")
+        if "get_permissions" in mnames:
+            text += " " + (self._fn_src(self.funcs[mnames["get_permissions"]]) or "")
+        return [m for n in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", text)) for m in self.methods.get((chain[0]["repo"], n, "has_object_permission"), [])[:1]]
+
+    def _inherited(self, chain: list, mnames: dict) -> None:
+        """self.get_object() · super().destroy(…): 프레임워크가 물려준 동작을 부르는 곳. 그 안에서 도는 우리 메서드(get_queryset · has_object_permission …)와 데이터 접근을 이어 준다"""
+        for n, cc in enumerate(chain):
+            up = {self.funcs[m]["name"] for x in chain[n + 1:] for m in x["methods"] if m in self.funcs}
+            for m in cc["methods"]:
+                if m in self._inherits or m not in self.funcs or self.funcs[m]["lang"] != "python":
+                    continue
+                self._inherits.add(m)
+                for c in list(self._calls_by_caller.get(m, [])):
+                    sup, op = (c["recv"] or "").startswith("super("), ""
+                    if c["name"] == "get_object" and (c["recv"] == "self" and "get_object" not in mnames or sup and "get_object" not in up):
+                        op, hooks = "read", [mnames[h] for h in ("get_queryset", "filter_queryset") if h in mnames] + self._object_perms(chain, mnames)
+                    elif c["name"] == "check_object_permissions" and c["recv"] == "self" and "check_object_permissions" not in mnames:
+                        op, hooks = "check", self._object_perms(chain, mnames)
+                    elif sup and c["name"] not in up:
+                        op = next((a[2] for a in self._AUTO_ACTS.values() if c["name"] in a[3]), "")
+                        hooks = [mnames[h] for h in self._AUTO_HOOKS if h in mnames] + self._object_perms(chain, mnames)
+                    src = self._view_source(chain) if op and op != "check" else None
+                    if not op or not (src or hooks):
+                        continue
+                    for h in hooks:
+                        if h != m:
+                            self._add_edge(m, h, "call", call_idx=None, file=cc["file"], line=c["line"], code=f"{self.funcs[h]['name']}(...)", confidence="high",
+                                           reason="프레임워크가 기본 동작에서 부르는 메서드", repo=cc["repo"], how="framework")
+                    if src:
+                        self._view_data(m, op, src[0]["attrs"][src[1]], c["line"], c["code"])
+
+    @staticmethod
+    def _view_verbs(fn: dict) -> str:
+        """장고 함수 뷰가 받는 메서드: @api_view(['GET', 'POST']) · @api_view() 는 GET · @require_POST · @require_http_methods(['PUT'])"""
+        for a in fn["annotations"]:
+            if a["name"] in ("require_GET", "require_POST", "require_safe"):
+                return "POST" if a["name"] == "require_POST" else "GET"
+            if a["name"] in ("api_view", "require_http_methods"):
+                said = " ".join(map(str, [*a["args"], *a["kv"].values()]))
+                return ",".join(v for v in ("GET", "POST", "PUT", "PATCH", "DELETE") if v in said) or ("GET" if a["name"] == "api_view" and not said.strip() else "")
+        return ""
+
+    def _class_routes(self, r: dict, ways: list) -> None:
         """DRF ViewSet / Django CBV / Flask MethodView → 클래스의 동작 메서드를 진입점으로"""
         cls = r.get("handler_cls")
         if not cls:
             return
         chain = self._class_chain(r["repo"], cls) or [c for c in self.classes_by_name.get(cls, [])[:1]]
         same = [c for c in self.classes_by_name.get(cls, []) if c["repo"] == r["repo"]]
-        if len(same) > 1:
+        exact = self.handlers.find(r)[1]
+        if exact:
+            chain = [exact[0]] + [x for b in exact[0]["bases"] for x in self._class_chain(exact[0]["repo"], b)]
+        elif len(same) > 1:
             # 같은 이름 클래스가 여럿: urls.py 의 모듈 한정자/임포트로 실제 클래스를 고른다
             # (wger: config/views/gym_config.GymConfigUpdateView vs gym/views/config.GymConfigUpdateView)
             pick = None
@@ -1498,19 +1806,13 @@ class Graph:
         for cc in chain:
             for m in cc["methods"]:
                 mnames.setdefault(self.funcs[m]["name"], m)
-        mw = r.get("middlewares") or []
-        base_cls = {b for cc in chain for b in cc["bases"]}
-        for p in prefixes:
-            full = join_path(p, r["path"])
+        self._inherited(chain, mnames)
+        for p, mws, _on in ways:
+            full, mws = join_path(p, r["path"]), [(x, r["file"]) for x in r.get("middlewares") or []] + mws
             if r.get("viewset"):
-                acts = list(self._VIEWSET_ACTIONS)
-                if any("ModelViewSet" in b or "GenericViewSet" in b or "Mixin" in b for b in base_cls) and \
-                        not any(a in mnames for a, _, _ in acts):
-                    acts = acts  # 기본 동작은 상위 클래스 (본문 없음) → 아래에서 클래스 대표 진입점으로
-                for act, meth, suf in acts:
+                for act, meth, suf in self._VIEWSET_ACTIONS:
                     if act in mnames:
-                        self._add_entry(mnames[act], meth, full + suf, "drf", r["file"], r["line"], r["code"], "high",
-                                        ("미들웨어: " + ", ".join(mw)) if mw else "")
+                        self._add_entry(mnames[act], meth, full + suf, "drf", r["file"], r["line"], r["code"], "high", mws=mws)
                 for nm, mid in mnames.items():
                     deco = next((a for a in self.funcs[mid]["annotations"] if a["name"] == "action"), None)
                     if deco:
@@ -1518,7 +1820,10 @@ class Graph:
                         up = deco["kv"].get("url_path") or nm
                         meth = re.sub(r"[\[\]'\" ]", "", str(deco["kv"].get("methods", "get"))).upper() or "GET"
                         self._add_entry(mid, meth, full + ("/{pk}" if detail else "") + "/" + up, "drf", r["file"], r["line"],
-                                        r["code"], "high")
+                                        r["code"], "high", mws=mws)
+                auto, acts = self._auto_view(chain, mnames)
+                for a in acts:                               # 적지 않은 기본 동작 (주소에 번호가 있는 것부터)
+                    self._add_entry(auto, self._AUTO_ACTS[a][0], full + self._AUTO_ACTS[a][1], "drf", r["file"], r["line"], r["code"], "high", mws=mws)
             else:
                 added = False
                 own = chain[0]["name"] if chain else cls
@@ -1529,20 +1834,22 @@ class Graph:
                 for v in use:
                     added = True
                     self._add_entry(mnames[v], v.upper() if v != "dispatch" else "ANY", full, r["framework"], r["file"],
-                                    r["line"], r["code"], "high", ("미들웨어: " + ", ".join(mw)) if mw else "")
+                                    r["line"], r["code"], "high", mws=mws)
                 cls = own
                 if not added and r["framework"] == "django":
                     # 제네릭 CBV(UpdateView 등)는 get/post 를 상속받는다 → 재정의된 훅 메서드를 대표 진입점으로
                     # (CVE-2026-40474 wger GymConfigUpdateView: get_object 만 재정의)
                     for v in ("form_valid", "get_object", "get_queryset", "get_context_data", "get_form", "delete", "get_success_url"):
                         if v in mnames and self.funcs[mnames[v]].get("cls") == cls:
-                            self._add_entry(mnames[v], "ANY", full, r["framework"], r["file"], r["line"], r["code"], "medium",
-                                            ("미들웨어: " + ", ".join(mw)) if mw else "")
+                            self._add_entry(mnames[v], "ANY", full, r["framework"], r["file"], r["line"], r["code"], "medium", mws=mws)
                             break
                     else:
+                        auto, acts = self._auto_view(chain, mnames)
+                        for a in acts:       # queryset · model 만 적은 제네릭 뷰
+                            self._add_entry(auto, self._AUTO_ACTS[a][0], full, r["framework"], r["file"], r["line"], r["code"], "high", mws=mws)
                         for v in verbs:      # 고유 메서드가 없으면 상속받은 동작 메서드
                             self._add_entry(mnames[v], v.upper() if v != "dispatch" else "ANY", full, r["framework"], r["file"],
-                                            r["line"], r["code"], "high", ("미들웨어: " + ", ".join(mw)) if mw else "")
+                                            r["line"], r["code"], "high", mws=mws)
 
     def _java_inherited_entries(self, classes_by_fid: dict) -> None:
         """인터페이스에 선언된 매핑 → 구현 클래스 메서드 / 상위 클래스의 매핑 → 하위 컨트롤러 prefix 로"""
@@ -1553,7 +1860,7 @@ class Graph:
             c = classes_by_fid.get(fid)
             if not c or not (c["kind"] == "interface" or not fn.get("has_body", True)):
                 continue
-            for impl in self.implementers.get(c["name"], []):
+            for impl in self.resolver.impls(c):
                 for mid in impl["methods"]:
                     mf = self.funcs.get(mid)
                     if mf and mf["name"] == fn["name"] and len(mf["params"]) == len(fn["params"]):
@@ -1652,6 +1959,8 @@ class Graph:
         """파일 위치/이름 규칙으로 정해지는 진입점: Next.js app/route.ts, pages/api, page.tsx(searchParams),
         서버리스(Lambda) handler, Symfony #[Route], fastify.route({...}), 모바일(Android Intent/딥링크, iOS URL/WebView 메시지)"""
         self._mobile_entries()
+        self._wrapped_next_handlers()
+        self._serverless_entries()
         for fid, fn in self.funcs.items():
             if fid in self.entries or fn["kind"] == "file":
                 continue
@@ -1675,7 +1984,7 @@ class Graph:
                     self._add_entry(fid, "GET", path, "nextjs-page", f, fn["line"], f"page ({f})", "medium")
                     continue
                 if fn["params"][:1] == ["event"] and re.search(r"(?i)(handler|lambda|function)", f + fn["name"]) and \
-                        fn["name"] in ("handler", "main", "run", "lambdaHandler") + tuple(n for n in [fn["name"]] if n.endswith("Handler")):
+                        (fn["name"] in ("handler", "main", "run", "lambdaHandler") or fn["name"].endswith("Handler")) and self._cloud_fn(fn):
                     self._add_entry(fid, "EVENT", f"(serverless) {f}#{fn['name']}", "lambda", f, fn["line"],
                                     f"{fn['name']}(event, ...)", "medium", "서버리스 함수: 트리거(API Gateway 등) 설정 확인 필요")
                     continue
@@ -1718,6 +2027,69 @@ class Graph:
             for hid in self.file_funcs.get((fn["repo"], fn["file"], hname), [])[:2] or self.by_name.get((fn["repo"], hname), [])[:1]:
                 self._add_entry(hid, (mm.group(1) if mm else "ANY").upper(), mu.group(1), "fastify", fn["file"], c["line"], c["code"])
 
+    def _cloud_fn(self, fn: dict) -> bool:
+        """클라우드가 부를 수 있는 함수인가: 무언가를 내보내는 파일의 바깥쪽 함수다. 다른 함수 안에 들었거나 화면 이벤트를 다루면(event.preventDefault()) 브라우저 코드다"""
+        inner = any(f["id"] != fn["id"] and f["kind"] not in ("file", "class") and f["line"] <= fn["line"] and f["end_line"] >= fn["end_line"] and
+                    f["end_line"] - f["line"] > fn["end_line"] - fn["line"] for f in self.funcs_in_file(fn["repo"], fn["file"]))
+        body = self._fn_src(fn)
+        return not inner and not any(w in body for w in ("preventDefault(", "stopPropagation(", "event.target", "event.currentTarget")) and \
+            any(ln.lstrip().startswith(("export ", "exports.", "module.exports")) for ln in self._file_lines(fn["repo"], fn["file"]) or [])
+
+    def _serverless_entries(self) -> None:
+        """배포 설정(AWS SAM · serverless.yml · function.json)에 적힌 함수: 어떤 주소로 열려 있고 그 길마다 인증이 있는지까지 안다"""
+        n = 0
+        for repo, xc in self.xconf.items():
+            for x in xc.get("serverless") or []:
+                fid = serverless.find(self, repo, x)
+                pre = f"/{azurefn.prefix(self, repo, x['file'])}/" if x.get("azure") else "/api/"          # host.json 이 정한 주소 앞부분
+                routes = [{"repo": repo, "file": x["file"], "kind": w["kind"], "path": re.sub("/+", "/", pre + w["path"][5:]) if x.get("azure") else w["path"], "target": x["name"], "wildcard": "*" in w["path"], "filters": ", ".join(w["auth"]),
+                           "auth": w["auth"], "anon": w["anon"], "ip": w["ip"], "line": w["line"], "methods": "" if w["method"] == "ANY" else w["method"]} for w in x["ways"]]
+                if serverless.whole_app(self, repo, x, fid):         # 앱을 통째로 올렸다: 길들은 그 앱의 모든 주소 앞에 놓인다
+                    self._sls_fronts.setdefault(repo, []).extend({**r, "path": "/**"} if r["kind"] == "aws-function-url" else r for r in routes)
+                    continue
+                if not fid or fid in self.entries and fid not in self._sls_ways:
+                    continue
+                fn = self.funcs[fid]
+                if not x["ways"]:                            # 큐·일정·파일 이벤트로만 돈다
+                    self._add_entry(fid, "EVENT", f"(serverless) {fn['file']}#{x['name']}", "message", x["file"], x["line"], f"{x['name']}: {', '.join(x['events'])[:120]}", "high",
+                                    "서버리스 함수: 주소로 부르는 길이 없다")
+                    continue
+                for r in routes:
+                    self._add_entry(fid, r["methods"] or "ANY", r["path"], "serverless", x["file"], r["line"], f"{x['name']} ← {r['kind']} {r['path']}", "high")
+                    self._sls_ways.setdefault(fid, []).append(r)
+                n += 1
+        if n:
+            print(f"[graph] 서버리스 배포 설정으로 주소를 알아낸 함수 {n}개")
+
+    def _wrapped_next_handlers(self) -> None:
+        """감싸서 내보낸 Next.js 핸들러: export const GET = withAuth(async (req) => …) · export default withAuth(handler).
+        안에 든 함수가 진입점이고, 감싼 이름들은 라우트 미들웨어와 같은 일을 한다"""
+        for fs in [f for f in self.funcs.values() if f["kind"] == "file" and f["lang"] in ("typescript", "tsx", "javascript")]:
+            f, repo = fs["file"], fs["repo"]
+            m = re.search(r"(?:^|/)app/(.*?)/?route\.(?:t|j)sx?$", f)
+            old = None if m else re.search(r"(?:^|/)pages/api/(.*?)\.(?:t|j)sx?$", f)
+            if not m and not old:
+                continue
+            if m:
+                path = "/" + re.sub(r"\(([^)]*)\)/?", "", m.group(1)).replace("[", "{").replace("]", "}")
+                todo = [(v, a.get("line") or 0, a.get("text") or "") for v in self._NEXT_VERBS for a in (fs.get("assigns") or {}).get(v, [])[:1]]
+            else:
+                path = "/api/" + re.sub(r"/?index$", "", old.group(1)).replace("[", "{").replace("]", "}")
+                todo = [("ANY", n, l.split("export default", 1)[1].strip()) for n, l in enumerate(self._file_lines(repo, f) or [], 1) if l.startswith("export default") and "(" in l and "function" not in l][:1]
+            for verb, line, text in todo:
+                names, rest = [], text.removeprefix("await ").strip()
+                while (head := rest.partition("("))[1] and head[0].replace(".", "").replace("_", "").replace("$", "").isalnum():
+                    names.append(head[0])
+                    rest = head[2].strip()
+                if not names:
+                    continue
+                word = re.split(r"[\s,()]", rest, maxsplit=1)[0]
+                inner = [x["id"] for x in self.funcs_in_file(repo, f) if x["kind"] != "file" and x["name"] == word and word.isidentifier()] or \
+                    sorted((x["id"] for x in self.funcs_in_file(repo, f) if x["kind"] == "anon" and line <= x["line"] <= line + 4),
+                           key=lambda i: self.funcs[i]["line"] - self.funcs[i]["end_line"])
+                if inner:
+                    self._add_entry(inner[0], verb, path, "nextjs", f, line, f"export {'const ' + verb + ' =' if m else 'default'} {names[0]}(…) ({f})", "high", "미들웨어: " + ", ".join(names))
+
     def _functional_routes(self) -> None:
         """WebFlux RouterFunctions: route(GET("/x"), h::m) / .GET("/x", h::m)"""
         verbs = {"GET", "POST", "PUT", "DELETE", "PATCH"}
@@ -1738,10 +2110,10 @@ class Graph:
             for mid in self.by_name.get((fn["repo"], mm.group(2)), [])[:3]:
                 self._add_entry(mid, meth, path, "webflux", fn["file"], c["line"], c["code"], "high")
 
-    def _laravel_repo(self, repo: str) -> bool:
+    def _laravel_repo(self, repo: str, also: str = "") -> bool:
         if not hasattr(self, "_laravel_repos"):
-            self._laravel_repos = {r["repo"] for r in self.repo_routes if r["framework"] == "laravel"}
-        return repo in self._laravel_repos
+            self._laravel_repos = {(r["repo"], r["framework"]) for r in self.repo_routes if r["framework"] in ("laravel", "php-router")}
+        return (repo, "laravel") in self._laravel_repos or (repo, also) in self._laravel_repos
 
     def _php_file_entry(self, fid: str, fn: dict) -> None:
         """레거시 PHP: 파일 최상위 코드가 있으면 URL로 직접 접근 가능한 진입점으로 본다."""
@@ -1853,7 +2225,8 @@ class Graph:
             for v in _alias_variants(host.split(".")[0]):
                 target_repos |= self.alias_to_repo.get(v, set())
         cands = []
-        for fid, e in self.entries.items():
+        for e in self.registrations():
+            fid = e["fid"]
             if e["repo"] == exclude_repo or e["framework"] in ("php-file", "jsp-file", "message"):
                 continue
             es = _path_segments(e["path"])
@@ -1870,7 +2243,7 @@ class Graph:
         if not cands:
             return [], "", ""
         best = max(s for _, s in cands)
-        cands = [(f, s) for f, s in cands if s == best]
+        cands = [(f, best) for f in dict.fromkeys(f for f, s in cands if s == best)]
         if target_repos:
             hc = [f for f, _ in cands if self.entries[f]["repo"] in target_repos]
             if hc:
@@ -1934,7 +2307,105 @@ class Graph:
         print(f"[graph] 서비스 간 HTTP 엣지 {n}개")
 
     # ------------------------------------------------------------- 외부 노출
+    def _compose(self) -> dict:
+        """(compose 파일이 든 저장소, 서비스 이름) → [(저장소, 폴더)]. compose 의 이름은 그 파일 안에서만 통한다"""
+        if self._compose_at is None:
+            self._compose_at = defaultdict(list)
+            repos = sorted(self.aliases, key=len, reverse=True)
+            for d in self.deploy_env:
+                if d["kind"] != "compose":
+                    continue
+                here = d["repo"] + "/" + d["file"].rpartition("/")[0]
+                b = d.get("build") or ""
+                at = os.path.normpath(f"{here}/{b}").replace("\\", "/") if b and "$" not in b and "://" not in b else ""
+                to = next(((x, at[len(x):].strip("/")) for x in repos if at == x or at.startswith(x + "/") or x == "."), None) if at else None
+                if to is None:                               # 이미지 이름이 저장소 이름과 같은 것
+                    to = next(((x, "") for i in d.get("images") or [] for v in [_norm_alias(i)] for x in sorted(self.alias_to_repo.get(v, ()))), None)
+                for nm in d.get("names") or [d["workload"]] if to else ():
+                    self._compose_at[(d["repo"], nm)].append(to)
+        return self._compose_at
+
+    def _mod_names(self, repo: str) -> dict:
+        """저장소 하나에 서비스가 여럿일 때: 모듈 폴더 → 그 서비스를 부르는 이름들"""
+        if repo not in self._modn:
+            sv, got = services(self), {}
+            dirs = {sv.near(repo, e.get("file") or self.funcs[fid]["file"]) for fid, e in self.entries.items() if e["repo"] == repo}
+            for d in dirs if len(dirs) > 1 else ():
+                top, base = repo.rsplit("/", 1)[-1], d.rpartition("/")[2]
+                names = {base, f"{top}-{base}"} if d else {top}
+                try:
+                    pkg = json.loads("\n".join(self._file_lines(repo, f"{d}/package.json".lstrip("/")) or ["{}"]))
+                    names.add(str(pkg.get("name") or base).split("/")[-1] if isinstance(pkg, dict) else base)
+                except ValueError:
+                    pass
+                for f in ("application.yml", "application.yaml", "bootstrap.yml"):
+                    t = "\n".join(self._file_lines(repo, f"{d}/src/main/resources/{f}".lstrip("/")) or [])
+                    for doc in load_yaml_docs(t) if "application" in t else ():
+                        nm = ((expand_dotted(doc).get("spring") or {}).get("application") or {}).get("name") if isinstance(doc, dict) and isinstance(expand_dotted(doc).get("spring"), dict) else None
+                        names |= {str(nm)} if isinstance(nm, str) else set()
+                got[d] = {v for n in names for v in _alias_variants(n) if v}
+            self._modn[repo] = got
+        return self._modn[repo]
+
+    def _route_mods(self, r: dict, repo: str) -> set:
+        """이 라우트가 가리키는 모듈 폴더들. 모르면 빈 묶음 (저장소 전체로 본다)"""
+        k = (id(r), repo)
+        if k not in self._rmods:
+            mods, out = self._mod_names(repo), set()
+            if mods:
+                hosts = self._route_hosts(r)
+                out = {d for h in hosts for x, d in self._compose().get((r["repo"], h), ()) if x == repo and d in mods}
+                if not out:
+                    names = {h.split(".")[0] for h in hosts}
+                    names |= {i for d in self.deploy_env if d["workload"] in names for i in d.get("images") or []}
+                    vs = {v for n in names for v in _alias_variants(n)}
+                    out = {d for d, have in mods.items() if have & vs}
+            self._rmods[k] = out
+        return self._rmods[k]
+
+    @staticmethod
+    def _route_hosts(r: dict) -> list:
+        """이 라우트가 넘기는 서버 이름들 (포트는 뗀다)"""
+        to = [h for h in (r.get("upstream") or "").split(",") if h] + [re.sub(r"^\w+://", "", r.get("target", "")).split("/")[0]]
+        return [h if h.startswith("[") else h.split(":")[0] for h in to]
+
+    def _route_near(self, r: dict) -> set:
+        """그 자리에서만 통하는 이름으로 가리킨 앱: localhost · app 같은 두루 쓰는 이름 · PHP 폴더"""
+        hosts, out = self._route_hosts(r), set()
+        if r["repo"] in self._entry_repos and r["repo"] not in self._gateway_repos and any(h in _LOCAL_HOST or _norm_alias(h) in _PLAIN_HOST for h in hosts):
+            sv = services(self)
+            if len({sv.near(r["repo"], e.get("file") or self.funcs[fid]["file"]) for fid, e in self.entries.items() if e["repo"] == r["repo"]}) == 1:
+                out.add(r["repo"])                           # 앱이 하나뿐인 저장소의 프록시 설정
+        if not out and str(r.get("directive", "")).startswith("fastcgi"):
+            for seg in reversed([x for x in (r.get("root") or "").split("/") if x]):
+                got = {x for v in [_norm_alias(seg)] if len(v) > 3 for x in self.alias_to_repo.get(v, ()) if x in self._entry_repos}
+                if got:
+                    return got
+        return out
+
+    def _named_in(self, repo: str, file: str, name: str) -> bool:
+        """이 파일의 어느 함수에서든 인자나 변수로 나오는 이름인가"""
+        return any(name in (f.get("params") or ()) or name in (f.get("assigns") or ()) or name in (f.get("local_types") or ()) for f in self.funcs_in_file(repo, file))
+
+    def _library_handler(self, r: dict) -> bool:
+        """처리 함수가 저장소에 없는 패키지의 것인가: swaggerUi.setup(…) 은 저장소에 setup 이라는 함수가 있어도 상관없다"""
+        top, name = self.funcs.get(self.file_scope.get((r["repo"], r["file"])) or "") or {}, r.get("handler_qual") or r["handler_ref"]
+        if top.get("lang") not in FOLLOW:
+            return False
+        imp = (top.get("imports") or {}).get(name)
+        if imp and imp.get("mod"):
+            return self.resolver._foreign(imp["mod"])
+        return top["lang"] != "python" and bool(r.get("handler_qual")) and name != "this" and not (      # 이 파일 어디에도 없는 이름: 문서에 실으려고 잘라 둔 조각이다
+            self._named_in(r["repo"], r["file"], name) or self.classes.get((r["repo"], name)))
+
     def _route_target_repos(self, r: dict) -> set[str]:
+        if not hasattr(self, "_entry_repos"):
+            self._entry_repos = {e["repo"] for e in self.entries.values()}
+            self._gateway_repos = {x for x, v in self.inventory.items() if v.get("role") in ("gateway", "proxy")} | \
+                {x["repo"] for x in self.edge_routes if x["kind"] in ("spring-cloud-gateway", "zuul", "kong")}
+        near = {x for h in self._route_hosts(r) for x, _d in self._compose().get((r["repo"], h), ()) if x in self._entry_repos or x in self._gateway_repos and x != r["repo"]}
+        if near:
+            return near
         hosts = []
         if r.get("upstream"):
             hosts += [h.split(":")[0] for h in r["upstream"].split(",")]
@@ -1942,15 +2413,25 @@ class Graph:
         t = re.sub(r"^\w+://", "", t)
         hostport = t.split("/")[0].lower()
         hosts.append(re.split(r"[:/]", t)[0])
-        out = set(self.manual_alias.get(hostport, set())) | set(self.manual_alias.get(hosts[-1].lower(), set()))
+        fixed = set(self.manual_alias.get(hostport, set())) | set(self.manual_alias.get(hosts[-1].lower(), set()))
+        out = set()
         for h in hosts:
             h = h.replace(".svc.cluster.local", "").split(".")[0]
             for v in _alias_variants(h):
                 out |= self.alias_to_repo.get(v, set())
+        if not out:                                          # 저장소 하나에 든 여러 서비스 가운데 하나의 이름
+            vs = {v for h in hosts for v in _alias_variants(h.split(".")[0]) if len(v) > 2}
+            out = {x for x in self._entry_repos if any(have & vs for have in self._mod_names(x).values())}
+        if not out and not fixed:
+            out = self._route_near(r)
+        apps = out & self._entry_repos
+        if len(apps) > 1:                                    # 이름이 같은 서비스가 다른 묶음에도 있으면 이 설정과 같은 묶음(폴더)의 것이다
+            here = r["repo"].split("/")[:-1]
+            near = {x: len(os.path.commonprefix([x.split("/")[:-1], here])) for x in apps}
+            out = (out - apps) | {x for x in apps if near[x] == max(near.values())}
+        out |= fixed
         if r["kind"].startswith("k8s-") and not out:
             # 서비스 레포 안의 Ingress 가 자기 자신을 가리키는 경우만 (인프라 레포의 Ingress 는 미확인으로 남긴다)
-            if not hasattr(self, "_entry_repos"):
-                self._entry_repos = {e["repo"] for e in self.entries.values()}
             if r["repo"] in self._entry_repos:
                 out.add(r["repo"])
         return out
@@ -1959,8 +2440,17 @@ class Graph:
     def _route_base(r: dict) -> tuple[str, bool, str]:
         """(백엔드가 받는 경로 prefix, 와일드카드 여부, 변환 설명)"""
         p = r["path"] or "/"
+        if r["kind"] in ("apache", "traefik"):
+            if r["match"] == "~":
+                return "/", True, f"정규식 주소 {p}"
+            b = r.get("base")
+            return (p if b is None else b), r["match"] != "Exact", "" if b in (None, p) else f"앞부분 치환 {p} → {b}"
         cut = re.split(r"\*|\{[^}]*\*\}|\(|\.\*|\$", p, maxsplit=1)[0]
-        wildcard = cut != p or r["kind"] in ("nginx", "k8s-ingress", "kong") or r["kind"].startswith("k8s-service")
+        wildcard = cut != p or r["kind"] in ("nginx", "k8s-ingress", "k8s-httproute", "kong") or r["kind"].startswith("k8s-service")
+        if r["kind"] == "nginx" and r.get("match") in ("~", "~*"):
+            return "/", True, f"정규식 주소 {p}"
+        if r["kind"] == "nginx" and r.get("match") == "=":
+            wildcard = False
         note = ""
         filters = r.get("filters", "") or ""
         m = re.search(r"StripPrefix=(\d+)", filters)
@@ -1989,21 +2479,75 @@ class Graph:
             note = "Zuul 기본 stripPrefix"
         return cut or "/", wildcard, note
 
+    def context_path(self, repo: str, file: str) -> str:
+        """이 파일이 든 서비스의 기본 주소 (server.servlet.context-path). 없으면 "" """
+        lst = self.context_paths.get(repo)
+        if not lst:
+            return ""
+        sv = services(self)
+        return next((v for f, v in lst if sv.near(repo, f) == sv.near(repo, file)), None) or next((v for f, v in lst if sv.same(repo, f, file)), "")
+
+    def _free_tail(self, fid: str) -> bool:
+        """주소의 마지막 값이 아무 글자나 되는가 (숫자만 받으면 .csv 같은 꼬리를 붙일 수 없다)"""
+        fn, seg = self.funcs[fid], (_path_segments(self.entries[fid]["path"]) or [""])[-1]
+        name = "".join(ch if ch.isalnum() or ch == "_" else " " for ch in seg).split()
+        types = fn.get("param_types") or {}
+        t = next((str(types[n]).lower() for n in name if n in types), "")
+        return bool(name) and _is_var_seg(seg) and "int" not in seg.replace(name[-1], "") and not any(w in t for w in ("int", "long", "uuid", "decimal", "float", "double", "number", "date"))
+
+    def _route_hit(self, r: dict, meth: str, path: str, free: bool = False):
+        """라우트 r 이 서비스의 이 주소로 요청을 보내는가 → (넘길 때의 앞부분, 바꾸는 방법, 바깥에서 부르는 주소) | None"""
+        if id(r) not in self._bases:
+            self._bases[id(r)] = self._route_base(r)
+        base, wildcard, note = self._bases[id(r)]
+        if r.get("match") not in ("~", "~*"):                # 정규식 location 은 주소를 그대로 넘긴다
+            bs, es = _path_segments(base), _path_segments(path)
+            if not (len(es) >= len(bs) if wildcard else len(es) == len(bs)) or not all(_seg_match(a, b) for a, b in zip(bs, es)):
+                return None
+        outer = outer_path(r, base, path)
+        if r.get("srv") and not served(r, self._rivals[tuple(map(str, r["srv"]))], outer, meth, free):
+            return None
+        return base, note, outer
+
+    def front_routes(self, repo: str, outer: str, method: str) -> list:
+        """이 게이트웨이의 앞에 놓인 프록시가 이 주소를 넘기는 길 [(라우트, 더 바깥의 주소)]"""
+        out = []
+        for r in self._routes_by_target.get(repo, []):
+            hit = self._route_hit(r, method, outer) if r["kind"] in _FRONT_KINDS else None
+            if hit:
+                out.append((r, hit[2]))
+        return out
+
+    def _sls_matches(self, e: dict, paths: list) -> list:
+        """함수 하나로 통째로 올린 앱: 배포 설정의 길 가운데 이 주소를 맡는 것 (API Gateway 는 더 자세히 적은 주소가 이긴다)"""
+        best = {}
+        for r in self._sls_fronts.get(e["repo"], []):
+            hit = next((h for m, p in paths if p.startswith("/") and (not r["methods"] or {"ANY", *r["methods"].split(",")} & set((m or "ANY").upper().split(","))) and (h := self._route_hit(r, m or "", p))), None)
+            if hit and len(r["path"]) > len(best.get(r["kind"], ({"path": ""},))[0]["path"]) and services(self).same(e["repo"], r["file"], e["file"]):
+                best[r["kind"]] = (r, hit)
+        return [{"route": r, "backend_prefix": h[0], "transform": h[1], "via": "", "outer": h[2]} for r, h in best.values()]
+
     def compute_exposure(self) -> None:
         gateway_repos = {r for r, v in self.inventory.items() if v.get("role") in ("gateway", "proxy")}
         gateway_repos |= {r["repo"] for r in self.edge_routes if r["kind"] in ("spring-cloud-gateway", "zuul", "kong")}
         # 게이트웨이 자체가 외부에 노출되는 근거
         gw_exposed: dict[str, list[dict]] = defaultdict(list)
         for r in self.edge_routes:
-            if r["kind"] in ("nginx", "k8s-ingress", "kong") or r["kind"].startswith("k8s-service"):
+            if r["kind"] in _FRONT_KINDS or r["kind"].startswith("k8s-service"):
                 for tr in self._route_target_repos(r):
                     if tr in gateway_repos:
                         gw_exposed[tr].append(r)
         routes_by_target: dict[str, list[dict]] = defaultdict(list)
         import difflib
         all_aliases = sorted({a for s in self.aliases.values() for a in s})
+        by_registry = defaultdict(set)                         # 게이트웨이 설정 파일 → 서비스 등록소의 이름(lb://)으로 부르는 레포들
         for r in self.edge_routes:
-            trs = self._route_target_repos(r)
+            if r["kind"] == "spring-cloud-gateway" and str(r.get("target", "")).startswith("lb:") and not r.get("discovery"):
+                by_registry[r["repo"]] |= self._route_target_repos(r)
+        for r in self.edge_routes:
+            trs = by_registry.get(r["repo"], set()) if r.get("discovery") else self._route_target_repos(r)
+            if not trs and r.get("discovery"):
+                continue
             if not trs:
                 host = re.split(r"[:/]", re.sub(r"^\w+://", "", r.get("target", "")))[0]
                 reason = ("IP 주소라 서비스 이름으로 매칭 불가" if re.match(r"^\d+\.\d+\.\d+\.\d+$", host) else
@@ -2017,33 +2561,50 @@ class Graph:
             for tr in trs:
                 if tr == r["repo"] and r["kind"] in ("spring-cloud-gateway", "zuul"):
                     continue
+                if r.get("discovery"):                       # 저절로 생기는 길은 서비스마다 하나: /<서비스 이름>/**
+                    sid = str(self.configs.get(tr, {}).get("spring.application.name") or tr.split("/")[-1])
+                    r = {**r, "path": f"/{sid}/**", "target": f"lb://{sid}"}
                 routes_by_target[tr].append(r)
         if self.unmatched_routes:
             print(f"[graph] 대상 레포를 못 찾은 라우트 {len(self.unmatched_routes)}개 → unmatched_routes.csv / aliases.yml 로 지정 가능")
+        self._rivals: dict[tuple, list[dict]] = defaultdict(list)      # 같은 서버에서 주소를 서로 겨루는 라우트들
+        for r in self.edge_routes:
+            if r.get("srv"):
+                self._rivals[tuple(map(str, r["srv"]))].append(r)
+        self._routes_by_target, self._bases = routes_by_target, {}
+        # 앞단 하나가 여러 레포를 맡는 묶음 (그 앞단에 안 적힌 레포는 내부용이다). 제 앞에 둔 프록시나 어디로 보내는지 모르는 설정은 다른 레포에 대해 말해 주는 것이 없다
+        fronted = {x.split("/")[0] if "/" in x else "" for tr, rs in routes_by_target.items() for r in rs if r["repo"] != tr for x in (tr, r["repo"])}
         for fid, e in self.entries.items():
             repo = e["repo"]
-            matches = []
-            cand_paths = [e["path"]] + [p for _m, p in e.get("alt_paths", [])]
-            for r in routes_by_target.get(repo, []):
-                base, wildcard, note = self._route_base(r)
-                bs = _path_segments(base)
-                ok = False
-                for cp in cand_paths:
-                    es = _path_segments(cp)
-                    if wildcard:
-                        ok = len(es) >= len(bs) and all(_seg_match(a, b) for a, b in zip(bs, es))
-                    else:
-                        ok = len(es) == len(bs) and all(_seg_match(a, b) for a, b in zip(bs, es))
-                    if ok:
-                        break
-                if not ok:
-                    continue
-                via = ""
-                if r["repo"] in gateway_repos and r["kind"] in ("spring-cloud-gateway", "zuul", "kong"):
-                    ex = gw_exposed.get(r["repo"])
-                    via = (f"게이트웨이 노출 근거: {ex[0]['kind']} {ex[0]['path']} ({ex[0]['repo']}/{ex[0]['file']})"
-                           if ex else "게이트웨이 자체의 외부 노출 설정은 못 찾음 (외부 노출로 가정)")
-                matches.append({"route": r, "backend_prefix": base, "transform": note, "via": via})
+            ctx = self.context_path(repo, e.get("file") or self.funcs[fid]["file"]) if e["framework"] in ("spring", "webflux", "spring-xml", "jaxrs", "servlet") else ""
+            cand_paths = [(m, ctx + p if ctx and p.startswith("/") else p) for m, p in [(e["method"], e["path"])] + list(e.get("alt_paths", []))]
+            free = self._free_tail(fid) if any(r["kind"] == "nginx" for r in routes_by_target.get(repo, [])) else False
+            mod = services(self).near(repo, e.get("file") or self.funcs[fid]["file"]) if routes_by_target.get(repo) and self._mod_names(repo) else None
+
+            def coming(paths):
+                """이 주소들 가운데 하나로 들어오는 바깥 길"""
+                got, loose = [{"route": r, "backend_prefix": "", "transform": "", "via": "", "outer": r["path"]} for r in self._sls_ways.get(fid, [])], []
+                if repo in self._sls_fronts and fid not in self._sls_ways and e["framework"] not in ("message", "lambda", "android", "ios"):
+                    got += self._sls_matches(e, paths)
+                for r in routes_by_target.get(repo, []):
+                    if mod is not None and (ms := self._route_mods(r, repo)) and mod not in ms:
+                        continue                             # 같은 저장소의 다른 서비스로 가는 길
+                    hit, by = next(((h, p) for m, p in paths if (h := self._route_hit(r, m or "", p, free))), (None, ""))
+                    if not hit:
+                        continue
+                    base, note, outer = hit
+                    via = ""
+                    if r["repo"] in gateway_repos and r["kind"] in ("spring-cloud-gateway", "zuul", "kong"):
+                        ex = gw_exposed.get(r["repo"])
+                        via = (f"게이트웨이 노출 근거: {ex[0]['kind']} {ex[0]['path']} ({ex[0]['repo']}/{ex[0]['file']})"
+                               if ex else "게이트웨이 자체의 외부 노출 설정은 못 찾음 (외부 노출로 가정)")
+                    got.append({"route": r, "backend_prefix": base, "transform": note, "via": via, "outer": outer})
+                    if any(a != b and not _is_var_seg(a) for a, b in zip(_path_segments(base), _path_segments(by))):
+                        loose.append(got[-1])
+                return [m for m in got if not any(m is x for x in loose)] if loose and len(loose) < len(got) else got
+            matches = coming(cand_paths)
+            if e.get("alts") and matches:
+                self.addr_ways[fid] = {cp: coming([mp]) for cp, mp in zip([(e["method"], e["path"])] + list(e["alt_paths"]), cand_paths)}
             fe_callers = [x for x in self.rev.get(fid, []) if x["type"] == "http" and x.get("frontend")]
             if matches:
                 status = "EXTERNAL"
@@ -2062,10 +2623,11 @@ class Graph:
                     (self.role(repo) not in ("library", "infra", "ci", "database", "scripts", "config", "static", "docs") or
                      # 라이브러리로 분류됐어도 웹 프레임워크 라우트가 있으면 앱일 가능성이 크다 (의존성 파일 감지 누락 대비)
                      self.role(repo) == "library" and e["framework"] not in ("message", "lambda", "cli", "android", "ios")) \
-                    and not any(r for r in self.edge_routes):
-                status = "UNKNOWN"      # 분석 대상에 라우팅 설정(게이트웨이/nginx/Ingress)이 전혀 없음
+                    and (repo.split("/")[0] if "/" in repo else "") not in fronted:
+                status = "UNKNOWN"      # 이 묶음에는 여러 서비스를 맡는 라우팅 설정(게이트웨이/nginx/Ingress)이 없음
             else:
                 status = "INTERNAL"
+            self.ways[fid] = matches
             self.exposure[fid] = {"status": status, "matches": matches[:5], "frontend_callers": fe_callers[:3],
                                   "service_has_routes": bool(routes_by_target.get(repo))}
         cnt = defaultdict(int)
@@ -2185,6 +2747,7 @@ class Graph:
     def find_sinks(self) -> None:
         self._c_format_wrapper_calls()
         self.dropped = []      # 후보에서 빠진 sink (단계·사유와 함께 dropped.jsonl 로 보관)
+        bodies = Bodies(self)
         seen_line: set = set()
         file_code: dict = {}
         # PHP define("ALGO", "aes-128-cbc") 상수 → 값 문맥에 풀어 넣기
@@ -2286,6 +2849,9 @@ class Graph:
                 if r["cat"] == "SSRF" and args and all(self._FIXED_HOST.match(a.get("text", "")) for a in args):
                     sev, cat2 = "low", "REQ_PATH"
                     detail += " · 호스트 고정 (경로/쿼리만 조작 가능: 내부 API 경로 조작)"
+                if cat2 == "XSS" and (why := bodies.plain(fn, call, args)):
+                    self.dropped.append(self._drop_rec({"repo": fn["repo"], "file": fn["file"], "line": call["line"], "rule": r["id"], "cat": cat2, "sev": sev, "code": call["code"]}, "sink", why))
+                    continue
                 k = (fn["id"], call["line"], cat2)
                 if k in seen_line:
                     # 같은 줄을 가져온 규칙(cq-/sg-)이 먼저 차지했으면 내장 규칙으로 교체 (내장 규칙이 문맥 판정이 더 정확)
@@ -7119,6 +7685,7 @@ class Graph:
             print(f"[graph] 출력 파라미터 복사로 이어지는 값 {n}건 연결")
 
     def build(self) -> "Graph":
+        failed = len(FAULTS)
         self._calls_by_caller = defaultdict(list)
         for c in self.calls:
             self._calls_by_caller[c["caller"]].append(c)
@@ -7128,6 +7695,7 @@ class Graph:
         from ..review import store as RV
         RV.apply_corrections(self)
         L.add_procedures(self)
+        self.link_sql_map()
         self.link_mybatis()
         L.link_procedures(self)
         L.mybatis_annotations(self)
@@ -7141,6 +7709,8 @@ class Graph:
         detect_auth(self)
         self.find_sinks()
         L.compute_systems(self)
+        if bad := FAULTS[min(failed, len(FAULTS)):]:
+            print(f"[graph] 판정을 돕는 함수가 {len(bad)}번 실패해 그 자리는 '모름' 으로 두었습니다: {bad[0][:300]}")
         return self
 
 

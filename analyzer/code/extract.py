@@ -22,6 +22,7 @@ import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
 from ..common import to_utf8
+from .pathrules import texts_of
 
 _LANGS = {
     "java": Language(tree_sitter_java.language()),
@@ -227,6 +228,11 @@ def _t(node: Node | None, src: bytes) -> str:
     return src[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
 
 
+def flat(s: str) -> str:
+    """여러 줄에 걸친 체인을 한 줄로: ESAPI ↵ .encoder() ↵ .x → ESAPI.encoder().x"""
+    return "".join(x.strip() for x in s.split("\n")) if "\n" in s else s
+
+
 def _strip_quotes(s: str) -> str:
     s = s.strip()
     m = re.match(r"^[rRbBuU]{1,2}(?=[\"'])", s)      # 파이썬 r"..." / b'...'
@@ -251,9 +257,11 @@ class FileExtractor:
         self.routes: list[dict] = []
         self.mounts: list[dict] = []     # 라우터 prefix 선언 / 마운트 / 그룹 (graph 에서 전체 경로 계산)
         self._router_vars: set[str] = set()
+        self._js_tables: dict = {}       # 맨 위에 적은 배열 (라우트 표)
         self._source_re = SOURCE_PATTERNS.get(self.family) or SOURCE_PATTERNS["java"]
         self._fn_stack: list[dict] = []
         self._cls_stack: list[dict] = []
+        self._cs_own: list[set] = []                         # C#: 지금 읽는 클래스들의 속성 이름
         self._pending_decorators: list[dict] = []
         self._ctl: list[int] = []
         self._state_setters: dict[str, str] = {}
@@ -347,8 +355,12 @@ class FileExtractor:
             if fnode is not None and fnode.type in ("attribute", "member_expression"):
                 nm = fnode.child_by_field_name("attribute") or fnode.child_by_field_name("property")
                 return _t(nm, self.src), [(fnode.child_by_field_name("object"), "recv"), (args, "args")]
+            if fnode is not None and fnode.type in ("call", "call_expression"):
+                return "(…)", [(fnode, "recv"), (args, "args")]      # make(q)() — 돌려받은 함수를 바로 부른다
             return _t(fnode, self.src).split(".")[-1], [(args, "args")]
         if ty == "function_call_expression":
+            if f("function") is not None and f("function").type.endswith("call_expression"):
+                return "(…)", [(f("function"), "recv"), (f("arguments"), "args")]
             return _t(f("function"), self.src).split("\\")[-1], [(f("arguments"), "args")]
         if ty in ("member_call_expression", "nullsafe_member_call_expression", "scoped_call_expression"):
             return _t(f("name"), self.src), [(f("object") or f("scope"), "recv"), (f("arguments"), "args")]
@@ -358,10 +370,36 @@ class FileExtractor:
                 return "cast:" + t, [(f("value"), "args")]
         return "", []
 
+    # 여럿 가운데 하나를 고르는 식. 고르는 데 쓴 조건은 값으로 나오지 않는다: n ? "yes" : "no"
+    _CHOOSE = {"ternary_expression": "condition", "conditional_expression": "condition", "conditional": "condition", "if_expression": "condition", "when_expression": "",
+               "when_entry": "condition", "switch_expression": "condition", "match_expression": "condition", "match_conditional_expression": "conditional_expressions"}
+    _BINDS = ("named_expression", "assignment_expression", "assignment", "variable_declaration", "declaration_pattern", "type_pattern", "record_pattern", "recursive_pattern",
+              "var_pattern", "let_condition", "is_pattern_expression")
+
+    def _asked(self, n: Node) -> list[Node]:
+        """고르는 식에서 묻기만 하는 부분. 조건에서 이름을 붙여 갈래에서 쓰면(when (val r = f(q)) · (m := match(q))) 값이 이어지므로 남긴다"""
+        if n.type == "conditional_expression" and self.family == "python":
+            out = n.named_children[1:2] if len(n.named_children) == 3 else []
+        elif n.type == "when_expression":
+            out = [c for c in n.children if c.type == "when_subject"]
+        elif n.type == "switch_expression" and self.family == "csharp":
+            out = n.named_children[:1]
+        elif n.type == "conditional_expression" and self.family == "php" and n.child_by_field_name("body") is None:
+            out = []                                         # $a ?: "x" 는 $a 가 그대로 값이 된다
+        else:
+            out = n.children_by_field_name(self._CHOOSE[n.type])
+        todo, left = ([n] if n.type == "switch_expression" else list(out)), 400
+        while todo and left:
+            x, left = todo.pop(), left - 1
+            if x.type in self._BINDS:
+                return []
+            todo.extend(x.named_children)
+        return out
+
     def analyze_expr(self, node: Node | None) -> dict:
         """표현식에서 참조 식별자, 외부입력 여부, 리터럴 여부를 계산.
 
-        calls: 표현식 안의 호출마다 그 호출이 '직접' 감싸는 식별자 (sanitizer 판정용)
+        calls: 표현식 안의 호출마다 그 호출이 '직접' 감싸는 식별자 (sanitizer 판정용). up = 이 호출을 감싼 호출의 번호, src = 직접 감싸는 외부입력, cid = 소스 안 위치
         free : 어떤 호출에도 감싸이지 않은 식별자
         """
         if node is None:
@@ -371,6 +409,7 @@ class FileExtractor:
         free: list[str] = []
         calls: list[dict] = []
         stack: list[tuple[Node, int | None]] = [(node, None)]
+        asked: list[Node] = []
 
         def add(name: str, owner):
             idents.append(name)
@@ -381,6 +420,10 @@ class FileExtractor:
             if n is None:
                 continue
             ty = n.type
+            if ty in self._CHOOSE and (hide := self._asked(n)):
+                asked += hide
+                stack.extend((c, owner) for c in n.children if c not in hide)
+                continue
             if self.family in ("go", "csharp", "ruby", "c") and self._expr_more(n, add, owner, stack):
                 continue
             if ty in ("navigation_suffix", "value_argument_label", "user_type", "type_arguments", "type_annotation",
@@ -455,8 +498,13 @@ class FileExtractor:
             if cname:
                 idx = len(calls)
                 recv_node = next((c for c, k in parts if k in ("recv", "pkg") and c is not None), None)
-                calls.append({"name": cname, "recv": _t(recv_node, self.src)[:80] if recv_node is not None else "",
-                              "idents": [], "text": _t(n, self.src)[:200]})
+                recv = flat(_t(recv_node, self.src))[:80] if recv_node is not None else ""
+                calls.append({"name": cname, "recv": recv, "idents": [], "text": _t(n, self.src)[:200], "up": owner, "cid": self.cid(n)})
+                if not recv and self.family == "python" and (imp := (self._fn_stack[0].get("imports") or {}).get(cname) if self._fn_stack else None):
+                    calls[-1]["mod"] = imp.get("mod") or ""  # from shlex import quote → quote(x) 는 shlex.quote(x)
+                if cname == "compact" and self.family == "php":
+                    for x in re.findall(r"['\"](\w+)['\"]", _t(n, self.src)):          # compact('name') = ['name' => $name]
+                        add(x, idx)
                 # 호출 대상 이름 자체는 데이터가 아니므로 제외 (수신자와 인자는 이 호출 소유, 패키지 수신자는 제외)
                 for c, _k in parts:
                     if c is not None and _k != "pkg":
@@ -481,11 +529,10 @@ class FileExtractor:
                 pseudo = "()" + c["name"]
                 idents.append(pseudo)
                 c["idents"] = [pseudo]
-        calls = [c for c in calls if c["idents"] or self._source_re.search(c["text"])][:16]
         # 외부 입력 패턴은 문자열 '내용' 을 뺀 코드에서만 찾는다 ("request.args 가 없습니다" 같은 메시지 오탐 방지)
         code_txt = text
-        if "\"" in text or "'" in text or "`" in text:
-            spans = []
+        if asked or "\"" in text or "'" in text or "`" in text:
+            spans = [(x.start_byte - node.start_byte, x.end_byte - node.start_byte) for x in asked]
             st2 = [node]
             while st2:
                 x = st2.pop()
@@ -498,9 +545,36 @@ class FileExtractor:
                 for a0, a1 in spans:
                     b[a0:a1] = b" " * (a1 - a0)
                 code_txt = b.decode("utf-8", errors="replace")
-        sources = [m.group(0) for m in self._source_re.finditer(code_txt)]
-        return {"text": text[:TEXT_LIMIT], "idents": idents, "literal": not idents and not sources,
-                "sources": sorted(set(sources)), "calls": calls, "free": free}
+        found, loose = list(self._source_re.finditer(code_txt)), set()
+        spans = [tuple(map(int, c["cid"].split(":"))) for c in calls] if found else []
+        for m in found if calls else ():
+            a = node.start_byte + len(code_txt[:m.start()].encode("utf-8", errors="replace"))
+            own = [i for i, (x, y) in enumerate(spans) if x <= a < y]
+            if own:                                          # 가장 안쪽 호출의 것이다
+                calls[min(own, key=lambda i: spans[i][1] - spans[i][0])].setdefault("src", []).append(m.group(0))
+            else:
+                loose.add(m.group(0))
+        out = {"text": text[:TEXT_LIMIT], "idents": idents, "literal": not idents and not found,
+               "sources": sorted({m.group(0) for m in found}), "calls": self._nested(calls), "free": free}
+        if loose:
+            out["free_src"] = sorted(loose)                  # 호출 밖에 그대로 적힌 외부입력 (호출이 섞인 식에서만)
+        return out
+
+    @staticmethod
+    def _nested(calls: list) -> list:
+        """식별자나 외부입력이 있는 호출과 그것을 감싼 호출만 남기고 번호를 다시 매긴다 (감싼 호출은 늘 앞에 있다)"""
+        keep = [bool(c["idents"] or c.get("src")) for c in calls]
+        for i in range(len(calls) - 1, -1, -1):
+            if keep[i] and calls[i]["up"] is not None:
+                keep[calls[i]["up"]] = True
+        no, out = {}, []
+        for i, c in enumerate(calls):
+            if keep[i] and len(out) < 24:
+                no[i], up = len(out), c.pop("up")
+                if up is not None:
+                    c["up"] = no[up]
+                out.append(c)
+        return out
 
     def _local_upper(self) -> set:
         """현재 함수에서 대입된 대문자 이름 (RESPONSE = "" 같은 지역 변수)"""
@@ -585,7 +659,7 @@ class FileExtractor:
         # 체인 호출: 수신자가 다른 호출의 결과인 경우 그 호출을 가리킨다 (a.getB().doC())
         _, parts = self._call_name(node)
         rn = self._unwrap(next((c for c, k in parts if k == "recv" and c is not None), None))
-        if name in _RECV_SINK_NAMES and rn is not None and recv:
+        if (name in _RECV_SINK_NAMES or self.family == "csharp" and len(recv) < 200) and rn is not None and recv:
             call["recv_arg"] = self.analyze_expr(rn)
         if rn is not None and rn.type in self._CALL_TYPES:
             call["recv_cid"] = self.cid(rn)
@@ -639,7 +713,7 @@ class FileExtractor:
                     value = tn if d else an
         info = self.analyze_expr(value) if value is not None else {"idents": [], "sources": [], "text": "", "calls": [], "free": []}
         entry = {"idents": info["idents"], "sources": info["sources"], "line": line, "text": info["text"][:150],
-                 "calls": info["calls"], "free": info["free"]}
+                 "calls": info["calls"], "free": info["free"], **({"free_src": info["free_src"]} if info.get("free_src") else {})}
         vn = self._unwrap(value)
         if vn is not None and vn.type in self._CALL_TYPES:
             entry["from_cid"] = self.cid(vn)   # x = repo.find(id) → x 의 타입은 find 의 반환 타입
@@ -656,6 +730,7 @@ class FileExtractor:
             if all(b is not None and self._unwrap(b) is not None and self._unwrap(b).type in self._LIT_TYPES and
                    not any(c.type in ("interpolation", "template_substitution") for c in self._unwrap(b).children) for b in br):
                 entry["idents"], entry["free"], entry["sources"], entry["calls"] = [], [], [], []
+                entry.pop("free_src", None)
         if vn is not None and vn.type == "subscript" and self.family == "python":
             obj = vn.child_by_field_name("value")
             if obj is not None and re.match(r"^[A-Z_]{2,}$", _t(obj, self.src)):
@@ -974,7 +1049,9 @@ class FileExtractor:
         path, meth, fw = None, None, ""
         if name in self._JL_VERBS and argv and argv[0].type == "string_literal" and \
                 re.match(r"^(app|javalin|server|router|routes|api|r|)$|^Spark$|^spark\.Spark$", recv):
-            path, meth, fw = _strip_quotes(_t(argv[0], self.src)), self._JL_VERBS[name], "javalin" if recv else "sparkjava"
+            path, meth, fw = _strip_quotes(_t(argv[0], self.src)), self._JL_VERBS[name], "javalin" if recv or b"io.javalin" in self.src else "sparkjava"
+        elif name in self._JL_VERBS and argv[0] is lam and recv in ("", "ApiBuilder") and b"io.javalin" in self.src:            # path("{id}", () -> { get(ctx -> …) })
+            path, meth, fw = "/", self._JL_VERBS[name], "javalin"
         elif name in ("handler", "blockingHandler", "respond") and obj is not None and obj.type == "method_invocation":
             on = _t(obj.child_by_field_name("name"), self.src)
             oa = obj.child_by_field_name("arguments")
@@ -982,24 +1059,22 @@ class FileExtractor:
             if on in self._JL_VERBS or on == "route":
                 path = _strip_quotes(_t(oargs[0], self.src)) if oargs and oargs[0].type == "string_literal" else "/"
                 meth, fw = self._JL_VERBS.get(on, "ANY"), "vertx"
-        elif name in ("before", "after") and argv and argv[0].type == "string_literal":
-            # 경로 필터: before("/priv/*", ctx -> { 세션 검사 })  → 같은 파일 라우트의 미들웨어로 기록
-            body = _t(lam, self.src)
-            if re.search(r"(?i)session|user|token|auth|login", body) and re.search(r"(?i)401|403|unauthori|halt|throw|redirect", body):
-                self._mount(kind="prefix_mw", prefix=_strip_quotes(_t(argv[0], self.src)), middlewares=[f"auth_filter({name})"],
-                            line=node.start_point[0] + 1)
-            self.visit_children(node, self.visit_java)
-            return True
-        if path is None:
+        gate = name in ("before", "beforeMatched") and (b"javalin" in self.src or b"import spark." in self.src or b"import static spark." in self.src)       # before("/priv/*", ctx -> { 세션 검사 }): everywhere.py 가 돌려 본다
+        if path is None and not gate:
             return False
         params = []
         pnode = lam.child_by_field_name("parameters")
         if pnode is not None:
             params = [x for x in re.findall(r"[A-Za-z_]\w*", _t(pnode, self.src)) if x not in ("final",)]
-        fn = self.new_function(f"route_{meth}_{path}", lam, params, kind="anon")
+        fn = self.new_function("<before>" if gate else f"route_{meth}_{path}", lam, params, kind="anon")
         self._fn_stack.append(fn)
         self.visit_children(lam, self.visit_java)
         self._fn_stack.pop()
+        if gate:
+            for a in argv:
+                if a.start_byte != lam.start_byte:
+                    self.visit_java(a)
+            return True
         line = node.start_point[0] + 1
         # Javalin app.get("/x", ctx -> …, Role.USER) — 라우트 역할 (accessManager/beforeMatched 가 검사)
         roles = [_t(a, self.src) for a in argv[argv.index(lam) + 1:]] if lam in argv else []
@@ -1016,6 +1091,25 @@ class FileExtractor:
         if obj is not None:
             self.visit_java(obj)
         return True
+
+    def _java_field_fn(self, name: str, lam: Node) -> None:
+        """필드에 담은 람다: static Route fetchAll = (req, res) -> { … }"""
+        ps = lam.child_by_field_name("parameters")
+        params, types = [], {}
+        for p in [ps] if ps is not None and ps.type == "identifier" else ps.named_children if ps is not None else ():
+            nm = p if p.type == "identifier" else p.child_by_field_name("name")
+            if nm is not None:
+                params.append(_t(nm, self.src))
+                if p.type == "formal_parameter":
+                    types[params[-1]] = self._java_type(p.child_by_field_name("type"))
+        fn, body = self.new_function(name, lam, params, kind="method", param_types=types), lam.child_by_field_name("body")
+        self._fn_stack.append(fn)
+        if body is not None and body.type != "block":
+            self.add_assign("<return>", body, body.start_point[0] + 1)
+            self.visit_java(body)
+        elif body is not None:
+            self.visit_children(body, self.visit_java)
+        self._fn_stack.pop()
 
     def _java_annotations(self, modifiers: Node | None) -> list[dict]:
         annos = []
@@ -1048,8 +1142,22 @@ class FileExtractor:
         t = re.sub(r"<.*>", "", t).replace("[]", "").strip()
         return t.split(".")[-1]
 
+    def _java_type(self, node: Node | None) -> str:
+        """적힌 타입의 짧은 이름. java.io.InputStream s 처럼 전체 경로로 적었으면 그 경로를 파일 정보에 남긴다"""
+        t = _t(node, self.src)
+        full = t.split("<", 1)[0].replace("[]", "").strip()
+        if "." in full and full[:1].islower():
+            self._fn_stack[0].setdefault("full_types", {})[full.rsplit(".", 1)[-1]] = full
+        return self._simple_type(t)
+
     def visit_java(self, node: Node):
         ty = node.type
+        tp = node.child_by_field_name("type_parameters")
+        for c in tp.named_children if tp is not None else ():
+            names = self._fn_stack[0].setdefault("tvars", [])
+            nm = _t(next((x for x in c.named_children if x.type in ("type_identifier", "identifier")), None), self.src)
+            if len(nm) > 1 and nm not in names:
+                names.append(nm)
         if ty in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration",
                   "annotation_type_declaration"):
             name = _t(node.child_by_field_name("name"), self.src)
@@ -1068,6 +1176,12 @@ class FileExtractor:
             cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
                    "kind": "annotation" if ty == "annotation_type_declaration" else ty.split("_")[0], "bases": bases,
                    "fields": {}, "field_annos": {}, "annotations": self._java_annotations(mods), "methods": []}
+            for p in node.child_by_field_name("parameters").named_children if ty == "record_declaration" and node.child_by_field_name("parameters") is not None else ():
+                if p.type == "formal_parameter" and p.child_by_field_name("name") is not None:                    # record PostEdit(Long id, String title)
+                    f = _t(p.child_by_field_name("name"), self.src)
+                    cls["fields"][f] = self._java_type(p.child_by_field_name("type"))
+                    if annos := self._java_annotations(next((c for c in p.children if c.type == "modifiers"), None)):
+                        cls["field_annos"][f] = annos
             self.classes.append(cls)
             self._cls_stack.append(cls)
             body = node.child_by_field_name("body")
@@ -1076,7 +1190,7 @@ class FileExtractor:
             self._cls_stack.pop()
             return
         if ty in ("field_declaration", "constant_declaration") and self._cls_stack:
-            ftype = self._simple_type(_t(node.child_by_field_name("type"), self.src))
+            ftype = self._java_type(node.child_by_field_name("type"))
             mods = next((c for c in node.children if c.type == "modifiers"), None)
             annos = self._java_annotations(mods)
             for d in node.children:
@@ -1090,6 +1204,10 @@ class FileExtractor:
                                                         "field_access") and ftype in ("String", ""):
                         # 경로 상수 등 (static final String BASE = "/api"; PATH = BASE + "/x")
                         self._cls_stack[-1].setdefault("consts", {})[fname] = _t(val, self.src)[:300]
+                    if val is not None and val.type == "lambda_expression":
+                        self._java_field_fn(fname, val)
+                    elif val is not None and val.type == "object_creation_expression" and any(c.type == "class_body" for c in val.children):
+                        self.visit_java(val)
             return
         if ty in ("method_declaration", "constructor_declaration"):
             name = _t(node.child_by_field_name("name"), self.src)
@@ -1106,7 +1224,7 @@ class FileExtractor:
                         pname = _t(pn, self.src)
                         params.append(pname)
                         _pt = _t(p.child_by_field_name("type"), self.src)
-                        ptypes[pname] = self._simple_type(_pt) + ("[]" if "[]" in _pt or p.type == "spread_parameter" else "")
+                        ptypes[pname] = self._java_type(p.child_by_field_name("type")) + ("[]" if "[]" in _pt or p.type == "spread_parameter" else "")
                         pm = next((c for c in p.children if c.type == "modifiers"), None)
                         pannos.append([a["name"] for a in self._java_annotations(pm)])
             fn = self.new_function(name, node, params, kind="method", annotations=self._java_annotations(mods),
@@ -1135,7 +1253,7 @@ class FileExtractor:
                     call["mref"] = True
             return
         if ty == "local_variable_declaration":
-            vtype = self._simple_type(_t(node.child_by_field_name("type"), self.src))
+            vtype = self._java_type(node.child_by_field_name("type"))
             for d in node.children:
                 if d.type == "variable_declarator":
                     self.add_assign(_t(d.child_by_field_name("name"), self.src), d.child_by_field_name("value"),
@@ -1162,7 +1280,7 @@ class FileExtractor:
             if self._java_lambda_route(node):
                 return
         elif ty == "object_creation_expression":
-            tname = self._simple_type(_t(node.child_by_field_name("type"), self.src))
+            tname = self._java_type(node.child_by_field_name("type"))
             args = node.child_by_field_name("arguments")
             self.add_call(node, tname, "new", list(args.named_children) if args is not None else [], kind="new")
             body = next((c for c in node.children if c.type == "class_body"), None)
@@ -1240,7 +1358,7 @@ class FileExtractor:
             bases = [_t(b, self.src).split(".")[-1] for b in sup.named_children] if sup is not None else []
             cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
                    "kind": "class", "bases": bases, "fields": {}, "field_annos": {}, "annotations": decos,
-                   "methods": []}
+                   "methods": [], "end_line": node.end_point[0] + 1}
             self.classes.append(cls)
             self._cls_stack.append(cls)
             fn_stack_backup = self._fn_stack
@@ -1279,6 +1397,10 @@ class FileExtractor:
                 self.visit_children(body, self.visit_python)
             self._fn_stack.pop()
             return
+        if ty == "assignment" and node.child_by_field_name("type") is not None and self._cls_stack and len(self._fn_stack) == 1:
+            f = _t(node.child_by_field_name("left"), self.src)
+            if f.isidentifier():                             # class OrderIn(BaseModel): order_id: int
+                self._cls_stack[-1].setdefault("shape", {})[f] = _t(node.child_by_field_name("type"), self.src)[:80]
         if ty == "assignment":
             _lft = node.child_by_field_name("left")
             _rgt = node.child_by_field_name("right")
@@ -1405,11 +1527,11 @@ class FileExtractor:
             h, wrappers = self._unwrap_handler(handler)
             self.routes.append({"framework": "django", "method": "ANY", "path": prefix,
                                 "handler_ref": h.split(".")[-1].replace(".as_view()", "").replace("()", ""),
-                                "handler_cls": h.split(".")[-2] if h.count(".") >= 1 else "",
+                                "handler_cls": h.split(".")[-2] if h.count(".") >= 1 else "", "handler": h.split(".as_view(")[0].split("(")[0],
                                 "middlewares": wrappers, "as_view": ".as_view(" in h or "View" in h,
                                 "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
             return
-        if call["name"] in ("add_url_rule", "add_api_route", "add_route", "api_route") and args and args[0]["literal"]:
+        if call["name"] in ("add_url_rule", "add_api_route", "add_route", "api_route") and args and args[0]["literal"] and _strip_quotes(args[0]["text"]) not in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "*"):
             view = next((a for a in args if a.get("name") in ("view_func", "endpoint", "handler")), None)
             if view is None and len(args) >= 2:
                 view = args[2] if call["name"] == "add_url_rule" and len(args) >= 3 else args[1]
@@ -1426,7 +1548,7 @@ class FileExtractor:
             self.routes.append({"framework": "fastapi/flask", "method": re.sub(r"[\[\]'\" ]", "", meth).upper() or "ANY",
                                 "path": _strip_quotes(args[0]["text"]),
                                 "handler_ref": "" if cls else h.split(".")[-1], "handler_cls": cls.group(1).split(".")[-1] if cls else "",
-                                "as_view": bool(cls), "recv": call["recv"], "file": self.rel, "line": call["line"],
+                                "handler": cls.group(1) if cls else h, "as_view": bool(cls), "recv": call["recv"], "file": self.rel, "line": call["line"],
                                 "code": call["code"], "repo": self.repo})
             return
         if call["name"] == "add_resource" and len(args) >= 2 and not args[0]["literal"] and \
@@ -1436,7 +1558,7 @@ class FileExtractor:
             for a in args[1:]:
                 if a["literal"] and not a.get("name") and _strip_quotes(a["text"]).startswith("/"):
                     self.routes.append({"framework": "flask", "method": "ANY", "path": _strip_quotes(a["text"]),
-                                        "handler_ref": "", "handler_cls": args[0]["text"].split(".")[-1], "as_view": True,
+                                        "handler_ref": "", "handler_cls": args[0]["text"].split(".")[-1], "as_view": True, "handler": args[0]["text"],
                                         "recv": call["recv"], "file": self.rel, "line": call["line"], "code": call["code"],
                                         "repo": self.repo})
             return
@@ -1452,12 +1574,12 @@ class FileExtractor:
             is_cls = bool(re.fullmatch(r"[A-Z]\w*", last)) and not h.startswith("self.")
             self.routes.append({"framework": "starlette", "method": re.sub(r"[\[\]'\" ]", "", meth).upper() or ("WS" if call["name"] == "WebSocketRoute" else "GET"),
                                 "path": _strip_quotes(args[0]["text"]), "handler_ref": "" if is_cls else last,
-                                "handler_cls": last if is_cls else "", "as_view": is_cls, "recv": call["recv"],
+                                "handler_cls": last if is_cls else "", "as_view": is_cls, "recv": call["recv"], "handler": h,
                                 "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
             return
         if call["name"] == "register" and len(args) >= 2 and args[0]["literal"] and re.search(r"(?i)router", call["recv"]):
             self.routes.append({"framework": "drf", "method": "VIEWSET", "path": "/" + _strip_quotes(args[0]["text"]).strip("^/"),
-                                "handler_ref": "", "handler_cls": args[1]["text"].split(".")[-1], "viewset": True,
+                                "handler_ref": "", "handler_cls": args[1]["text"].split(".")[-1], "viewset": True, "handler": args[1]["text"],
                                 "recv": call["recv"], "file": self.rel, "line": call["line"], "code": call["code"],
                                 "repo": self.repo})
 
@@ -1472,7 +1594,7 @@ class FileExtractor:
                 pfx, target = args[0]["text"], args[1]["text"]
             deps = next((a["text"] for a in args if a.get("name") == "dependencies"), "")
             self._mount(kind="mount", var=call["recv"], target=target, prefix=_strip_quotes(pfx), line=call["line"],
-                        deps=deps[:200])
+                        deps=deps[:200], sub=call["name"] == "mount")
 
     # ==================================================================== JS
     def _js_params(self, plist: Node | None) -> tuple[list[str], dict, list[list[str]]]:
@@ -1530,15 +1652,62 @@ class FileExtractor:
             # TS 생성자 파라미터 프로퍼티 (private readonly svc: UserService)
             for p, t in ptypes.items():
                 self._cls_stack[-1]["fields"][p] = t
+            self._js_router_typed({"this." + p: t for p, t in ptypes.items()})
+        self._js_router_typed(ptypes)
         self._fn_stack.append(fn)
         body = node.child_by_field_name("body")
         if body is not None:
             if body.type in ("statement_block",):
                 self.visit_children(body, self.visit_js)
             else:
+                self.add_assign("<return>", body, body.start_point[0] + 1)      # (n) => n + 1
                 self.visit_js(body)
         self._fn_stack.pop()
         return fn
+
+    def _js_object(self, name: str, obj: Node | None) -> None:
+        """맨 위의 객체가 담은 것: { user: require('./user'), order: new Order(), mail } → 가져다 쓰는 파일에서 따라갈 수 있게"""
+        if obj is None or obj.type != "object" or len(self._fn_stack) != 1:
+            return
+        out = {}
+        for c in obj.named_children[:200]:
+            if c.type == "shorthand_property_identifier":
+                out[_t(c, self.src)] = _t(c, self.src)
+            elif c.type == "pair":
+                v = c.child_by_field_name("value")
+                if v is not None and v.type in ("identifier", "new_expression", "call_expression"):
+                    out[_strip_quotes(_t(c.child_by_field_name("key"), self.src))] = _t(v, self.src)[:120]
+        if out:
+            self._fn_stack[0].setdefault("objs", {})[name] = out
+
+    def _js_export(self, node: Node) -> None:
+        """이 파일이 무엇을 내보내는가: export default X · export { a as b } · export { a } from './c' · export * from './d'"""
+        top = self._fn_stack[0]
+        val, src = node.child_by_field_name("value"), node.child_by_field_name("source")
+        if val is not None:
+            top["default"] = {"text": _t(val, self.src)[:150], "line": node.start_point[0] + 1}
+            self._js_object("default", val)
+        elif any(c.type == "default" for c in node.children):          # export default class X {} · export default function f() {}
+            made = node.child_by_field_name("declaration") or node
+            top["default"] = {"text": _t(made.child_by_field_name("name"), self.src) or _t(made, self.src)[:150], "line": node.start_point[0] + 1}
+        mod = _strip_quotes(_t(src, self.src)) if src is not None else ""
+        clause = next((c for c in node.children if c.type in ("export_clause", "namespace_export")), None)
+        if clause is None:
+            if mod:
+                top.setdefault("export_all", []).append(mod)
+        elif clause.type == "namespace_export":
+            top.setdefault("reexports", {})[_t(clause.named_children[-1], self.src)] = {"mod": mod, "name": "*"}
+        else:
+            for s in clause.named_children:
+                if s.type == "export_specifier":
+                    nm = _t(s.child_by_field_name("name"), self.src)
+                    al = _t(s.child_by_field_name("alias"), self.src) or nm
+                    if mod:
+                        top.setdefault("reexports", {})[al] = {"mod": mod, "name": nm}
+                    elif al == "default":
+                        top["default"] = {"text": nm, "line": node.start_point[0] + 1}
+                    elif al != nm:
+                        top.setdefault("exports", {})[al] = nm
 
     def visit_js(self, node: Node):
         ty = node.type
@@ -1546,6 +1715,7 @@ class FileExtractor:
             decos = [self._js_decorator(c) for c in node.children if c.type == "decorator"]
             if decos:
                 self._pending_decorators = decos
+            self._js_export(node)
             self.visit_children(node, self.visit_js)
             return
         if ty in ("class_declaration", "class", "abstract_class_declaration"):
@@ -1580,8 +1750,12 @@ class FileExtractor:
                         if val is not None and val.type in ("arrow_function", "function_expression", "function"):
                             self._js_function(val, fname, "method", pending)
                         else:
+                            self._js_router_decl("this." + fname, val, c)
                             if tnode is not None:
                                 cls["fields"][fname] = _t(tnode, self.src).lstrip(":").strip().split("<")[0]
+                                self._js_router_typed({"this." + fname: cls["fields"][fname]})
+                            elif self._js_new_type(val):     # private ctl = new DockController()
+                                cls["fields"][fname] = self._js_new_type(val)
                             fd = pending + [self._js_decorator(x) for x in c.children if x.type == "decorator"]
                             if fd:
                                 cls["field_annos"][fname] = fd
@@ -1607,13 +1781,10 @@ class FileExtractor:
                 self._cls_stack = saved
                 return
             if val is not None and name_node is not None and name_node.type == "identifier":
-                vt = _t(val, self.src)
-                if re.match(r"^(express\.)?Router\(|^express\(\)|^new\s+(Koa)?Router\(|^fastify\(|^Fastify\(|^new\s+Koa\(|"
-                            r"^new\s+Hono\(|^polka\(|^restify\.createServer\(|^new\s+Elysia\(|^Router\(\)", vt):
-                    self._router_vars.add(_t(name_node, self.src))
-                    m = re.search(r"prefix\s*:\s*['\"`]([^'\"`]*)['\"`]", vt)
-                    self._mount(kind="decl", var=_t(name_node, self.src), prefix=m.group(1) if m else "",
-                                line=node.start_point[0] + 1, ctor=vt.split("(")[0][:30])
+                self._js_object(_t(name_node, self.src), val)
+                self._js_router_decl(_t(name_node, self.src), val, node)
+                if val.type == "array" and len(self._fn_stack) == 1:
+                    self._js_tables[_t(name_node, self.src)] = val
             if name_node is not None and name_node.type == "array_pattern" and val is not None and \
                     re.match(r"^(React\.)?(useState|useReducer|useRecoilState|useAtom|signal|ref|reactive)\b", _t(val, self.src)):
                 nms = [_t(x, self.src) for x in name_node.named_children if x.type in ("identifier", "shorthand_property_identifier_pattern")]
@@ -1646,6 +1817,8 @@ class FileExtractor:
                 self._js_function(right, lt.split(".")[-1], "function")
                 self._cls_stack = saved
                 return
+            self._js_object(lt, right)
+            self._js_router_decl(lt, right, node)
             if left is not None and left.type in ("object_pattern", "array_pattern"):
                 for nm in self._js_pattern_names(left):
                     self.add_assign(nm, right, node.start_point[0] + 1)
@@ -1705,7 +1878,11 @@ class FileExtractor:
             parent_call = node.parent.parent if node.parent is not None and node.parent.type == "arguments" else None
             label = "<anon>"
             if parent_call is not None and parent_call.type == "call_expression":
-                label = f"<callback:{_t(parent_call.child_by_field_name('function'), self.src)[:40]}>"
+                to = parent_call.child_by_field_name("function")
+                said = _t(to, self.src)
+                if to is not None and to.type == "member_expression" and (len(said) > 40 or "\n" in said):             # router.get('/', f).post('/', g) 의 g → router.post
+                    said = f"{self._js_chain_top(to).split(chr(10))[0][:24]}.{_t(to.child_by_field_name('property'), self.src)}"
+                label = f"<callback:{said[:40]}>"
             saved, self._cls_stack = self._cls_stack, []
             fn = self._js_function(node, label, "anon")
             self._cls_stack = saved
@@ -1739,9 +1916,135 @@ class FileExtractor:
                     anon_ids.append(self._last_anon)
             if fnode is not None:
                 self.visit_js(fnode)
-            self._js_route_call(call, arg_nodes, anon_ids)
+            self._js_route_call(call, arg_nodes, anon_ids, self._js_chain_top(fnode))
             return
         self.visit_children(node, self.visit_js)
+
+    # ------------------------------------------------------------ 라우터를 만들고 다는 곳
+    _ROUTER_LIBS = {"express", "fastify", "koa", "koa-router", "@koa/router", "hono", "@hono/zod-openapi", "polka", "restify", "elysia", "router",
+                    "express-promise-router", "@tinyhttp/app", "hyper-express", "ultimate-express", "restana"}
+    _ROUTER_MADE = {"Router", "express", "express.Router", "fastify", "Fastify", "Koa", "KoaRouter", "Hono", "OpenAPIHono", "polka", "restify.createServer", "Elysia"}
+    _ROUTER_TYPES = {"Router", "IRouter", "Express", "Application", "FastifyInstance", "Koa", "Hono", "Elysia"}
+
+    def _js_router_made(self, val: Node | None) -> str:
+        """라우터를 만드는 식이면 만든 것의 이름: express() · express.Router() · new Router({ prefix: '/x' }) · require('express').Router()"""
+        val = self._js_chain_root(self._unwrap(val))
+        if val is None or val.type not in ("call_expression", "new_expression"):
+            return ""
+        made = _t(val.child_by_field_name("function") or val.child_by_field_name("constructor"), self.src).split("<")[0].strip()
+        if made in self._ROUTER_MADE:
+            return made
+        head, _dot, rest = made.partition(".")
+        if made.startswith("require("):
+            lib, rest = made[8:].partition(")")[0].strip().strip("'\"`"), made.partition(")")[2]
+            return "Router" if lib in self._ROUTER_LIBS and rest in ("", ".Router", ".default") else ""
+        lib = ((self._fn_stack[0].get("imports") or {}).get(head) or {}) if self._fn_stack else {}
+        return "Router" if lib.get("mod") in self._ROUTER_LIBS and (rest == "Router" or not rest and lib.get("name") in ("*", "default")) else ""
+
+    def _js_router_decl(self, name: str, val: Node | None, node: Node) -> None:
+        """const router = express.Router() · this.app = express() · public router = Router()"""
+        made = self._js_router_made(val)
+        if not made or not re.fullmatch(r"[\w$.]+", name):
+            return
+        self._router_vars.add(name)
+        var = f"{self._cls_stack[-1]['name']}.{name[5:]}" if name.startswith("this.") and self._cls_stack else name
+        m = re.search(r"prefix\s*:\s*['\"`]([^'\"`]*)['\"`]", _t(val, self.src))
+        self._mount(kind="decl", var=var, prefix=m.group(1) if m else "", line=node.start_point[0] + 1, ctor=made)
+
+    def _js_router_typed(self, types: dict) -> None:
+        """타입으로 라우터라고 적은 이름: (boats: Router) => … · private readonly app: Application"""
+        self._router_vars |= {n for n, t in types.items() if t.split(".")[-1] in self._ROUTER_TYPES}
+
+    def _js_chain_root(self, n: Node | None) -> Node | None:
+        """app.use(a).use(b) · new Hono().get('/', f).post('/', g) 에서 맨 앞의 식"""
+        while n is not None and n.type == "call_expression":
+            f, name = n.child_by_field_name("function"), ""
+            if f is not None and f.type == "member_expression":
+                name = _t(f.child_by_field_name("property"), self.src)
+            if name not in self._CHAINED or name == "route" and n.child_by_field_name("arguments").named_child_count < 2:          # router.route('/x').get(f) 의 앞부분은 주소다
+                break
+            n = f.child_by_field_name("object")
+        return n
+
+    def _js_chain_top(self, fnode: Node | None) -> str:
+        """라우트를 이어 적은 라우터의 이름. 만들면서 바로 이어 적었으면(const docks = new Hono().get(…)) 그것을 담은 이름"""
+        n = self._js_chain_root(fnode.child_by_field_name("object")) if fnode is not None and fnode.type == "member_expression" else None
+        if n is not None and n.type in ("new_expression", "call_expression") and self._js_router_made(n):
+            up = fnode
+            while up is not None and up.type in ("member_expression", "call_expression", "await_expression", "parenthesized_expression", "as_expression"):
+                up = up.parent
+            if up is not None and up.type == "variable_declarator":
+                return _t(up.child_by_field_name("name"), self.src)
+            if up is not None and up.type == "export_statement":
+                return "default"
+        return _t(n, self.src) if n is not None else ""
+
+    @staticmethod
+    def _js_flat(nodes: list) -> list:
+        """app.use('/x', [audit, lock], boats) 의 배열을 푼다"""
+        return [x for n in nodes for x in ([c for c in n.named_children if c.type != "comment"] if n is not None and n.type == "array" else [n])]
+
+    def _js_is_router(self, recv: str) -> bool:
+        return recv in self._router_vars or bool(self._ROUTER_RECV.match(recv))
+
+    def _js_mount(self, recv: str, call: dict, args: list) -> None:
+        """app.use('/api', lock, boats) · app.use(boats) · app.use(mount('/api', api)) · fastify.register(plugin, { prefix: '/api' })"""
+        first, prefix, bare = args[0], "", False
+        if call["name"] == "register":
+            m = re.search(r"prefix\s*:\s*['\"`]([^'\"`]*)['\"`]", _t(args[1], self.src)) if len(args) > 1 else None
+            args, prefix, bare = args[:1], m.group(1) if m else "", not m
+        elif first.type in ("string", "template_string"):
+            args, prefix = args[1:], self._js_path_text(first) or _strip_quotes(_t(first, self.src))
+        elif first.type == "member_expression" and len(args) > 1 and (got := self._js_table_mounts(args)):
+            for p, target in got:                            # routes.forEach((r) => app.use(r.path, r.router))
+                self._mount(kind="mount", var=recv, target=target, prefix=p, middlewares=[_t(a, self.src)[:60] for a in args[1:-1]], line=call["line"])
+            return
+        else:
+            bare = True
+        args = self._js_flat(args)
+        if not args:
+            return
+        if bare and len(args) == 1 and args[0].type == "call_expression" and _t(args[0].child_by_field_name("function"), self.src) == "mount":
+            inner = args[0].child_by_field_name("arguments").named_children                 # koa-mount
+            if len(inner) == 2 and inner[0].type in ("string", "template_string"):
+                args, prefix, bare = inner[1:], _strip_quotes(_t(inner[0], self.src)), False
+        while len(args) > 1 and _t(args[-1], self.src).endswith(".allowedMethods()"):
+            args = args[:-1]
+        more = {"bare": True} if bare else {}
+        if args and call["name"] == "register":              # fastify.register(async (app) => { … }) · register(fp(async (app) => { … }))
+            inner = args[-1].child_by_field_name("arguments").named_children[:1] if args[-1].type == "call_expression" else args[-1:]
+            if inner and inner[0].type in ("arrow_function", "function_expression", "function"):
+                more["at"] = inner[0].start_point[0] + 1
+        if not args or args[-1].type not in ("identifier", "member_expression", "call_expression") and "at" not in more or bare and not self._js_is_router(recv):
+            return
+        self._mount(kind="mount", var=recv, target=_t(args[-1], self.src)[:120], prefix=prefix, middlewares=[_t(a, self.src)[:60] for a in args[:-1]], line=call["line"], **more)
+
+    def _js_table_mounts(self, args: list) -> list:
+        """const routes = [{ path: '/boats', route: boats }, …]; routes.forEach((r) => router.use(r.path, r.route)) → [(앞 주소, 라우터)]"""
+        one, last = _t(args[0], self.src).split("."), _t(args[-1], self.src).split(".")
+        if len(one) != 2 or len(last) != 2 or one[0] != last[0]:
+            return []
+        n = args[0]
+        while n is not None:                                 # 이 줄을 감싼 되풀이: 무엇을 도는가
+            over = None
+            if n.type == "for_in_statement" and _t(n.child_by_field_name("left"), self.src).split()[-1] == one[0]:
+                over = n.child_by_field_name("right")
+            elif n.type in ("arrow_function", "function_expression", "function") and n.parent is not None and n.parent.type == "arguments":
+                ps = self._js_params(n.child_by_field_name("parameters") or n.child_by_field_name("parameter"))[0]
+                f = n.parent.parent.child_by_field_name("function")
+                if ps[:1] == one[:1] and f is not None and f.type == "member_expression" and _t(f.child_by_field_name("property"), self.src) in ("forEach", "map"):
+                    over = f.child_by_field_name("object")
+            if over is not None:
+                rows = over if over.type == "array" else self._js_tables.get(_t(over, self.src))
+                out = []
+                for row in rows.named_children if rows is not None else ():
+                    kv = {_strip_quotes(_t(p.child_by_field_name("key"), self.src)): p.child_by_field_name("value") for p in row.named_children if p.type == "pair"} if row.type == "object" else {}
+                    p, r = self._js_path_text(kv.get(one[1])), kv.get(last[1])
+                    if p is not None and r is not None:
+                        out.append((p, _t(r, self.src)[:120]))
+                return out
+            n = n.parent
+        return []
 
     def _js_pattern_names(self, pat: Node) -> list[str]:
         """{ a, b: c, ...rest } / [x, y] 패턴이 묶는 변수 이름들"""
@@ -1769,6 +2072,7 @@ class FileExtractor:
         return ""
 
     _HTTP_VERBS = {"get", "post", "put", "delete", "patch", "all", "options", "head", "use"}
+    _CHAINED = _HTTP_VERBS | {"route", "basePath", "param", "addHook", "register", "on", "onError", "notFound"}
     _ROUTER_RECV = re.compile(r"^(app|router|api|server|route|routes|r|\w*[Rr]outer|\w*[Aa]pp|fastify|koa\w*)$")
 
     _JS_CONST_DECL = re.compile(r"^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*")
@@ -1830,23 +2134,14 @@ class FileExtractor:
             val = "".join(out)
         return val
 
-    def _js_route_call(self, call: dict | None, arg_nodes: list[Node], anon_ids: list[str]):
+    def _js_route_call(self, call: dict | None, arg_nodes: list[Node], anon_ids: list[str], top: str = ""):
         if call is None:
             return
-        recv = call["recv"]
-        # app.use('/prefix', [mw...], router) → 마운트
-        if call["name"] in ("use", "register") and arg_nodes:
-            first = arg_nodes[0]
-            if call["name"] == "use" and first.type in ("string", "template_string") and len(arg_nodes) >= 2:
-                last = arg_nodes[-1]
-                if last.type in ("identifier", "member_expression", "call_expression"):
-                    self._mount(kind="mount", var=recv, target=_t(last, self.src)[:120], prefix=_strip_quotes(_t(first, self.src)),
-                                middlewares=[_t(a, self.src)[:60] for a in arg_nodes[1:-1]], line=call["line"])
-            elif call["name"] == "register" and len(arg_nodes) >= 2:
-                m = re.search(r"prefix\s*:\s*['\"`]([^'\"`]*)['\"`]", _t(arg_nodes[1], self.src))
-                if m:
-                    self._mount(kind="mount", var=recv, target=_t(arg_nodes[0], self.src)[:120], prefix=m.group(1),
-                                line=call["line"])
+        recv = top or call["recv"]
+        if recv != call["recv"]:
+            call["top"] = recv                               # app.use(a).use(b) 의 app
+        if call["name"] in ("use", "register") and arg_nodes or call["name"] == "route" and len(arg_nodes) == 2 and arg_nodes[1].type != "arrow_function" and self._js_is_router(recv):          # Hono: app.route('/x', x)
+            self._js_mount(recv, call, arg_nodes)
         if call["name"] == "setGlobalPrefix" and arg_nodes and arg_nodes[0].type == "string":
             self._mount(kind="global", prefix=_strip_quotes(_t(arg_nodes[0], self.src)), line=call["line"])
         # router.route('/x').get(h)
@@ -1856,7 +2151,7 @@ class FileExtractor:
             recv = mroute.group(1)
             arg_nodes = [None] + list(arg_nodes)
         else:
-            if call["name"] not in self._HTTP_VERBS or not (self._ROUTER_RECV.match(recv) or recv in self._router_vars):
+            if call["name"] not in self._HTTP_VERBS or not self._js_is_router(recv):
                 return
             if not arg_nodes:
                 return
@@ -1875,12 +2170,13 @@ class FileExtractor:
         paths = [x for x in (path if isinstance(path, list) else [path]) if x.startswith("/") or x == "*"]
         if not paths:
             return
-        handler_ref, handler_id, handler_qual = "", "", ""
+        handler_ref, handler_id, handler_qual, handler = "", "", "", ""
         last = arg_nodes[-1]
         if anon_ids:
             handler_id = anon_ids[-1]
         elif last is not None and last.type in ("identifier", "member_expression"):
-            parts = _t(last, self.src).split(".")
+            handler = _t(last, self.src)
+            parts = handler.split(".")
             handler_ref = parts[-1]
             handler_qual = parts[-2] if len(parts) >= 2 else ""
         factory = False
@@ -1890,7 +2186,7 @@ class FileExtractor:
             m = re.match(r"^([\w$.]+)\.bind\(", lt) or re.search(r"\(\s*([\w$]+(?:\.[\w$]+)+)\s*\)\s*$", lt)
             mf = re.search(r"(?:^|\()\s*([\w$]+(?:\.[\w$]+)*)\s*\([^()]*\)\s*\)*\s*$", lt)
             if m and not lt.rstrip(")").rstrip().endswith("("):
-                parts = m.group(1).split(".")
+                handler, parts = m.group(1), m.group(1).split(".")
                 handler_ref, handler_qual = parts[-1], (parts[-2] if len(parts) >= 2 else "")
             elif mf:
                 # 핸들러 팩토리: 호출 결과(반환된 함수)가 실제 핸들러
@@ -1898,12 +2194,12 @@ class FileExtractor:
                 if parts[-1] not in ("asyncHandler", "wrap", "catchAsync", "use", "Router", "json", "urlencoded", "static",
                                      "require", "bind", "next"):
                     handler_ref, handler_qual = parts[-1], (parts[-2] if len(parts) >= 2 else "")
-                    factory = True
-        middlewares = [_t(a, self.src)[:60] for a in arg_nodes[1:-1] if a is not None]
+                    handler, factory = mf.group(1), True
+        middlewares = [_t(a, self.src)[:60] for a in self._js_flat([a for a in arg_nodes[1:-1] if a is not None])]
         for path in paths:
             self.routes.append({"framework": "fastify" if "fastify" in recv.lower() else "express", "method": call["name"].upper(),
                             "path": path, "handler_ref": handler_ref, "handler_id": handler_id, "handler_cls": "",
-                            "handler_qual": handler_qual, "middlewares": middlewares, "recv": recv, "factory": factory,
+                            "handler_qual": handler_qual, "handler": handler, "middlewares": middlewares, "recv": recv, "factory": factory,
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
 
     # =================================================================== PHP
@@ -2098,7 +2394,7 @@ class FileExtractor:
                 c = node.child_by_field_name(fld)
                 if c is not None:
                     self.visit_php(c)
-            self._php_route_call(call, anon)
+            self._php_route_call(call, anon, node)
             return
         if ty == "object_creation_expression":
             kids = node.named_children
@@ -2136,18 +2432,58 @@ class FileExtractor:
         if verb.upper() not in self._PHP_VERBS or not path.startswith("/") or not m:
             return
         self.routes.append({"framework": "php-router", "method": verb.upper(), "path": path, "handler_ref": m.group(2),
-                            "handler_cls": m.group(1).split("\\")[-1], "handler_id": "", "middlewares": [],
+                            "handler_cls": m.group(1).split("\\")[-1], "handler_id": "", "handler": m.group(1), "quoted": True, "middlewares": [],
                             "file": self.rel, "line": node.start_point[0] + 1, "code": _t(node, self.src)[:200],
                             "repo": self.repo})
 
-    def _php_route_call(self, call: dict | None, anon: list[str]):
+    def _php_picked(self, node: Node, args: list) -> tuple[list, list]:
+        """Route::resource(…)->only(['index'])->except('destroy') · ['only' => ['index']] → (고른 것, 뺀 것)"""
+        got = {"only": [], "except": []}
+        n = node.parent
+        while n is not None and n.type == "member_call_expression":
+            name = _t(n.child_by_field_name("name"), self.src)
+            if name in got:
+                got[name] += re.findall(r"\w+", _t(n.child_by_field_name("arguments"), self.src))
+            n = n.parent
+        for a in args[2:3]:
+            for name in got:
+                got[name] += re.findall(r"\w+", next(iter(re.findall(name + r"['\"]\s*=>\s*(\[[^\]]*\]|['\"]\w+['\"])", a["text"])), ""))
+        return got["only"], got["except"]
+
+    def _php_in_group(self, node: Node, recv: str) -> bool:
+        """$app->group('/x', function (RouteCollectorProxy $group) { $group->get(…); }) 안의 $group 은 라우터다"""
+        n = node.parent
+        while n is not None:
+            if n.type in ("anonymous_function", "arrow_function"):
+                ps = n.child_by_field_name("parameters")
+                if ps is not None and any(_t(p.child_by_field_name("name"), self.src) == recv for p in ps.named_children if p.type == "simple_parameter"):
+                    up = n.parent.parent.parent if n.parent is not None and n.parent.type == "argument" else None
+                    return up is not None and _t(up.child_by_field_name("name"), self.src) == "group"
+            n = n.parent
+        return False
+
+    def _php_after(self, node: Node, line: int) -> list:
+        """$app->get(…)->setName('x')->add(Lock::class): 라우트나 묶음의 뒤에 이어 건 미들웨어 이름"""
+        out, n = [], node.parent
+        while n is not None and n.type == "member_call_expression":
+            if _t(n.child_by_field_name("name"), self.src) in ("add", "addMiddleware", "addMiddlewares"):
+                for a in n.child_by_field_name("arguments").named_children:
+                    x = a.named_children[-1] if a.type == "argument" and a.named_children else None
+                    if x is None:
+                        continue
+                    out.append(f"func@{x.start_point[0] + 1}" if x.type in ("anonymous_function", "arrow_function") else
+                               _strip_quotes(_t(x, self.src).removeprefix("new ").split("(")[0].removesuffix("::class").strip()))
+            n = n.parent
+        return [x for x in out if x and "," not in x]
+
+    def _php_route_call(self, call: dict | None, anon: list[str], node: Node):
         """Laravel: Route::get('/x', [Ctrl::class, 'm']) / 'Ctrl@m' / 클로저, Slim/Lumen: $app->get(...)"""
         if call is None:
             return
         verbs = {"get", "post", "put", "patch", "delete", "options", "any", "match", "map"}
         recv = call["recv"]
         is_route = recv == "Route" or recv.startswith("Route::") or re.match(r"^\$(app|router|route|r)$", recv) or \
-            recv.startswith("$router->") or recv.startswith("$app->")
+            recv.startswith("$router->") or recv.startswith("$app->") or call["name"] in ("get", "post", "put", "patch", "delete", "options", "any", "map", "group") and self._php_in_group(node, recv)
         args = call["args"]
         name = call["name"].lower()
         if not is_route:
@@ -2159,11 +2495,17 @@ class FileExtractor:
             pm = re.search(r"prefix\(\s*['\"]([^'\"]*)['\"]|['\"]prefix['\"]\s*=>\s*['\"]([^'\"]*)['\"]", text)
             mw = re.findall(r"middleware\(\s*\[?([^)\]]*)|['\"]middleware['\"]\s*=>\s*\[?([^\],)]*)", text)
             ctl = re.search(r"controller\(\s*([\w\\]+)::class", text)
+            space = next((x for t in re.findall(r"namespace\(\s*['\"]([\w\\]+)|['\"]namespace['\"]\s*=>\s*['\"]([\w\\]+)", text) for x in t if x), "")
+            after = self._php_after(node, call["line"])
+            if not anon and args and ".php" in args[-1]["text"]:              # ->group(base_path('routes/admin.php'))
+                self._mount(kind="group_file", target=args[-1]["text"], prefix=(pm.group(1) or pm.group(2)) if pm else "",
+                            middlewares=[x for t in mw for x in t if x][:6], space=space, line=call["line"])
             if anon:
                 fn = next((f for f in self.functions if f["id"] == anon[-1]), None)
                 if fn:
-                    self._mount(kind="group", prefix=(pm.group(1) or pm.group(2)) if pm else "",
-                                middlewares=[x for t in mw for x in t if x][:6], controller=ctl.group(1).split("\\")[-1] if ctl else "",
+                    self._mount(kind="group", prefix=(pm.group(1) or pm.group(2)) if pm else _strip_quotes(args[0]["text"]) if args[0]["text"].strip()[:1] in ("'", '"') and not recv.startswith("Route") else "",
+                                middlewares=[x for t in mw for x in t if x][:6] + after, controller=ctl.group(1) if ctl else "",
+                                space=space,
                                 start=fn["line"], end=fn["end_line"], line=call["line"])
             return
         if name in ("resource", "apiresource") and len(args) >= 2 and args[0]["literal"]:
@@ -2171,15 +2513,18 @@ class FileExtractor:
             cm = re.search(r"([\w\\]+)::class", args[1]["text"]) or re.search(r"['\"]([\w\\]+)['\"]", args[1]["text"])
             if not cm:
                 return
-            ctl = cm.group(1).split("\\")[-1]
+            ctl, quoted = cm.group(1).split("\\")[-1], "::class" not in args[1]["text"]
             param = "{" + re.sub(r"s$", "", res.split(".")[-1].split("/")[-1]) + "}"
             acts = [("GET", "", "index"), ("POST", "", "store"), ("GET", "/" + param, "show"), ("PUT", "/" + param, "update"),
                     ("DELETE", "/" + param, "destroy")]
             if name == "resource":
                 acts += [("GET", "/create", "create"), ("GET", "/" + param + "/edit", "edit")]
+            only, but = self._php_picked(node, args)
             for meth, suf, act in acts:
+                if only and act not in only or act in but:
+                    continue
                 self.routes.append({"framework": "laravel", "method": meth, "path": "/" + res + suf, "handler_ref": act,
-                                    "handler_cls": ctl, "handler_id": "", "middlewares": [x.strip() for x in chain_mw][:6],
+                                    "handler_cls": ctl, "handler_id": "", "handler": cm.group(1), "quoted": quoted, "middlewares": [x.strip() for x in chain_mw][:6],
                                     "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
             return
         if name not in verbs or not args:
@@ -2189,24 +2534,36 @@ class FileExtractor:
         if not args[0]["literal"]:
             return
         path = _strip_quotes(args[0]["text"])
-        handler_ref, handler_cls, handler_id = "", "", anon[-1] if anon else ""
+        handler_ref, handler_cls, handler_id, handler, quoted = "", "", anon[-1] if anon else "", "", False
         if len(args) >= 2 and not handler_id:
-            h = args[1]["text"]
-            m = re.search(r"([\w\\]+)::class\s*,\s*['\"](\w+)['\"]", h)
-            m2 = re.search(r"['\"]([\w\\]+)@(\w+)['\"]", h)
-            if m:
-                handler_cls, handler_ref = m.group(1).split("\\")[-1], m.group(2)
-            elif m2:
-                handler_cls, handler_ref = m2.group(1).split("\\")[-1], m2.group(2)
-            elif re.search(r"([\w\\]+)::class\s*\]?$", h.strip()):
-                handler_cls, handler_ref = re.search(r"([\w\\]+)::class", h).group(1).split("\\")[-1], "__invoke"
+            handler, handler_ref, quoted = _php_target(args[1]["text"])
+            handler_cls = handler.split("\\")[-1]
         if not handler_ref and not handler_id and len(args) >= 2 and re.match(r"^['\"]\w+['\"]$", args[1]["text"].strip()):
             handler_ref = _strip_quotes(args[1]["text"])     # Route::controller(X::class)->group(...) 안의 'method' 문자열
         self.routes.append({"framework": "laravel" if recv.startswith("Route") else "php-router",
                             "method": call["name"].upper(), "path": path if path.startswith("/") else "/" + path,
-                            "handler_ref": handler_ref, "handler_cls": handler_cls, "handler_id": handler_id,
-                            "middlewares": [x.strip() for x in chain_mw][:6],
+                            "handler_ref": handler_ref, "handler_cls": handler_cls, "handler_id": handler_id, "handler": handler, "quoted": quoted,
+                            "middlewares": [x.strip() for x in chain_mw][:6] + self._php_after(node, call["line"]) + (texts_of(args[1]["text"], "middleware") if len(args) >= 2 else []),       # Lumen: ['middleware' => 'auth', 'uses' => 'X@y']
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
+
+
+def _php_target(text: str) -> tuple[str, str, bool]:
+    """라우트에 적은 처리 함수 → (클래스, 메서드, 글자로 적었는가): [X::class, 'm'] · X::class . ':m' · X::class · 'X@m' · 'X:m' · ['uses' => 'X@m', …]"""
+    h = text.strip()
+    if "=>" in h:
+        i = max(h.find("'uses'"), h.find('"uses"'))
+        h = h[i:].partition("=>")[2].strip() if i >= 0 else ""
+    head, cls, rest = h.partition("::class")
+    if cls:
+        name, rest = head[max((i for i, c in enumerate(head) if not (c.isalnum() or c in "_\\")), default=-1) + 1:], rest.strip()
+        if rest in ("", "]"):
+            return name, "__invoke", False
+        said = rest[1:].strip()
+        said = said[1:].partition(said[0])[0].lstrip(":") if rest[0] in ",." and said[:1] in ("'", '"') else ""
+        return (name, said, False) if said.isidentifier() else ("", "", False)
+    said = h[1:].partition(h[0])[0] if h[:1] in ("'", '"') else ""
+    name, at, act = said.partition("@" if "@" in said else ":")
+    return (name, act, True) if at and act.isidentifier() and name.replace("\\", "_").isidentifier() else ("", "", False)
 
 
 _JAVA_PKG = re.compile(r"^\s*package\s+([\w.]+)\s*;?\s*$", re.M)
@@ -2228,8 +2585,8 @@ def _js_clause(clause: str, mod: str, out: dict) -> None:
             part = part.strip().replace("type ", "")
             if not part:
                 continue
-            name, _, alias = part.partition(" as ")
-            out[(alias or name).strip()] = {"mod": mod, "name": name.strip()}
+            name, _, alias = part.partition(" as " if " as " in part else ":")               # const { find: findUser } = require(…)
+            out[(alias or name).split("=")[0].strip()] = {"mod": mod, "name": name.split("=")[0].strip()}
         clause = clause.replace(m.group(0), "")
     m = re.search(r"\*\s+as\s+(\w+)", clause)
     if m:
@@ -2242,7 +2599,7 @@ def _js_clause(clause: str, mod: str, out: dict) -> None:
 
 def scan_imports(family: str, text: str) -> dict:
     """파일의 import 정보: imports{로컬이름: 대상}, package, wildcards, static_imports"""
-    imports, wild, static = {}, [], {}
+    imports, wild, static, stars = {}, [], {}, []
     pkg = ""
     if family in ("java", "kotlin"):
         m = _JAVA_PKG.search(text)
@@ -2268,8 +2625,11 @@ def scan_imports(family: str, text: str) -> dict:
     elif family == "python":
         for m in _PY_FROM.finditer(text):
             mod = m.group(1)
-            for part in m.group(2).strip("() \n").replace("\n", " ").split(","):
+            names = " ".join(x.split("#", 1)[0] for x in m.group(2).split("\n"))          # from x import a  # noqa
+            for part in names.strip("() ").split(","):
                 part = part.strip()
+                if part == "*":
+                    stars.append(mod)
                 if not part or part == "*":
                     continue
                 name, _, alias = part.partition(" as ")
@@ -2298,6 +2658,8 @@ def scan_imports(family: str, text: str) -> dict:
         out["wildcards"] = wild
     if static:
         out["static_imports"] = static
+    if stars:
+        out["export_all"] = stars
     return out
 
 

@@ -63,7 +63,7 @@ SRC = {
     "crm/apps/hook/src/hook.controller.ts": "import { Controller, Post, Body } from '@nestjs/common';\n@Controller('hook/orders')\nexport class HookController {\n  constructor(private readonly repo: OrderRepository) {}\n  @Post()\n  save(@Body() dto: any) {\n    return this.repo.save(dto);\n  }\n}\n",
     # Next.js 앱 둘: middleware.ts 는 app 폴더와 같은 높이에 있어야 실행된다
     "crm/apps/shop/package.json": '{"name": "shop", "dependencies": {"next": "15.1.0"}}',
-    "crm/apps/shop/middleware.ts": "import { NextResponse } from 'next/server';\nexport function middleware(req) {\n  if (!req.cookies.get('session')) return NextResponse.redirect(new URL('/login', req.url));\n  return NextResponse.next();\n}\nexport const config = { matcher: ['/api/:path*'] };\n",
+    "crm/apps/shop/middleware.ts": "import { NextResponse } from 'next/server';\nimport { getToken } from 'next-auth/jwt';\nexport async function middleware(req) {\n  if (!(await getToken({ req }))) return NextResponse.redirect(new URL('/login', req.url));\n  return NextResponse.next();\n}\nexport const config = { matcher: ['/api/:path*'] };\n",
     "crm/apps/shop/app/api/orders/route.ts": "import { db } from '../../../lib/db';\nexport async function POST(req) {\n  const body = await req.json();\n  await db.order.create({ data: body });\n  return Response.json({ ok: true });\n}\n",
     "crm/apps/desk/package.json": '{"name": "desk", "dependencies": {"next": "15.1.0"}}',
     "crm/apps/desk/middleware.ts": "import { NextResponse } from 'next/server';\nexport function middleware(req) {\n  if (!req.cookies.get('session')) return NextResponse.redirect(new URL('/login', req.url));\n  return NextResponse.next();\n}\nexport const config = { matcher: ['/api/:path*'] };\n",

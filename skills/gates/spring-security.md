@@ -23,6 +23,12 @@
 - **뚫림**: Boot 2 에서 `antMatchers("/admin")` 만 있고 뒤가 공개면 `/admin/` 으로 지나간다. `/admin/*` 는 `/admin/a/b` 를 못 막는다.
 - **막힘**: `/admin/**` 이거나 `mvcMatchers` 이거나, 뒤에 `anyRequest().authenticated()` 가 있어 어긋난 주소도 로그인이 필요하다(역할이 필요한 기능이면 이것만으로는 부족하다).
 
+## spring-security.two-paths — 주소를 여러 개 적은 메서드는 주소마다 규칙이 다르다
+> 신호: Mapping({", value = {", path = {", Mapping(["
+- **확인**: `@GetMapping({"/api/x", "/old/x"})` 처럼 주소가 둘 이상이면 클래스의 앞부분까지 붙여 **하나씩** 규칙에 대 본다. 클래스의 `@RequestMapping` 에 둘 이상 적힌 것도 마찬가지다.
+- **뚫림**: 규칙은 `/api/**` 만 막는데 `/old/x` 로도 같은 기능이 열린다.
+- **막힘**: 모든 주소가 막는 규칙에 맞거나, `anyRequest().authenticated()` 가 나머지를 막는다.
+
 ## spring-security.no-rule — 어느 규칙에도 안 맞는 주소의 처리가 방식마다 다르다
 > 신호: authorizeRequests, authorizeHttpRequests, SecurityFilterChain
 - **확인**: 마지막에 `anyRequest()` 가 있는지 본다. 없으면 `authorizeRequests` 인지 `authorizeHttpRequests` 인지 본다. 둘 다 아예 없는 체인인지도 본다.
@@ -70,7 +76,7 @@
 > 신호: shouldNotFilter, OncePerRequestFilter, GenericFilterBean, addFilterBefore, addFilterAt, AuthenticationFilter
 - **확인**: 필터가 건너뛰는 조건(`contains`, `startsWith`, `endsWith`)에 이 주소가 들어가는지 본다. 그리고 필터가 막는지(응답을 쓰고 `return`), 로그인 정보만 채우는지 구분한다.
 - **뚫림**: 막는 일을 필터만 하고 경로 규칙은 `permitAll` 인데, 이 주소가 건너뛰는 조건에 걸린다(예: 아무 데나 `/public` 이 들어간 주소, `.css` 로 끝나는 주소).
-- **막힘**: 필터를 건너뛰거나 토큰이 틀려도 그 뒤의 경로 규칙이 `authenticated` 라 거절된다. Spring Security 가 켜져 있으면 `;`·`//`·`%2e` 가 든 주소는 기본으로 거절되므로 그 우회는 통하지 않는다.
+- **막힘**: 필터를 건너뛰거나 토큰이 틀려도 그 뒤의 경로 규칙이 `authenticated` 라 거절된다. Spring Security 가 켜져 있으면 `;`·`//`·`%2e` 가 든 주소는 기본으로 거절되므로 그 우회는 통하지 않는다(`/%61dmin` 처럼 보통 글자를 바꿔 적은 것은 거절하지 않는다).
 
 ## spring-security.context-path — 규칙에 적는 주소에는 앞부분(context path)이 빠진다
 > 신호: context-path, servlet.path, contextPath

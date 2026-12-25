@@ -375,7 +375,7 @@ class State:
                        {(r["repo"], r["file"]) for r in g.edge_routes})
         for i, f in enumerate(findings):
             f["_idx"] = i
-        stats = {"functions": len(g.funcs), "edges": len(g.edges), "entries": len(g.entries),
+        stats = {"functions": len(g.funcs), "edges": len(g.edges), "entries": len(g.doors()),
                  "sinks": len(g.sinks), "findings": len(findings), "repos": len(g.aliases),
                  "http_edges": sum(1 for e in g.edges if e["type"] == "http"), "files": len(files),
                  "resolve_rate": g.coverage["total"]["rate"],
@@ -394,7 +394,7 @@ class State:
         for c in cands:
             stats["candidate_types"][c["type"]] = stats["candidate_types"].get(c["type"], 0) + 1
         stats["blind"] = blind["summary"]
-        for v in g.exposure.values():
+        for v in [g.exposure[fid] for fid in g.doors() if fid in g.exposure]:
             stats["exposure"][v["status"]] = stats["exposure"].get(v["status"], 0) + 1
         with self.lock:
             self.run_id, self.root, self.g, self.findings = run_id, root, g, findings
@@ -878,17 +878,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/entries":
             qq, x, au = q.get("q", "").lower(), q.get("exposure", ""), q.get("auth", "")
             rows = []
-            for fid, e in g.entries.items():
+            for fid, e in g.doors().items():
                 exs = g.exposure.get(fid, {})
                 a = g.auth.get(fid) or {"status": "UNKNOWN"}
                 if x and exs.get("status") != x:
                     continue
                 if au and (a.get("sub") or a["status"]) != au:
                     continue
-                if qq and qq not in (e["repo"] + " " + e["path"] + " " + e["file"]).lower():
+                if qq and not any(qq in (x["repo"] + " " + x["path"] + " " + x["file"]).lower() for x in (e, *(e.get("alts") or ()))):
                     continue
                 mm = (exs.get("matches") or [None])[0]
-                rows.append({**e, "label": st.fn_label(fid), "exposure": exs.get("status"), "auth": a.get("sub") or a["status"],
+                rows.append({**{k: v for k, v in e.items() if k != "alts"}, "others": g.other_addresses(fid), "label": st.fn_label(fid), "exposure": exs.get("status"), "auth": a.get("sub") or a["status"],
                              "auth_detail": (a.get("decisive") or {}).get("detail", ""),
                              "route": f"{mm['route']['kind']} {mm['route']['path']} ({mm['route']['repo']})" if mm else ""})
             rows.sort(key=lambda r: (r["repo"], r["path"]))
@@ -1241,7 +1241,8 @@ class Handler(BaseHTTPRequestHandler):
             hits.sort(key=lambda f: (not st.fn_label(f).lower().endswith(ql), len(st.fn_label(f))))
             out["functions"] = [st.node_info(f) for f in hits[:limit]]
         if typ in ("all", "route"):
-            for fid, e in g.entries.items():
+            for x in g.registrations():
+                fid, e = x["fid"], {k: v for k, v in x.items() if k not in ("alts", "judged")}
                 if ql in e["path"].lower() or ql in (e["method"] + " " + e["path"]).lower():
                     out["routes"].append({**e, "label": st.fn_label(fid),
                                           "exposure": g.exposure.get(fid, {}).get("status")})
@@ -1369,7 +1370,7 @@ class Handler(BaseHTTPRequestHandler):
             fcount.setdefault(f["sink"]["repo"], {}).setdefault(f["verdict"], 0)
             fcount[f["sink"]["repo"]][f["verdict"]] += 1
         ecount: dict = {}
-        for e in g.entries.values():
+        for e in g.doors().values():
             ecount[e["repo"]] = ecount.get(e["repo"], 0) + 1
         nodes = [{"id": r, "role": g.inventory.get(r, {}).get("role", ""),
                   "system": (g.systems.get("by_repo") or {}).get(r, ""),

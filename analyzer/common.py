@@ -1,9 +1,11 @@
 """공통 유틸: 파일 순회, 안전한 읽기, YAML 로딩."""
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
+import traceback
 import unicodedata
 from pathlib import Path
 from typing import Iterator
@@ -72,6 +74,53 @@ _SRC_MARK = re.compile(r"(^|/)(src/(main|test)/(java|kotlin|resources|webapp)|ap
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 
+_TEST_FILE = ("_test.go", "_test.py", "_test.rb", "_spec.rb", "test.java", "tests.java", "test.kt", "test.php", "tests.cs", "test.cs", ".test.ts", ".test.js", ".spec.ts",
+             ".spec.js", ".test.mjs", ".cy.ts", ".cy.js")
+
+
+@functools.lru_cache(maxsize=65536)
+def is_test_file(f: str) -> bool:
+    """파일 이름으로 본 테스트 코드"""
+    n = f.replace("\\", "/").rsplit("/", 1)[-1]
+    low = n.lower()
+    return low.startswith(("test_", "conftest.")) or low.endswith(_TEST_FILE) and not n.endswith(("atest.php", "atest.java", "atest.cs", "atest.kt", "ntest.php"))
+
+
+@functools.lru_cache(maxsize=65536)
+def is_test_code(f: str) -> bool:
+    """테스트할 때만 도는 코드인가: 파일 이름, 또는 테스트를 모아 두는 폴더 (시험 기능일 수도 있는 test/ 하나만으로는 보지 않는다)"""
+    p = "/" + f.replace("\\", "/")
+    return is_test_file(f) or any(d in p for d in ("/src/test/", "/src/it/", "/src/androidTest/", "/src/testFixtures/", "/__tests__/", "/__mocks__/", "/tests/", "/e2e/", "/cypress/", "/playwright/"))
+
+
+CHANGING = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def main_verb(method: str) -> str:
+    """여러 요청 방식을 함께 받는 주소는 상태를 바꾸는 쪽으로 본다: GET,DELETE → DELETE · GET,HEAD → GET · ANY → ANY"""
+    vs = [v.strip() for v in (method or "").upper().split(",")]
+    return next((v for v in CHANGING if v in vs), vs[0])
+
+
+FAULTS: list = []
+
+
+def guarded(default):
+    """판정을 돕는 함수가 예상 못 한 코드를 만나 실패해도 분석 전체가 멈추지 않게 한다: 답은 default(모름)로 두고 FAULTS 에 적어 끝에 알린다"""
+    def wrap(f):
+        @functools.wraps(f)
+        def run(*a, **k):
+            try:
+                return f(*a, **k)
+            except Exception as e:  # noqa: BLE001
+                at = traceback.extract_tb(e.__traceback__)[-1]
+                del FAULTS[:-200]
+                FAULTS.append(f"{f.__qualname__}: {type(e).__name__} {e} ({Path(at.filename).name}:{at.lineno})")
+                return default(*a, **k) if callable(default) else default
+        return run
+    return wrap
+
+
 def nfc(name: str) -> str:
     """맥은 한글 이름을 풀어쓴 꼴(ㅈㅜㅁㅜㄴ)로 돌려줄 때가 있다. 화면에는 같아 보여도 입력한 글자와 달라 검색·필터·비교가 어긋난다 → 합친 꼴로.
     맥의 파일 시스템은 두 꼴을 같은 이름으로 열어 준다. 다른 운영체제에서는 서로 다른 파일이라 건드리지 않는다"""
@@ -79,10 +128,15 @@ def nfc(name: str) -> str:
 
 
 def walk(root):
-    """os.walk 와 같다. 이름은 nfc 로 맞추고, 맥이 남기는 ._이름 파일(원래 파일이 아니다)은 뺀다"""
+    """os.walk 와 같다. 이름은 nfc 로 맞추고, 맥이 남기는 ._이름 파일(원래 파일이 아니다)은 뺀다.
+    폴더를 읽는 차례는 운영체제마다 다르다 → 이름 차례로 맞춰 어느 컴퓨터에서나 결과의 차례가 같게 한다"""
     for d, dirs, files in os.walk(root):
-        dirs[:] = map(nfc, dirs)
-        yield d, dirs, [nfc(f) for f in files if not f.startswith("._")]
+        dirs[:] = sorted(map(nfc, dirs), key=by_name)
+        yield d, dirs, sorted((nfc(f) for f in files if not f.startswith("._")), key=by_name)
+
+
+def by_name(name: str) -> tuple:
+    return name.upper(), name
 
 
 def walk_files(root: Path) -> Iterator[Path]:
@@ -155,12 +209,26 @@ def strip_helm(text: str) -> str:
     return "\n".join(out)
 
 
+class _YamlLoader(yaml.SafeLoader):
+    """모르는 태그(!Ref · !GetAtt · !Sub · !vault …)는 값만 꺼낸다 — 태그 하나 때문에 설정 파일 전체를 못 읽지 않게.
+    '!' 로 시작하는 파일 안의 태그만이다. 파이썬 객체를 만드는 태그(!!python/…)는 여전히 거부된다"""
+
+
+def _yaml_tag(loader, _suffix, node):
+    if isinstance(node, yaml.ScalarNode):
+        return loader.construct_scalar(node)
+    return loader.construct_sequence(node, deep=True) if isinstance(node, yaml.SequenceNode) else loader.construct_mapping(node, deep=True)
+
+
+_YamlLoader.add_multi_constructor("!", _yaml_tag)
+
+
 def load_yaml_docs(text: str) -> list:
     if "{{" in text:
         text = strip_helm(text)
     try:
         # 자기 참조(&a [*a]) 나 별칭 폭탄(billion laughs: 펼치면 수십억 노드) 문서는 버린다 — 설정 순회 함수가 재귀로 끝없이 돈다
-        return [d for d in yaml.safe_load_all(text) if d is not None and _yaml_safe_shape(d)]
+        return [d for d in yaml.load_all(text, Loader=_YamlLoader) if d is not None and _yaml_safe_shape(d)]
     except (yaml.YAMLError, RecursionError):
         return []
 
@@ -255,10 +323,14 @@ def _lists_from_index_dicts(obj):
 
 
 def parse_properties(text: str) -> dict:
-    flat = {}
+    flat, held = {}, ""
     for line in text.splitlines():
-        line = line.strip()
+        line = held + line.strip()
+        held = ""
         if not line or line.startswith(("#", "!")):
+            continue
+        if line.endswith("\\") and not line.endswith("\\\\"):     # 줄 끝의 \ 는 다음 줄로 이어진다
+            held = line[:-1]
             continue
         m = re.match(r"([^=:\s]+)\s*[=:]\s*(.*)", line)
         if m:

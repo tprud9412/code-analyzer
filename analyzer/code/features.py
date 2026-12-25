@@ -14,8 +14,10 @@ abuse.py 는 "제한이 안 보인다" 까지 코드로 판정하려다 처음 �
 """
 from __future__ import annotations
 
+from ..common import is_test_file as _is_test
 from . import flows
-from .abuse import ATTEMPT_TOKENS, LIMIT_TOKENS, LOOSE_TOKENS, ONCE_GUARD, _assign, _has, code_only, lost_update, send_call, use_counter, words_of
+from .abuse import GUESS_TOKENS, LIMIT_TOKENS, LOOSE_TOKENS, ONCE_GUARD, OTHER_CODE, _assign, _has, code_only, lost_update, send_call, use_counter, words_of
+from .tries import told
 
 SECRET = frozenset(("password", "passwd", "pwd", "passwort", "otp", "totp", "hotp", "pin", "pincode", "passcode", "mfa", "2fa", "twofactor", "tfa",
                     "credential", "credentials", "authcode", "verificationcode", "verifycode", "smscode", "emailcode", "recoverycode", "backupcode",
@@ -28,9 +30,6 @@ NOT_LOGIN = frozenset(("logout", "signout", "url", "redirect", "page", "form", "
                        "disable", "disabled", "enable", "provider", "providers", "test"))
 RETYPE = frozenset(("confirm", "confirmation", "confirmed", "repeat", "repeated", "again", "retype", "retyped", "password2", "passwd2", "verify", "cpwd", "cpassword",
                     "repassword", "confirmpassword"))
-# 인증값이 아닌 '코드' (통화·국가·언어·상태 코드 …)
-OTHER_CODE = frozenset(("currency", "country", "locale", "language", "lang", "status", "error", "err", "exit", "response", "http", "zip", "postal", "area",
-                        "attribute", "promotion", "product", "channel", "region", "province", "state", "return", "key", "char", "type", "source", "qr"))
 # 이름에 비밀번호가 들어 있어도 맞는지 확인하는 일이 아닌 것
 NOT_CHECK = frozenset(("set", "lifetime", "required", "policy", "change", "changed", "message", "strength", "complexity", "rule", "rules", "format",
                        "length", "expired", "expiry", "reuse", "history", "enabled", "empty", "supported", "config", "options", "schema", "field"))
@@ -227,16 +226,6 @@ def _is_ui(f: str) -> bool:
         x in UI_DIR and not (server and x == "frontend") or {"test", "tests", "testing"} & set(x.replace("-", "_").replace(".", "_").split("_")) for x in f.split("/")[:-1])      # contest · latest 는 테스트가 아니다
 
 
-TEST_FILE = ("_test.go", "_test.py", "_test.rb", "_spec.rb", "test.java", "tests.java", "test.kt", "test.php", "tests.cs", "test.cs", ".test.ts", ".test.js", ".spec.ts",
-             ".spec.js", ".test.mjs", ".cy.ts", ".cy.js")
-
-
-def _is_test(f: str) -> bool:
-    n = f.replace("\\", "/").rsplit("/", 1)[-1]
-    low = n.lower()
-    return low.startswith(("test_", "conftest.")) or low.endswith(TEST_FILE) and not n.endswith(("atest.php", "atest.java", "atest.cs", "atest.kt", "ntest.php"))
-
-
 def feature_list(L) -> list[dict]:
     g, out, inner, keys = L.g, [], {}, {}
     for fn in g.funcs.values():
@@ -293,8 +282,11 @@ def feature_list(L) -> list[dict]:
         callers = [f"{L.label(s)} ({g.funcs[s]['file']}:{g.funcs[s]['line']})" for s in dict.fromkeys(
             e["src"] for e in g.rev.get(fid, []) if e["type"] == "call" and e.get("confidence") != "low") if s in g.funcs][:3]
         for kind, line, code, strength, what in found:
-            toks = {"guess": ATTEMPT_TOKENS, "send": LIMIT_TOKENS, "once": ONCE_GUARD}.get(kind, ())
+            toks = {"guess": GUESS_TOKENS, "send": LIMIT_TOKENS, "once": ONCE_GUARD}.get(kind, ())
             lim = _has(joined, toks) or _has(notes, [t for t in toks if t not in LOOSE_TOKENS])
+            if kind == "guess" and not lim:
+                got, at = told([l for f in texts for l in code_only([l for _n, l in L.src.body(g.funcs[f])], lower=False).split("\n")])
+                lim = at[:80] if got == "막는다" else ""
             name = L.label(fid)
             out.append({"_fid": fid, "_mfa": bool(_has(joined, flows.MFA)), "kind": kind, "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "end_line": fn.get("end_line") or fn["line"], "fn": name,
                         "at": line or fn["line"], "code": str(code or "")[:200], "what": what, "limit": lim, "strength": strength,

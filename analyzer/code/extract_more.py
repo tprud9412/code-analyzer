@@ -10,12 +10,12 @@ import re
 from tree_sitter import Node
 
 from .extract import FileExtractor, _strip_quotes, _t
+from .csroutes import CsRouters
+from .golang import type_name
+from .goroutes import GoRouters
+from .routers import lit as _lit, named as _named
 
 _HTTP_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
-
-
-def _named(n: Node | None) -> list[Node]:
-    return [c for c in n.named_children] if n is not None else []
 
 
 def _first(node: Node | None, types) -> Node | None:
@@ -32,29 +32,10 @@ def _walk(n: Node):
         st.extend(reversed(x.children))
 
 
-def _lit(self, n: Node | None) -> str | None:
-    """문자열 리터럴이면 내용, 아니면 None"""
-    if n is None:
-        return None
-    if n.type in ("interpreted_string_literal", "raw_string_literal", "string_literal", "verbatim_string_literal",
-                  "raw_string_literal", "string", "simple_symbol", "symbol", "delimited_symbol"):
-        if n.type == "string" and any(c.type == "interpolation" for c in n.children):
-            return None
-        if n.type == "string_literal" and any(c.type == "interpolation" for c in n.children):
-            return None
-        t = _t(n, self.src).strip()
-        if n.type in ("simple_symbol",):
-            return t.lstrip(":")
-        t = re.sub(r'^@?"|"$|^`|`$|^\'|\'$', "", t)
-        return t
-    if n.type == "interpolated_string_expression":
-        return None
-    return None
-
-
 # =========================================================================== Go
 def _go_params(self, plist: Node | None):
     params, ptypes = [], {}
+    quals = self._go_quals = {}                              # 인자 이름 → 타입의 패키지 별칭 (b *open.Boat 의 open)
     for p in _named(plist):
         if p.type not in ("parameter_declaration", "variadic_parameter_declaration"):
             continue
@@ -65,9 +46,40 @@ def _go_params(self, plist: Node | None):
             pn = _t(nm, self.src)
             params.append(pn)
             ptypes[pn] = tname
+            if ty is not None and (q := type_name(_t(ty, self.src))[1]):
+                quals[pn] = q
         if not names:
             params.append(f"_{len(params)}")
     return params, ptypes
+
+
+def _go_result(self, node: Node) -> tuple[str, str]:
+    """첫 번째 반환 타입 → (이름, 패키지 별칭)"""
+    r = node.child_by_field_name("result")
+    if r is not None and r.type == "parameter_list":
+        r = next((p.child_by_field_name("type") for p in _named(r) if p.type == "parameter_declaration"), None)
+    n, q = type_name(_t(r, self.src)) if r is not None else ("", "")
+    return (n, q) if n.isidentifier() and n not in ("error", "bool", "string", "byte", "any") and not n.startswith(("int", "uint", "float")) else ("", "")
+
+
+def _go_made(self, v: Node | None) -> tuple[str, str]:
+    """만드는 식의 타입: &open.Boat{…} · Boat{} · new(Boat)"""
+    if v is not None and v.type == "unary_expression":
+        v = v.child_by_field_name("operand")
+    if v is not None and v.type == "call_expression" and _t(v.child_by_field_name("function"), self.src) == "new":
+        v = next(iter(_named(v.child_by_field_name("arguments"))), None)
+        return type_name(_t(v, self.src)) if v is not None else ("", "")
+    ty = v.child_by_field_name("type") if v is not None and v.type == "composite_literal" else None
+    return type_name(_t(ty, self.src)) if ty is not None and ty.type in ("type_identifier", "qualified_type", "generic_type") else ("", "")
+
+
+def _go_local(self, name: str, typed: tuple[str, str]) -> None:
+    """지역 변수의 타입을 적어 둔다"""
+    fn = self._fn_stack[-1] if self._fn_stack else None
+    if fn and fn.get("kind") != "file" and typed[0].isidentifier():
+        fn["local_types"][name] = typed[0]
+        if typed[1]:
+            fn.setdefault("quals", {})[name] = typed[1]
 
 
 def _go_recv_type(self, node: Node) -> str:
@@ -89,29 +101,54 @@ def _go_class(self, name: str) -> dict:
     return c
 
 
-_GO_ROUTE_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "Any", "Handle", "HandleFunc",
-                   "Get", "Post", "Put", "Delete", "Patch", "Head", "Options", "Match", "Add"}
-_GO_ROUTER_RECV = re.compile(r"(?i)^(r|e|g|app|api|v\d+|router|mux|m|srv|server|group|grp|admin|auth\w*|private|public|"
-                             r"protected|routes?|engine|http|\w*(router|group|api|routes|mux|grp))$")
-
-
 def _go_func(self, node: Node, name: str, params, ptypes, kind: str, recv_var: str = ""):
     fn = self.new_function(name, node, params, kind=kind, param_types=ptypes)
+    ret, q = _go_result(self, node)
+    if ret:
+        fn["ret"] = ret
+    if self._go_quals or q:
+        fn["quals"] = {**self._go_quals, **({"": q} if q else {})}
     if recv_var:
         fn["recv_var"] = recv_var                    # 메서드 리시버: h.db → this.db
     body = node.child_by_field_name("body")
     fn["has_body"] = body is not None
     if body is not None:
         self._fn_stack.append(fn)
+        self._go_web.enter(node, fn)
         self.visit_children(body, self.visit_go)
         self._fn_stack.pop()
     return fn
+
+
+def go_closure(self, node: Node, name: str = "<anon>") -> dict:
+    """익명 함수. 라우트에 바로 적은 처리 함수는 라우트를 만들면서 먼저 읽는다"""
+    done = self.__dict__.setdefault("_go_done_lits", {})
+    if self.cid(node) not in done:
+        params, ptypes = _go_params(self, node.child_by_field_name("parameters"))
+        done[self.cid(node)] = _go_func(self, node, name, params, ptypes, "anon")
+    return done[self.cid(node)]
 
 
 _GO_STD_PKGS = {"fmt", "http", "os", "io", "ioutil", "filepath", "path", "strings", "strconv", "bytes", "errors", "time", "log",
                  "json", "xml", "sql", "context", "sync", "url", "template", "html", "exec", "rand", "md5", "sha1", "sha256",
                  "hex", "base64", "regexp", "sort", "math", "bufio", "gin", "echo", "mux", "chi", "fiber", "zap", "logrus",
                  "uuid", "jwt", "bcrypt", "gorm", "sqlx", "redis", "mongo", "bson", "atomic", "unicode", "utf8", "reflect"}
+
+
+def _go_imports(self, root: Node) -> tuple[dict, list]:
+    """이 파일에서 쓰는 패키지 이름 → 경로, 이름 없이 쓰는 패키지(import . "x")"""
+    out, dots = {}, []
+    for n in _walk(root):
+        if n.type != "import_spec":
+            continue
+        path, nm = _lit(self, n.child_by_field_name("path")) or "", n.child_by_field_name("name")
+        alias, segs = _t(nm, self.src) if nm is not None else "", path.split("/")
+        if alias == ".":
+            dots.append(path)
+        elif path and alias != "_":
+            last = segs[-2] if len(segs) > 1 and segs[-1][:1] == "v" and segs[-1][1:].isdigit() else segs[-1]          # example.com/sdk/v2 의 이름은 sdk
+            out[alias or last.split(".")[0].removeprefix("go-").replace("-", "_")] = {"pkg": path}
+    return out, dots
 
 
 def _go_prepass(self, root: Node):
@@ -130,8 +167,13 @@ def _go_prepass(self, root: Node):
             for i, nm in enumerate(names):
                 v = vs[i] if i < len(vs) else (vs[0] if len(vs) == 1 else None)
                 if n.type == "const_spec" or (v is not None and _go_literalish(self, v)):
-                    consts[_t(nm, self.src)] = True
+                    said = _lit(self, v)
+                    consts[_t(nm, self.src)] = True if said is None else said
     self._go_pkgs, self._go_consts = pkgs, consts
+    if self._fn_stack:
+        self._fn_stack[0]["imports"], dots = _go_imports(self, root)
+        if dots:
+            self._fn_stack[0]["wildcards"] = dots
 
 
 def _go_toplevel(n: Node) -> bool:
@@ -155,9 +197,12 @@ def _go_literalish(self, v: Node) -> bool:
 
 def visit_go(self: FileExtractor, node: Node):
     ty = node.type
-    groups = self.__dict__.setdefault("_go_groups", {})
-    if ty == "source_file" and not hasattr(self, "_go_pkgs"):
+    if ty == "source_file":
         _go_prepass(self, node)
+        self._go_web = GoRouters(self)
+        self.visit_children(node, self.visit_go)
+        self._go_web.finish()
+        return
     if ty == "type_declaration":
         for spec in _named(node):
             if spec.type != "type_spec":
@@ -175,10 +220,25 @@ def visit_go(self: FileExtractor, node: Node):
                         ft = fd.child_by_field_name("type")
                         tname = re.sub(r"^[*\[\]]+", "", _t(ft, self.src)).split(".")[-1] if ft is not None else ""
                         names = [c2 for c2 in fd.children if c2.type == "field_identifier"]
+                        q = type_name(_t(ft, self.src))[1] if ft is not None else ""
+                        tag = _t(fd.child_by_field_name("tag"), self.src).strip("`") if fd.child_by_field_name("tag") is not None else ""
                         for f in names:
                             c["fields"][_t(f, self.src)] = tname
+                            if tag and (marks := _go_tags(tag)):
+                                c["field_annos"][_t(f, self.src)] = marks
                         if not names and tname:           # 임베딩 → 상속처럼
                             c["bases"].append(tname)
+                        if q:
+                            c.setdefault("quals", {}).update({_t(f, self.src): q for f in names} if names else {tname: q})
+            elif c["kind"] == "interface":
+                for m in _named(st):
+                    if m.type in ("method_elem", "method_spec"):
+                        c.setdefault("wants", []).append(_t(m.child_by_field_name("name"), self.src))
+                    elif m.type in ("type_elem", "constraint_elem", "struct_elem") and "|" not in _t(m, self.src):
+                        n, q = type_name(_t(m, self.src))
+                        c["bases"].append(n)
+                        if q:
+                            c.setdefault("quals", {})[n] = q
         return
     if ty == "function_declaration":
         nm = node.child_by_field_name("name")
@@ -202,11 +262,7 @@ def visit_go(self: FileExtractor, node: Node):
             self._cls_stack.pop()
         return
     if ty == "func_literal":
-        if self.cid(node) in self.__dict__.get("_go_done_lits", set()):
-            return                                   # 라우트 핸들러로 이미 처리
-        params, ptypes = _go_params(self, node.child_by_field_name("parameters"))
-        fn = _go_func(self, node, "<anon>", params, ptypes, "anon")
-        self._go_last_anon = fn["id"]
+        go_closure(self, node)
         return
     if ty == "short_var_declaration" or ty == "assignment_statement":
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
@@ -214,9 +270,10 @@ def visit_go(self: FileExtractor, node: Node):
         for i, lv in enumerate(ls):
             val = rs[i] if i < len(rs) else (rs[0] if len(rs) == 1 else None)
             self.add_assign(_go_target(self, lv), val, node.start_point[0] + 1)
-        # 라우터 그룹: api := r.Group("/api", mw...)
-        if len(ls) == 1 and len(rs) == 1 and rs[0].type == "call_expression":
-            _go_group_decl(self, _t(ls[0], self.src), rs[0], groups)
+            if lv.type == "identifier" and i < len(rs):
+                _go_local(self, _t(lv, self.src), _go_made(self, val))
+            if i < len(rs):
+                self._go_web.assign(_t(lv, self.src), val)
         self.visit_children(node, self.visit_go)
         return
     if ty == "var_spec":
@@ -226,9 +283,15 @@ def visit_go(self: FileExtractor, node: Node):
         vt = node.child_by_field_name("type")
         for i, nmn in enumerate(names):
             v = vs[i] if i < len(vs) else (vs[0] if len(vs) == 1 else None)
+            typed = type_name(_t(vt, self.src)) if vt is not None else _go_made(self, v)
+            if i < len(vs):
+                self._go_web.assign(_t(nmn, self.src), v)
             if self._fn_stack and self._fn_stack[-1].get("kind") != "file":
                 self.add_assign(_t(nmn, self.src), v, node.start_point[0] + 1,
                                 self.clean_type(_t(vt, self.src)) if vt is not None else "")
+                _go_local(self, _t(nmn, self.src), typed)
+            elif self._fn_stack and (typed[0] or v is not None and v.type == "call_expression"):         # 패키지 맨 위의 변수: var DB = store.New()
+                self._fn_stack[0].setdefault("pkg_vars", {})[_t(nmn, self.src)] = [*typed, self.cid(v) if v is not None else ""]
             elif v is not None and v.type in ("interpreted_string_literal", "raw_string_literal") and self.classes is not None:
                 self.__dict__.setdefault("_go_consts", {})[_t(nmn, self.src)] = _lit(self, v)
         self.visit_children(node, self.visit_go)
@@ -239,7 +302,7 @@ def visit_go(self: FileExtractor, node: Node):
             ctor = False
             self.add_call(node, name, _t(recv, self.src) if recv is not None else "", args,
                           kind="new" if ctor else "call")
-            _go_route(self, node, name, recv, args, groups)
+            self._go_web.call(node, name, recv, args)
             # 포인터로 채우는 바인딩: c.ShouldBindJSON(&req) / json.Unmarshal(body, &req) / dec.Decode(&req) → req 에 그 값을 대입
             if re.match(r"^(ShouldBind\w*|Bind\w*|MustBind\w*|BodyParser|QueryParser|ParamsParser|Decode|Unmarshal|"
                         r"UnmarshalJSON|Scan|Parse\w*Into)$", name) and args:
@@ -249,6 +312,12 @@ def visit_go(self: FileExtractor, node: Node):
                     if re.match(r"^[A-Za-z_]\w*(\.\w+)*$", var):
                         src_node = node if name not in ("Unmarshal",) else args[0]
                         self.add_assign(var, src_node, node.start_point[0] + 1)
+    if ty == "composite_literal":
+        self._go_web.literal(node)
+    if ty == "return_statement" and self._fn_stack[-1]["kind"] != "anon":
+        got = self._go_web.value(next(iter(_named(next(iter(_named(node)), None))), None))
+        if got is not None:
+            self._go_web.give(got)
     self.visit_children(node, self.visit_go)
 
 
@@ -276,96 +345,6 @@ def _go_call_parts(self, n: Node):
     if fnode.type == "parenthesized_expression":       # []byte(x) 형 변환은 type_conversion 이므로 여기 안 옴
         return "", None, args
     return _t(fnode, self.src).split(".")[-1][:60], None, args
-
-
-def _go_group_decl(self, var: str, call: Node, groups: dict):
-    name, recv, args = _go_call_parts(self, call)
-    if name not in ("Group", "Route", "PathPrefix", "Subrouter", "Party"):
-        return
-    base = groups.get(_t(recv, self.src), ("", [])) if recv is not None else ("", [])
-    p = _lit(self, args[0]) if args else ""
-    mws = [_go_mw_name(self, a) for a in args[1:]]
-    if name == "Subrouter" and recv is not None and recv.type == "call_expression":   # r.PathPrefix("/api").Subrouter()
-        n2, r2, a2 = _go_call_parts(self, recv)
-        if n2 == "PathPrefix" and a2:
-            base0 = groups.get(_t(r2, self.src), ("", [])) if r2 is not None else ("", [])
-            groups[var] = (base0[0] + (_lit(self, a2[0]) or ""), list(base0[1]))
-            return
-    groups[var] = (base[0] + (p or ""), list(base[1]) + [m for m in mws if m])
-
-
-def _go_mw_name(self, a: Node) -> str:
-    t = _t(a, self.src).strip()
-    parts = re.sub(r"\(.*$", "", t, flags=re.S).split(".")
-    if len(parts) >= 2 and re.match(r"^(New|Handler|Middleware|WithConfig|Config|Default|Func|Wrap)$", parts[-1]):
-        return ".".join(parts[-2:])[:60]           # basicauth.New / jwtware.New → 패키지 이름이 의미를 가짐
-    return parts[-1][:60]
-
-
-def _go_route(self, node: Node, name: str, recv: Node | None, args: list[Node], groups: dict):
-    rt = _t(recv, self.src) if recv is not None else ""
-    if name == "Use" and recv is not None and args and _lit(self, args[0]) is not None and len(args) >= 2:
-        # Fiber app.Use("/api", jwtware.New(...)) — 경로 prefix 미들웨어
-        self._mount(kind="prefix_mw", prefix=_lit(self, args[0]), middlewares=[_go_mw_name(self, a) for a in args[1:]],
-                    line=node.start_point[0] + 1, recv=rt)
-        return
-    if name == "Use" and recv is not None and rt in groups:
-        g = groups[rt]
-        groups[rt] = (g[0], g[1] + [_go_mw_name(self, a) for a in args])
-        return
-    if name == "Use" and recv is not None and _GO_ROUTER_RECV.match(rt):
-        groups.setdefault(rt, ("", []))
-        g = groups[rt]
-        groups[rt] = (g[0], g[1] + [_go_mw_name(self, a) for a in args])
-        return
-    if name not in _GO_ROUTE_VERBS or len(args) < 2:
-        return
-    if not (rt in groups or _GO_ROUTER_RECV.match(rt) or rt in ("http", "mux")):
-        return
-    path = _lit(self, args[0])
-    if path is None or not path.startswith("/") and path != "":
-        if not (path or "").startswith("/"):
-            return
-    meth = name.upper() if name.upper() in _HTTP_VERBS else "ANY"
-    # mux.HandleFunc("/x", h).Methods("POST")
-    par = node.parent
-    if par is not None and par.type == "selector_expression" and par.parent is not None and par.parent.type == "call_expression":
-        n2, _r2, a2 = _go_call_parts(self, par.parent)
-        if n2 == "Methods" and a2:
-            meth = (_lit(self, a2[0]) or meth).upper()
-    prefix, mws = groups.get(rt, ("", []))
-    full = re.sub(r":(\w+)", r"{\1}", (prefix or "") + path)
-    full = re.sub(r"\*(\w+)", r"{\1}", full)
-    if b"labstack/echo" in self.src and len(args) >= 3:
-        handler = args[1]                       # Echo: e.GET(path, handler, middleware...)
-        mws = list(mws) + [_go_mw_name(self, a) for a in args[2:]]
-    else:
-        handler = args[-1]
-        mws = list(mws) + [_go_mw_name(self, a) for a in args[1:-1]]
-    # 미들웨어로 감싼 핸들러: AuthMiddleware(http.HandlerFunc(h)) / auth(h)
-    while handler.type == "call_expression":
-        hn, _hr, ha = _go_call_parts(self, handler)
-        if not ha:
-            break
-        if hn not in ("HandlerFunc",):
-            mws.append(hn)
-        handler = ha[-1]
-    route = {"framework": "go", "method": meth, "path": full or "/", "file": self.rel, "line": node.start_point[0] + 1,
-             "code": self.code_line(node.start_point[0] + 1), "repo": self.repo, "middlewares": [m for m in mws if m][:8]}
-    if handler.type == "func_literal":
-        lid = getattr(self, "_go_pending_route_anon", None)
-        # func_literal 은 visit_children 에서 아직 방문 전 → 먼저 함수로 만든다
-        params, ptypes = _go_params(self, handler.child_by_field_name("parameters"))
-        fn = _go_func(self, handler, f"route_{meth}_{full}", params, ptypes, "anon")
-        self.__dict__.setdefault("_go_done_lits", set()).add(self.cid(handler))
-        route["handler_id"] = fn["id"]
-        del lid
-    elif handler.type == "selector_expression":
-        route["handler_ref"] = _t(handler.child_by_field_name("field"), self.src)
-        route["handler_qual"] = _t(handler.child_by_field_name("operand"), self.src)
-    else:
-        route["handler_ref"] = _t(handler, self.src).split(".")[-1]
-    self.routes.append(route)
 
 
 # =========================================================================== C#
@@ -416,6 +395,13 @@ _CS_FN = {"method_declaration", "constructor_declaration", "local_function_state
 
 def visit_csharp(self: FileExtractor, node: Node):
     ty = node.type
+    if ty == "return_statement" and self._fn_stack[-1]["kind"] != "anon" and (got := self._cs_web.value(next(iter(_named(node)), None))) is not None:
+        self._cs_web.give(got)
+    if ty == "compilation_unit":
+        self._cs_web = CsRouters(self, _cs_call_parts, _cs_attrs)
+        self.visit_children(node, self.visit_csharp)
+        self._cs_web.finish()
+        return
     if ty in ("class_declaration", "interface_declaration", "record_declaration", "struct_declaration"):
         nm = node.child_by_field_name("name")
         bases = []
@@ -428,8 +414,12 @@ def visit_csharp(self: FileExtractor, node: Node):
         self.classes.append(cls)
         self._cls_stack.append(cls)
         body = node.child_by_field_name("body")
+        # 이 클래스의 속성 이름. 형과 이름이 같은 것(public Color Color)은 Color.Red 처럼 형으로 쓰인 것과 가릴 수 없어 뺀다
+        self._cs_own.append({_t(p.child_by_field_name("name"), self.src) for p in _named(body) if p.type == "property_declaration" and p.child_by_field_name("name") is not None and
+                             _t(p.child_by_field_name("name"), self.src) != self.clean_type(_t(p.child_by_field_name("type"), self.src))})
         if body is not None:
             self.visit_children(body, self.visit_csharp)
+        self._cs_own.pop()
         self._cls_stack.pop()
         _cs_controller_routes(self, cls)
         return
@@ -466,6 +456,8 @@ def visit_csharp(self: FileExtractor, node: Node):
         params, ptypes, pannos = _cs_params(self, node.child_by_field_name("parameters"))
         fn = self.new_function(name, node, params, kind="method" if self._cls_stack else "function",
                                annotations=_cs_attrs(self, node), param_types=ptypes, param_annos=pannos)
+        if params and any(_t(p, self.src).startswith("this ") for p in _named(node.child_by_field_name("parameters"))[:1]):
+            fn["ext"] = True                                 # 확장 메서드: static R F(this T x, …) 를 x.F(…) 로 부른다
         rt = node.child_by_field_name("returns") or node.child_by_field_name("type")
         if rt is not None:
             fn["ret"] = self.clean_type(_t(rt, self.src))
@@ -481,19 +473,7 @@ def visit_csharp(self: FileExtractor, node: Node):
             self._fn_stack.pop()
         return
     if ty in ("lambda_expression", "anonymous_method_expression"):
-        if self.cid(node) in self.__dict__.get("_cs_done", set()):
-            return
-        plist = node.child_by_field_name("parameters")
-        params, ptypes, pannos = _cs_params(self, plist) if plist is not None and plist.type == "parameter_list" else \
-            ([_t(plist, self.src)] if plist is not None else [], {}, [])
-        fn = self.new_function("<anon>", node, params, kind="anon", param_types=ptypes, param_annos=pannos)
-        body = node.child_by_field_name("body")
-        if body is not None:
-            self._fn_stack.append(fn)
-            if body.type != "block":
-                self.add_assign("<return>", body, body.start_point[0] + 1)
-            self.visit_children(body, self.visit_csharp)
-            self._fn_stack.pop()
+        cs_closure(self, node)
         return
     if ty == "variable_declarator":
         nm = node.child_by_field_name("name")
@@ -503,6 +483,7 @@ def visit_csharp(self: FileExtractor, node: Node):
             tyn = vd.child_by_field_name("type") if vd is not None and vd.type == "variable_declaration" else None
             self.add_assign(_t(nm, self.src), val, node.start_point[0] + 1,
                             self.clean_type(_t(tyn, self.src)) if tyn is not None and tyn.type != "implicit_type" else "")
+            self._cs_web.assign(_t(nm, self.src), val)
         self.visit_children(node, self.visit_csharp)
         return
     if ty == "assignment_expression":
@@ -512,6 +493,7 @@ def visit_csharp(self: FileExtractor, node: Node):
             if tgt.startswith("this."):
                 tgt = "this." + tgt[5:]
             self.add_assign(tgt, right, node.start_point[0] + 1)
+            self._cs_web.assign(tgt, right)
             m = re.match(r"^(.*)\.(\w+)$", tgt)
             if m and m.group(2) in ("CommandText", "FileName", "Arguments", "InnerHtml", "XmlResolver", "DtdProcessing",
                                     "TypeNameHandling", "Location"):
@@ -522,7 +504,7 @@ def visit_csharp(self: FileExtractor, node: Node):
         name, recv, args, names = _cs_call_parts(self, node)
         if name:
             self.add_call(node, name, _t(recv, self.src) if recv is not None else "", args, arg_names=names)
-            _cs_minimal_route(self, node, name, recv, args)
+            self._cs_web.call(node, name, recv, args)
     elif ty == "object_creation_expression":
         tyn = node.child_by_field_name("type")
         args, names = _cs_args(self, node.child_by_field_name("arguments"))
@@ -580,6 +562,18 @@ _CS_VERB_ATTR = {"HttpGet": "GET", "HttpPost": "POST", "HttpPut": "PUT", "HttpDe
 _CS_AUTH_ATTR = {"Authorize", "AllowAnonymous"}
 
 
+def _go_tags(tag: str) -> list:
+    """`json:"post_id,omitempty" form:"id" binding:"required"` → [{json, ["post_id"]}, {form, ["id"]}]"""
+    out = []
+    for w in ("json", "form", "query", "uri", "param", "header", "path"):
+        i = tag.find(w + ':"')
+        if i == 0 or i > 0 and tag[i - 1] == " ":
+            v = tag[i + len(w) + 2:].split('"')[0].split(",")[0]
+            if v:
+                out.append({"name": w, "args": [v], "kv": {}, "line": 0})
+    return out
+
+
 def _cs_controller_routes(self, cls: dict):
     """[Route("api/[controller]")] + [HttpGet("{id}")] → 라우트. 클래스의 [Authorize]/[AllowAnonymous] 는 메서드로 상속."""
     is_ctl = cls["name"].endswith("Controller") or any(b in ("Controller", "ControllerBase", "ApiController") for b in cls["bases"]) \
@@ -592,7 +586,7 @@ def _cs_controller_routes(self, cls: dict):
     cprefix = cprefix.replace("[controller]", ctl.lower()).replace("[area]", "")
     cls_auth = [a for a in cls["annotations"] if a["name"] in _CS_AUTH_ATTR]
     for f in self.functions:
-        if f["id"] not in cls["methods"] or f["name"] in ("<init>",):
+        if f["id"] not in cls["methods"] or f["name"] in ("<init>",) or f["kind"] == "anon":                # x => x.Id == id 는 기능이 아니다
             continue
         verbs = [a for a in f["annotations"] if a["name"] in _CS_VERB_ATTR]
         if not verbs and not croutes:
@@ -612,37 +606,25 @@ def _cs_controller_routes(self, cls: dict):
                                 "repo": self.repo, "middlewares": []})
 
 
-def _cs_minimal_route(self, node: Node, name: str, recv: Node | None, args: list[Node]):
-    m = re.match(r"^Map(Get|Post|Put|Delete|Patch|Methods)?$", name)
-    if not m or len(args) < 2:
-        return
-    path = _lit(self, args[0])
-    if path is None:
-        return
-    meth = (m.group(1) or "ANY").upper().replace("METHODS", "ANY")
-    mws = []
-    # .RequireAuthorization() / .AllowAnonymous() 체인
-    par = node.parent
-    while par is not None and par.type in ("member_access_expression", "invocation_expression"):
-        if par.type == "invocation_expression":
-            n2, _r, _a, _n = _cs_call_parts(self, par)
-            if n2 in ("RequireAuthorization", "AllowAnonymous", "RequireRateLimiting", "RequireCors"):
-                mws.append(n2 + ("(" + ",".join(_t(x, self.src) for x in _a) + ")" if _a else ""))
-        par = par.parent
-    h = args[-1]
-    route = {"framework": "aspnet", "method": meth, "path": re.sub(r"\{(\w+)(:[^}]*)?\??\}", r"{\1}", path),
-             "file": self.rel, "line": node.start_point[0] + 1, "code": self.code_line(node.start_point[0] + 1),
-             "repo": self.repo, "middlewares": mws}
-    if h.type in ("lambda_expression", "anonymous_method_expression"):
-        before = {f["id"] for f in self.functions}
-        visit_csharp(self, h)
-        new = [f for f in self.functions if f["id"] not in before and f["kind"] == "anon"]
-        if new:
-            route["handler_id"] = new[0]["id"]
-            self.__dict__.setdefault("_cs_done", set()).add(self.cid(h))
-    else:
-        route["handler_ref"] = _t(h, self.src).split(".")[-1]
-    self.routes.append(route)
+def cs_closure(self, node: Node) -> dict:
+    """람다. 라우트에 바로 적은 처리 함수는 라우트를 만들면서 먼저 읽는다"""
+    done = self.__dict__.setdefault("_cs_done", {})
+    if self.cid(node) in done:
+        return done[self.cid(node)]
+    plist = node.child_by_field_name("parameters")
+    params, ptypes, pannos = _cs_params(self, plist) if plist is not None and plist.type == "parameter_list" else \
+        ([_t(plist, self.src)] if plist is not None else [], {}, [])
+    fn = done[self.cid(node)] = self.new_function("<anon>", node, params, kind="anon", annotations=_cs_attrs(self, node), param_types=ptypes, param_annos=pannos)
+    body = node.child_by_field_name("body")
+    if body is not None:
+        self._fn_stack.append(fn)
+        if body.type != "block":                             # db => db.Boats.ToList(): 본문이 곧 부르기다
+            self.add_assign("<return>", body, body.start_point[0] + 1)
+            self.visit_csharp(body)
+        else:
+            self.visit_children(body, self.visit_csharp)
+        self._fn_stack.pop()
+    return fn
 
 
 # =========================================================================== Ruby
@@ -775,26 +757,40 @@ def _rb_call_parts(self, n: Node):
     return (_t(meth, self.src) if meth is not None else ""), recv, args, names
 
 
+_RB_LIST = ("array", "symbol_array", "string_array")         # [:a, :b] · %i[a b] · %w[a b]
+
+
 def _rb_filter_decl(self, name: str, args, names):
     cls = self._cls_stack[-1]
     only = except_ = None
-    filt = []
+    filt, cond = [], {}
     for a, nm in zip(args, names):
         if nm == "only":
-            only = [_t(x, self.src).lstrip(":").strip("'\"") for x in (_named(a) if a.type == "array" else [a])]
+            only = [_t(x, self.src).lstrip(":").strip("'\"") for x in (_named(a) if a.type in _RB_LIST else [a])]
         elif nm == "except":
-            except_ = [_t(x, self.src).lstrip(":").strip("'\"") for x in (_named(a) if a.type == "array" else [a])]
+            except_ = [_t(x, self.src).lstrip(":").strip("'\"") for x in (_named(a) if a.type in _RB_LIST else [a])]
+        elif nm in ("if", "unless"):
+            cond[nm] = _t(a, self.src)[:200]
         elif nm is None and a.type in ("simple_symbol", "symbol"):
             filt.append(_t(a, self.src).lstrip(":"))
+        elif a.type in ("lambda", "block", "do_block"):      # before_action -> { doorkeeper_authorize! :write } · before_action do authenticate!(:admin) end
+            b = a.child_by_field_name("body")
+            b = b.child_by_field_name("body") if b is not None and b.type in ("block", "do_block") else b
+            one = _named(b)[0] if b is not None and len(_named(b)) == 1 else None
+            if one is not None and (one.type == "identifier" or one.type == "call" and one.child_by_field_name("receiver") is None):
+                filt.append(_t(one.child_by_field_name("method") or one, self.src))
     for f in filt:
-        cls["filters"].append({"kind": "skip" if name.startswith("skip") else "add", "name": f, "only": only, "except": except_})
+        cls["filters"].append({"kind": "skip" if name.startswith("skip") else "add", "name": f, "only": only, "except": except_, "cond": cond})
 
 
 def _rb_apply_filters(self, cls: dict):
-    """before_action :authenticate_user!, only: [...] → 메서드 어노테이션 (only/except 반영). 클래스 전체 필터는 클래스 어노테이션."""
+    """before_action :authenticate_user!, only: [...] → 메서드 어노테이션 (only/except 반영). 클래스 전체 필터는 클래스 어노테이션.
+    같은 이름을 다시 적으면 앞의 것은 없어지고 마지막 것만 남는다 (Rails)"""
+    last = {flt["name"]: flt for flt in cls.get("filters", []) if flt["kind"] == "add"}
+    cls["filters"] = [flt for flt in cls.get("filters", []) if flt["kind"] != "add" or last[flt["name"]] is flt]
     for flt in cls.get("filters", []):
         if flt["kind"] == "add" and not flt["only"] and not flt["except"]:
-            cls["annotations"].append({"name": flt["name"], "args": [], "kv": {"filter": "before_action"}, "line": cls["line"]})
+            cls["annotations"].append({"name": flt["name"], "args": [], "kv": {"filter": "before_action", **flt["cond"]}, "line": cls["line"]})
     for f in self.functions:
         if f["id"] not in cls["methods"]:
             continue
@@ -807,9 +803,9 @@ def _rb_apply_filters(self, cls: dict):
             if flt["kind"] == "skip":
                 skipped.add(flt["name"])
             else:
-                names.append(flt["name"])
-        f["annotations"] = list(f["annotations"]) + [{"name": n, "args": [], "kv": {"filter": "before_action"}, "line": f["line"]}
-                                                     for n in names if n not in skipped]
+                names.append((flt["name"], flt["cond"]))
+        f["annotations"] = list(f["annotations"]) + [{"name": n, "args": [], "kv": {"filter": "before_action", **c}, "line": f["line"]}
+                                                     for n, c in names if n not in skipped]
         if skipped:
             f["skipped_filters"] = sorted(skipped)
 
@@ -854,7 +850,7 @@ def _rb_route(self, node: Node, name: str, recv, args, names):
         exc = next((a for a, nm in zip(args, names) if nm == "except"), None)
         ctl = next((_lit(self, a) for a, nm in zip(args, names) if nm == "controller"), None) or res
         sel = None
-        arr_t = ("array", "symbol_array", "string_array")       # [:a, :b] / %i[a b] / %w[a b]
+        arr_t = _RB_LIST
         if only is not None:
             sel = {_t(x, self.src).strip("'\"").lstrip(":") for x in (_named(only) if only.type in arr_t else [only])}
         ex = set()
@@ -949,7 +945,7 @@ def _rb_route_dict(self, node, meth, path, ctl, act, modp):
         ctl = modp + "/" + ctl
     cls = "".join(p[:1].upper() + p[1:] for p in re.split(r"[_]", ctl.split("/")[-1])) + "Controller"
     path = re.sub(r":(\w+)", r"{\1}", re.sub(r"\(\.:format\)|\(.*?\)", "", path))
-    return {"framework": "rails", "method": meth, "path": re.sub(r"/+", "/", path), "handler_cls": cls, "handler_ref": act,
+    return {"framework": "rails", "method": meth, "path": re.sub(r"/+", "/", path), "handler_cls": cls, "handler_ref": act, "handler": ctl,
             "file": self.rel, "line": node.start_point[0] + 1, "code": self.code_line(node.start_point[0] + 1),
             "repo": self.repo, "middlewares": []}
 
@@ -1023,7 +1019,7 @@ def _expr_more(self: FileExtractor, n: Node, add, owner, stack) -> bool:
             if ex is not None and ex.type == "identifier" and nm is not None:
                 en = _t(ex, self.src)
                 fn = self._fn_stack[-1] if self._fn_stack else {}
-                if en[:1].isupper() and en not in fn.get("assigns", {}) and en not in fn.get("params", []):
+                if en[:1].isupper() and en not in fn.get("assigns", {}) and en not in fn.get("params", []) and en not in (self._cs_own[-1] if self._cs_own else ()):
                     return True                       # 타입/정적 멤버: HttpStatusCode.OK, Path.DirectorySeparatorChar
                 add(en + "." + _t(nm, self.src), owner)
                 return True
@@ -1073,6 +1069,8 @@ def register():
     E.SOURCE_PATTERNS["csharp"] = re.compile(_CS_SRC)
     E.SOURCE_PATTERNS["ruby"] = re.compile(_RB_SRC)
     FileExtractor.visit_go = visit_go
+    FileExtractor.go_closure = go_closure
+    FileExtractor.cs_closure = cs_closure
     FileExtractor.visit_csharp = visit_csharp
     FileExtractor.visit_ruby = visit_ruby
     FileExtractor._call_name_more = _call_name_more

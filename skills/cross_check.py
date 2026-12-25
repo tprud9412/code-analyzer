@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -37,6 +38,12 @@ STEPS = {
 2. 그 지점의 코드를 직접 읽고 사실을 적는다 (`파일:줄`).
 3. 막는다고 한 줄마다 공격을 넣어 `걸림 / 안 걸림`.
 4. 실제로 멈추는 줄이 있으면 `{safe}` 와 그 줄. 전부 지나가면 `{vuln}` 과 지나가는 요청이나 값. 저장소에 없는 값이 정하면 `UNSURE` 와 확인할 것.""",
+    "doors": """## 할 일 (번호 순서대로, `steps` 의 1~4 에 답을 적는다)
+두 의견 모두 뚫린다고 했지만 **지나가는 주소가 다르다**. 위 `한쪽만 적은 주소` 를 하나씩 정한다.
+1. 주소마다 그 요청이 지나는 문의 줄을 바깥부터 대 본다: `메서드 주소 · 처음 맞는 줄(파일:줄) · 지나감/멈춤`.
+2. 지나간 주소는 처리 코드를 열어 스스로 막는 줄이 있는지 적는다(`파일:줄`). 없으면 "없음".
+3. 누구나 써도 되는 기능(로그인, 가입, 상태 확인, 공개 목록)인지 적는다.
+4. `{vuln}` — `finding.locations` 에 **정말 지나가고 막혀야 하는 주소만** 하나씩 적는다(둘 다 적은 주소도 맞으면 넣는다. `what` 에 `메서드 주소 — 누가 지나가는가`). 하나도 없으면 `{safe}` 와 막는 줄.""",
 }
 ANSWER = """## 답 — 이 폴더에 `answers_NN.json` (NN = 받은 batch 번호). 묶음마다 한 항목, 빠짐없이.
 
@@ -73,7 +80,7 @@ class Pack:
         self.dir, self.ix = folder, read_json(folder / "index.json")
         self.refs = {x["id"]: x for x in (self.ix.get("packets") or []) + (self.ix.get("items") or [])}
         self.src = RP.Src(root or Path(self.ix.get("source") or "."))
-        self.text, self.head = {}, {}
+        self.text, self.head, self._files = {}, {}, {}
         p = folder / "packets.jsonl"
         for row in io.open(p, encoding="utf-8") if p.exists() else ():
             d = json.loads(row)
@@ -83,13 +90,26 @@ class Pack:
                 self.head[d["group"]] = d["head"]
         self.errors: list = []
 
-    def lines_of(self, f: str) -> list:
-        """답에 적힌 파일 → 줄 목록. 파일 이름만 적었으면 그 이름이 하나뿐일 때 찾아 준다"""
+    def lines_of(self, f: str, ref: dict | None = None) -> list:
+        """답에 적힌 파일 → 줄 목록. 이름이나 경로 뒷부분만 적었으면 묶음에 나온 파일에서, 없으면 저장소에서 가장 가까운 폴더의 것을 찾는다. 어느 것인지 정할 수 없으면 빈 목록"""
+        f, ref = f.replace("\\", "/").lstrip("./"), ref or {}
+        if (self.src.root / f).is_file():
+            return self.src.lines(f)
+        home = str(ref.get("file") or "").split("/")
+        for pool in (self._shown(str(ref.get("id") or "")), self._names()):
+            hits = [x for x in pool if x == f or x.endswith("/" + f)]
+            near = [len(os.path.commonprefix([x.split("/"), home])) for x in hits]
+            if hits and (len(hits) == 1 or near.count(max(near)) == 1):
+                return self.src.lines(hits[near.index(max(near))])
         at = self.src.resolve(f)
-        if not at and "/" not in f:
-            hits = [x for x in self._names() if x.rsplit("/", 1)[-1] == f]
-            at = hits[0] if len(hits) == 1 else ""
         return self.src.lines(at) if at else []
+
+    def _shown(self, pid: str) -> list:
+        """이 묶음의 글에 나온 파일"""
+        if pid not in self._files:
+            toks = self.text.get(pid, ("", ""))[1].split("`")[1::2]
+            self._files[pid] = [x for x in dict.fromkeys(t.split(":")[0] for t in toks if "." in t and " " not in t and "\n" not in t) if (self.src.root / x).is_file()]
+        return self._files[pid]
 
     def _names(self) -> list:
         if not hasattr(self, "_all"):
@@ -121,11 +141,11 @@ class Pack:
         refs += [(p["file"], p["line"]) for p in x.get("locations") or [] if p.get("line")]
         if f.get("file") and plain.num(f.get("line")):
             refs.insert(0, (str(f["file"]), plain.num(f["line"])))
-        cs = settle.checked(list(dict.fromkeys(refs)), self.lines_of)
+        cs = settle.checked(list(dict.fromkeys(refs)), lambda f: self.lines_of(f, ref))
         return {"verdict": x["verdict"], "word": x["answer"], "said": said, "why": why, "lines": cs, "solid": any(c["ok"] and c["code"] for c in cs), "model": model, "raw": a,
-                "say": x.get("summary") or why[:400] or said[-400:]}
+                "say": x.get("summary") or why[:400] or said[-400:], "open": settle.opened(a, ref["entries"]) if ref.get("entries") else {}}
 
-    def write(self, sub: str, ids: list, batch_lines: int, extra=lambda i: "") -> int:
+    def write(self, sub: str, ids: list, batch_lines: int, extra=lambda i: "", step=lambda i: "") -> int:
         """묶음들을 batch_NN.md 로 나눠 쓴다 → 개수. 기능 점검 자료는 종류마다 앞머리(저장소의 제한 줄, 묻는 것)가 달라 따로 나눈다"""
         d = self.dir / sub
         d.mkdir(exist_ok=True)
@@ -138,7 +158,7 @@ class Pack:
             kind = group if group in self.head else ""
             vuln, safe, _u = words_of(self.refs[i])
             keys = self.refs[i].get("keys") or []
-            body = (text.split("\n## 할 일", 1)[0].rstrip() + ("\n\n" + extra(i) if extra(i) else "") + "\n\n" + STEPS[sub].format(vuln=vuln, safe=safe)
+            body = (text.split("\n## 할 일", 1)[0].rstrip() + ("\n\n" + extra(i) if extra(i) else "") + "\n\n" + STEPS[step(i) or sub].format(vuln=vuln, safe=safe)
                     + ("\n판정할 후보 key: " + ", ".join(f"`{k}`" for k in keys) if keys else "") + "\n")
             n = body.count("\n")
             if cur and (size + n > batch_lines or kind != was):
@@ -190,10 +210,10 @@ def pending(pack: Pack, sub: str, got: dict) -> list:
     return [f"batch_{b:02d}.md" for b, ids in sorted(by.items()) if not any(i in got for i in ids)]
 
 
-def start(pack: Pack, sub: str, why: dict, batch_lines: int, extra=lambda i: "") -> list:
+def start(pack: Pack, sub: str, why: dict, batch_lines: int, extra=lambda i: "", step=lambda i: "") -> list:
     """다음 단계의 자료를 만든다"""
     ids = [i for i in pack.refs if i in why and i in pack.text]
-    n = pack.write(sub, ids, batch_lines, extra)
+    n = pack.write(sub, ids, batch_lines, extra, step)
     at, b = {}, 0
     for b in range(1, n + 1):
         t = (pack.dir / sub / f"batch_{b:02d}.md").read_text(encoding="utf-8")
@@ -207,7 +227,32 @@ def start(pack: Pack, sub: str, why: dict, batch_lines: int, extra=lambda i: "")
 def views(pack: Pack, i: str, one: dict, two: dict) -> str:
     """갈린 두 의견. 앞뒤 순서는 묶음 번호로 섞는다 — 늘 첫 답이 앞에 오면 그쪽을 따르는 버릇이 생긴다"""
     x, y = (one, two) if sum(map(ord, i)) % 2 else (two, one)
-    return "## 갈린 두 의견\n\n" + "\n\n".join(settle.opinion(t, v["word"], (v["said"] + "\n" + v["why"]).strip(), v["lines"]) for t, v in (("의견 1", x), ("의견 2", y)))
+    out = "## 갈린 두 의견\n\n" + "\n\n".join(settle.opinion(t, v["word"], (v["said"] + "\n" + v["why"]).strip(), v["lines"]) for t, v in (("의견 1", x), ("의견 2", y)))
+    if parted(one, two):
+        both, lone, _yes = settle.doors(x["open"], y["open"])
+        at = {**y["open"], **x["open"]}
+        out += ("\n\n**둘 다 적은 주소**: " + (", ".join(f"`{k}`" for k in both) or "없음") + "\n\n**한쪽만 적은 주소** (하나씩 정한다):\n"
+                + "\n".join(f"- `{k}` · `{at[k]['file']}:{at[k]['line']}` — 의견 {1 if k in x['open'] else 2} 만" for k in lone))
+    return out
+
+
+def parted(a: dict, b: dict) -> bool:
+    """문 점검: 둘 다 뚫린다고 했지만 지나가는 주소가 다르다"""
+    return settle.side(a["verdict"]) == settle.side(b["verdict"]) == "vuln" and set(a["open"]) != set(b["open"]) and bool(a["open"] or b["open"])
+
+
+def by_address(a: dict, b: dict, c: dict | None) -> tuple:
+    """주소마다 합의 → (결론, 어떻게, 남은 주소의 자리, 과정 한 줄)"""
+    both, lone, yes = settle.doors(a["open"], b["open"], c["open"] if c else None)
+    at = {**b["open"], **a["open"], **(c["open"] if c else {})}
+    keep = both + yes
+    note = f"두 검토가 함께 적은 주소 {len(both)}개. 한쪽만 적은 {len(lone)}개" + (
+        f" 가운데 {len(yes)}개가 정말 지나간다" + (": " + ", ".join(yes) if yes else "") if c else "는 아직 확인하지 않았다: " + ", ".join(lone))
+    if keep:
+        return "CONFIRMED", "judge" if c else "independent", [at[k] for k in keep], note
+    if c and settle.side(c["verdict"]) == "safe" and c["solid"]:
+        return c["verdict"], "judge", [], note
+    return "UNSURE", "open", [], note
 
 
 def joined(rows: list) -> dict:
@@ -233,12 +278,19 @@ def finish(pack: Pack, one: dict, two: dict, three: dict) -> dict:
         if not a and not b:
             continue
         v, how = settle.final(a, b, c)
+        spots, note = None, ""
+        if a and b and parted(a, b):
+            v, how, spots, note = by_address(a, b, c)
         s = settle.side(v)
         same = [x for x in (c, b, a) if x and settle.side(x["verdict"]) == s] or [x for x in (c, b, a) if x]
         best = same[0]
         vuln, safe, unsure = words_of(ref)
         talk = [{"step": t, "a": {"verdict": x["verdict"], "say": x["say"][:400], "model": x["model"]}} for t, x in (("첫 번째 검토", a), ("두 번째 검토 (첫 답을 모른 채)", b), ("합의 (두 근거를 코드로 확인)", c)) if x]
-        rows.append({**joined(same), "packet": i, "verdict": vuln if s == "vuln" else unsure if s == "open" else best["word"] if settle.side(best["verdict"]) == "safe" else safe, "how": how, "talk": talk})
+        row = joined(same)
+        if spots is not None:
+            talk.append({"step": "주소마다 맞춤", "a": {"verdict": v, "say": note[:600], "model": ""}})
+            row = {**row, "finding": {**(row.get("finding") or {}), "locations": spots}} if spots else row
+        rows.append({**row, "packet": i, "verdict": vuln if s == "vuln" else unsure if s == "open" else best["word"] if settle.side(best["verdict"]) == "safe" else safe, "how": how, "talk": talk})
         count[how] = count.get(how, 0) + 1
     models = list(dict.fromkeys(x["model"] for d in (one, two, three) for x in d.values() if x["model"]))
     res = {"model": " · ".join(models), "how": count, "packets": rows}
@@ -277,10 +329,11 @@ def run(folder: Path, how: str = "p1", batch_lines: int = 700, skip: bool = Fals
     left = pending(pack, "second", two) if (pack.dir / "second" / "index.json").exists() else []
     if (left or pack.errors) and not skip:
         return todo("2/3 두 번째 검토", left or sorted({e.split(":")[0] for e in pack.errors}))
-    split = {i: "결론이 갈림" for i in two if i in one and settle.side(one[i]["verdict"]) != settle.side(two[i]["verdict"])}
+    split = {i: "지나가는 주소가 다름" if parted(one[i], two[i]) else "결론이 갈림" for i in two if i in one and (settle.side(one[i]["verdict"]) != settle.side(two[i]["verdict"]) or parted(one[i], two[i]))}
     if split and not (pack.dir / "settle" / "index.json").exists():
-        say(f"두 번 본 {len(two)}개 중 {len(split)}개가 갈렸다")
-        return todo("3/3 합의", start(pack, "settle", split, batch_lines, lambda i: views(pack, i, one[i], two[i])))
+        far = sum(w == "지나가는 주소가 다름" for w in split.values())
+        say(f"두 번 본 {len(two)}개 중 {len(split)}개가 갈렸다" + (f" (그중 {far}개는 뚫린다는 데는 같고 지나가는 주소가 다르다)" if far else ""))
+        return todo("3/3 합의", start(pack, "settle", split, batch_lines, lambda i: views(pack, i, one[i], two[i]), lambda i: "doors" if parted(one[i], two[i]) else ""))
     three = pack.answers("settle") if split else {}
     left = pending(pack, "settle", three) if split else []
     if (left or pack.errors) and not skip:

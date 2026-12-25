@@ -15,12 +15,14 @@ sink 룰 키:
 """
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
 import yaml
 
 from .benign import fixed_include
+from .pathrules import close
 
 CATEGORIES = {
     "SQLI": "SQL Injection",
@@ -165,7 +167,7 @@ rule("java-location-hdr", "REDIRECT", "medium", "java", ["add", "set", "header"]
      require_source=True)
 rule("java-entity-body-xss", "XSS", "medium", "java", ["ResponseEntity"], recv="new", kind="new", args=[0], require_source=True,
      noctx=r"(?i)GenericVulnerabilityResponseBean|Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString")
-rule("java-entity-ok-xss", "XSS", "medium", "java", ["ok", "body"], recv=r"^ResponseEntity$|^ResponseEntity\.(ok|status)\(.*\)$",
+rule("java-entity-ok-xss", "XSS", "medium", "java", ["ok", "body"], recv=r"^ResponseEntity$|^ResponseEntity\s*\.(ok|status|badRequest|accepted|created|unprocessableEntity|internalServerError)\([\s\S]*\)$",
      # 파일 바이트(Files.readAllBytes)/Resource 응답은 요청 값이 아니라 파일 내용 (byte[] 는 octet-stream)
      args=[0], require_source=True, noctx=r"(?i)Bean\(|Dto\(|DTO\(|Map\.of|List\.of|toJson|writeValueAsString|readAllBytes|"
                                           r"readString|Files\.read|\w+Resource\(|readBytes\(|readText\(")
@@ -508,7 +510,8 @@ rule("js-weak-hash", "CONFIG", "low", "js", ["createHash", "createHmac"], recv=r
 rule("js-weak-cipher", "CONFIG", "medium", "js", ["createCipheriv", "createDecipheriv", "createCipher", "createDecipher"],
      recv=r"(?i)crypto|^$", code=r"""(?i)createCipher\(|createDecipher\(|['"`](des|des-\w+|des3|3des|rc2|rc4|bf|blowfish|\w+-ecb|aes-\d+-ecb)['"`]""",
      always=True)
-rule("js-res-send", "XSS", "medium", "js", ["send", "write", "end"], recv=r"(?i)^(res|response|reply|resp)$", args=[0],
+rule("js-res-send", "XSS", "medium", "js", ["send", "write", "end"], args=[0],
+     recv=r"(?i)^(res|response|reply|resp)$|^(res|response|reply|resp)\.(status|code|set|header|type|contentType|append|vary|cookie|clearCookie|writeHead)\([\s\S]*\)$",
      require_source=True)
 rule("js-assign-html", "XSS", "medium", "js", ["=innerHTML", "=outerHTML", "=dangerouslySetInnerHTML", "=srcdoc"],
      kind="assign")
@@ -1143,15 +1146,16 @@ sanitizer("js-nest-pipe", "js", ["ParseIntPipe", "ParseFloatPipe", "ParseBoolPip
 
 # ================================================================== 인증 키워드
 AUTH_WORDS += [r"admin_view$", r"staff_member_required", r"staff_required"]
-AUTH_WORDS += [r"auth(?!or)", r"login", r"logon", r"signin", r"sso", r"jwt", r"oauth", r"token(check|valid|filter|"
+_LOGIN = r"login(?!fo(?!r))"                                    # LogInfo · bloginfo 는 login 이 아니다 (loginForm 은 맞다)
+AUTH_WORDS += [r"(?<!un)auth(?!or(?!i[sz]))", _LOGIN, r"logon", r"signin", r"sso", r"jwt", r"oauth", r"token(check|valid|filter|"
                r"interceptor|guard|auth|verif|middleware)", r"verifytoken", r"session(check|valid|required|auth|guard|"
                r"interceptor|filter)", r"permission", r"privilege", r"^roles?$", r"roles?(guard|check|required)",
-               r"secured?$", r"security(filter|interceptor)", r"guard", r"protect", r"ensure(auth|login|logged)",
+               r"(?<!in)(?<!un)secured?$", r"security(filter|interceptor)", r"guard", r"(?<!un)protect", r"ensure(auth|login|logged)",
                r"islogged", r"verify(user|session)", r"credential", r"^acl", r"acl(check|filter|interceptor)",
                r"member(check|only)", r"admin(check|only|required)", r"passport", r"current_?user",
                r"get_?(current_?)?user\b", r"require_?(user|login|admin)", r"logged_?in", r"current_\w*user",
                r"verify_?(jwt|token|api_?key|signature)", r"get_token_header", r"api_?key_?(auth|check|header|required)",
-               r"require_\w*(auth|login|user|token|role|admin)", r"is_?authenticated", r"bearer", r"authenticate",
+               r"require_\w*(auth|login|user|token|role|admin)", r"bearer",
                r"^requireauthorization", r"^authorize[ds]?$", r"requires?_?(user|login|admin|auth|session|token)",
                r"check_?(api_?key|token|auth|session|login|user)", r"(superuser|staff|admin|user|member|role|perm\w*|scope)s?_required",
                r"basic_?auth", r"http_?(basic|digest)", r"^protected!?$",
@@ -1163,7 +1167,7 @@ AUTH_WORDS += [r"auth(?!or)", r"login", r"logon", r"signin", r"sso", r"jwt", r"o
                r"must_?(login|auth|be_?logged)", r"(require|need|needs)_?login", r"(keycloak|okta|cognito|clerk|supabase)\w*(protect|guard|middleware|verify)",
                r"firebase_?auth", r"access_?(check|control|guard|filter|interceptor)", r"rbac", r"abac", r"casbin",
                r"(api|access)_?token_?(check|guard|filter|interceptor|middleware)"]
-PUBLIC_WORDS += [r"^public$", r"^public\(",r"permitall", r"allowanonymous", r"anonymous", r"skipauth", r"noauth", r"noLogin",
+PUBLIC_WORDS += [r"^public$", r"^public\(", r"permitall", r"allow_?unauth", r"allowanonymous", r"anonymous", r"skipauth", r"noauth", r"noLogin",
                  r"withoutauth", r"ignoreauth", r"allowany", r"optional_?auth", r"auth_?optional", r"maybe_?auth",
                  r"try_?auth", r"soft_?auth", r"authenticate\(\s*['\"](local|google|github|facebook|saml|kakao|naver)"]
 
@@ -1176,11 +1180,102 @@ def _rx(p):
     return _COMPILED[p]
 
 
+# 이름에 auth·login·guard 가 들어 있어도 하는 일이 로그인 확인이 아닌 것: 요청 수 제한, CSRF·XSS 막기, 보안 헤더, 기록 남기기, 로그인하지 않은 손님만 받기
+_OTHER_JOB = ("throttl", "ratelimit", "limiter", "slowdown", "csrf", "xsrf", "csurf", "xss", "clickjack", "captcha", "headersecurity", "securityheader", "redirectifauth", "appguard", "guardduty",
+              "helmet", "frameguard", "permissionspolicy", "permissionpolicy", "accesscontrolallow", "authenticitytoken", "protectfromforgery", "requirenoauth", "redirectiflog", "redirectifsign",
+              "passport.initialize", "passport.session", "serializeuser", "authenticatesession", "auth.session")
+_OTHER_WORD = frozenset(("log", "logs", "logging", "logger", "history", "count", "counter", "attempt", "attempts", "limit", "limits", "cors", "encoding", "locale", "not"))
+# 이것은 guard·protect 말고 다른 인증 낱말이 없을 때만 (FeatureGuard 는 아니고 FeatureRoleGuard 는 맞다)
+_OTHER_WEAK = frozenset(("feature", "features", "flag", "flags", "null", "input", "injection", "memory", "maintenance", "timeout", "cache", "size", "schema", "audit", "metrics", "duplicate", "overflow",
+                         "validate", "validator", "validation", "celebrate", "sanitize", "upload", "multer", "static", "render", "proxy", "redirect", "track", "tracking", "notify", "swagger"))
+# 마지막 낱말이 이것이면 확인하는 함수가 아니라 확인할 모양을 적은 것이다: validate(loginSchema), authValidation.register
+_SHAPES = frozenset(("schema", "schemas", "validation", "validations", "validators", "rules", "dto", "dtos", "form", "forms", "input", "inputs", "payload"))
+_STRONG = ("auth", "login", "logon", "signin", "jwt", "token", "apikey", "role", "admin", "permission", "privilege", "member", "user", "session", "sso", "acl", "credential", "passport")
+_SPLIT = (_LOGIN, r"logon", r"signin", r"sso", r"rbac", r"abac")        # 다른 낱말 둘에 걸쳐 우연히 생기기 쉬운 것: blogIndex · catalogOnly · signInfo · processOrder · tabActive
+
+
+def _starts(name: str) -> set:
+    """낱말이 시작되는 자리들 (LoginLogFilter → 0, 5, 8)"""
+    out = set()
+    for i, ch in enumerate(name):
+        if ch.isalnum() and (not i or not name[i - 1].isalnum() or ch.isupper() and (not name[i - 1].isupper() or name[i + 1:i + 2].islower())):
+            out.add(i)
+    return out
+
+
+def words_in(name: str) -> list:
+    """이름을 낱말로 (LoginLogFilter → login, log, filter). log in 은 login 으로 붙인다"""
+    at = _starts(name)
+    out, cur = [], ""
+    for i, ch in enumerate(name):
+        if cur and (i in at or not ch.isalnum()):
+            out.append(cur.lower())
+            cur = ""
+        if ch.isalnum():
+            cur += ch
+    out += [cur.lower()] if cur else []
+    return ["login" if w == "log" and out[i + 1:i + 2] == ["in"] else w for i, w in enumerate(out)]
+
+
+def _whole(at: set, name: str, a: int, z: int, word: str) -> bool:
+    """name[a:z] 가 낱말로 읽히는가. 낱말 한가운데서 시작해 다음 낱말로 넘어가면 우연히 이어진 글자다 (cro-ssO-rigin)"""
+    over = any(a < i < z for i in at)
+    end = z >= len(name) or z in at or not name[z].isalnum()
+    if over:
+        return (a in at or not name[a].isalnum()) and (end or word not in _SPLIT)
+    return a in at or end or z - a > 3
+
+
+def _hits(text: str) -> bool:
+    low = text.lower()
+    at = _starts(text) if len(low) == len(text) else _starts(low)
+    return any(_whole(at, text if len(low) == len(text) else low, m.start(), m.end(), w) for w in AUTH_WORDS for m in _rx("(?i)" + w).finditer(low) if m.end() > m.start())
+
+
+def other_job(ident: str) -> bool:
+    flat = ident.lower().replace("_", "")
+    if any(w in flat for w in _OTHER_JOB):
+        return True
+    ws, strong = words_in(ident), any(w in flat for w in _STRONG)
+    if "." in ident or "::" in ident:                         # limiters.login, authValidation.register: 앞에 붙은 것이 하는 일을 정한다
+        if any(w[-1] in _OTHER_WORD or w[-1] in _SHAPES or w[-1] == "limiters" or w[-1] in _OTHER_WEAK and not strong for w in map(words_in, re.split(r"\W+", ident)[:-1]) if w):
+            return True
+        ws = words_in(re.split(r"\W+", ident)[-1])
+    return any(w in _OTHER_WORD for w in ws) or bool(ws) and ws[-1] in _SHAPES or any(w in _OTHER_WEAK for w in ws) and not strong
+
+
+def own_job(text: str) -> str:
+    """하는 일이 다른 이름과 그 괄호 안을 지운 글: cors({credentials: true}), validate(loginSchema), upload.single('passport')"""
+    out, i, n = list(text), 0, len(text)
+    while i < n:
+        if not (text[i].isalnum() or text[i] in "_$"):
+            i += 1
+            continue
+        j = i
+        while j < n and (text[j].isalnum() or text[j] in "_$-" or text[j] in ".:" and text[j + 1:j + 2] and (text[j + 1].isalnum() or text[j + 1] in "_$:")):
+            j += 1
+        if other_job(text[i:j]):
+            k = j
+            while k < n and text[k] == "(":                   # createProxy(a)(b)
+                k = min(n, close(text, k) + 1)
+            out[i:k] = " " * (k - i)
+            j = k
+        i = max(j, i + 1)
+    return "".join(out)
+
+
+@functools.lru_cache(maxsize=200_000)
 def auth_like(name: str) -> bool:
-    n = (name or "").lower()
-    if not n or n in ("authorization",):
+    """이름(또는 이름이 든 글)이 로그인·권한을 확인하는 것으로 보이는가"""
+    n = name or ""
+    if not n or n.lower() == "authorization" or public_like(n) or not _hits(n):
         return False
-    return any(_rx("(?i)" + w).search(n) for w in AUTH_WORDS) and not public_like(n)
+    return _hits(own_job(n))
+
+
+def auth_in(text: str) -> bool:
+    """문 자리에 적힌 글에 로그인·권한을 확인하는 이름이 있는가: [validateToken, upload.single('passport')]"""
+    return any(auth_like(w) for w in re.findall(r"[A-Za-z_][\w:.]*", own_job(text or "")))
 
 
 def public_like(name: str) -> bool:
@@ -1191,6 +1286,7 @@ def public_like(name: str) -> bool:
 def load_custom_rules(rules_dir: Path) -> None:
     if not rules_dir.exists():
         return
+    auth_like.cache_clear()
     for f in sorted(rules_dir.glob("*.y*ml")):
         for r in yaml.safe_load(f.read_text(encoding="utf-8")) or []:
             t = r.get("type", "sink")
@@ -1529,6 +1625,11 @@ def _sanitizers_named(name: str) -> list:
     return _SAN_IDX["by"].get(name, ())
 
 
+def _mod_names(mod: str | None) -> tuple:
+    """from django.urls import reverse → reverse(x) 는 django.urls.reverse(x) 이자 urls.reverse(x)"""
+    return (mod, mod.rsplit(".", 1)[-1]) if mod else ()
+
+
 def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
     if call.get("name") in DISABLED_SANITIZERS:
         return None
@@ -1536,7 +1637,7 @@ def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
     for s in _sanitizers_named(call["name"]):
         if s["fam"] not in (fam, "*") or cat not in s["cats"]:
             continue
-        if s["recv"] is not None and not _rx(s["recv"]).search(call.get("recv", "")):
+        if s["recv"] is not None and not any(_rx(s["recv"]).search(x) for x in (call.get("recv") or "", *_mod_names(call.get("mod")))):
             continue
         if s["text"] and not _rx(s["text"]).search(call.get("text", "")):
             continue
@@ -1549,42 +1650,39 @@ def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
 
 
 def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], list[dict]]:
-    """sanitizer 를 거친 식별자를 제외한 (식별자, 외부입력, 거친 sanitizer 목록)."""
+    """sanitizer 를 거친 식별자를 제외한 (식별자, 외부입력, 거친 sanitizer 목록).
+    안쪽·바깥쪽은 글자가 아니라 구조(up)로 가린다: escape(q.trim()) + q.trim() 의 뒤쪽은 살균되지 않았다"""
     calls = expr.get("calls")
     if not calls or cat in ("CUSTOM",):
         return list(expr.get("idents", [])), list(expr.get("sources", [])), []
-    keep = list(expr.get("free", []))
-    hit = []
-    text = expr.get("text", "")
-    san_texts = []
-    san_prov = set()
-    for c in calls:
+    keep, hit, san, prov = list(expr.get("free", [])), [], set(), set()
+    for i, c in enumerate(calls):
         s = is_sanitizer(c, lang, cat)
         if s:
+            san.add(i)
             hit.append({"name": c["name"] + (" (사용자 정의 검증 · 이름 기반 추정)" if s.get("custom") else ""), "rule": s["id"],
                         "text": c["text"], "idents": c["idents"]})
-            san_texts.append(c["text"])
-            text = text.replace(c["text"], "")
             rv = (c.get("recv") or "").lstrip("$").split("->")[-1].split(".")[-1]
             if rv and rv.isidentifier() and rv not in ("this", "self"):
-                san_prov.add(rv)                       # $dbService->escape(..) 의 dbService = 살균 제공자
-    for c in calls:
-        if any(c["text"] == st for st in san_texts):
-            continue
-        if any(c["text"] in st and len(c["text"]) < len(st) for st in san_texts):
-            continue   # sanitizer 안쪽 호출 (parseInt(req.getParameter("id")) 의 getParameter)
-        ctext = c["text"]
-        inner = [st for st in san_texts if st in ctext]
-        if inner:
-            # 바깥 호출이 sanitizer 를 감쌈: range(len(xs)) → xs 는 len() 안에서만 쓰이므로 다시 살리지 않음
-            for st in inner:
-                ctext = ctext.replace(st, " ")
-            keep.extend(i for i in c["idents"] if re.search(r"(?<![\w$.])" + re.escape(i) + r"(?![\w$])", ctext))
-            continue
-        keep.extend(c["idents"])
-    keep = [i for i in dict.fromkeys(keep) if i not in san_prov]
-    sources = [s for s in expr.get("sources", []) if s in text] if hit else list(expr.get("sources", []))
-    return keep, sources, hit
+                prov.add(rv)                           # $dbService->escape(..) 의 dbService = 살균 제공자
+    wraps = {u for i in san for u in outer_calls(calls, i)}
+    raw = set(expr.get("free_src") or ()) if san else set(expr.get("sources", []))
+    for i, c in enumerate(calls):
+        if i in san or san.intersection(outer_calls(calls, i)):
+            continue                                   # 살균 호출 자신과 그 안쪽 (parseInt(req.getParameter("id")) 의 getParameter)
+        keep.extend(x for x in c["idents"] if i not in wraps or not x.startswith("()"))
+        raw.update(c.get("src") or ())
+    keep = [i for i in dict.fromkeys(keep) if i not in prov]
+    return keep, [s for s in expr.get("sources", []) if s in raw], hit
+
+
+def outer_calls(calls: list, i: int) -> list:
+    """이 호출을 감싼 호출들의 번호"""
+    out, up = [], calls[i].get("up")
+    while up is not None:
+        out.append(up)
+        up = calls[up].get("up")
+    return out
 
 
 # ======================================================================== Go / C# / Ruby (extract_more.py)

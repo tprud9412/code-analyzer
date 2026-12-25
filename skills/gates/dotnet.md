@@ -23,6 +23,12 @@
 - **뚫림**: 형제에는 있는데 이 줄에는 없고, 묶음과 `FallbackPolicy` 에도 없다.
 - **막힘**: 이 줄이나 묶음에 있다.
 
+## dotnet.path-compare — 미들웨어가 주소를 글자로 비교한다
+> 신호: Path.Value, Request.Path, StartsWithSegments, RawUrl, GetDisplayUrl, GetEncodedPathAndQuery
+- **확인**: 라우팅은 대소문자를 구분하지 않는다. `StartsWithSegments("/admin")` 도 구분하지 않지만 `Path.Value.StartsWith("/admin")`·`Path.ToString() == "/admin"` 은 구분한다.
+- **뚫림**: 막을 주소만 골라 막으면 `/Admin/users` 는 검사를 지나치고 라우트에는 맞는다. `RawUrl`·`GetDisplayUrl()` 에는 물음표 뒤가 들어 있어 `?x=/login` 으로 예외가 된다.
+- **막힘**: `StartsWithSegments` 나 `OrdinalIgnoreCase` 로 비교한다. 또는 열어 둘 주소만 적고 나머지는 모두 막는다.
+
 ## dotnet.roles — 역할을 적는 방법
 > 신호: Roles =, Policy =, RequireRole, RequireClaim, RequireAssertion, AuthorizationHandler
 - **확인**: 한 줄에 `Roles = "A,B"` 는 둘 중 하나, 두 줄로 쓰면 둘 다 필요하다. 정책 이름이면 `AddPolicy` 본문을 연다.

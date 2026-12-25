@@ -15,8 +15,6 @@
 """
 from __future__ import annotations
 
-import json
-import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -338,18 +336,18 @@ class Pipeline:
         return hyps, summary
 
     def gate_hypotheses(self, repo: str, mod: dict, mods: list[dict]) -> list[dict]:
-        """이 모듈로 오는 요청이 지나는 문(보안 설정·게이트웨이·필터)마다 '이 문이 빠뜨리는 요청' 을 묻는 가설 하나. 여러 모듈이 같이 지나는 문은 한 번만"""
+        """이 모듈로 오는 요청이 지나는 문(보안 설정·게이트웨이·필터)을 서비스마다 한데 모아 '이 문들이 빠뜨리는 요청' 을 묻는 가설 하나. 여러 모듈이 같이 지나는 게이트웨이는 한 번만"""
         paths, out = [m["path"] for m in mods], []
         try:
             gm = gates.for_state(self.st)
             for grp in gates.for_repo(self.st, repo):
-                key = (grp["stack"], grp["file"])
+                key = (grp["title"], grp["file"])
                 if key in self.gates_done or not any(_in_module(e["file"][len(repo) + 1:], mod["path"], paths) for e in grp["entries"]):
                     continue
                 self.gates_done.add(key)
-                out.append({"specialist": "authz", "title": f"문 점검: {grp['title']} 이 빠뜨리는 요청 ({grp['file'].rsplit('/', 1)[-1]})", "priority": 8 if grp["stack"] in gates.SURE else 7,
-                            "candidate_keys": [], "targets": [f"{grp['file']}:{grp['start']}"], "origin": "gate", "packet": gates.group_text(gm, grp),
-                            "rationale": "규칙을 위에서부터 주소마다 대 보고, 로그인 없이(또는 로그인만으로) 지나가면 안 되는 주소가 지나가는지 본다. "
+                out.append({"specialist": "authz", "title": f"문 점검: {grp['title']} — 빠뜨리는 요청이 있는가", "priority": 8 if grp["custom"] else 7,
+                            "candidate_keys": [], "targets": [f"{f}:{rs[0][0] + 1}" for _t, f, rs in grp["parts"][:6]], "origin": "gate", "packet": gates.group_text(gm, grp),
+                            "rationale": "직접 짠 검사마다 건너뛰는 조건을 전부 적고, 그 조건을 일부러 맞추면서 '막는다고 본 것' 의 주소에 닿는 요청을 만들어 본다. 막는 줄이 로그인만 보는지 역할까지 보는지도 가른다. "
                                          "지나가는 주소는 처리 코드를 열어 스스로 막는 줄이 있는지 확인한 뒤, 없을 때만 주소마다 하나씩 보고한다 (entry 에 '메서드 주소', file·line 에 처리 코드)"})
         except Exception as e:  # noqa: BLE001
             self.log(f"  [문 점검] 건너뜀: {type(e).__name__}: {e}")

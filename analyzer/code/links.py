@@ -11,6 +11,8 @@ import re
 from collections import defaultdict
 
 from .configs import _norm_proc
+from .modules import services
+from .struts import Struts
 
 PROC_CALL_LIT = [
     re.compile(r"(?i)\{\s*(?:\?\s*=\s*)?call\s+([\w.\[\]\"`]+)"),
@@ -196,7 +198,7 @@ def mybatis_annotations(g) -> None:
             elif a["name"].endswith("Provider") and a["name"][:-8] in ("Select", "Insert", "Update", "Delete"):
                 ptype = str(a["kv"].get("type") or a["kv"].get("value") or "").replace(".class", "").split(".")[-1]
                 pmeth = str(a["kv"].get("method") or fn["name"])
-                for t in g.methods_any_repo.get((ptype, pmeth), []):
+                for t in g.methods.get((fn["repo"], ptype, pmeth)) or g.methods_any_repo.get((ptype, pmeth), []):
                     g._add_edge(fid, t, "call", file=fn["file"], line=a["line"], code=f"@{a['name']}(type={ptype}, method={pmeth})",
                                 confidence="high", reason="MyBatis SQL Provider", repo=fn["repo"], all_params=True)
                     for u in _provider_bodies(g, t):
@@ -217,15 +219,22 @@ def mybatis_annotations(g) -> None:
 
 def xml_entries(g) -> None:
     n = 0
+    g.struts = Struts(g, services(g))
     for repo, xc in g.xconf.items():
         for s in xc.get("servlets", []):
             for m in ("doGet", "doPost", "doPut", "doDelete", "service"):
                 for fid in g.methods.get((repo, s["cls"], m), []) or g.methods_any_repo.get((s["cls"], m), []):
-                    g._add_entry(fid, m[2:].upper() if m != "service" else "ANY", s["paths"][0] if s["paths"] else "/",
-                                 "servlet(web.xml)", s["file"], s["line"], f"<servlet-mapping> {s['name']} → {', '.join(s['paths'])}",
-                                 "high", ("추가 경로: " + ", ".join(s["paths"][1:])) if len(s["paths"]) > 1 else "")
+                    for path in s["paths"] or ["/"]:
+                        g._add_entry(fid, m[2:].upper() if m != "service" else "ANY", path, "servlet(web.xml)", s["file"], s["line"], f"<servlet-mapping> {s['name']} → {', '.join(s['paths'])}")
                     n += 1
         for a in xc.get("struts", []):
+            if a["framework"] == "struts2":
+                for path, fid in g.struts.targets(repo, a):
+                    path += "." + ((xc.get("struts_ext") or [""])[0] or "action")
+                    g._add_entry(fid, "ANY", path, "struts2", a["file"], a["line"], f"<action> {path} → {a['cls'].split('.')[-1]}.{g.funcs[fid]['name']}")
+                    g.struts.of.setdefault(fid, []).append((path, a))
+                    n += 1
+                continue
             fids = g.methods.get((repo, a["cls"], a["method"]), []) or g.methods_any_repo.get((a["cls"], a["method"]), [])
             if a.get("dispatch"):
                 fids = [f for f in (g.methods_by_cls.get((repo, a["cls"]), [])) if "ActionMapping" in

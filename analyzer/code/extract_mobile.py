@@ -236,7 +236,8 @@ def visit_mobile(self: FileExtractor, node: Node):
                     if u.type in ("user_type",):
                         bases.append(_type_name(self, u))
         kind = "interface" if ty in ("interface_declaration", "protocol_declaration") or \
-            (node.children and _t(node.children[0], self.src) in ("interface", "protocol")) else "class"
+            (node.children and _t(node.children[0], self.src) in ("interface", "protocol")) else \
+            "annotation" if kot and nm is not None and b"annotation class" in self.src[node.start_byte:nm.start_byte] else "class"
         cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1, "kind": kind,
                "bases": [b for b in bases if b], "fields": {}, "field_annos": {},
                "annotations": getattr(self, "_pending_annos", []) + _annotations(self, node), "methods": []}

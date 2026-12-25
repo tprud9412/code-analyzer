@@ -1,6 +1,8 @@
 """명령줄로 돌린 작업이 (결과 폴더가 어디든) 대시보드 '지난 분석' 에 보이고 불러와지는가 (analyzer/history.py)."""
-import json, os, re, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
+
+import tmpdir
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -11,7 +13,7 @@ def cli(*a, env=None):
 
 
 def main():
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+    with tmpdir.folder() as td:
         td = Path(td).resolve()
         os.environ["CA_HISTORY_DIR"] = str(td / "hist")
         from analyzer import db as DBM, history, server

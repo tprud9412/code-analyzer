@@ -150,7 +150,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     for f in findings:
         fcount[f["sink"]["repo"]][f["verdict"]] += 1
     ecount = defaultdict(int)
-    for e in g.entries.values():
+    for e in g.doors().values():
         ecount[e["repo"]] += 1
     for r in repos:
         inv = inventory.get(r, {})
@@ -216,21 +216,21 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
 
     stats = {
         "repos": len(repos), "functions": len(g.funcs), "calls": len(g.calls), "edges": len(g.edges),
-        "entries": len(g.entries), "sinks": len(g.sinks), "findings": len(findings),
+        "entries": len(g.doors()), "sinks": len(g.sinks), "findings": len(findings),
         "http_edges": sum(1 for e in g.edges if e["type"] == "http"), "unresolved": len(g.unresolved),
         "exposure": {}, "verdicts": {},
     }
-    for v in g.exposure.values():
+    for v in [g.exposure[fid] for fid in g.doors() if fid in g.exposure]:
         stats["exposure"][v["status"]] = stats["exposure"].get(v["status"], 0) + 1
     for f in findings:
         stats["verdicts"][f["verdict"]] = stats["verdicts"].get(f["verdict"], 0) + 1
 
     entries_list = []
-    for fid, e in g.entries.items():
+    for fid, e in g.doors().items():
         ex = g.exposure.get(fid, {})
         m = (ex.get("matches") or [{}])[0]
         au = g.auth.get(fid, {})
-        entries_list.append({**e, "exposure": ex.get("status"), "auth": au.get("sub") or au.get("status", "UNKNOWN"),
+        entries_list.append({**{k: v for k, v in e.items() if k != "alts"}, "others": g.other_addresses(fid), "exposure": ex.get("status"), "auth": au.get("sub") or au.get("status", "UNKNOWN"),
                              "auth_detail": (au.get("decisive") or {}).get("detail", ""),
                              "route": f"{m['route']['kind']} {m['route']['path']} ({m['route']['repo']})" if m else ""})
     stats["auth"] = {}
@@ -305,10 +305,13 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     with open(out_dir / "entries.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["repo", "method", "path", "framework", "exposure", "auth", "auth_evidence", "route", "file", "line",
-                    "confidence", "note"])
+                    "confidence", "note", "gate_off", "other_paths"])
         for e in entries_list:
             w.writerow([e["repo"], e["method"], e["path"], e["framework"], e["exposure"], e["auth"], e["auth_detail"],
-                        e["route"], e["file"], e["line"], e["confidence"], e["note"]])
+                        e["route"], e["file"], e["line"], e["confidence"], e["note"], " / ".join(x["detail"] for x in e.get("gate_off") or []),
+                        " / ".join(f"{x['method']} {x['path']} ({x['auth']})" for x in e["others"])])
+    from ..review.gates import facts_of
+    write_json(out_dir / "entry_facts.json", [x for fid in g.doors() for x in facts_of(g, fid)])      # 검토 팩이 읽는다: 진입점마다 인증 판정의 근거 줄, 바깥 길, 돌지 않는 검사
     with open(out_dir / "systems.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["system", "repo", "role", "gateway", "note"])

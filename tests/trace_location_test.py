@@ -3,11 +3,13 @@
 예전에는 찍은 줄을 분석과 다른 방식으로 추적해서, 같은 줄인데 판정이 다르거나 (MyBatis ${} 는) 결과가 아예 없었다."""
 import json
 import sys
-import tempfile
 from pathlib import Path
+
+import tmpdir
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analyzer.code.run import analyze, trace  # noqa: E402
+from analyzer.db import close_db  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parent / "fixture"
 
@@ -29,7 +31,7 @@ def run():
 
 def main() -> int:
     bad = 0
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+    with tmpdir.folder() as td:
         td = Path(td).resolve()
         out = td / "out"
         analyze(FIXTURE, out, 1)
@@ -50,6 +52,7 @@ def main() -> int:
 
         (td / "src" / "app").mkdir(parents=True)
         (td / "src" / "app" / "app.py").write_text(SAME, encoding="utf-8")
+        close_db()                      # 결과 폴더를 바꾸기 전에 앞의 DB 파일을 놓아준다
         analyze(td / "src", td / "o2", 1)
         cs = [c for c in json.loads((td / "o2" / "candidates.json").read_text(encoding="utf-8")) if c["type"] == "INJECTION" and c["cat"] == "CMDI"]
         lines = sorted({c["line"] for c in cs} | {a["line"] for c in cs for a in c.get("also") or []})

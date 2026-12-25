@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import json
 import sys
-import tempfile
 from pathlib import Path
+
+import tmpdir
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -1720,7 +1721,7 @@ def _is_bad(rel: str) -> bool:
 
 def run_rule_variants() -> list[str]:
     errs = []
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:   # Windows: analyzer.db 가 열려 있을 수 있다
+    with tmpdir.folder() as td:   # Windows: analyzer.db 가 열려 있을 수 있다
         root, out = Path(td) / "src", Path(td) / "out"
         for rule, files in FILES.items():
             for rel, body in files.items():

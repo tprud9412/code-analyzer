@@ -79,7 +79,7 @@ def main() -> int:
             print("FAIL 분석 실패:", r.stdout[-400:], r.stderr[-400:])
             return 1
         cands = json.loads((out / "candidates.json").read_text(encoding="utf-8"))
-    flag = "소유자 비교는 보이지 않음"
+    flag = "그 값으로 확인하는 곳이 없음"                       # Principal 을 받기만 하고 쓰지 않는다
     got = sorted(c["fn"] for c in cands if c["type"] == "AUTHZ" and any(flag in f for f in c.get("flags") or []))
     want = ["NoteController.delete", "NoteController.get"]
     if got != want:

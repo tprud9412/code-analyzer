@@ -113,6 +113,46 @@ class CouponController extends Controller
 }
 
 
+# 열어 둘 주소를 설정에서 받는 문. 비밀값은 싣지 않고, 저장소에 없는 설정은 없다고 적는다
+IGNORES = {
+    "gw/IgnoreWhites.java": """@ConfigurationProperties(prefix = "security.ignore")
+public class IgnoreWhites {
+    private List<String> whites = new ArrayList<>();
+    public List<String> getWhites() { return whites; }
+}
+""",
+    "gw/AuthFilter.java": """public class AuthFilter extends OncePerRequestFilter {
+    @Autowired private IgnoreWhites ignoreWhite;
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain) throws IOException {
+        if (StringUtils.matches(request.getServletPath(), ignoreWhite.getWhites())) { chain.doFilter(request, response); return; }
+        if (tokens.read(request.getHeader("Authorization")) == null) { response.sendError(401); return; }
+        chain.doFilter(request, response);
+    }
+}
+""",
+    "gw/RowController.java": "@RestController\nclass RowController {\n}\n",
+}
+IGNORES_YML = {"gw/application.yml": "security:\n  jwt-secret: AAA/BBB\n  ignore:\n    whites:\n      - /auth/login\n      - /*/v2/api-docs\n",
+               "gw/application-dev.yml": "security:\n  ignore:\n    whites:\n      - /dev/**\n"}
+GATE_KEYS = {"gate.js": "const auth = config.get('auth');\nmodule.exports = (req, res, next) => {\n  if (auth.open.includes(req.path)) return next();\n  if (!req.session.uid) return res.status(401).end();\n  next();\n};\n",
+             "app.js": "const gate = require('./gate');\napp.use(gate);\napp.post('/rows', save);\n", "package.json": '{"dependencies": {"express": "4.18.2"}}\n',
+             "config/default.json": '{\n  "auth": {\n    "open": ["/login", "/' + "x" * 260 + '"],\n    "secret": "CCC/DDD"\n  }\n}\n'}
+
+
+def told(files: dict, ctl: str) -> str:
+    """이 파일들의 문 점검 글"""
+    with tempfile.TemporaryDirectory(prefix="ca_gate_") as d:
+        for f, t in files.items():
+            (Path(d) / f).parent.mkdir(parents=True, exist_ok=True)
+            (Path(d) / f).write_text(t, encoding="utf-8", newline="\n")
+        gm = G.GateMap(Path(d))
+        ctl = next((f for f in gm.files if ctl in f or "rows_controller" in f), None) or next((f for f in gm.files if f.rsplit("/", 1)[-1].startswith(("app.", "main.", "Program", "views", "server"))), gm.files[0])
+        gs = G.groups(gm, [{"method": "POST", "path": "/rows/{id}/memo", "file": ctl, "line": 3, "auth": "REQUIRED"}])[0]
+        one = G.Request(gm, ctl, 3, 3, "POST", "/rows/{id}/memo").text()
+        return "\n".join(G.group_text(gm, g).split("## 이 문을 지나는 주소")[0] + "".join(f"[{c['id']}]" for c, _n in g["cards"]) for g in gs) + "\n=====\n" + one
+
+
 def main() -> int:
     fails = 0
 
@@ -127,6 +167,19 @@ def main() -> int:
     check(len(st) >= 14 and all(set(c["text"]) >= {"확인", "뚫림", "막힘"} and c["signals"] for c in cards), f"스택 {len(st)}개, 카드 {len(cards)}장: 확인·뚫림·막힘과 신호가 다 있다")
     check(all(w == w.lstrip() and w.strip() for s in st.values() for w in s["doors"] + [x for c in s["cards"] for x in c["signals"]]), "신호 낱말에 빈 것이나 앞 공백이 없다")
     check(len({c["id"] for c in cards}) == len(cards), "카드 이름이 겹치지 않는다")
+
+    # ---- 열어 둘 주소가 코드가 아니라 설정 파일에 있는 문 (표본은 filled_test 와 같다)
+    from filled_test import SRC
+    lone = {"db_list", "lv_absent"}                            # 목록이 DB 에 있는 것, 이름만 있고 설정이 없는 것
+    texts = {k: told(v, "RowController") for k, v in SRC.items() if k not in lone}
+    miss = [k for k, t in texts.items() if not all(("/open" in p or "open/" in p or G.GONE in p) for p in t.replace("/open/rows", "").split("\n=====\n"))]
+    check(not miss, f"설정에 적힌 주소가 문 점검과 후보 글에 다 보인다 ({len(texts)}가지) {miss}")
+    t = told({**IGNORES, **IGNORES_YML}, "RowController")
+    check("/*/v2/api-docs" in t and "/dev/**" not in t and "AAA" not in t and "identity.settings-list" in t, "설정 클래스(@ConfigurationProperties)가 받는 목록: 모든 환경에 걸리는 파일 것만, 비밀값은 빼고")
+    t = told(IGNORES, "RowController")
+    check(G.GONE in t and "`security.ignore.whites`" in t and "막힌다' 고 적지 말고" in t, "저장소에 없는 설정은 이름을 적어 확인할 것으로 남긴다")
+    t = told(GATE_KEYS, "app.js")
+    check("CCC" not in t and '"open": ["/login"' in t and "res.status(401)" in t and "자 생략)" not in t, "이름에 인증 낱말이 없는 미들웨어(gate)의 본문과 그것이 묻는 설정, 긴 줄도 끝까지")
 
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
@@ -171,14 +224,64 @@ def main() -> int:
         check(bool(r) and not r.parts and "도구가 찾은 문이 없다" in r.text() and not r.sig(), "문이 없으면 없다고 적는다")
         check(not G.Request(gm, "없는/파일.java", 1, 3), "파일이 없으면 붙이지 않는다")
 
-        # ---- 문 하나에 주소 여럿
+        # ---- 서비스 하나로 오는 요청이 지나는 문을 한꺼번에 (분석기가 본 결과가 없는 목록: 주소만 적는다)
         es = [{"method": "DELETE", "path": "/orders/{id}", "file": ctl, "line": 6}, {"method": "DELETE", "path": "/posts/:id", "file": "blog/posts.js", "line": 1}]
-        gs, left = G.groups(gm, es)
-        by = {g["stack"]: g for g in gs if g["file"].split("/")[0] in ("gw", "order-service", "deploy", "blog")}
-        check(left == 0 and [e["path"] for e in by["spring-security"]["entries"]] == ["/orders/{id}"] and [e["path"] for e in by["node"]["entries"]] == ["/posts/:id"], "문마다 자기를 지나는 주소만")
-        check([e["path"] for e in by["kubernetes"]["entries"]] == ["/orders/{id}"], "Ingress → 게이트웨이 → 서비스로 이어진 주소")
-        gt = G.group_text(gm, by["spring-security"])
+        gs, left, quiet = G.groups(gm, es)
+        by = {next(x for x in ("order-service", "blog") if x in g["title"]): g for g in gs}
+        check(left == 0 and quiet == 0 and {k: [e["path"] for e in g["entries"]] for k, g in by.items()} == {"order-service": ["/orders/{id}"], "blog": ["/posts/:id"]}, "서비스마다 한 묶음, 자기 주소만")
+        fs = [f for _t, f, _r in by["order-service"]["parts"]]
+        check(fs[:3] == ["deploy/ingress.yaml", "gw/src/main/java/a/JwtAuthGatewayFilterFactory.java", "gw/src/main/resources/application.yml"] and any("SecurityConfig" in f for f in fs), f"바깥 → 안쪽 순서로 한데 모인다 {[f.rsplit('/', 1)[-1] for f in fs]}")
+        gt = G.group_text(gm, by["order-service"])
         check("OPEN_URLS" in gt and "`DELETE /orders/{id}`" in gt and "위 주소를 그대로" in gt, "문 점검 글: 코드 · 주소 · 확인할 것")
+
+        # ---- 분석기가 본 결과를 주소마다 붙인다: 막는다고 본 것(근거 줄마다) · 돌지 않는다고 확인한 검사 · 막는 것을 찾지 못한 것
+        sec, why = "order-service/src/main/java/b/SecurityConfig.java", "/** → authenticated()"
+        base = {"file": ctl, "line": 6, "ways": [], "off": [], "at": "", "why": ""}
+        held = {**base, "method": "DELETE", "path": "/orders/{id}", "auth": "REQUIRED", "at": sec + ":13", "why": why, "ways": [{"kind": "spring-cloud-gateway", "at": "gw/src/main/resources/application.yml:9", "path": "/api/orders/{id}", "auth": []}]}
+        dead = {**base, "method": "POST", "path": "/orders/bulk", "auth": "REQUIRED", "off": [{"what": "이 클래스의 @PreAuthorize 는 돌지 않는다", "at": ctl + ":5"}]}
+        free = {**base, "method": "GET", "path": "/orders/{id}", "auth": "PUBLIC"}
+        gt = G.group_text(gm, G.groups(gm, [held, dead, free])[0][0])
+        a, b, c = (gt.index(x) for x in ("**막는다고 본 것**", "**적혀 있지만 이 주소에는 돌지 않는다고 확인한 검사**", "**막는 것을 찾지 못한 것**"))
+        check(a < gt.index("`DELETE /orders/{id}`") < b < gt.index("`POST /orders/bulk`") < c < gt.index("`GET /orders/{id}`"), "분석기가 본 결과에 따라 셋으로 나뉜다")
+        check(f"`{sec}:13` {why}" in gt and "바깥 주소 `/api/orders/{id}`" in gt and "@PreAuthorize 는 돌지 않는다" in gt[b:c], "근거 줄, 바깥 주소, 돌지 않는 까닭을 적는다")
+        check(G.groups(gm, [dead, free])[0] == [] and G.groups(gm, [dead, free])[2] == 1, "막는다고 본 주소가 하나도 없으면 묻지 않는다 (이미 후보로 올라가 있다)")
+
+        # ---- 여러 서비스가 같이 지나는 게이트웨이의 필터는 따로 한 묶음, 이름이 같은 서비스가 여럿이면 가까운 것
+        m = td / "msa"
+        for f, t in {"shop/gw/pom.xml": "<artifactId>spring-cloud-starter-gateway</artifactId>\n", "shop/gw/src/main/resources/application.yml": F["gw/src/main/resources/application.yml"].replace("            - JwtAuth\n", """            - JwtAuth
+        - id: member
+          uri: http://member-service:8080
+          predicates:
+            - Path=/api/members/**
+"""), "shop/gw/src/main/java/a/JwtAuthGatewayFilterFactory.java": F["gw/src/main/java/a/JwtAuthGatewayFilterFactory.java"],
+                     "shop/order-service/pom.xml": "", "shop/order-service/src/main/java/b/OrderController.java": F["order-service/src/main/java/b/OrderController.java"],
+                     "shop/member-service/pom.xml": "", "shop/member-service/src/main/java/b/MemberController.java": "class MemberController {\n}\n",
+                     "other/order-service/pom.xml": "", "other/order-service/src/main/java/b/OrderController.java": F["order-service/src/main/java/b/OrderController.java"],
+                     "shop/web/pom.xml": "", "shop/web/src/main/java/b/LoginFilter.java": """package b;
+public class LoginFilter extends OncePerRequestFilter {
+    @Override
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+        throws ServletException, IOException {
+        if (req.getRequestURI().contains("/open") || req.getSession().getAttribute("login") != null) {
+            chain.doFilter(req, res);
+            return;
+        }
+        res.sendError(401);
+    }
+}
+""", "shop/web/src/main/java/b/HomeController.java": "class HomeController {\n}\n"}.items():
+            (m / f).parent.mkdir(parents=True, exist_ok=True)
+            (m / f).write_text(t, encoding="utf-8", newline="\n")
+        g2 = G.GateMap(m)
+        rows = [{"method": "GET", "path": p, "file": f, "line": 1} for p, f in (("/orders/{id}", "shop/order-service/src/main/java/b/OrderController.java"), ("/members/me", "shop/member-service/src/main/java/b/MemberController.java"),
+                                                                             ("/orders/{id}", "other/order-service/src/main/java/b/OrderController.java"), ("/home", "shop/web/src/main/java/b/HomeController.java"))]
+        gs = {g["title"]: g for g in G.groups(g2, rows)[0]}
+        shared = next((g for t, g in gs.items() if "게이트웨이" in t), None)
+        check(shared and sorted(e["path"] for e in shared["entries"]) == ["/members/me", "/orders/{id}"] and "SKIP_PATHS" in G.group_text(g2, shared), "같이 지나는 게이트웨이의 필터는 따로 한 번")
+        check(not any("other/order-service" in t for t in gs), "이름이 같은 다른 묶음의 서비스에는 이 게이트웨이를 붙이지 않는다")
+        web = next((G.group_text(g2, g) for t, g in gs.items() if "shop/web" in t), "")
+        check('contains("/open")' in web and "sendError(401)" in web, "선언이 다음 줄의 throws 로 이어지는 필터의 본문이 보인다")
+        check(not G.points(["points"], "entrypoints: [web]") and G.points(["points"], "proxy_pass http://points:8080;"), "이름은 낱말 전체로 견준다")
 
         # ---- 검토 팩: 인가 후보 옆에 문이 붙고, 문 점검 묶음이 생긴다
         out, pack = td.parent / (td.name + "_o"), td.parent / (td.name + "_p")
@@ -192,7 +295,8 @@ def main() -> int:
             a = [p for p in ix["packets"] if p["kind"] == "A" and "AUTHZ" in p["cats"]]
             b0 = [p for p in ix["packets"] if p["kind"] == "B0"]
             check(a and all("## 이 요청이 지나는 문" in text[p["id"]] and "문 N: 막힘 / 통과" in text[p["id"]] for p in a), f"인가 후보 {len(a)}묶음에 문과 절차가 붙는다")
-            check(len(b0) >= 3 and all("## 이 문을 지나는 주소" in text[p["id"]] and "`FINDING`" in text[p["id"]] for p in b0), f"문 점검 {len(b0)}묶음")
+            check(b0 and all("## 이 문을 지나는 주소" in text[p["id"]] and "`FINDING`" in text[p["id"]] and "막는다고 본 것" in text[p["id"]] for p in b0), f"문 점검 {len(b0)}묶음")
+            check(all("분석기의 인증 판정" in text[p["id"]] for p in a), "인가 후보에 분석기가 본 인증 판정과 근거 줄이 보인다")
             check(all("이 요청이 지나는 문" not in text[p["id"]].split("## 할 일")[0] for p in ix["packets"] if not {"AUTHZ"} & set(p["cats"])), "다른 유형의 묶음에는 붙이지 않는다")
             subprocess.run([sys.executable, str(ROOT / "skills" / "review_pack.py"), str(td), "--analysis", str(out), "--out", str(pack), "--without", "GATES,B0"], env=env, capture_output=True, check=True)
             check("이 요청이 지나는 문" not in "".join(p.read_text(encoding="utf-8") for p in pack.glob("batch_*.md")), "--without GATES,B0 로 끌 수 있다")

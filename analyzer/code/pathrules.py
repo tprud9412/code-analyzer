@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import NamedTuple
 
 VERBS = frozenset(("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"))
@@ -169,6 +170,9 @@ def matcher(args: str, resolve) -> list:
             unknown |= not got
         else:                                                # new AntPathRequestMatcher("/x", "POST") · antMatcher(HttpMethod.GET, "/x")
             got = [p for p in quoted(a) if p.startswith("/")]
+            if not got and (more := resolve(a)):             # props.getPermitAll().toArray(new String[0])
+                plain += more
+                continue
             if got:
                 out.append((got, _named_verbs(a)))
             unknown |= not got
@@ -180,7 +184,7 @@ def matcher(args: str, resolve) -> list:
 
 
 def spring_chain(text: str, resolve, decisions: dict) -> tuple:
-    """보안 설정 함수 하나의 본문 → (맡은 주소 | None, [(주소들, 판정, 메서드들, 줄, 적힌 글)], [무시하는 주소 — 같은 모양])"""
+    """보안 설정 함수 하나의 본문 → (맡은 주소 | None, [(주소들, 판정, 메서드들, 줄, 적힌 글, 매처 이름)], [무시하는 주소 — 같은 모양])"""
     t = blank(text)
     scope, rules, ignored = [], [], []
     cs = calls(t)
@@ -201,7 +205,7 @@ def spring_chain(text: str, resolve, decisions: dict) -> tuple:
                     break
                 skip.add(hit[1])
                 if nx in MATCHERS:
-                    ignored += [(p, "PUBLIC", v, line(hit[1]), "web.ignoring()") for p, v in matcher(t[hit[2] + 1:hit[3]], resolve)]
+                    ignored += [(p, "PUBLIC", v, line(hit[1]), "web.ignoring()", nx) for p, v in matcher(t[hit[2] + 1:hit[3]], resolve)]
                 end = hit[3]
             continue
         before = t[:at].rstrip()
@@ -224,12 +228,11 @@ def spring_chain(text: str, resolve, decisions: dict) -> tuple:
             if d not in decisions:
                 continue
             dec = decisions[d]
-            if d == "access":
-                da = next((t[c[2] + 1:c[3]] for c in cs if c[0] == d and c[1] > cl), "")
-                if "permitAll" in da or "isAnonymous" in da:
-                    dec = "PUBLIC"
+            da = next((t[c[2] + 1:c[3]] for c in cs if c[0] == d and c[1] > cl), "")
+            if d == "access" and ("permitAll" in da or "isAnonymous" in da):
+                dec = "PUBLIC"
             for ps, vs in [(["/**"], frozenset())] if name.startswith("any") else matcher(args, resolve):
-                rules.append((ps, dec, vs, line(at), d + "()"))
+                rules.append((ps, dec, vs, line(at), f"{d}({' '.join(da.split())[:60]})", name))
         elif name == "authorize":                            # 코틀린: authorize("/api/public/**", permitAll) · authorize(HttpMethod.GET, "/x", hasRole("A"))
             a = split(args)
             if len(a) < 2:
@@ -239,7 +242,7 @@ def spring_chain(text: str, resolve, decisions: dict) -> tuple:
             if not dec:
                 continue
             for ps, vs in [(["/**"], frozenset())] if a[0] in ("anyRequest", "anyExchange") else matcher(", ".join(a[:-1]), resolve):
-                rules.append((ps, dec, vs, line(at), a[-1]))
+                rules.append((ps, dec, vs, line(at), " ".join(a[-1].split())[:80], name))
     return scope, rules, ignored
 
 
@@ -273,3 +276,50 @@ def pick(rules: list, path_ok, mod: str = "", apps: frozenset = frozenset()) -> 
         if sc:                                               # 처음 맞는 체인 하나만 쓴다
             break
     return out
+
+
+# ------------------------------------------------------------ 주소와 무늬
+def ant_regex(p: str) -> re.Pattern:
+    p = p.strip()
+    out, i = "", 0
+    while i < len(p):
+        if p.startswith("/**/", i):
+            out += "(?:/.*)?/"             # Ant: /**/ 는 0개 이상 디렉터리 (/**/* 는 /queues 와도 맞음)
+            i += 4
+        elif p.startswith("**", i):
+            out += ".*"
+            i += 2
+        elif p[i] == "*":
+            out += "[^/]*"
+            i += 1
+        elif p[i] == "?":
+            out += "."
+            i += 1
+        elif p[i] == "{":
+            j = p.find("}", i)
+            out += "[^/]+"
+            i = j + 1 if j > 0 else i + 1
+        else:
+            out += re.escape(p[i])
+            i += 1
+    return re.compile("^" + out + "$")
+
+
+_VAR = re.compile(r"\{[^{}]{0,120}\}|:\w{1,80}|<[^<>]{0,120}>")
+
+
+def texts_of(text: str, key: str) -> list:
+    """'ignore' => ['/a', '/b'] · 'path' => '/a' 의 글자들"""
+    i = max(text.find(f"'{key}'"), text.find(f'"{key}"'))
+    rest = text[i + len(key) + 2:].partition("=>")[2].lstrip() if i >= 0 else ""
+    rest = rest[:close(rest, 0)] if rest[:1] == "[" else rest[:rest.find(rest[0], 1) + 1] if rest[:1] in ("'", '"') else ""
+    return [x for x in rest.replace('"', "'").split("'")[1::2] if x]
+
+
+def path_match(pattern: str, path: str) -> bool:
+    if not pattern:
+        return False
+    norm = _VAR.sub("VAR", path or "/")
+    rx = ant_regex(pattern if pattern.startswith("/") else "/" + pattern)
+    return bool(rx.match(norm) or rx.match(norm.rstrip("/") + "/") or
+                (pattern.endswith("/**") and norm.rstrip("/") == pattern[:-3].rstrip("/")))

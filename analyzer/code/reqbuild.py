@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import re
 
+from .bound import bound_of
+from .reqread import wire_header
+
 NOT_HTTP = {"EVENT", "MQ", "IPC", "CRON", "CLI", "TASK", "WS", "MCP", "JOB", "RPC", "GRPC"}
 _NO_BODY = {"GET", "HEAD", "DELETE", "OPTIONS"}
 _COOKIE = (("spring", "JSESSIONID"), ("servlet", "JSESSIONID"), ("jsp", "JSESSIONID"), ("struts", "JSESSIONID"), ("jax", "JSESSIONID"), ("django", "sessionid"),
@@ -75,7 +78,8 @@ def _inner(typ: str) -> tuple[str, str]:
 def _real_names(src: str) -> dict:
     """`@RequestHeader("X-Channel") String channel` → {channel: X-Channel}. 요청에는 변수 이름이 아니라 적힌 이름을 쓴다"""
     out = {}
-    for a in ("RequestParam", "RequestHeader", "PathVariable", "CookieValue", "RequestPart", "FromQuery", "FromHeader", "FromForm"):
+    for a in ("RequestParam", "RequestHeader", "PathVariable", "CookieValue", "RequestPart", "FromQuery", "FromHeader", "FromForm", "QueryParam", "PathParam", "FormParam", "HeaderParam", "CookieParam",
+              "QueryValue"):
         i = src.find(a + "(")
         while i >= 0:
             j = src.find(")", i)
@@ -100,14 +104,18 @@ def _generic(la, info, f: str, ft: str) -> str:
     return ft
 
 
-def of_type(la, repo: str, name: str, typ: str, depth: int = 0):
+def of_type(la, repo: str, name: str, typ: str, depth: int = 0, how: str = "json"):
     kind, t = _inner(typ)
     if kind == "map":
         return {}
     if depth < 4 and t:
         info = la.dto_fields(repo, t)
+        if info and not info[0]:                             # Pydantic: order_id: int
+            shape = {f: ft for c in reversed(la.g._chain_of(info[2])) for f, ft in (c.get("shape") or {}).items()}
+            info = (shape, info[1], info[2]) if shape else info
         if info and info[0]:
-            v = {f: of_type(la, repo, f, _generic(la, info, f, ft), depth + 1) for f, ft in list(info[0].items())[:60]}
+            wire = la.wire_names(info[2], how)
+            v = {wire.get(f, f): of_type(la, repo, f, _generic(la, info, f, ft), depth + 1, how) for f, ft in list(info[0].items())[:60] if wire.get(f, f)}
             return [v] if kind else v
     v = value(name.rstrip("s") if kind else name, t)
     return [v] if kind else v
@@ -199,9 +207,11 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
     if not path.startswith("/"):
         path = "/" + path
     ins = [i for i in p.get("inputs") or []]
-    named = [i for i in ins if not i["whole"] and not i["name"].startswith("(")]
-    if method in ("ANY", "REQUEST", "ALL", "*", ""):
-        method = "POST" if body or any(i["where"] in ("body", "form", "json", "post", "multipart", "files") or i["whole"] for i in ins) else "GET"
+    named = [i for i in ins if not i["whole"] and not i["name"].startswith("(") and not i.get("inside") and i["where"] != "request"]
+    if "," in method or method in ("ANY", "REQUEST", "ALL", "*", ""):
+        sends = bool(body or any(i["where"] in ("body", "form", "json", "post", "multipart", "files") or i["whole"] for i in ins))
+        vs = [v.strip() for v in method.split(",")] if "," in method else ["GET", "POST"]
+        method = next((v for v in vs if (v in ("POST", "PUT", "PATCH")) == sends), vs[0])
     other = []
 
     def val(i):
@@ -217,7 +227,7 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
     calls = _ui_calls(la, fid)
     for t in calls:
         hdr.update(headers_in(t))
-    real = _real_names(la.g._fn_src(fn)) if lang in ("java", "kotlin", "csharp") else {}
+    real = {**{n: v[3] for n, v in bound_of(la.g).fields(fn).items()}, **_real_names(la.names.fill(fn, la.g._fn_src(fn) or ""))} if lang in ("java", "kotlin", "csharp") else {}
     raw_js = lang in ("javascript", "typescript", "tsx")
     for i in named:
         w, n = (i["where"] or "").lower(), i["name"]
@@ -229,7 +239,7 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
         elif w in ("path", "path_params", "view_args", "match_info"):
             path = path.replace("{" + n + "}", _enc(v))
         elif w in ("header", "headers"):
-            head[n.replace("_", "-") if n.isupper() or lang == "python" else n] = v
+            head[wire_header(n) if n.startswith("HTTP_") else n.replace("_", "-") if n.isupper() or lang == "python" else n] = v
         elif w in ("cookie", "cookies"):
             cookies[n] = v
         elif w == "graphql":
@@ -249,7 +259,7 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
             continue
         w, v = (i["where"] or "").lower(), None
         if i.get("type"):
-            v = of_type(la, repo, i["name"], i["type"])
+            v = of_type(la, repo, i["name"], i["type"], how="json" if w == "body" else "form")
         if w == "graphql":
             gq[i["name"]] = v if v is not None else {}
             continue
@@ -258,12 +268,28 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
             v = {k: value(k) for k in sent}
             if not v and not js and not form and not body:
                 notes.append("본문에 어떤 값이 들어가는지 코드에서 찾지 못했습니다. 실제 화면에서 보낸 요청과 비교해 채우세요")
+        if i.get("under"):                                   # Struts·Razor 는 product.name=… 처럼 필드 이름을 앞에 적는다
+            v = {i["under"]: v}
         if isinstance(v, list):
             js = v if not js else js
+        elif w == "query" and i.get("type"):
+            query.update({k: x for k, x in v.items() if k not in query})
         elif "form" in w or (lang in ("php", "ruby") and w == "body"):
             (query if method in _NO_BODY else form).update({k: x for k, x in v.items() if k not in form})
         elif isinstance(js, dict):
             js.update({k: x for k, x in v.items() if k not in js})
+    for i in ins:                                            # 요청 객체 안의 번호: 객체의 필드에 이미 있으면 값만 바꾸고, 없으면 적는다
+        if i.get("inside"):                                  # 화면이 보내는 필드를 알면 그것이 정확하다
+            w, v = (i["where"] or "").lower(), val(i)
+            tgt = js if w in ("body", "json", "get_json", "data", "media") and lang not in ("php", "ruby") and isinstance(js, dict) and not form else query if w == "query" or method in _NO_BODY and w != "body" else form
+            *up, last = i["inside"].split(".")
+            last = next((n for t in ins if t["whole"] and t.get("type") and (d := la.dto_fields(repo, t["type"])) for f, n in la.wire_names(d[2], "json" if w == "body" else "form").items() if f == last and n), last)
+            for k in up:
+                tgt = tgt.setdefault(k, {}) if isinstance(tgt.get(k, {}), dict) else tgt
+            if not any(_norm(k) == _norm(last) for k in tgt):
+                tgt[last] = v
+            elif mode == "idor":
+                tgt[next(k for k in tgt if _norm(k) == _norm(last))] = v
     if body:
         add = {k: (value(k) if v == "..." else v) for k, v in body.items()}
         if method in _NO_BODY and method != "DELETE":
@@ -271,7 +297,8 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
         tgt = form if form and not js else js
         if isinstance(tgt, list):
             tgt = tgt[0] if tgt and isinstance(tgt[0], dict) else {}
-        tgt.update(add)
+        under = next((i["under"] for i in ins if i.get("under")), "")
+        (tgt.setdefault(under, {}) if under else tgt).update(add)
     for a in (fn.get("annotations") or []):
         c = str((a.get("kv") or {}).get("consumes", "")).lower()
         if "xml" in c:
@@ -342,6 +369,10 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
         notes.append(f"{', '.join(dict.fromkeys(other))} 를 다른 사용자의 값으로 바꿔 보내세요. 남의 데이터가 나오면 취약합니다")
     clean = [(k, str(v).replace("\r", "").replace("\n", "")) for k, v in hs]
     return f"{method} {url} HTTP/1.1\n" + "\n".join(f"{k}: {v}" for k, v in clean) + "\n\n" + data, notes
+
+
+def _norm(s: str) -> str:
+    return s.replace("_", "").replace("-", "").lower()
 
 
 def _txt(v) -> str:

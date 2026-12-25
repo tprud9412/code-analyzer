@@ -49,7 +49,7 @@
 
 ## proxy.httpd-section — Apache 는 구역마다 보는 것이 다르다
 > 신호: <Location, <Directory, <Files, <Limit, Require all, Require valid-user, Require user, AllowOverride, .htaccess
-- **확인**: `<Directory>` 는 파일 폴더에만, `<Location>` 은 주소에 걸린다. 뒤로 넘기는(`ProxyPass`) 주소에는 `<Directory>` 가 걸리지 않는다. `<Limit GET POST>` 는 적힌 메서드만 막는다. `AllowOverride None` 이면 `.htaccess` 는 읽지 않는다.
+- **확인**: `<Directory>` 는 파일 폴더에만, `<Location>` 은 주소에 걸린다. 뒤로 넘기는(`ProxyPass`) 주소에는 `<Directory>` 가 걸리지 않는다. `<Limit GET POST>` 는 적힌 메서드만 막는다. `Require` 를 여러 줄 적으면 **하나만 맞아도** 통과한다(`<RequireAll>` 로 묶어야 모두). `AllowOverride None` 이면 `.htaccess` 는 읽지 않는다.
 - **뚫림**: 막는 설정이 이 주소에 걸리지 않는 구역에 있다. 뒤에 나온 `<Location "/"> Require all granted` 가 앞의 것을 덮는다.
 - **막힘**: 이 주소에 걸리는 `<Location>` 에 `Require` 가 있다.
 

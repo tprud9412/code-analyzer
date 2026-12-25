@@ -161,11 +161,51 @@ def skill():
     shutil.rmtree(pack, ignore_errors=True)
 
 
+def by_door():
+    """문 점검: 둘 다 뚫린다고 해도 지나가는 주소가 다르면 다른 주소만 하나씩 정한다"""
+    es = [["GET", "/orders/{id}", "a/Order.java", 10, ["/api/orders/{id}"]], ["DELETE", "/orders/{id}", "a/Order.java", 20, []], ["POST", "/login", "a/Login.java", 5, []]]
+    loc = lambda *w: {"finding": {"locations": [{"file": f, "line": n, "what": t} for f, n, t in w]}}  # noqa: E731
+    o = lambda a: list(S.opened(a, es))  # noqa: E731
+    check(o(loc(("a/Order.java", 10, "GET /orders/17 — 아무나"), ("", 0, "`DELETE /orders/:id` — 로그인한 아무나"))) == ["GET /orders/{id}", "DELETE /orders/{id}"], "주소를 다르게 적어도 같은 주소로 안다")
+    check(o(loc(("Order.java", 23, "주문을 지운다"))) == ["DELETE /orders/{id}"] and o(loc(("", 0, "GET /api/orders/{id}"))) == ["GET /orders/{id}"], "처리 코드의 줄이나 바깥 주소로도 찾는다")
+    check(o(loc(("a/Security.java", 3, "순서가 뒤바뀐 규칙"))) == [] and o({"finding": {"request": "POST /login HTTP/1.1"}}) == ["POST /login"], "설정 줄은 주소가 아니다. 위치가 없으면 요청에서 찾는다")
+    src, pack = TD / "s3", TD.parent / (TD.name + "_door")
+    for d in ("a", "b"):                                      # 이름이 같은 파일이 두 폴더에 있다
+        (src / d).mkdir(parents=True)
+        (src / d / "Order.java").write_text("\n".join(f"{d} 줄 {n};" for n in range(1, 31)), encoding="utf-8")
+    pack.mkdir()
+    refs = [{"id": f"P00{n}", "batch": 1, "kind": "B0", "file": "a/Order.java", "name": "문", "start": 1, "end": 9, "cats": ["AUTHZ"], "keys": [], "top": False, "entries": es} for n in (1, 2, 3)]
+    (pack / "index.json").write_text(json.dumps({"source": str(src), "packets": refs}), encoding="utf-8")
+    (pack / "packets.jsonl").write_text("".join(json.dumps({"id": r["id"], "group": "B", "text": f"# {r['id']} · 문\n\n`a/Order.java:3-5`\n\n## 할 일\n1. 예전\n"}) + "\n" for r in refs), encoding="utf-8")
+    g, d, w = ("Order.java", 10, "GET /orders/{id} — 아무나"), ("Order.java", 20, "DELETE /orders/{id} — 회원 아무나"), ("Login.java", 5, "POST /login — 아무나")
+
+    def answer(sub, *rows):
+        (pack / sub / "answers_01.json").write_text(json.dumps({"packets": [{"packet": i, "verdict": v_, "steps": {"1": "Order.java:12"}, **(loc(*at) if at else {})} for i, v_, at in rows]}), encoding="utf-8")
+    run = lambda: CC.run(pack, say=lambda x: None)  # noqa: E731
+    run()
+    answer("", ("P001", "FINDING", [g, d]), ("P002", "FINDING", [g]), ("P003", "FINDING", [w]))
+    run()
+    answer("second", ("P001", "FINDING", [d, g]), ("P002", "FINDING", [g, d]), ("P003", "FINDING", [g]))
+    c = run()
+    b = "".join(p.read_text(encoding="utf-8") for p in sorted((pack / "settle").glob("batch_*.md")))
+    check(c == 3 and "# P001" not in b and "# P002" in b and "**둘 다 적은 주소**: `GET /orders/{id}`" in b and "- `DELETE /orders/{id}`" in b and "지나가는 주소가 다르다" in b, "주소가 같으면 넘어가고, 다르면 다른 주소만 묻는다")
+    check("`Order.java:12` → `a 줄 12;`" in b, "이름만 적은 파일은 묶음에 나온 것에서 찾는다")
+    answer("settle", ("P002", "FINDING", [g]), ("P003", "FINDING", [g]))
+    c = run()
+    f = {r["packet"]: r for r in json.loads((pack / "final.json").read_text(encoding="utf-8"))["packets"]}
+    at = lambda i: [x["what"].split(" —")[0] for x in f[i]["finding"]["locations"]]  # noqa: E731
+    check(c == 0 and sorted(at("P001")) == ["DELETE /orders/{id}", "GET /orders/{id}"] and at("P002") == ["GET /orders/{id}"] and at("P003") == ["GET /orders/{id}"], "한쪽만 적은 주소는 세 번째 검토도 지나간다고 한 것만 남는다")
+    check((f["P001"]["how"], f["P002"]["how"], f["P002"]["talk"][-1]["step"]) == ("independent", "judge", "주소마다 맞춤"), "주소를 어떻게 정했는지 남는다")
+    import shutil
+    shutil.rmtree(pack, ignore_errors=True)
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     rules()
     talks()
     skill()
+    by_door()
     import shutil
     shutil.rmtree(TD, ignore_errors=True)
     print(f"\n실패 {bad}건")

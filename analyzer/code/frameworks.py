@@ -9,7 +9,9 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from ..common import read_source
+from ..common import FAULTS, read_source
+from . import azurefn
+from .microjava import Micro
 from .modules import services
 
 _VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
@@ -24,10 +26,11 @@ def _q(s: str) -> str:
 
 def apply(g) -> None:
     F = _Fw(g)
-    for step in (F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.stdio_rpc, F.handler_table, F.ruby, F.native, F.prefix_guards, F.prefix_middlewares):
+    for step in (F.azure, F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.stdio_rpc, F.handler_table, F.ruby, F.native, F.next_place, F.prefix_middlewares):
         try:
             step()
         except Exception as ex:  # noqa: BLE001  (한 프레임워크 규칙 실패가 전체 분석을 막지 않게)
+            FAULTS.append(f"frameworks.{step.__name__}: {type(ex).__name__} {ex}")
             print(f"[frameworks] {step.__name__} 건너뜀: {ex}")
 
 
@@ -36,6 +39,13 @@ def next_root(sv, repo: str, file: str) -> str:
     """Next.js 가 middleware.ts(16 부터 proxy.ts)를 찾는 폴더 = app·pages 폴더가 놓인 자리. src/app 을 쓰면 src 이고, 맨 위에 둔 것은 실행되지 않는다"""
     mod = sv.near(repo, file)
     return f"{mod}/src".lstrip("/") if file[len(mod):].lstrip("/").startswith("src/") else mod
+
+
+def _same_tail(a: str, b: str) -> bool:
+    """앞에 붙는 주소와 변수 적는 법만 다른 같은 주소인가: /api/docks/:id 와 /docks/{id}"""
+    x, y = ([("*" if s[0] in ":{<$[(*" else s) for s in p.split("/") if s] for p in (a, b))
+    n = min(len(x), len(y))
+    return x[len(x) - n:] == y[len(y) - n:]
 
 
 def _last_ident(text: str) -> str:
@@ -99,15 +109,21 @@ class _Fw:
     def add(self, fid, meth, path, fw, file, line, code, note=""):
         if fid not in self.g.funcs:
             return
-        if fid in self.g.entries and not self.g.entries[fid]["path"].startswith("("):
-            cur = self.g.entries[fid].get("note") or ""
-            if note and "미들웨어:" not in cur:
-                self.g.entries[fid]["note"] = note
-            elif note and "public(" in note and "public(" not in cur:
-                # 같은 콜백이 공개 경로로도 등록됨 (wp_ajax_x + wp_ajax_nopriv_x) → 공개가 이긴다
-                self.g.entries[fid]["note"] = note
-            return
-        self.g._add_entry(fid, meth, re.sub(r"/{2,}", "/", path) or "/", fw, file, line, (code or "")[:200], "high", note)
+        path = re.sub(r"/{2,}", "/", path) or "/"
+        top = self.g.entries.get(fid)
+        if top and not top["path"].startswith("("):
+            regs = [top, *(top.get("alts") or ())]
+            e = next((x for x in regs if (x["method"], x["path"]) == (meth, path)), None) or next((x for x in regs if (x["file"], x["line"]) == (file, line) and _same_tail(x["path"], path)), None)
+            e = e or (top if top["confidence"] != "high" or "public(" in note else None)       # 이름 규칙으로 짐작한 주소는 여기서 찾은 것이 진짜다
+            if e:
+                cur = e.get("note") or ""
+                if note and "미들웨어:" not in cur:
+                    e["note"] = note
+                elif note and "public(" in note and "public(" not in cur:
+                    # 같은 콜백이 공개 경로로도 등록됨 (wp_ajax_x + wp_ajax_nopriv_x) → 공개가 이긴다
+                    e["note"] = note
+                return
+        self.g._add_entry(fid, meth, path, fw, file, line, (code or "")[:200], "high", note)
         self.n += 1
 
     def lines(self, repo, file):
@@ -128,6 +144,9 @@ class _Fw:
 
     def methods_of(self, c):
         return [self.g.funcs[m] for m in c.get("methods", []) if m in self.g.funcs]
+
+    def azure(self):
+        azurefn.entries(self)
 
     @staticmethod
     def mw(names):
@@ -340,36 +359,7 @@ class _Fw:
     def _js_ordered_mw(self, repo, file, fns, calls, ls):
         g = self.g
         ents = g.entries_in_file(repo, file)
-        # (1) Koa/Express: app.use(jwt(...).unless({ path: [/^\/api\/status/] })) 뒤에 마운트된 라우터의 라우트
-        for c in calls:
-            if c["name"] != "use" or len(c["args"]) != 1 or c["args"][0]["literal"]:
-                continue
-            t = c["args"][0]["text"]
-            if not self._AUTH_TXT.search(re.sub(r"\.unless\(.*", "", t, flags=re.S)) or re.match(r"^\s*\w+\.(routes|middleware)\(\)", t):
-                continue
-            um = re.search(r"unless\(\s*\{\s*path\s*:\s*\[(.*?)\]", t, re.S)
-            unless = []
-            if um:
-                for rx, lit in re.findall(r"/((?:\\/|[^/\n])+)/[gimsuy]*|['\"`]([^'\"`]+)['\"`]", um.group(1)):
-                    unless.append(("rx", rx) if rx else ("lit", lit))
-            name = re.sub(r"\(.*", "", t, flags=re.S).strip()[:40] or "auth"
-            for c2 in calls:
-                if c2["name"] != "use" or c2["line"] <= c["line"] or c2["recv"] != c["recv"] or not c2["args"]:
-                    continue
-                rm = re.match(r"^\s*(\w+)\.(routes|middleware)\(\)", c2["args"][-1]["text"])
-                if not rm:
-                    continue
-                for e in ents:
-                    if not re.match(rf"^\s*{rm.group(1)}\.(get|post|put|patch|delete|del|all)\(", e.get("code", "")):
-                        continue
-                    hit = False
-                    for kind, u in unless:
-                        try:
-                            hit = hit or (re.search(u, e["path"]) is not None if kind == "rx" else e["path"] == u)
-                        except re.error:
-                            pass
-                    self.note(e, f"public(unless {e['path']})" if hit else f"auth_middleware({name}, 라우터 {rm.group(1)} 앞)")
-        # (2) Fastify 캡슐화 plugin: fastify.register(async function (instance) { instance.addHook('onRequest', auth); instance.get(...) }, { prefix })
+        # (1) Fastify 캡슐화 plugin: fastify.register(async function (instance) { instance.addHook('onRequest', auth); instance.get(...) }, { prefix })
         for c in calls:
             verb = c["name"].lower()
             if verb not in ("get", "post", "put", "patch", "delete", "all", "route") or not c["args"]:
@@ -427,61 +417,82 @@ class _Fw:
                         if ef and cf["line"] <= ef["line"] <= (cf.get("end_line") or cf["line"]) and e["fid"] != cf["id"]:
                             self.note(e, f"socket_auth_middleware({nsp})")
 
-    def prefix_guards(self):
-        """경로 prefix 로 인증을 거는 전역 훅/미들웨어 (Next.js middleware matcher, SvelteKit hooks.server handle,
-        Nuxt server/middleware, aiohttp @web.middleware, Go/Express 미들웨어의 path.startsWith('/admin') 검사)"""
-        from .auth import path_match
-        g = self.g
-        by_repo = defaultdict(list)
-        for e in g.entries.values():
-            by_repo[e["repo"]].append(e)
-        exit_rx = re.compile(r"(?i)\b40[13]\b|unauthori[sz]ed|unauthenticated|HTTPUnauthorized|HTTPForbidden|forbidden|"
-                             r"StatusUnauthorized|StatusForbidden|redirect\([^)]*['\"`]/(login|signin|auth)|halt\s*\(?\s*40[13]|"
-                             r"NotAuthorized|AccessDenied|PermissionDenied")
-        sv = services(g)
-        for (repo, file), fns in list(self.by_file.items()):
-            ents = by_repo.get(repo) or []
-            if not ents:
-                continue
-            text = self.text(repo, file)
+    def next_place(self):
+        """Next.js: 자리가 틀려 돌지 않는 middleware.ts · proxy.ts 를 적어 둔다. 제자리에 있는 것이 무엇을 막는지는 everywhere.py 가 돌려 본다"""
+        g, sv = self.g, services(self.g)
+        for repo, file in list(self.by_file):
             here, _, name = file.rpartition("/")
-            under = [e for e in ents if e["framework"] in ("nextjs", "next") and next_root(sv, repo, e["file"]) == here] if re.match(r"(middleware|proxy)\.(js|ts|mjs|cjs|mts)$", name) else []
-            if under or name.startswith(("middleware.", "proxy.")) and "next/server" in text:
-                ents = under
-                if re.search(r"(?i)auth|token|session|clerk|redirect", text):
-                    mm = re.search(r"matcher\s*:\s*(\[[^\]]*\]|['\"][^'\"]+['\"])", text)
-                    pats = [re.sub(r"/:\w+[*+]|\(\.\*\)", "/**", p) for p in re.findall(r"['\"]([^'\"]+)['\"]", mm.group(1))] if mm else ["/**"]
-                    for e in ents:
-                        if any(path_match(p, e["path"]) for p in pats):
-                            self.note(e, f"next_auth_middleware({','.join(pats)[:40]})")
-            else:
-                ents = [e for e in ents if sv.same(repo, file, e["file"])]
-            hookish_file = re.search(r"(^|/)(hooks\.server\.(js|ts)|server/middleware/|middleware\.(js|ts|py|go)$|middlewares?/)", file)
-            for f in fns:
-                if f["id"] in g.entries:
-                    continue
-                annos = " ".join(a["name"] for a in f.get("annotations", []))
-                if not (hookish_file or re.search(r"(?i)middleware|hook|handle|guard|auth|before|filter|check", f["name"] + " " + annos)):
-                    continue
-                src = (g._fn_src(f) or "")[:4000]
-                if not exit_rx.search(src):
-                    continue
-                sl = src.split("\n")
-                for i, ln in enumerate(sl):
-                    for pm in re.finditer(r"(?:startswith|startsWith|HasPrefix|start_with\?)\(\s*(?:[\w.]+\s*,\s*)?['\"`](/[^'\"`]*)['\"`]", ln):
-                        pre = pm.group(1)
-                        win = " ".join(sl[i:i + 3])
-                        neg = re.search(r"(!\s*[\w.()\[\]]*\.?(startsWith|startswith|HasPrefix)|\bnot\s+[\w.()]+\.startswith|!strings\.HasPrefix)", ln)
-                        if neg or exit_rx.search(win):
-                            for e in ents:
-                                if (e.get("path") or "").startswith(pre):
-                                    self.note(e, f"path_auth_guard({f['name']} {pre})")
-                        elif re.search(r"\b(return|next\(\)|continue|resolve\(event\))", win):
-                            for e in ents:
-                                if (e.get("path") or "").startswith(pre):
-                                    self.note(e, f"public(prefix-exempt {pre})")
+            ents = [e for e in g.registrations() if e["repo"] == repo and e["framework"] in ("nextjs", "next")] if name.startswith(("middleware.", "proxy.")) else []
+            text = self.text(repo, file) if ents else ""
+            if "next/server" not in text or not re.search(r"(?i)auth|token|session|clerk|redirect", text) or any(next_root(sv, repo, e["file"]) == here for e in ents):
+                continue
+            for e in ents:
+                want = next_root(sv, repo, e["file"])
+                if want is not None and sv.same(repo, file, e["file"]) and not any(g._file_lines(repo, f"{want}/{b}.{x}".lstrip("/")) for b in ("middleware", "proxy") for x in ("ts", "js")):
+                    e["mw_place"] = [file, want or "."]
 
     # ------------------------------------------------------------------ Python
+    _AIO_VERBS = ("get", "post", "put", "delete", "patch", "head", "options")
+
+    def _handler(self, repo: str, file: str, text: str) -> list:
+        """파이썬 라우트에 적은 이름이 가리키는 것: [함수] 또는 [클래스]. index · views.index · Berth"""
+        g, segs = self.g, text.split(".")
+        top = g.funcs.get(g.file_scope.get((repo, file)) or "")
+        if not top or not all(s.isidentifier() for s in segs):
+            return []
+        own = [g.funcs[f] for f in g.file_funcs.get((repo, file, text), [])]
+        if own:
+            return own[:1]
+        follow, imp = g.resolver.imported, (top.get("imports") or {}).get(segs[0])
+        things = follow.named(top, segs[0])
+        for s in segs[1:-1]:
+            things = follow.step(things, s)
+        got = [g.funcs[f] for f in (follow.member(things, segs[-1]) if len(segs) > 1 else follow.func(top, imp) if imp and imp.get("mod") else [])]
+        return got[:1] or [t[1] for t in (follow.step(things, segs[-1]) if len(segs) > 1 else things) if t[0] == "cls"][:1]
+
+    def _aiohttp(self, repo, file, text, calls, by_name):
+        """app.router.add_get("/x", h) · add_route("GET", "/x", h) · add_view("/x", View) · web.get("/x", h) · resource.add_route("GET", h) · @routes.view("/x")"""
+        if "aiohttp" not in text and "add_" not in text:
+            return
+        paths = {}                                           # res = app.router.add_resource("/x")
+        for fn in self.by_file[(repo, file)] + [self.g.funcs.get(self.g.file_scope.get((repo, file)) or "") or {}]:
+            for v, asg in (fn.get("assigns") or {}).items():
+                for a in asg:
+                    if ".add_resource(" in a.get("text", ""):
+                        paths[v] = _q(a["text"].split(".add_resource(", 1)[1].split(",")[0].rstrip(")").strip())
+        for c in calls:
+            args, recv, name = [a["text"].strip() for a in c["args"] if not a.get("name")], c["recv"] or "", c["name"]
+            verb = name[4:] if name.startswith("add_") else name
+            if name.startswith("add_") and "router" in recv.split(".")[-1] or recv == "web" and "aiohttp" in text and (verb in self._AIO_VERBS or verb in ("route", "view")):
+                pass
+            elif name == "add_route" and recv in paths and len(args) == 2:
+                args, verb = [args[0], repr(paths[recv]), args[1]], "route"
+            else:
+                continue
+            if verb == "route" and len(args) > 2:
+                verb, args = _q(args[0]).lower(), args[1:]
+            if verb not in self._AIO_VERBS + ("*", "view") or len(args) < 2 or not _q(args[0]).startswith("/"):
+                continue
+            h, wraps = args[1], []
+            while h.endswith(")") and h.split("(")[0].replace(".", "").isidentifier():
+                wraps.append(h.split("(")[0])
+                h = h.split("(", 1)[1][:-1].split(",")[0].strip()
+            for f in self._handler(repo, file, h) or by_name(h.split(".")[-1])[:1]:
+                self._aio_add(f, verb, _q(args[0]), file, c["line"], c["code"], self.mw(wraps))
+        for c in self.g.resolver.classes_in_file.get((repo, file), []):
+            for a in c.get("annotations") or []:
+                if a["name"] == "view" and a.get("args") and str(a["args"][0]).startswith("/"):
+                    self._aio_add(c, "view", str(a["args"][0]), file, a["line"], f"@{a.get('recv')}.view({a['args'][0]})", "")
+
+    def _aio_add(self, f, verb, path, file, line, code, note):
+        """처리 함수 하나, 또는 뷰 클래스의 get · post … 를 주소에 단다"""
+        if "params" in f:
+            self.add(f["id"], "ANY" if verb in ("*", "view") else verb.upper(), path, "aiohttp", file, line, code, note)
+            return
+        for m in self.methods_of(f):
+            if m["name"] in self._AIO_VERBS and (verb in ("*", "view") or verb == m["name"]):
+                self.add(m["id"], m["name"].upper(), path, "aiohttp", file, line, code, note)
+
     def python(self):
         g = self.g
         for (repo, file), fns in self.by_file.items():
@@ -595,39 +606,12 @@ class _Fw:
                                 glob = [] if exempt else [f"auth_middleware({x})" for x in gmw]
                                 self.add(m["id"], mm.group(1).upper(), _q(c["args"][0]["text"]), "falcon", file, c["line"],
                                          c["code"], self.mw(hooks + glob))
-            # aiohttp: app.router.add_get("/x", handler) / add_post("/x", login_required(handler))
-            for c in calls:
-                am = re.match(r"^add_(get|post|put|delete|patch|head|route|view)$", c["name"])
-                if am and re.search(r"router", c["recv"] or "") and len(c["args"]) >= 2 and c["args"][0]["literal"]:
-                    h = c["args"][-1]["text"].strip()
-                    wraps = []
-                    while re.match(r"^(\w+)\((.+)\)$", h):
-                        wm = re.match(r"^(\w+)\((.+)\)$", h)
-                        wraps.append(wm.group(1))
-                        h = wm.group(2).split(",")[0].strip()
-                    for f in fn_named(h.split(".")[-1])[:1]:
-                        self.add(f["id"], am.group(1).upper() if am.group(1) not in ("route", "view") else "ANY",
-                                 _q(c["args"][0]["text"]), "aiohttp", file, c["line"], c["code"], self.mw(wraps))
+            self._aiohttp(repo, file, text, calls, fn_named)
             # Pyramid: config.add_route("name", "/path") + @view_config(route_name="name", permission="edit")
             rmap = {}
             for c in g.calls_in_repo(repo):          # 파일마다 전체 호출을 훑지 않도록 (레포 호출 색인, 원래 순서)
                 if c["name"] == "add_route" and len(c["args"]) >= 2 and c["args"][0]["literal"] and c["args"][1]["literal"]:
                     rmap[_q(c["args"][0]["text"])] = _q(c["args"][1]["text"])
-            # Sanic/Quart/Flask 블루프린트 단위 요청 훅: @bp.on_request / @bp.middleware("request") / @bp.before_request
-            bp_guard = {}
-            for f in fns:
-                for a in f.get("annotations", []):
-                    if a.get("recv") and (a["name"] in ("on_request", "before_request") or
-                                          (a["name"] == "middleware" and "request" in str(a.get("args")))):
-                        src = g._fn_src(f) or ""
-                        if re.search(r"(?i)\b40[13]\b|unauthori|forbidden|abort\(|raise\s+\w*(Unauthori|Forbidden|Auth)", src) and \
-                                re.search(r"(?i)token|user|session|auth|login|key", src):
-                            bp_guard[a.get("recv")] = f["name"]
-            if bp_guard:
-                for f in fns:
-                    for a in f.get("annotations", []):
-                        if a["name"] in _VERBS and a.get("recv") in bp_guard and f["id"] in g.entries:
-                            self.note(g.entries[f["id"]], f"auth_hook({a['recv']}.{bp_guard[a['recv']]})")
             # MCP 도구를 데코레이터가 아니라 호출로 등록: mcp.tool()(fn) · mcp.add_tool(fn) · server.resource("uri")(fn)
             if "mcp" in text.lower():
                 for ln, raw in enumerate(text.splitlines(), 1):
@@ -679,6 +663,7 @@ class _Fw:
 
     # ------------------------------------------------------------------ Java / Kotlin
     def java(self):
+        Micro(self.g).routes(self)
         for c in self.classes():
             if not c["file"].endswith((".java", ".kt")):
                 continue
@@ -775,59 +760,6 @@ class _Fw:
                             [g.funcs[x] for x in g.by_name.get((repo, cbm.group(1).split("::")[-1]), [])][:1]:
                         self.add(f["id"], meth.upper() if meth.isalpha() else "ANY",
                                  f"/wp-json/{_q(c['args'][0]['text'])}{_q(c['args'][1]['text'])}", "wordpress", file, c["line"], c["code"], note)
-            # Slim 그룹 안 라우트: $app->group('/admin', function (RouteCollectorProxy $group) { $group->post('/exec', fn); })
-            for gc in calls:
-                if gc["name"] != "group" or not gc["args"] or not gc["args"][0]["literal"] or not re.match(r"^\$\w+$", gc["recv"] or ""):
-                    continue
-                gf = next((f for f in fns if f.get("kind") == "anon" and gc["line"] <= f["line"] <= gc["line"] + 1), None)
-                if gf is None or not gf.get("params"):
-                    continue
-                gv = gf["params"][0].split()[-1]
-                gv = gv if gv.startswith("$") else "$" + gv
-                for c in calls:
-                    if c["caller"] == gf["id"] and c["recv"] == gv and c["name"] in ("get", "post", "put", "delete", "patch", "any", "map") \
-                            and c["args"] and c["args"][0]["literal"]:
-                        h = next((f for f in fns if f.get("kind") == "anon" and f["line"] == c["line"] and f["id"] != gf["id"]), None)
-                        if h:
-                            self.add(h["id"], "ANY" if c["name"] in ("any", "map") else c["name"].upper(),
-                                     _q(gc["args"][0]["text"]).rstrip("/") + "/" + _q(c["args"][0]["text"]).lstrip("/"),
-                                     "slim", file, c["line"], c["code"])
-            # Slim: $app->post('/x', fn)->add($authMiddleware) / $app->group('/x', fn)->add(new HttpBasicAuthentication(...))
-            fents = g.entries_in_file(repo, file)
-            for c in calls:
-                if c["name"] == "add" and re.match(r"^\$\w+->(get|post|put|delete|patch|any|map|group)\(", c["recv"] or "", re.S) and c["args"]:
-                    h = c["args"][0]["text"]
-                    if not re.search(r"(?i)auth|jwt|login|session|guard|token", h):
-                        continue
-                    nm = re.sub(r"^new\s+", "", h.strip()).split("(")[0][:50]
-                    if "->group(" in (c["recv"] or "")[:40]:
-                        # 호출 줄은 ->add 가 있는 줄(체인 끝), 그룹은 수신자 텍스트가 시작하는 줄부터
-                        nl = (c["recv"] or "").count("\n")
-                        gstart, gend = c["line"] - nl, c["line"]
-                        for e in fents:
-                            if gstart <= e["line"] <= gend:
-                                self.note(e, f"auth_middleware({nm})")
-                    else:
-                        nl = (c["recv"] or "").count("\n")
-                        for e in fents:
-                            if c["line"] - nl <= e["line"] <= c["line"]:
-                                self.note(e, f"auth_middleware({nm})")
-            # Slim/PSR-15 앱 전역: $app->add(new JwtAuthentication(['path' => '/api', 'ignore' => ['/api/token']]))
-            for c in calls:
-                if c["name"] == "add" and re.match(r"^\$\w+$", c["recv"] or "") and c["args"] and \
-                        re.search(r"(?i)new\s+\w*(Jwt|Auth|Basic)\w*", c["args"][0]["text"]):
-                    t = c["args"][0]["text"]
-                    nm = re.search(r"new\s+([\w\\]+)", t).group(1).split("\\")[-1]
-                    pm = re.search(r"""['"]path['"]\s*=>\s*(\[[^\]]*\]|['"][^'"]*['"])""", t)
-                    im = re.search(r"""['"]ignore['"]\s*=>\s*(\[[^\]]*\]|['"][^'"]*['"])""", t)
-                    paths = re.findall(r"""['"]([^'"]+)['"]""", pm.group(1)) if pm else ["/"]
-                    ign = re.findall(r"""['"]([^'"]+)['"]""", im.group(1)) if im else []
-                    for e in fents:
-                        p = e.get("path") or ""
-                        if any(p == x or p.startswith(x.rstrip("/") + "/") for x in ign):
-                            self.note(e, f"public(ignore {p})")
-                        elif any(x == "/" or p == x or p.startswith(x.rstrip("/") + "/") for x in paths):
-                            self.note(e, f"auth_middleware({nm})")
 
     # ------------------------------------------------------------------ C#
     def csharp(self):
@@ -876,42 +808,19 @@ class _Fw:
                 for m in ms:
                     inherit(m)
                     self.add(m["id"], "POST", f"/graphql#{op}.{m['name']}", "graphql", c["file"], m["line"], f"{c['name']}.{m['name']}")
-            for m in ms:
-                if any(a["name"] in ("Function", "FunctionName") for a in m.get("annotations", [])) and \
-                        any("HttpTrigger" in pa for pa in sum(m.get("param_annos", []) or [[]], [])):
-                    src = self.g._fn_src(m)
-                    lvl = re.search(r"AuthorizationLevel\.(\w+)", src)
-                    note = self.mw(["public(Anonymous)"]) if lvl and lvl.group(1) == "Anonymous" else \
-                        self.mw([f"functionkey-auth({lvl.group(1) if lvl else 'Function'})"])
-                    rt = re.search(r"""Route\s*=\s*"([^"]+)""", src)
-                    fname = next((str((a.get("args") or [m["name"]])[0]) for a in m["annotations"] if a["name"] in ("Function", "FunctionName")), m["name"])
-                    self.add(m["id"], "ANY", "/api/" + (rt.group(1) if rt else _q(fname)), "azure-functions", c["file"], m["line"],
-                             f"[Function({fname})]", note)
 
     def _cs_files(self):
-        """Minimal API 그룹 인증(var admin = app.MapGroup("/admin").RequireAuthorization()), 람다 [Authorize],
-        Razor Pages 규약(options.Conventions.AuthorizeFolder("/Admin") / AllowAnonymousToPage(...))"""
+        """Razor Pages 규약: options.Conventions.AuthorizeFolder("/Admin") / AllowAnonymousToPage(...)"""
         g = self.g
         by_repo = defaultdict(list)
-        for e in g.entries.values():
+        for e in g.registrations():
             by_repo[e["repo"]].append(e)
         conv = defaultdict(list)
         for (repo, file), _fns in list(self.by_file.items()):
             if not file.endswith(".cs"):
                 continue
-            text = self.text(repo, file)
-            ents = [e for e in by_repo.get(repo, []) if e["file"] == file]
-            for gm in re.finditer(r"(?:var|RouteGroupBuilder)\s+(\w+)\s*=\s*\w+\.MapGroup\(\s*\"([^\"]*)\"\s*\)([^;]*);", text):
-                rest = gm.group(3)
-                if re.search(r"RequireAuthorization|RequireRole", rest):
-                    for e in ents:
-                        if re.match(rf"^\s*{gm.group(1)}\.Map\w*\(", e.get("code") or ""):
-                            self.note(e, f"RequireAuthorization(MapGroup {gm.group(2)})")
-            for e in ents:
-                if re.search(r"\.Map\w+\([^,]+,\s*\[(Authorize)\b", e.get("code") or ""):
-                    self.note(e, "Authorize(lambda)")
             for cm in re.finditer(r"Conventions\.(AuthorizeFolder|AuthorizePage|AllowAnonymousToPage|AllowAnonymousToFolder|"
-                                  r"AuthorizeAreaFolder)\(\s*\"([^\"]+)\"", text):
+                                  r"AuthorizeAreaFolder)\(\s*\"([^\"]+)\"", self.text(repo, file)):
                 conv[repo].append((cm.group(1), cm.group(2)))
         for repo, rules in conv.items():
             for e in by_repo.get(repo, []):
@@ -955,22 +864,10 @@ class _Fw:
                         ds = re.findall(r"@(\w+)", dirs)
                         if any(re.search(r"(?i)auth|login|role|perm|guard|scope|admin", d) for d in ds):
                             prot[(op, fld.lower())] = ds[0]
-            for e in g.entries.values():
+            for e in g.registrations():
                 mm = re.match(r"^/graphql#(\w+)\.(\w+)$", e.get("path") or "")
                 if e["repo"] == repo and mm and (mm.group(1), mm.group(2).lower()) in prot:
                     self.note(e, f"auth_directive(@{prot[(mm.group(1), mm.group(2).lower())]})")
-        # net/http 서브 mux 를 인증 래퍼로 감싸 마운트: mux.Handle("/ops/", requireAuth(opsMux.ServeHTTP))
-        for (repo, file), _fns in list(self.by_file.items()):
-            if not file.endswith(".go"):
-                continue
-            text = self.text(repo, file)
-            for hm in re.finditer(r"\w+\.Handle\(\s*\"([^\"]+)\"\s*,\s*([\w.]+)\(\s*(\w+)(?:\.ServeHTTP)?\s*\)", text):
-                wrap, inner = hm.group(2), hm.group(3)
-                if not re.search(r"(?i)auth|jwt|login|session|guard|protect|token|basic", wrap):
-                    continue
-                for e in g.entries_in_file(repo, file):
-                    if re.match(rf"^\s*{inner}\.Handle(Func)?\(", e.get("code") or ""):
-                        self.note(e, f"auth_wrapper({wrap} → {inner})")
 
     # ------------------------------------------------------------------ 표준입력 JSON-RPC (MCP stdio 서버 등)
     @staticmethod
@@ -1197,7 +1094,7 @@ class _Fw:
                 pm[(m["repo"], m["file"])].append(m)
         if not pm:
             return
-        for fid, e in g.entries.items():
+        for e in g.registrations():
             for m in pm.get((e["repo"], e["file"]), []):
                 pre = re.sub(r"/?\*+$", "", m.get("prefix") or "") or "/"
                 path = e.get("path") or ""

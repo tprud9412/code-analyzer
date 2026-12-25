@@ -33,7 +33,7 @@
 > 신호: traefik.http, forwardAuth, middlewares=, entryPoints
 - **확인**: 이 주소를 처리하는 라우터(규칙이 긴 것이 먼저)에 `middlewares` 로 인증이 달려 있는지 본다.
 - **뚫림**: 같은 서비스로 가는 다른 라우터에 미들웨어가 없다. `trustForwardHeader: true` 라 손님이 보낸 헤더를 믿는다.
-- **막힘**: 이 서비스로 가는 모든 라우터에 달려 있다.
+- **막힘**: 이 서비스로 가는 모든 라우터에 달려 있다. 또는 entryPoint 에 달려 있다(그리로 오는 모든 라우터에 걸린다).
 
 ## mesh-apigw.serverless-authorizer — 함수 이벤트마다 authorizer 가 따로다
 > 신호: authorizer, Authorizer, AuthorizationType, authorizationType, authorization =, events:, httpApi, DefaultAuthorizer
@@ -43,9 +43,15 @@
 
 ## mesh-apigw.function-url — 함수에 직접 가는 주소
 > 신호: FunctionUrlConfig, AuthType, url: true, aws_lambda_function_url, --allow-unauthenticated, ingressSettings, allUsers
-- **확인**: 함수 자체의 주소(`FunctionUrlConfig`, `url: true`)가 열려 있는지, `AuthType` 이 무엇인지 본다.
-- **뚫림**: `AuthType: NONE` 이거나 `url: true` 뿐이다. API 게이트웨이의 authorizer 를 거치지 않고 부를 수 있다.
-- **막힘**: `AWS_IAM` 이거나 그런 주소가 없다.
+- **확인**: 함수 자체의 주소(`FunctionUrlConfig`, `url: true`)가 열려 있는지, `AuthType` 이 무엇인지 본다. Cloud Run 은 부를 수 있는 사람(`roles/run.invoker`)에 `allUsers` 가 있는지 본다.
+- **뚫림**: `AuthType: NONE` 이거나 `url: true` 뿐이다. `allUsers` 나 `--allow-unauthenticated` 로 열었다. API 게이트웨이의 authorizer 를 거치지 않고 부를 수 있다.
+- **막힘**: `AWS_IAM` 이거나 `allUsers` 가 없다. 또는 그런 주소가 없다.
+
+## mesh-apigw.azure-level — Azure Functions 의 authLevel 과 적지 않았을 때의 값
+> 신호: authLevel, AuthorizationLevel, HttpTrigger, app.http(, @azure/functions, func.AuthLevel
+- **확인**: 이 함수의 `authLevel`·`AuthorizationLevel` 을 본다. 적지 않으면 JavaScript·TypeScript 의 v4 방식(`app.http(...)`)은 `anonymous`, 나머지(C#, Java, Python, PowerShell, 옛 JavaScript)는 `function` 이다.
+- **뚫림**: `anonymous` 이거나 v4 방식에서 적지 않았고, 본문에도 확인이 없다. `function` 은 열쇠를 가진 누구나 부르는 것이라 **누가** 불렀는지는 알 수 없다(남의 번호를 넣는 문제는 그대로 남는다).
+- **막힘**: 본문이 토큰을 확인하거나, 앱 전체에 로그인(Easy Auth)이 필수로 걸려 있다.
 
 ## mesh-apigw.oauth2-proxy — 건너뛰는 주소의 정규식
 > 신호: skip_auth_regex, skip-auth-regex, skip_auth_routes, skip-auth-route, SKIP_AUTH

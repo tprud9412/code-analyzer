@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import functools
 
+from ..common import CHANGING, main_verb
+from .keys import _words as _name_words
+
 # 경로·이름에 나오는 낱말 (소문자, 경로는 / - _ . 과 대소문자 경계로 나눈다)
 SEND_WORDS = frozenset(("sms", "mms", "lms", "otp", "email", "mail", "mails", "emails", "push", "notify", "notification", "notifications",
                         "invite", "invitation", "invitations", "alimtalk", "kakaotalk", "ars", "voice", "fax", "newsletter",
@@ -31,6 +34,8 @@ BENEFIT_WORDS = frozenset(("coupon", "coupons", "voucher", "vouchers", "promo", 
                            "apply", "enter", "entry", "join"))
 # 한 번만이어야 하는 코드 (사용 처리가 있어야 한다)
 ONCE_WORDS = frozenset(("coupon", "coupons", "voucher", "vouchers", "promo", "giftcard"))
+CRUD_WORDS = frozenset(("edit", "update", "delete", "save", "create", "list", "search", "setting", "settings", "history", "manage", "management", "admin"))     # 쿠폰을 쓰는 것이 아니라 관리하는 화면
+TAKE_WORDS = frozenset(("apply", "use", "redeem", "claim", "cart", "order", "orders", "checkout", "basket", "pay", "payment", "register", "download", "issue", "my"))
 WEAK_BENEFIT = frozenset(("apply", "enter", "entry", "join", "event", "events", "check", "gift", "gifts", "point", "points"))   # 혼자서는 근거가 약한 낱말
 
 RECIP_WORDS = frozenset(("phone", "mobile", "tel", "hp", "cell", "msisdn", "email", "mail", "to", "recipient", "receiver", "address",
@@ -47,9 +52,11 @@ LIMIT_TOKENS = ("ratelimit", "rate_limit", "rate-limit", "throttl", "limiter", "
                 "slowdown", "toomanyrequests", "too many", "too_many", "retry-after", "retry_after", "resend_interval", "resendinterval",
                 "last_sent", "lastsent", "sent_at", "sentat", "daily_limit", "dailylimit", "send_count", "sendcount", "sent_count",
                 "request_count", "requestcount", "per_minute", "perminute", "per_day", "perday", "setnx", "quota")
-ATTEMPT_TOKENS = LIMIT_TOKENS + ("attempt", "fail_count", "failcount", "failed_count", "failedcount", "try_count", "trycount", "retry_count",
-                                 "retrycount", "lockout", "locked", "lock_until", "lockuntil", "max_tries", "maxtries", "wrong_count",
-                                 "error_count", "errorcount", "login_fail", "loginfail", ".incr(", "increment(")
+# 여러 번 틀려 보지 못하게 하는 것. 횟수를 세는 이름은 여기 넣지 않는다: 세기만 하고 막지 않는 코드가 있어 tries.py 가 견주는 줄을 찾는다.
+# 보낸 때(sent_at)는 유효 시간을 보는 데 쓰는 값이라 시도 제한이 아니다
+GUESS_TOKENS = ("ratelimit", "rate_limit", "rate-limit", "throttl", "limiter", "captcha", "turnstile", "cooldown", "cool_down", "bucket4j", "slowdown", "toomany", "too many", "too_many", "retry-after", "retry_after",
+                "per_minute", "perminute", "quota", "lockout", "locked", "lock_until", "lockuntil", "isblocked", "is_blocked", "lock_yn", "lockyn", "lock_at", "lockat", "accountlock", "account_lock", "acctlock",
+                "loginlock", "login_lock", "횟수를 초과", "횟수 초과", "횟수를 넘")
 QUERY_TOKENS = ("existsby", ".exists(", "exists(", ".count(", "countby", "ispresent(", "findone(", "find_one(", ".first(", "findfirst(",
                 "findby", "get_or_none(", "filter_by(", ".filter(", ".where(", "selectone(", "select_one(", "fetchone(", "queryforobject(",
                 "findunique(", ".get(", "find(")
@@ -77,8 +84,8 @@ LOOSE_TOKENS = frozenset(("attempt", "locked", "lockout", "quota", "captcha"))
 IMPORT_HEADS = ("import ", "from ", "use ", "using ", "require ", "require_once", "include ", "include_once")
 
 
-def code_only(lines, strings: bool = True) -> str:
-    """주석·import 를 뺀 본문 (소문자). strings=False 면 문자열 안의 글자도 뺀다"""
+def code_only(lines, strings: bool = True, lower: bool = True) -> str:
+    """주석·import 를 뺀 본문 (lower: 소문자로). strings=False 면 문자열 안의 글자도 뺀다"""
     out, block = [], ""
     for ln in lines:
         s = ln.strip()
@@ -123,7 +130,7 @@ def code_only(lines, strings: bool = True) -> str:
                 buf.append(ch)
             i += 1
         out.append("".join(buf))
-    return "\n".join(out).lower()
+    return "\n".join(out).lower() if lower else "\n".join(out)
 
 
 def words_of(s: str) -> set:
@@ -156,6 +163,38 @@ def _words_of(s: str) -> frozenset:
     for a, b in zip(flat, flat[1:]):
         out.add(a + b)
     return frozenset(out)
+
+
+# 인증값이 아닌 '코드' (통화·국가·언어·상태 코드 …)
+OTHER_CODE = frozenset(("currency", "country", "locale", "language", "lang", "status", "error", "err", "exit", "response", "http", "zip", "postal", "area",
+                        "attribute", "promotion", "product", "channel", "region", "province", "state", "return", "key", "char", "type", "source", "qr"))
+_PLAIN = OTHER_CODE | {"result", "hash", "post", "bar", "uni", "e", "ex", "exc", "exception", "res", "resp", "reason", "event", "signal", "keyboard"}
+_ANSWERS = ("code", "otp", "token", "password", "passwd", "passcode", "secret")
+
+
+def answer_line(line: str, lang: str = "") -> bool:
+    """틀리면 다시 넣어 볼 수 있는 값(인증번호·비밀번호)을 견주는 줄인가. 주소를 적은 줄(@PostMapping 의 pin)과 전자서명을 확인하는 줄은 아니다"""
+    s = line.strip()
+    low = s.lower()
+    if not any(x in low for x in ("==", "!=", "equals(", "compare", "verify", "check", "matches(")):
+        return False
+    if s.startswith("@") and lang != "ruby":
+        k = next((i for i, ch in enumerate(s[1:], 1) if not (ch.isalnum() or ch in "_.")), len(s))
+        if s[k:k + 1] in ("", "("):
+            return False
+    before = ""                                              # 바로 앞의 이름: err.code, response.code
+    for name in "".join(ch if ch.isalnum() or ch in "_." else " " for ch in s.replace("->", ".").replace("?.", ".")).split():
+        for part in name.split("."):
+            w = [before, *_name_words(part)]
+            for i, x in enumerate(w[1:], 1):
+                if x == "pin" or x.startswith("otp"):
+                    return True
+                a = next((a for a in _ANSWERS if x.endswith(a)), "")
+                if a and not (a == "code" and (x.endswith(("decode", "encode")) or (x[:-4] if x != a else w[i - 1]) in _PLAIN)):
+                    return True
+            before = w[-1]
+        before = ""
+    return False
 
 
 def _has(text: str, tokens) -> str:
@@ -199,6 +238,7 @@ def _screen_file(f: str) -> bool:
 
 def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     from .logic import _ev, _key
+    from .tries import told
     g, fn, e = L.g, L.g.funcs[fid], p["entry"]
     path, method = str(e.get("path") or ""), str(e.get("method") or "").upper()
     if method in ("OPTIONS", "HEAD", "EVENT", "MCP"):
@@ -248,7 +288,7 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     open_ = auth in ("PUBLIC", "UNKNOWN")
     inputs = {str(i.get("name") or "").lower().replace("_", "") for i in p.get("inputs") or []}
     recip = sorted(i for i in inputs if i in RECIP_WORDS or any(i.endswith(w) for w in ("phone", "email", "mobile", "phonenumber")))
-    changing = method in ("POST", "PUT", "PATCH", "DELETE", "ANY", "")
+    changing = main_verb(method) in (*CHANGING, "ANY", "")
     out = []
 
     seen = L.__dict__.setdefault("_abuse_seen", set())
@@ -308,13 +348,12 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
              "같은 수신자로 30회 연속 전송해 모두 발송되는지, 수신자만 바꿔 반복되는지 확인")
 
     # 2. 인증값 대입: 확인 기능인데 시도 횟수 제한이 없다
-    if verifyish and changing and not sends and not limited(ATTEMPT_TOKENS):
+    tried, how = told([l for b in bodies.values() for l in code_only([l for _n, l in b], lower=False).split("\n")]) if verifyish and changing and not sends and not limited(GUESS_TOKENS) else ("막는다", "")
+    if tried != "막는다":
         cmp_line = None
         for rf, b in bodies.items():
             for no, l in b:
-                low = l.lower()
-                if ("==" in low or "!=" in low or "equals(" in low or "compare" in low or "verify" in low or "check" in low or
-                        "matches(" in low) and _has(low, ("otp", "code", "pin", "token", "password", "passwd", "secret")):
+                if answer_line(l, g.funcs[rf].get("lang") or ""):
                     cmp_line = (rf, no, l.strip())
                     break
             if cmp_line:
@@ -324,7 +363,7 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
             rfn = g.funcs[rf]
             cand("guess", "P1" if open_ else "P2", 7 + (2 if open_ else 0),
                  "시도 횟수 제한 없는 인증값 확인 (인증번호·비밀번호 대입)", rfn["file"], no,
-                 ["인증값을 비교하는데 실패 횟수 카운터·잠금·요청 제한이 보이지 않음", unseen],
+                 [f"틀린 횟수를 세기만 하고 그 횟수를 보고 막는 곳이 보이지 않음: {how[:120]}" if tried else "인증값을 비교하는데 실패 횟수 확인·잠금·요청 제한이 보이지 않음", unseen],
                  [_ev("compare", "인증값 비교", rfn["repo"], rfn["file"], no, l)],
                  ["틀린 값을 계속 보내도 차단되지 않는가? (6자리 인증번호는 최대 100만 번이면 맞는다)",
                   "실패 후 인증값이 폐기·재발급되는가? 유효 시간은?",
@@ -373,7 +412,7 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
                  ["같은 요청을 동시에 20~50개 보내면 확인을 모두 통과해 여러 번 참여·지급되는가?",
                   "유일 조건 위반이 나면 이미 지급한 포인트·쿠폰이 되돌려지는가?"],
                  "같은 요청을 동시에 20~50개 전송 (HTTP/2 단일 패킷 또는 병렬 클라이언트)")
-        elif not check and not guard and ben & ONCE_WORDS and not _has(text, USED_TOKENS):
+        elif not check and not guard and ben & ONCE_WORDS and not _has(text, USED_TOKENS) and not (nw & CRUD_WORDS and not nw & TAKE_WORDS):
             wr = next(((rf, no, l.strip()) for rf, b in bodies.items() for no, l in b if _has(l.lower(), WRITE_TOKENS)), None)
             if wr:
                 rf, no, l = wr

@@ -23,8 +23,27 @@ import re
 import sys
 from collections import defaultdict
 
+from ..common import is_test_code
+from .golang import GoNames
+from .imported import FOLLOW, JS, Imported, required
+from .modules import services
+
 LOMBOK = {"Data", "Getter", "Setter", "Value", "Builder", "AllArgsConstructor", "Entity", "Getter_", "Setter_"}
 JS_EXT = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
+
+
+# 타입 이름 자리에 와도 어떤 클래스인지 말해 주지 않는 것
+_NOT_A_CLASS = {"var", "val", "def", "Object", "Any", "self", "static", "parent", "object", "mixed", "callable", "iterable", "array"}
+# 가져오지 않고 쓰는 자바·코틀린 기본 클래스
+_BUILT_IN = {"String", "System", "Math", "Integer", "Long", "Short", "Byte", "Boolean", "Double", "Float", "Character", "Number", "Class", "ClassLoader",
+             "Thread", "Runtime", "Process", "ProcessBuilder", "StringBuilder", "StringBuffer", "CharSequence", "Iterable", "Throwable", "Exception",
+             "RuntimeException", "Error", "Enum", "Void", "Package", "ThreadLocal", "Int", "List", "Map", "Set", "Collection", "MutableList", "MutableMap",
+             "MutableSet", "Array", "ByteArray", "IntArray", "LongArray", "Regex", "Pair", "Triple", "Sequence"}
+_LIBS = ("java.", "javax.", "jakarta.", "kotlin.", "kotlinx.", "android.", "androidx.", "org.springframework.", "org.apache.", "org.junit.", "com.google.", "io.netty.")
+_WEB = ("req", "request", "res", "response", "resp", "reply")          # 서버나 라이브러리가 넘겨주는 요청·응답 객체의 이름
+_SAME_RESPONSE = frozenset(("status", "type", "set", "header", "headers", "cookie", "clearCookie", "append", "attachment", "links", "location", "vary", "format", "code", "setHeader"))          # 응답 객체를 그대로 돌려준다
+# 서로 부를 수 있는 언어끼리 한 묶음
+_FAMILY = {"typescript": "js", "tsx": "js", "javascript": "js", "kotlin": "java", "scala": "java", "groovy": "java", "cpp": "c", "objc": "c", "swift": "c"}
 
 
 class Resolver:
@@ -34,6 +53,7 @@ class Resolver:
         self.ret_memo: dict[int, list] = {}
         self.active: set[int] = set()
         self.active_depth = 0
+        self._given: dict[tuple, bool] = {}
         self.cid_index: dict[tuple, int] = {}
         for i, c in enumerate(g.calls):
             if c.get("cid"):
@@ -67,6 +87,10 @@ class Resolver:
             for p in xc.get("npm", []):
                 self.npm[p["name"]] = (repo, p["dir"], p["main"])
         self.stats = defaultdict(int)
+        self.imported = Imported(self)
+        self.golang = GoNames(self)
+        self._base_memo: dict[tuple, bool] = {}
+        self._here: set | None = None
 
     # ============================================================ 공통
     def file_scope(self, fn: dict) -> dict:
@@ -105,6 +129,16 @@ class Resolver:
                             for m in filter(None, [main, "src/index", "index"]):
                                 cands.append((r, posixpath.normpath(posixpath.join(d, re.sub(r"\.(js|ts|d\.ts)$", "", m)))))
                 _ = pkg
+                rest = next((mod[len(a):] for a in ("@/", "~/", "$lib/", "src/") if mod.startswith(a)), "")
+                d = posixpath.dirname(file)
+                while rest and not cands:                    # 설정 파일에 적히지 않은 별칭: 위로 올라가며 src 폴더에서 찾는다
+                    for base in (posixpath.join(d, "src", "lib" if mod.startswith("$lib/") else "", rest), posixpath.join(d, rest)):
+                        if any(self._exists(repo, base + ext) for ext in JS_EXT):
+                            cands.append((repo, base))
+                            break
+                    if not d:
+                        break
+                    d = posixpath.dirname(d)
             out = []
             for r, base in cands:
                 base = base.lstrip("./") if base.startswith("./") else base
@@ -125,6 +159,16 @@ class Resolver:
                     if self._exists(repo, cand):
                         return [(repo, cand)]
                 return []
+            # 파이썬이 실제로 찾는 순서: 실행하는 폴더부터다. 부르는 파일에서 위로 올라가며 가장 가까운 것 (한 저장소의 여러 서비스가 저마다 app/models.py 를 갖는다)
+            d, rest = posixpath.dirname(file), mod.replace(".", "/")
+            while True:
+                if not self._exists(repo, posixpath.join(d, "__init__.py")) or "/" in rest:          # 패키지 안의 형제 파일은 점을 붙여야 가져온다
+                    for cand in (posixpath.join(d, rest + ".py"), posixpath.join(d, rest, "__init__.py")):
+                        if self._exists(repo, cand) and not (d and mod in sys.stdlib_module_names):
+                            return [(repo, cand)]
+                if not d:
+                    break
+                d = posixpath.dirname(d)
             f = self.py_mods.get(repo, {}).get(mod)
             if f:
                 return [(repo, f)]
@@ -133,16 +177,42 @@ class Resolver:
         return []
 
     # ------------------------------------------------------------ 타입 해석
+    def closest(self, hit: list[dict], ctx: dict) -> list[dict]:
+        """전체 이름까지 같은 클래스가 여러 곳에 있으면 같은 저장소, 그 안에서는 같은 모듈의 것만.
+        서비스마다 com.회사.common.JwtUtil 을 복사해 두는 일이 흔하다: 다른 서비스의 복사본은 이 코드가 부르는 것이 아니다"""
+        if len(hit) < 2:
+            return hit
+        mine = [c for c in hit if c["repo"] == ctx["repo"]]
+        if len(mine) > 1 and ctx.get("file"):
+            sv = services(self.g)
+            here = sv.near(ctx["repo"], ctx["file"])
+            mine = [c for c in mine if sv.near(c["repo"], c["file"]) == here] or mine
+        return mine or hit
+
+    def extends(self, impl: dict, cls: dict) -> bool:
+        """impl 이 상속·구현한 것이 이름만 같은 다른 클래스가 아니라 바로 이 cls 인가"""
+        key = (impl["repo"], impl["file"], impl["name"], cls["repo"], cls["file"], cls["name"])
+        if key not in self._base_memo:
+            got = self.resolve_type(cls["name"], {"repo": impl["repo"], "file": impl["file"], "lang": self._lang_of(impl)})
+            self._base_memo[key] = any(c is cls for c in got) or impl["repo"] == cls["repo"] and (not got or len(got) > 2)
+        return self._base_memo[key]
+
+    def impls(self, cls: dict) -> list[dict]:
+        """이 클래스를 바로 상속·구현한 클래스"""
+        return [i for i in self.g.implementers.get(cls["name"], []) if i is not cls and self.extends(i, cls)]
+
     def resolve_type(self, name: str, ctx: dict) -> list[dict]:
         """ctx 함수가 있는 파일 기준으로 타입 이름 → 클래스."""
         if not name:
             return []
         g = self.g
+        if ctx["lang"] == "go":
+            return self.golang.named(ctx, name)[0]
         if "." in name and ctx["lang"] in ("java", "kotlin"):
             # 전체 경로로 적은 타입 (디컴파일된 소스는 전부 이렇게 적는다)
             hit = self.by_fqcn.get(name.split("<", 1)[0].split("[", 1)[0].strip())
             if hit:
-                return hit[:3]
+                return self.closest(hit, ctx)[:3]
         # 같은 파일에 선언된(내부/중첩) 클래스가 가장 우선 (Java 멤버 클래스는 같은 패키지/임포트 이름을 가린다).
         # 이걸 먼저 보지 않으면 파일마다 있는 내부 클래스 Test 가 패키지 FQCN 으로 서로 전부 연결된다.
         same_file = [c for c in self.classes_in_file.get((ctx["repo"], ctx["file"]), []) if c["name"] == name]
@@ -156,7 +226,7 @@ class Resolver:
             if imp.get("fqcn"):
                 hit = self.by_fqcn.get(imp["fqcn"])
                 if hit:
-                    return hit
+                    return self.closest(hit, ctx)
                 if lang in ("java", "kotlin"):
                     return []        # 외부 라이브러리 타입
             elif imp.get("mod"):
@@ -173,6 +243,7 @@ class Resolver:
             hit = self.by_fqcn.get(pkg + sep + name)
             if hit:
                 # 같은 FQCN 이 여러 파일에 있으면(파일마다 내부 클래스) 파일 이름이 클래스 이름인 것만 (최상위 클래스)
+                hit = self.closest(hit, ctx)
                 if len(hit) > 3:
                     top = [c for c in hit if c["file"].rsplit("/", 1)[-1].split(".")[0] == name]
                     return top[:3]
@@ -180,13 +251,13 @@ class Resolver:
         for w in fs.get("wildcards", []):
             hit = self.by_fqcn.get(w + "." + name)
             if hit:
-                return hit
+                return self.closest(hit, ctx)
         same_file = [c for c in self.classes_in_file.get((ctx["repo"], ctx["file"]), []) if c["name"] == name]
         if same_file:
             return same_file
         lst = g.classes.get((ctx["repo"], name))
         if lst:
-            return lst[:3]
+            return self.closest(lst, ctx)[:3]
         lst = g.classes_by_name.get(name, [])
         return lst[:1] if len(lst) == 1 else []
 
@@ -204,12 +275,14 @@ class Resolver:
     def _lang_of(cls: dict) -> str:
         f = cls["file"]
         return ("java" if f.endswith((".java", ".kt", ".kts")) else "php" if f.endswith((".php", ".inc", ".phtml"))
-                else "python" if f.endswith(".py") else "typescript")
+                else "python" if f.endswith(".py") else "go" if f.endswith(".go") else "typescript")
 
     def own_class(self, fn: dict) -> list[dict]:
         """함수가 정의된 바로 그 클래스 (같은 이름의 다른 클래스와 혼동하지 않도록 파일로 구분)."""
         if not fn.get("cls"):
             return []
+        if fn["lang"] == "go":                               # 타입을 적은 파일과 메서드를 적은 파일이 다를 수 있다
+            return sorted(self.golang.parts.get((fn["repo"], posixpath.dirname(fn["file"]), fn["cls"]), []), key=lambda c: not (c["fields"] or c["bases"]))
         own = [c for c in self.classes_in_file.get((fn["repo"], fn["file"]), []) if c["name"] == fn["cls"]]
         return own[:1] or self.g.classes.get((fn["repo"], fn["cls"]), [])[:1]
 
@@ -227,7 +300,8 @@ class Resolver:
         return list(hit[1].get(mname, ()))
 
     def methods_of(self, classes: list[dict], mname: str) -> list[str]:
-        g = self.g
+        if classes and classes[0]["file"].endswith(".go"):
+            return self.golang.methods(classes, mname)[0]
         out = []
         for cls in classes:
             for c in self._chain(cls):
@@ -236,19 +310,20 @@ class Resolver:
                     out += found
                     break
             # 구현체/하위 클래스
-            seen, stack = set(), [cls["name"]]
+            seen, stack = set(), [cls]
             while stack:
-                t = stack.pop()
-                for impl in g.implementers.get(t, []):
-                    k = (impl["repo"], impl["name"])
+                for impl in self.impls(stack.pop()):
+                    k = (impl["repo"], impl["file"], impl["name"])
                     if k in seen:
                         continue
                     seen.add(k)
                     out += self._own_methods(impl, mname)
-                    stack.append(impl["name"])
+                    stack.append(impl)
         return list(dict.fromkeys(out))
 
     def field_type(self, classes: list[dict], field: str) -> list[dict]:
+        if classes and classes[0]["file"].endswith(".go"):
+            return self.golang.fields(classes, field)[0]
         for cls in classes:
             for c in self._chain(cls):
                 t = c["fields"].get(field)
@@ -268,6 +343,9 @@ class Resolver:
         out: list[dict] = []
         if caller is None:
             return out
+        if caller["lang"] == "go":
+            self.ret_memo[idx] = self.golang.result(idx)[0]
+            return self.ret_memo[idx]
         if call["kind"] == "new":
             out = self.resolve_type(call["name"], caller)
         else:
@@ -290,6 +368,9 @@ class Resolver:
 
     def var_classes(self, var: str, caller: dict) -> tuple[list[dict], str]:
         g = self.g
+        if caller["lang"] == "go":
+            got = self.golang.var(caller, var)[0]
+            return got, "typed" if got else ""
         # 실제로 대입된 구체 클래스가 있으면 선언 타입(추상/인터페이스)보다 우선: Base b = new Impl(); b.run() → Impl.run
         news = [a for a in caller["assigns"].get(var, []) if not a.get("dead")]
         if news and all(re.match(r"^\s*new\s+[\w.$]+\s*[(<]", a.get("text", "")) for a in news):
@@ -347,14 +428,14 @@ class Resolver:
             how = "typed"
         else:
             cur, how = self.var_classes(segs[0], caller)
-            if not cur and segs[0][:1].isupper():
+            if not cur and (segs[0][:1].isupper() or caller["lang"] == "php" and recv[:1] != "$"):                # PHP: jf::CurrentUser() 의 jf 는 소문자여도 클래스다
                 cur = self.resolve_type(segs[0], caller)
                 how = "static_class" if len(segs) == 1 else "field_chain"
             used = 1
             if not cur and jvm and len(segs) > 1 and segs[0][:1].islower():
                 # com.x.Foo.bar() · com.x.Foo.INSTANCE.bar(): 가장 긴 앞부분이 클래스 전체 경로인 것
                 for k in range(len(segs), 1, -1):
-                    cur = self.by_fqcn.get(".".join(segs[:k]), [])[:3]
+                    cur = self.closest(self.by_fqcn.get(".".join(segs[:k]), []), caller)[:3]
                     if cur:
                         how, used = "static_class" if k == len(segs) else "field_chain", k
                         break
@@ -367,6 +448,132 @@ class Resolver:
             if not cur:
                 return [], ""
         return cur, how
+
+    # ------------------------------------------------------------ 저장소 밖의 타입 (자바·코틀린·PHP)
+    def _outside(self, t: str, ctx: dict) -> bool:
+        """이 타입은 저장소에 코드가 없는 라이브러리 클래스가 확실한가"""
+        if not t.isidentifier() or t in _NOT_A_CLASS or self.resolve_type(t, ctx):
+            return False
+        same = self.g.classes_by_name.get(t, [])
+        if ctx["lang"] == "php":                             # 타입 매개변수가 없는 언어: 저장소에 없으면 밖의 클래스다
+            return not same
+        fs = self.file_scope(ctx)
+        if t in (fs.get("tvars") or ()):                     # class Box<Entity> 의 Entity 는 타입 매개변수다
+            return False
+        imp = (fs.get("imports") or {}).get(t) or {}
+        full = imp.get("fqcn") or (fs.get("full_types") or {}).get(t)
+        if full:                                             # 안쪽 클래스(import com.x.Outer.Inner)는 색인에 com.x.Inner 로 있다
+            return not any(c.get("package") and full.startswith(c["package"] + ".") for c in same)
+        # 가져온 적이 없는 이름: 언어가 기본으로 주는 클래스거나 java.util.* 로 가져온 것이다. 둘 다 아니면 빠진 소스일 수 있다
+        return not same and (t in _BUILT_IN or not t.isupper() and any(w.startswith(_LIBS) for w in fs.get("wildcards") or []))
+
+    def _foreign(self, mod: str) -> bool:
+        """저장소에 없는 패키지인가. 맨 앞 이름과 같은 파일도 폴더도 없을 때만 그렇다고 본다 (설정을 못 읽은 별칭일 수 있다)"""
+        if self._here is None:
+            self._here = {p.split(".")[0] for files in self.g.repo_files.values() for f in files for p in f.split("/")}
+        first = mod.split("/")[0].split(".")[0]
+        return bool(first) and (first[0].isalpha() or first[0] == "@" and len(first) > 1) and first not in self._here and \
+            not any(mod == n or mod.startswith(n + "/") for n in self.npm)
+
+    def _raw_type(self, var: str, caller: dict, field: bool) -> str:
+        """변수나 필드에 적힌 타입 이름 그대로"""
+        t = "" if field else caller["local_types"].get(var) or caller["param_types"].get(var)
+        if not t:
+            t = next((c["fields"][var] for o in self.own_class(caller) for c in self._chain(o) if c["fields"].get(var)), "")
+        return str(t).lstrip("?\\").rsplit("\\", 1)[-1]
+
+    def outer_recv(self, idx: int) -> str | None:
+        """수신자가 라이브러리 클래스면 그 타입 이름, 라이브러리 클래스 자체거나 그것이 인자 없이 만들어 준 값이면 "", 모르면 None.
+        ESAPI.encoder().encodeForHTML(x) 나 InputStream s; s.reset() 을 이름만 같은 저장소 안 함수와 잇지 않기 위한 것이다"""
+        call = self.g.calls[idx]
+        caller = self.g.funcs.get(call["caller"])
+        if caller is None:
+            return None
+        if caller["lang"] in FOLLOW:                         # axios.post(…) · requests.get(…) · req.isAuthenticated()
+            recv = call["recv"].strip()
+            imp = (self.file_scope(caller).get("imports") or {}).get(recv)
+            if imp and imp.get("mod") and self._foreign(imp["mod"]) or recv in _WEB and (imp or self._handed(caller, recv)):
+                return ""
+            ci = self.cid_index.get((caller["repo"], caller["file"], call["recv_cid"])) if call.get("recv_cid") else None                # res.status(401).end()
+            return "" if ci is not None and ci != idx and self.g.calls[ci]["name"] in _SAME_RESPONSE and self.outer_recv(ci) == "" else None
+        if caller["lang"] not in ("java", "kotlin", "php"):
+            return None
+        if call.get("recv_cid"):
+            ci = self.cid_index.get((caller["repo"], caller["file"], call["recv_cid"]))
+            if ci is None or ci == idx:
+                return None
+            inner = self.g.calls[ci]
+            if inner["kind"] == "new":
+                return inner["name"] if self._outside(inner["name"], caller) else None
+            return "" if not inner["args"] and self.outer_recv(ci) == "" else None          # 인자를 받으면 저장소의 타입을 돌려줄 수 있다 (getBean(X.class))
+        recv = call["recv"].strip()
+        if caller["lang"] == "php" and not recv.startswith("$"):          # Mail::send(…) · \Foo\Bar::run(…)
+            return "" if self._outside(recv.rsplit("\\", 1)[-1], caller) else None
+        recv = recv.replace("?->", ".").replace("->", ".").replace("?.", ".").lstrip("$")
+        segs = recv.removeprefix("this.").split(".")
+        if not all(s.isidentifier() and s.isascii() for s in segs):
+            return None
+        t = self._raw_type(segs[0], caller, recv.startswith("this."))
+        if t:
+            return (t if len(segs) == 1 else "") if self._outside(t, caller) else None
+        if caller["lang"] == "php":                          # $App 은 대문자로 시작해도 변수다
+            return None
+        at = next((n for n, s in enumerate(segs) if s[:1].isupper()), -1)
+        if at < 0 or segs[at].isupper() and at == 0 and len(segs) == 1 and not (self.file_scope(caller).get("imports") or {}).get(segs[0]):          # 다른 파일의 상수일 수 있다
+            return None
+        if at:                                               # org.owasp.esapi.ESAPI.encoder()
+            return "" if segs[0].islower() and segs[at] not in self.g.classes_by_name else None
+        return "" if self._outside(segs[0], caller) else None
+
+    def _outer_impls(self, t: str, name: str, caller: dict) -> list[str]:
+        """저장소에 소스가 없는 인터페이스 t 를 구현한 클래스의 메서드. 다른 저장소의 것은 회사 안에서 함께 쓰는 계약(전체 이름이 같을 때)만"""
+        fs = self.file_scope(caller)
+        full = ((fs.get("imports") or {}).get(t) or {}).get("fqcn", "")
+        out = []
+        for c in self.g.implementers.get(t, []):
+            if c["repo"] != caller["repo"]:
+                theirs = (self.file_scope(c).get("imports") or {}).get(t) or {}
+                if not full or theirs.get("fqcn") != full or full.startswith(_LIBS):
+                    continue
+            out += self._own_methods(c, name)
+        out = list(dict.fromkeys(f for f in out if f != caller["id"]))
+        return out if len(out) <= 4 else []
+
+    def extension(self, caller: dict, name: str, classes: list) -> list:
+        """C# 확장 메서드: static R F(this T x, …) 를 x.F(…) 로 부른다. 받는 쪽의 타입을 알면 그 타입이나 부모를 받는 것만"""
+        g = self.g
+        got = [f for f in g.by_name.get((caller["repo"], name), []) if g.funcs[f].get("ext")] if caller["lang"] == "csharp" else []
+        if classes and got:
+            kinds = {n for c in classes for x in self._chain(c) for n in (x["name"], *x["bases"])}
+            fit = [f for f in got if g.funcs[f]["param_types"].get(g.funcs[f]["params"][0], "").split("<")[0].rstrip("?") in kinds]
+            got = fit or [f for f in got if len(g.funcs[f]["param_types"].get(g.funcs[f]["params"][0], "")) == 1]                # this T x
+        return got if len(got) <= 4 else []
+
+    def _could_be(self, fn: dict, t: str) -> bool:
+        """이 함수가 라이브러리 타입 t 의 메서드를 저장소에서 구현한 것일 수 있는가. 부모를 볼 수 없으면 그렇다고 본다"""
+        own = self.own_class(fn)
+        if not own:
+            return True                                      # 코틀린 확장 함수
+        for c in self._chain(own[0]):
+            for b in c["bases"]:
+                b = b.split("<", 1)[0].replace("\\", ".").rsplit(".", 1)[-1]
+                if b == t or b not in ("Object", "Serializable", "Cloneable", "Comparable") and not self.resolve_type(b, {"repo": c["repo"], "file": c["file"], "lang": self._lang_of(c)}):
+                    return True
+        return False
+
+    def _hung(self, fn: dict, name: str) -> bool:
+        """req.getUser = function … · Request.prototype.getUser = … 처럼 서버의 요청 객체에 붙여 둔 함수인가"""
+        line = ((self.g._file_lines(fn["repo"], fn["file"]) or [])[fn["line"] - 1:fn["line"]] or [""])[0]
+        head = line.split("." + name, 1)[0].split() if "." + name in line else []
+        return bool(head) and head[-1].split(".")[-1].lower() in (*_WEB, "prototype")
+
+    def _handed(self, fn: dict, name: str) -> bool:
+        """이 함수나 이 함수를 감싼 함수가 name 을 매개변수로 받는가 (콜백 안에서 쓰는 바깥 함수의 res)"""
+        key = (fn["id"], name)
+        if key not in self._given:
+            self._given[key] = name in fn["params"] or any(name in f["params"] and f["line"] <= fn["line"] and f["end_line"] >= fn["end_line"]
+                                                           for f in self.g.funcs_in_file(fn["repo"], fn["file"]))
+        return self._given[key]
 
     # ============================================================ 메인
     def resolve(self, idx: int) -> tuple[list[str], str, str, str]:
@@ -412,7 +619,6 @@ class Resolver:
                 # 우선순위: ① 호출 파일 기준 상대 경로와 정확히 일치 ② 경로 끝 일치 ③ 파일명만 일치 — 같은 단계는 호출 파일과
                 # 가까운 디렉터리 순. (예전에는 레포 파일 set 에서 파일명 같은 것 3개를 아무거나 골라 home.php 가 여럿인
                 # 레포에서 실행마다 다른 파일에 연결됐다)
-                import posixpath
                 cdir = posixpath.dirname(caller["file"])
                 rel = posixpath.normpath(posixpath.join(cdir, raw.lstrip("/"))) if not raw.startswith("/") else raw.lstrip("/")
                 tail = "/" + target.lstrip("./")
@@ -430,13 +636,14 @@ class Resolver:
                         f"include {'경로' if exact else '파일명'} 일치: {target}", "include"
             return [], "", "", ""
 
-        # 2. this/self/super
-        if recv in ("this", "self", "$this", "super", "parent", "static", "self::class") or \
+        # 2. this/self/super. 부모를 부르는 말(super().x() · super.x() · parent::x() · base.X())은 자기 클래스를 건너뛰고 위에서만 찾는다
+        up = recv in ("super", "parent") or recv.startswith("super(") and caller["lang"] == "python" or recv == "base" and caller["lang"] == "csharp"
+        if up or recv in ("this", "self", "$this", "static", "self::class") or \
                 (recv == "" and caller["lang"] in ("java", "kotlin", "swift")):
             if cls:
                 own = self.own_class(caller)
                 cands = []
-                for c in (self._chain(own[0]) if own else []):
+                for c in (self._chain(own[0])[1 if up else 0:] if own else []):
                     cands += self._own_methods(c, name)
                     if cands:
                         break
@@ -445,17 +652,36 @@ class Resolver:
             if recv == "" and caller["lang"] in ("java", "kotlin"):
                 st = self.file_scope(caller).get("static_imports", {}).get(name)
                 if st:
-                    tgt = self.methods_of(self.by_fqcn.get(st, []), name)
+                    tgt = self.methods_of(self.closest(self.by_fqcn.get(st, []), caller), name)
                     if tgt:
                         return tgt, "high", f"static import {st}.{name}", "static_import"
             if recv not in ("", "self::class"):
                 return [], "", "", ""
 
+        if caller["lang"] == "go" and cls and recv and recv == caller.get("recv_var"):       # func (s *server) show() { s.find(r) } — 메서드는 전부 같은 폴더(패키지)에 있다
+            here = posixpath.dirname(caller["file"])
+            tg = [m for m in g.methods.get((repo, cls, name), []) if m != caller["id"] and posixpath.dirname(g.funcs[m]["file"]) == here]
+            if tg:
+                return tg, "high", f"같은 타입({cls})의 메서드", "same_class"
+
+        if caller["lang"] == "go" and kind == "call":
+            got = self.golang.call(idx, call, caller)
+            if got is not None:
+                return got
+
+        there = required(name if not recv else recv) if caller["lang"] in JS else None
+        if there and kind == "call":                         # require('./boats')(app) · require('./boats').register(app)
+            fs = self.file_scope(caller)
+            tg = self.imported.member(self.imported.imported(fs, there), name) if recv else self.imported.func(fs, there)
+            if tg:
+                return tg[:4], "high", f"require('{there['mod']}') 의 함수", "import_module" if recv else "import"
+
         # 3. 수신자 타입 / 모듈 별칭
         if recv:
             fs = self.file_scope(caller)
             imp = fs.get("imports", {}).get(recv)
-            if imp and imp.get("mod") and imp.get("name") == "*":
+            follow = caller["lang"] in FOLLOW
+            if imp and imp.get("mod") and imp.get("name") == "*" and not (follow and self.imported.hidden(caller, recv) == {}):
                 for r, f in self.resolve_module(caller, imp["mod"]):
                     tg = g.file_funcs.get((r, f, name), [])
                     if tg:
@@ -463,6 +689,12 @@ class Resolver:
                     clsx = [c for c in self.classes_in_file.get((r, f), []) if c["name"] == name]
                     if clsx:
                         return [], "", "", ""
+            if follow:
+                segs = recv.replace("?.", ".").split(".")
+                if all(s.isidentifier() for s in segs) and segs[0] not in ("this", "self", "cls", "super"):
+                    tg = self.imported.member(self.imported.receiver(caller, segs), name)
+                    if tg:
+                        return tg[:4], "high", f"'{recv}' 을(를) 가져온 파일의 함수", "import_module"
             rc, how = self.recv_classes(idx)
             if rc:
                 tg = self.methods_of(rc, name)
@@ -475,7 +707,15 @@ class Resolver:
                 if rc and any(set(c["annotations"] and [a["name"] for a in c["annotations"]]) & LOMBOK
                               or c["kind"] == "record" for c in rc) and re.match(r"^(get|set|is)[A-Z]", name):
                     return [], "", "", "lombok"
-                return [], "", "", "typed_external"
+                tg = self.extension(caller, name, rc)
+                return (tg, "high", f"{names} 의 확장 메서드", "extension") if tg else ([], "", "", "typed_external")
+            t = self.outer_recv(idx)
+            tg = self._outer_impls(t, name, caller) if t else []
+            if tg:
+                return tg, "medium", f"라이브러리 타입 {t} 을(를) 구현한 클래스", "typed"
+            tg = self.extension(caller, name, [])
+            if tg:
+                return tg, "high" if len(tg) == 1 else "low", "확장 메서드", "extension"
 
         # 4. 수신자 없는 호출
         if recv == "":
@@ -494,6 +734,9 @@ class Resolver:
                         return tg, "high", f"import '{imp['mod']}' → {f}", "import"
                     if [c for c in self.classes_in_file.get((r, f), []) if c["name"] == real]:
                         return [], "", "", "constructor"
+                tg = self.imported.func(fs, imp) if caller["lang"] in FOLLOW else []
+                if tg:
+                    return tg, "high", f"import '{imp['mod']}' 이 다시 내보낸 함수", "import"
                 if not imp["mod"].startswith(".") and not self.resolve_module(caller, imp["mod"]):
                     return [], "", "", "import_external"
 
@@ -504,20 +747,33 @@ class Resolver:
         if name in COMMON_NAMES:
             # 흔한 이름이라도 수신자 없는 함수 호출이고 레포에 그 이름의 최상위 함수가 하나뿐이면 연결 (PHP include 공통 함수 등)
             if not call.get("recv"):
-                tops = [f for f in g.by_name.get((repo, name), []) if f != caller["id"] and not g.funcs[f]["cls"]]
+                tops = [f for f in g.by_name.get((repo, name), []) if f != caller["id"] and not g.funcs[f]["cls"] and (is_test_code(caller["file"]) or not is_test_code(g.funcs[f]["file"]))]
                 if len(tops) == 1:
                     return tops, "medium", f"최상위 함수 '{name}' 유일 일치 (흔한 이름)", "name_unique"
             return [], "", "", ""
-        cands = [f for f in g.by_name.get((repo, name), []) if f != caller["id"]]
+        fam = _FAMILY.get(caller["lang"], caller["lang"])        # 자바 코드가 이름이 같다고 자바스크립트 함수를 부르지는 않는다
         lib = False
         recv = call.get("recv") or ""
+        by_kind = caller["lang"] in ("php", "python", "go") and not recv or caller["lang"] == "php"
+        testing = is_test_code(caller["file"])
+
+        def fits(f):
+            """수신자 없이 부르면 최상위 함수이지 어느 클래스의 메서드가 아니다. PHP 의 $x->f() 는 반대로 메서드다. 운영 코드가 테스트 코드의 함수를 부르지도 않는다"""
+            d = g.funcs[f]
+            return f != caller["id"] and _FAMILY.get(d["lang"], d["lang"]) == fam and (not by_kind or bool(d["cls"]) == bool(recv)) and (testing or not is_test_code(d["file"]))
+        cands = [f for f in g.by_name.get((repo, name), []) if fits(f)]
         if not cands and not (recv[:1].isupper() or "objects" in recv or "::" in recv):
-            fam = "js" if caller["lang"] in ("typescript", "tsx", "javascript") else caller["lang"]
             for r, rr in g.inventory.items():
                 if rr.get("role") == "library":
-                    cands += [f for f in g.by_name.get((r, name), [])
-                              if ("js" if g.funcs[f]["lang"] in ("typescript", "tsx", "javascript") else g.funcs[f]["lang"]) == fam]
+                    cands += [f for f in g.by_name.get((r, name), []) if fits(f)]
             lib = bool(cands)
+        if cands and recv:
+            t = self.outer_recv(idx)
+            if t is not None:                                # 라이브러리 객체의 메서드다: 그 타입을 저장소에서 구현한 것만 남긴다
+                cands = [f for f in cands if t and self._could_be(g.funcs[f], t) or not g.funcs[f]["cls"] and g.funcs[f]["lang"] == "kotlin" or
+                         recv.split(".")[0] in _WEB and self._hung(g.funcs[f], name)]
+                if not cands:
+                    return [], "", "", "typed_external"
         if len(cands) == 1:
             return cands, "medium", ("공통 라이브러리 레포에서 " if lib else "") + f"이름 '{name}' 유일 일치", \
                 "library_name" if lib else "name_unique"

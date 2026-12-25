@@ -2,8 +2,9 @@
 저장소 추출이 예외로 끝나 그 저장소가 통째로 0건이 되던 버그의 회귀 테스트."""
 import json
 import sys
-import tempfile
 from pathlib import Path
+
+import tmpdir
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analyzer.code.run import analyze  # noqa: E402
@@ -26,7 +27,7 @@ FILES = {
 
 
 def main() -> int:
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+    with tmpdir.folder() as td:
         root = Path(td) / "src"
         for rel, body in FILES.items():
             p = root / "app" / rel

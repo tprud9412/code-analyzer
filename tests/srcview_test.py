@@ -1,6 +1,8 @@
 """'소스' 메뉴(analyzer/srcview.py): 폴더 전체 보기 · 전체 검색 · 정의로 이동 · 사용처 · 원래 이름 · 폴더 밖 차단, 그리고 서버 주소."""
-import json, os, sys, tempfile, threading, urllib.error, urllib.parse, urllib.request
+import json, os, sys, threading, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
+
+import tmpdir
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 FILES = {
@@ -27,7 +29,7 @@ public class C0042b {
 
 
 def main():
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+    with tmpdir.folder() as td:
         td = Path(td).resolve()
         os.environ["CA_NO_HISTORY"] = "1"
         src = td / "src"

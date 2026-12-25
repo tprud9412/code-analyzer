@@ -14,6 +14,7 @@ import re
 from collections import defaultdict, deque
 
 from . import sinks as S
+from .bound import bound_of
 from .graph import Graph
 
 CONF_RANK = {"high": 3, "medium": 2, "low": 1}
@@ -203,28 +204,126 @@ def _safe_param(fn: dict, name: str, cat: str = "") -> bool:
             return True
     except ValueError:
         pass
-    t = (fn.get("param_types") or {}).get(name, "")
+    return _safe_type((fn.get("param_types") or {}).get(name, ""))
+
+
+def _safe_type(t) -> bool:
     if re.search(r"\b(byte|char|Byte|Character|sbyte)\s*\[\s*\]|\[\]\s*(byte|rune)\b", str(t)):
         return False                      # byte[] / char[] / []byte 는 임의 데이터 (역직렬화·XML·파일 내용)
     t = re.sub(r"^(Optional|Annotated|Mono|List)\[|\]$", "", str(t)).split("[")[0].split("<")[0].strip()
     return t in SAFE_PARAM_TYPES
 
 
+def _bound(fn: dict, name: str) -> tuple | None:
+    """요청이 채워 주는 필드인가 (Struts 액션의 setter · @QueryParam 필드 · [BindProperty]) → (어디서, 형, 어떻게, 요청에서의 이름)"""
+    return bound_of(_G).of(fn, name.removeprefix("this.").split(".")[0]) if _G is not None and fn.get("cls") and fn["lang"] in ("java", "kotlin", "csharp") else None
+
+
+def _from_bound(res: dict, fn: dict, v: str, bd: tuple, cat: str) -> None:
+    name = v.removeprefix("this.").split(".")[0]
+    if name == v.removeprefix("this.") and cat not in ("DOS", "RACE", "MEMORY") and _safe_type(bd[1]):
+        res["sanitized"].append({"var": v, "line": fn["line"], "text": f"{name}: {bd[1]}", "names": ["타입 변환"]})
+    else:
+        res["sources"].add(f"{name} — {bd[2]}")
+
+
+_RESPONSE = frozenset(("res", "resp", "response", "reply", "httpservletresponse", "servletresponse", "httpresponse"))
+_REQUEST = frozenset(("req", "request", "_req", "_request", "_", "__", "httprequest", "httpservletrequest", "servletrequest"))
+_RESPONSE_TYPES = frozenset(("HttpServletResponse", "ServletResponse", "HttpServletResponseWrapper", "NextApiResponse", "FastifyReply", "ServerResponse", "ResponseWriter", "ServerHttpResponse", "HttpResponse"))
+
+
+def _is_response(fn: dict, i: int) -> bool:
+    """i 번째 파라미터가 보낼 응답 객체인가 (서버 처리 함수의 res). 받은 응답(fetch(…).then(res => …))은 아니다"""
+    ps = fn.get("params") or []
+    t = str((fn.get("param_types") or {}).get(ps[i], "")).lstrip("*").split("<")[0].split("[")[0].split(".")[-1].strip()
+    return t in _RESPONSE_TYPES or i > 0 and ps[i].lstrip("$").lower() in _RESPONSE and ps[i - 1].lstrip("$").lower() in _REQUEST
+
+
+# 객체에 무엇을 넣는 것이 아니라 묻거나 적기만 하는 호출
+_ASKS = re.compile(r"(?i)^(get|is|has|equals|contains|includes|index_?of|last_?index_?of|starts_?with|ends_?with|compare|match|find|test|length|size|count|to_?string|hash_?code|"
+                   r"log|debug|info|warn|error|trace|print|printf|println|console|assert|require|check|valid|verify|exists|instance_?of)")
+
+
+def _root(name: str) -> str:
+    return re.split(r"\.|->|\[", name.lstrip("$&*"), maxsplit=1)[0]
+
+
+def _inner(f: dict) -> list:
+    """이 함수 안에 적힌 함수들 (콜백 · 중첩 함수)"""
+    key = (id(_G), f["repo"], f["file"], "inner")
+    if key not in _ENC_CACHE:
+        idx = _ENC_CACHE[key] = {}
+        for x in _G.funcs.values() if _G is not None else ():
+            if x["repo"] == f["repo"] and x["file"] == f["file"] and (e := _enclosing(x)):
+                idx.setdefault(e["id"], []).append(x)
+    out, todo = [], [f["id"]]
+    while todo and len(out) < 40:
+        new = _ENC_CACHE[key].get(todo.pop(), [])
+        out += new
+        todo += [x["id"] for x in new]
+    return out
+
+
+def _filled(f: dict, objs: set) -> list:
+    """이 객체들에 채워 넣은 값들 [(줄, [식…])]: o.name = x · o["name"] = x · $o->name = $x · o.setName(x) · copyProperties(form, o)"""
+    out = [(a["line"], [a]) for k, lst in (f.get("assigns") or {}).items() if _root(k) != k and _root(k) in objs for a in lst if not a.get("dead")]
+    for c in _G._calls_by_caller.get(f["id"], []) if _G is not None else ():
+        if not c["args"] or _ASKS.search(c["name"]):
+            continue
+        if _root(c["recv"] or "") in objs:
+            out.append((c["line"], c["args"]))
+        elif len(c["args"]) > 1 and any(a["text"].strip().lstrip("$&") in objs for a in c["args"]):
+            out.append((c["line"], [a for a in c["args"] if a["text"].strip().lstrip("$&") not in objs]))
+    return out
+
+
+def _ret_closure(f: dict, cat: str, depth: int) -> dict | None:
+    """돌려주는 값이 어디서 왔는지. 객체를 만들어 채운 뒤 돌려주면 채운 값까지. open = 여기 적힌 것만으로는 다 알 수 없다"""
+    ret = [a for a in f.get("assigns", {}).get("<return>") or () if not a.get("dead")]
+    if not ret:
+        return None
+    own = set(f.get("params") or [])
+
+    def follow(args, line=None):
+        ids, srcs, cut = [], [], False
+        for a in args:
+            i, s_, _ = _carried(f, a, cat)
+            cut |= _brings_more(f, a, cat)
+            ids += i
+            srcs += s_
+        more = closure(f, ids, srcs, cat, _depth=depth, use_line=line)
+        more["cut"] |= cut
+        return more, {_root(x) for x in (*ids, *(v["var"] for v in more["via"])) if not x.startswith(("this", "()"))} - own
+    cl, new = follow(ret)
+    cl["open"] = any((a.get("text") or "").strip(" ;()") in ("this", "self", "$this", "@") for a in ret)     # 받은 객체를 그대로 돌려준다 (이어 부르기)
+    seen: set = set()
+    while new - seen and len(seen) < 60:
+        new -= seen
+        new |= {k for k, lst in f["assigns"].items() if k not in seen and k not in own and _root(k) == k and any(new.intersection(map(_root, a.get("idents") or ())) for a in lst)}   # d = c · t = c.getTags()
+        seen |= new
+        for line, args in _filled(f, new):
+            more, objs = follow(args, line)
+            new = new | objs
+            for k in ("params", "sources", "fields", "unknown", "cut"):
+                cl[k] |= more[k]
+    cl["open"] |= cl["cut"]
+    if seen and not cl["open"] and f["lang"] in ("javascript", "typescript", "tsx", "python", "php"):
+        # 콜백 · 중첩 함수 안에서 바깥 목록에 담는다: names.forEach((n) => out.push(n))
+        for x in _inner(f):
+            objs = seen - set(x.get("params") or [])
+            if any(k in objs and any(a.get("idents") or a.get("sources") for a in lst) for k, lst in x["assigns"].items()) or any(a.get("idents") or a.get("sources") for _, args in _filled(x, objs) for a in args):
+                cl["open"] = True
+                break
+    return cl
+
+
 def _return_sources(fid: str, cat: str, depth: int = 0) -> tuple[set, bool]:
     """함수의 반환값이 외부 입력에서 오는지 (sources, 데이터 있음 여부)"""
     g = _G
     f = g.funcs.get(fid) if g else None
-    if not f or depth > 2:
+    cl = _ret_closure(f, cat, depth + 1) if f and depth <= 2 else None
+    if cl is None:
         return set(), False
-    ret = f.get("assigns", {}).get("<return>")
-    if not ret:
-        return set(), False
-    ids, srcs = [], []
-    for a in ret:
-        i, s_, _ = S.effective(a, f["lang"], cat)
-        ids += i
-        srcs += s_
-    cl = closure(f, ids, srcs, cat, _depth=depth + 1)
     return set(cl["sources"]), bool(cl["sources"] or cl["fields"] or cl["unknown"] or cl["params"])
 
 
@@ -274,11 +373,8 @@ def _const_return(repo: str, name: str, cat: str) -> bool:
     ok = 0 < len(cands) <= 4
     for cf in cands if ok else []:
         f = _G.funcs.get(cf)
-        if not f or not (f.get("assigns") or {}).get("<return>"):
-            ok = False
-            break
-        srcs, has = _return_sources(cf, cat, 1)
-        if srcs or has:
+        cl = _ret_closure(f, cat, 2) if f else None
+        if cl is None or cl["open"] or cl["sources"] or cl["fields"] or cl["unknown"] or cl["params"]:
             ok = False
             break
     _CONST_RET[k] = ok
@@ -286,7 +382,8 @@ def _const_return(repo: str, name: str, cat: str) -> bool:
 
 
 _RET_FLOW: dict = {}
-_CALLEE_IDX: dict = {}      # fid -> {line: [(dst, call)]} (_callee_of 색인)
+_RET_MORE: dict = {}            # 같은 열쇠 → 돌려주는 값에 외부입력이나 필드가 섞이는가
+_CALLEE_IDX: dict = {}      # fid -> {cid: [(dst, call)]} (_callee_of 색인)
 
 
 def _ret_flow(fid: str, cat: str):
@@ -296,91 +393,103 @@ def _ret_flow(fid: str, cat: str):
         return _RET_FLOW[k]
     _RET_FLOW[k] = None            # 재귀 방지 (계산 중엔 모름)
     f = _G.funcs.get(fid) if _G is not None else None
-    ret = (f or {}).get("assigns", {}).get("<return>")
-    if not f or not ret or f.get("kind") in ("mybatis", "procedure", "file"):
+    cl = _ret_closure(f, cat, 2) if f and f.get("kind") not in ("mybatis", "procedure", "file") else None
+    if cl is None:
         return None
-    ids, srcs = [], []
-    for a in ret:
-        if a.get("dead"):
-            continue
-        i, s_, _ = S.effective(a, f["lang"], cat)
-        ids += i
-        srcs += s_
-    cl = closure(f, ids, srcs, cat, _depth=2)
-    r = (frozenset(cl["params"]), bool(cl["sources"] or cl["fields"] or cl["unknown"]))
+    _RET_MORE[k] = bool(cl["sources"] or cl["fields"] or cl["cut"])
+    r = (frozenset(cl["params"]), bool(cl["open"] or cl["sources"] or cl["fields"] or cl["unknown"]))
     _RET_FLOW[k] = r
     return r
 
 
-def _callee_of(fn: dict, line: int, name: str):
-    """이 줄의 name 호출이 정적으로 연결된 대상 함수(1개일 때만)와 호출 기록"""
-    if _G is None:
+def _callee_of(fn: dict, c: dict):
+    """식 안의 호출 c 가 정적으로 연결된 대상 함수(1개일 때만)와 호출 기록. 이름이나 줄이 아니라 소스 안 위치(cid)로 짝을 짓는다 —
+    같은 이름의 다른 호출(ESAPI 의 encodeForHTML 과 Utils.encodeForHTML)을 섞지 않는다"""
+    if _G is None or not c.get("cid"):
         return None, None
-    # 함수별 (줄 → [(대상, 호출)]) 색인을 처음 조회할 때 한 번만 만든다 — 허브 함수(엣지 수천 개)를 조회마다 전부 훑지 않도록
     idx = _CALLEE_IDX.get(fn["id"])
-    if idx is None:
-        idx = {}
+    if idx is None:                                          # 허브 함수(엣지 수천 개)를 조회마다 훑지 않도록 함수마다 한 번만 만든다
+        idx = _CALLEE_IDX[fn["id"]] = {}
         for e in _G.fwd.get(fn["id"], []):
-            if e.get("type") != "call":
-                continue
             ci = e.get("call_idx")
-            c = _G.calls[ci] if isinstance(ci, int) and 0 <= ci < len(_G.calls) else None
-            if c is not None:
-                idx.setdefault(e.get("line"), []).append((e["dst"], c))
-        _CALLEE_IDX[fn["id"]] = idx
-    hits = [h for h in idx.get(line, ()) if h[1].get("name") == name]
-    dsts = {h[0] for h in hits}
-    if len(dsts) == 1:
-        return hits[0]
-    return None, None
+            if e.get("type") == "call" and isinstance(ci, int) and 0 <= ci < len(_G.calls):
+                idx.setdefault(_G.calls[ci].get("cid"), []).append((e["dst"], _G.calls[ci]))
+    hits = idx.get(c["cid"], ())
+    return hits[0] if len({h[0] for h in hits}) == 1 else (None, None)
 
 
-def _const_call_idents(fn: dict, a: dict, ids: list, cat: str) -> list:
-    """대입식 안의 호출 중 상수만 돌려주는 함수 호출(getTheValue() → return "bar")의 수신자/인자 식별자는 제외."""
+def _from_library(fn: dict, name: str, cid: str = "") -> bool:
+    """라이브러리의 것이라고 풀린 호출인가. 저장소에 같은 이름의 함수가 있어도 그것이 아니다"""
+    if _G is None:
+        return False
+    k = (id(_G), "library", fn["id"])
+    if k not in _ENC_CACHE:
+        _ENC_CACHE[k] = {x for c in _G._calls_by_caller.get(fn["id"], []) if c.get("ext") for x in (c.get("cid"), c["name"])}
+    return (cid or name) in _ENC_CACHE[k]
+
+
+def _flowing_args(cf: dict, idx, args: list) -> list:
+    """도우미 함수의 idx 번째 파라미터들이 받은 인자들. 이름을 붙인 인자(b=q) · 남는 인자를 모으는 마지막 파라미터(*v · ...v · **kw)까지"""
+    params = cf.get("params") or []
+    off = 1 if cf.get("lang") == "python" and params[:1] in (["self"], ["cls"]) else 0
+    plain = [a for a in args if not a.get("name")]
+    out = [a for a in args if a.get("name") and a["name"] not in params]                       # 이름이 없는 것은 **kw 로 간다
+    for i in idx:
+        out += [a for a in args if a.get("name") and i < len(params) and a["name"] == params[i]]
+        if 0 <= i - off < len(plain):
+            out += plain[i - off:] if i == len(params) - 1 else [plain[i - off]]
+    return out
+
+
+def _brings_more(fn: dict, a: dict, cat: str) -> bool:
+    """식 안의 호출이 넣은 값 말고 외부입력이나 필드도 가져오는가"""
+    for c in a.get("calls") or ():
+        callee, _ = _callee_of(fn, c)
+        if callee and _ret_flow(callee, cat) is not None and _RET_MORE.get((callee, cat)):
+            return True
+    return False
+
+
+def _const_call_idents(fn: dict, a: dict, ids: list, srcs: list, cat: str) -> tuple[list, list]:
+    """식 안의 호출 중 넣은 값을 돌려주지 않는 것(getTheValue() → return "bar", kind(q) → "A" 아니면 "B")과 그 안쪽에만 있는 식별자·외부입력은 제외."""
     calls = a.get("calls") or []
     if not calls or fn["lang"] not in ("java", "kotlin", "swift", "python", "php", "javascript", "typescript", "tsx"):
-        return ids
-    drop = set()
-    keep = set()
-    rest = a.get("text", "")
-    for c in calls:
+        return ids, srcs
+    gone, keep, keep_src = set(), set(), set()               # gone: 넣은 값이 결과로 나오지 않는 호출의 번호
+    for n, c in enumerate(calls):
         if not c.get("name"):
             continue
         gm = re.match(r"^(get|is)([A-Z]\w*)$", c["name"])
         if gm and re.match(r"^[A-Za-z_]\w*$", c.get("recv") or "") and \
                 _safe_field(fn, c["recv"], gm.group(2)[:1].lower() + gm.group(2)[1:]):
-            drop.update(c.get("idents") or [])        # dto.getAge() 인데 age 에 @Min/@Pattern 등 검증이 있음
-            rest = rest.replace(c.get("text", "") or "\x00", " ")
+            gone.add(n)                                      # dto.getAge() 인데 age 에 @Min/@Pattern 등 검증이 있음
             continue
-        callee, rec = _callee_of(fn, c.get("line") or a.get("line", 0), c["name"])
-        if callee is None and not c.get("line"):
-            # 여러 줄 대입식 (const sql = '...' +\n  orderClause(sort) +\n ' LIMIT ?'): 호출 줄이 대입 시작 줄과 다르다
-            for ln in range(a.get("line", 0) + 1, a.get("line", 0) + 12):
-                callee, rec = _callee_of(fn, ln, c["name"])
-                if callee is not None:
-                    break
+        callee, rec = _callee_of(fn, c)
         rf = _ret_flow(callee, cat) if callee else None
-        if rf is not None and not rf[1] and rec is not None:
-            # 반환값이 특정 파라미터에서만 온다 → 그 인자 식별자만 남기고 나머지(수신자, 다른 인자)는 버림
-            cf = _G.funcs.get(callee, {})
-            off = 1 if cf.get("lang") == "python" and (cf.get("params") or [""])[0] in ("self", "cls") else 0
-            for i in rf[0]:
-                j = i - off
-                if 0 <= j < len(rec.get("args") or []):
-                    keep.update(rec["args"][j].get("idents") or [])
-                    if rec["args"][j].get("sources"):
-                        keep.add("__src__")
-            drop.update(c.get("idents") or [])
-            drop.add("()" + c["name"])
-            rest = rest.replace(c.get("text", "") or "\x00", " ")
-        elif _const_return(fn["repo"], c["name"], cat):
-            drop.update(c.get("idents") or [])
-            drop.add("()" + c["name"])
-            rest = rest.replace(c.get("text", "") or "\x00", " ")
-    drop -= keep
-    if not drop:
-        return ids
-    return [i for i in ids if i not in drop or re.search(r"(?<![\w.])" + re.escape(i.split(".")[0]) + r"\b", rest)]
+        if rf is not None and not rf[1]:
+            # 반환값이 특정 파라미터에서만 온다 → 그 인자만 남기고 나머지(수신자, 다른 인자)는 버림.
+            # 넣은 값이 아니라 부르는 것 자체가 외부입력이면($this->request->getWrap("q")) 남긴다
+            keep_src.update(set(c.get("src") or ()).difference(*(x.get("sources") or () for x in rec.get("args") or [])))
+            for x in _flowing_args(_G.funcs.get(callee, {}), rf[0], rec.get("args") or []):
+                keep.update(x.get("idents") or [])
+                keep_src.update(x.get("sources") or [])
+            gone.add(n)
+        elif callee is None and not _from_library(fn, c["name"], c.get("cid") or "") and _const_return(fn["repo"], c["name"], cat):
+            gone.add(n)
+    if not gone:
+        return ids, srcs
+    rest = [c for n, c in enumerate(calls) if n not in gone and not gone.intersection(S.outer_calls(calls, n))]
+    left = keep.union(a.get("free") or (), *(c.get("idents") or () for c in rest))
+    if srcs and len(calls) < 24:                             # 호출이 너무 많아 잘린 식은 외부입력이 어느 호출의 것인지 다 알 수 없다
+        got = keep_src.union(a.get("free_src") or (), *(c.get("src") or () for c in rest))
+        srcs = [x for x in srcs if x in got]
+    return [i for i in ids if i in left], srcs
+
+
+def _carried(fn: dict, a: dict, cat: str) -> tuple[list, list, list]:
+    """식의 값에 실려 나오는 (식별자, 외부입력, 거친 sanitizer)"""
+    ids, srcs, san = S.effective(a, fn["lang"], cat)
+    return (*_const_call_idents(fn, a, ids, srcs, cat), san)
 
 
 _GET_RX = re.compile(r"^\s*\(?\s*(?:\([\w.<>\[\]]+\)\s*)?([A-Za-z_$][\w$]*)\.(get|elementAt|getOrDefault)\(\s*([^,()]+?)\s*(?:,[^()]*)?\)\s*\)?\s*;?\s*$")
@@ -492,7 +601,8 @@ def _collection_get(fn: dict, a: dict):
 
 def _empty():
     # outer: 화살표/중첩 함수 안에서 쓴 값이 바깥 함수의 인자였을 때 {바깥 함수 id: 인자 번호들}. 그 함수의 호출자로 이어 간다
-    return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": [], "outer": {}}
+    # cut: 도우미 함수를 너무 깊이 따라가지 않으려고 멈춘 곳이 있다 (여기 적힌 것이 전부가 아니다)
+    return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": [], "outer": {}, "cut": False}
 
 
 def _has(cl) -> bool:
@@ -597,6 +707,11 @@ def _enclosing(fn: dict):
     done = (id(_G), "enclosing", fn["id"])
     if done in _ENC_CACHE:
         return _ENC_CACHE[done]
+    for e in _G.rev.get(fn["id"], []) if fn.get("kind") == "anon" else ():        # 콜백은 어느 함수 안에 적혔는지 추출할 때 적어 둔다 (한 줄에 다 적은 코드는 줄 번호로 못 가린다)
+        c = _G.calls[e["call_idx"]] if isinstance(e.get("call_idx"), int) and 0 <= e["call_idx"] < len(_G.calls) else {}
+        if c.get("recv") == "<inline>" and _G.funcs[e["src"]].get("kind") != "file":
+            _ENC_CACHE[done] = _G.funcs[e["src"]]
+            return _ENC_CACHE[done]
     key = (id(_G), fn["repo"], fn["file"])
     if key not in _ENC_CACHE:
         _ENC_CACHE[key] = [f for f in _G.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("end_line")]
@@ -628,8 +743,12 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
         seen.add((v, uline))
         if v.startswith("()"):
             # 도우미 함수 호출 결과: 같은 레포의 그 함수가 외부 입력을 돌려주면 외부 입력으로 본다
-            name = v[2:]
-            if _G is not None and _depth < 2:
+            name = v[2:].lstrip("$")
+            if name in fn["assigns"]:                        # const r = make(q); r() — 변수에 든 함수를 부른다
+                work.append((name, uline, uctl))
+            elif _depth >= 2:
+                res["cut"] |= _G is not None and bool(_G.by_name.get((fn["repo"], name))) and not _from_library(fn, name)
+            elif _G is not None and not _from_library(fn, name):
                 cands = _G.by_name.get((fn["repo"], name), [])[:4]
                 for cf in cands:
                     srcs, has = _return_sources(cf, cat, _depth)
@@ -678,19 +797,19 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                         res["sanitized"].append({"var": v, "line": a["line"], "text": a["text"], "names": ["컬렉션 상수 값"]})
                         continue
                     pa = {"idents": cg.get("idents") or [], "sources": cg.get("sources") or [], "text": cg.get("text") or "",
-                          "calls": cg.get("calls") or [], "line": a["line"]}
+                          "calls": cg.get("calls") or [], "free": cg.get("free") or [], "free_src": cg.get("free_src"), "line": a["line"]}
                     ids, srcs, san = S.effective(pa, fn["lang"], cat)
                     if san:
                         res["sanitized"].append({"var": v, "line": a["line"], "text": pa["text"], "names": [x["name"] for x in san]})
                     res["sources"].update(srcs)
                     work.extend((i, a["line"], tuple(a.get("ctl") or ())) for i in ids)
                     continue
-                ids, srcs, san = S.effective(a, fn["lang"], cat)
-                ids = _const_call_idents(fn, a, ids, cat)
+                ids, srcs, san = _carried(fn, a, cat)
+                res["cut"] |= _depth > 0 and _brings_more(fn, a, cat)
                 if _depth < 2 and not san:
                     # 연결된 프로젝트 함수/메서드가 외부 입력을 돌려주면 그 값도 출처 (wrapped.get_form_parameter(..) 같은 래퍼)
-                    for c in (a.get("calls") or [])[:4]:
-                        callee, _rec = _callee_of(fn, a.get("line", 0), c.get("name", ""))
+                    for c in (a.get("calls") or [])[:6]:
+                        callee, _rec = _callee_of(fn, c)
                         if callee:
                             rs, _h = _return_sources(callee, cat, _depth)
                             if rs:
@@ -705,15 +824,22 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
             all_san = all(S.effective(a, fn["lang"], cat)[2] for a in asg)
             if pi is not None and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi], cat):
                 res["params"].add(pi)
+            elif pi is None and (bd := _bound(fn, v if v.startswith("this.") else base)) and not any(          # if (sort == null) sort = "id": 보낸 값이 있으면 그 값이 그대로 남는다
+                    not a.get("acc") and (uline is None or a["line"] < uline) and list(uctl or ())[:len(a.get("ctl") or ())] == list(a.get("ctl") or ()) for a in asg0):
+                _from_bound(res, fn, v, bd, cat)
             continue
         pi = _param_index(fn, base)
+        if pi is not None and v == base and _is_response(fn, pi):
+            continue                                         # res.__("글") · res.encodeURL(…): 응답 객체에는 받은 값이 들어 있지 않다 (res.locals 는 따로 적힌다)
         if pi is not None:
             if _safe_param(fn, fn["params"][pi], cat):
                 res["sanitized"].append({"var": v, "line": fn["line"], "text": f"{fn['params'][pi]}: "
                                          f"{(fn.get('param_types') or {}).get(fn['params'][pi])}", "names": ["타입 변환"]})
             else:
                 res["params"].add(pi)
-        elif (v.startswith("this.") or (fn["lang"] in ("java", "kotlin", "csharp") and fn.get("cls") and re.match(r"^[a-z_]\w*$", base)
+        elif bd := _bound(fn, v if v.startswith("this.") else base):
+            _from_bound(res, fn, v, bd, cat)
+        elif (v.startswith("this.") or (fn["lang"] in ("java", "kotlin", "csharp") and fn.get("cls") and (re.match(r"^[a-z_]\w*$", base) or fn["lang"] == "csharp")
                                           and base not in (fn.get("params") or []))) and _depth < 3 and _field_writes(fn, base if not v.startswith("this.") else v[5:].split(".")[0]):
             fname = base if not v.startswith("this.") else v[5:].split(".")[0]
             writes = _field_writes(fn, fname)
@@ -781,7 +907,7 @@ def _flow_text(fn: dict, cl: dict) -> str:
 def _args_closure(fn: dict, args: list[dict], cat: str, line: int) -> dict:
     ids, srcs, sans = [], [], []
     for a in args:
-        i, s, san = S.effective(a, fn["lang"], cat)
+        i, s, san = _carried(fn, a, cat)
         ids += i
         srcs += s
         sans += san
@@ -796,6 +922,7 @@ class Tracer:
         global _G
         _CONST_RET.clear()
         _RET_FLOW.clear()
+        _RET_MORE.clear()
         _ENC_CACHE.clear()
         _DOM_CACHE.clear()
         _CALLEE_IDX.clear()
@@ -1140,7 +1267,7 @@ class Tracer:
         else:
             ids, srcs, sans = [], [], []
             for a in sink["args"]:
-                i, s, san = S.effective(a, fn["lang"], cat)
+                i, s, san = _carried(fn, a, cat)
                 ids, srcs, sans = ids + i, srcs + s, sans + san
             pre = [{"var": "(sink 인자)", "line": sink["line"], "text": x["text"], "names": [x["name"]]} for x in sans]
             res = self.trace(sink["fid"], first, ids, srcs, cat, pre_sanitized=pre)

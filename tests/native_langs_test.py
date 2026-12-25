@@ -13,8 +13,9 @@ import random
 import re
 import struct
 import sys
-import tempfile
 from pathlib import Path
+
+import tmpdir
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -981,7 +982,7 @@ def _is_bad(rel: str) -> bool:
 
 def run_pipeline() -> list[str]:
     errs = []
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+    with tmpdir.folder() as td:
         root, out = Path(td) / "src", Path(td) / "out"
         for group in (C_FILES, SHELL_FILES):
             for rule, files in group.items():

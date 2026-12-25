@@ -16,14 +16,14 @@ D = Path(os.environ.get("CVE_SET_DIR") or S / "cve2")
 sys.path.insert(0, str(S))
 A = json.load(open(D / "annot.json", encoding="utf-8"))
 
-SRC = re.compile(r"\.(java|kt|kts|groovy|js|jsx|ts|tsx|mjs|cjs|py|php|rb|go|ya?ml|xml)$")
+SRC = re.compile(r"\.(java|kt|kts|groovy|js|jsx|ts|tsx|mjs|cjs|vue|svelte|py|php|rb|go|cs|sol|ya?ml|xml)$")
 NOISE = re.compile(r"(?i)(^|/)(tests?|spec|specs|__tests__|testing|e2e|cypress|docs?|fixtures?|changelog|translations?|locales?|"
                    r"lang|i18n|public/build|dist|\.github|migrations?)(/|$)|(Test|Tests|IT|Spec)\.(java|kt)$|\.(test|spec)\.[jt]sx?$|"
                    r"(^|/)test_[^/]*\.py$|_test\.py$|Test\.php$|(package-lock|yarn\.lock|pnpm-lock|composer\.lock|poetry\.lock)|"
-                   r"\.md$|\.min\.js$")
+                   r"\.md$|\.min\.js$|_test\.go$|\.t\.sol$|(^|/)mocks?/")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 LANG_OF = {".java": "java", ".kt": "kotlin", ".kts": "kotlin", ".groovy": "java", ".js": "js", ".jsx": "js", ".mjs": "js",
-           ".cjs": "js", ".ts": "ts", ".tsx": "ts", ".py": "python", ".php": "php", ".rb": "ruby", ".go": "go"}
+           ".cjs": "js", ".ts": "ts", ".tsx": "ts", ".vue": "js", ".svelte": "js", ".py": "python", ".php": "php", ".rb": "ruby", ".go": "go", ".cs": "csharp", ".sol": "solidity"}
 
 
 def hunks(patch: str):
@@ -84,10 +84,13 @@ DECL = {
            re.compile(r"^\s*(?:[\w$]+\.)+([\w$]+)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|\w+\s*=>)")],
 }
 DECL["ts"] = DECL["js"]
+DECL["go"] = [re.compile(r"^func\s+(?:\([^)]*\)\s*)?(\w+)\s*[\[(]")]
+DECL["solidity"] = [re.compile(r"^\s*(?:function|modifier)\s+(\w+)"), re.compile(r"^\s*(constructor|receive|fallback)\s*\(")]
+RB_DEF = re.compile(r"^(\s*)def\s+(?:self\.)?(\w+[?!]?)")
 ROUTE_JS = re.compile(r"""\b(?:router|app|api|route|server|fastify)\.(get|post|put|patch|delete|all|use)\(\s*(\[?\s*['"`][^'"`]+['"`])""")
 PY_DEF = re.compile(r"^(\s*)(?:async\s+)?def\s+(\w+)\s*\(")
 PY_CLS = re.compile(r"^(\s*)class\s+(\w+)")
-CLS_C = re.compile(r"^\s*(?:export\s+)?(?:(?:public|private|protected|abstract|final|open|data|internal|sealed|default)\s+)*(?:class|interface|object|trait|enum)\s+(\w+)")
+CLS_C = re.compile(r"^\s*(?:export\s+)?(?:(?:public|private|protected|abstract|final|open|data|internal|sealed|default)\s+)*(?:class|interface|object|trait|enum|contract|library)\s+(\w+)")
 
 
 def _brace_end(lines, start):
@@ -193,6 +196,13 @@ def enclosing(lines, ln, lang):
                 break
     if lang == "python":
         return enclosing_py(lines, ln)
+    if lang == "ruby":                                 # def 와 같은 들여쓰기의 end 까지
+        for i in range(ln - 1, -1, -1):
+            m = RB_DEF.match(lines[i])
+            if m:
+                end = next((j for j in range(i + 1, len(lines)) if lines[j].rstrip() == m.group(1) + "end"), i)
+                return (m.group(2), i + 1, end + 1) if end + 1 >= ln else None
+        return None
     return enclosing_c(lines, ln, lang)
 
 

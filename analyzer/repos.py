@@ -15,11 +15,11 @@ import os
 import re
 from pathlib import Path
 
-from .common import SKIP_DIRS, nfc, walk
+from .common import SKIP_DIRS, nfc, read_text, walk
 
 MARKERS = {
     "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "package.json", "composer.json", "go.mod",
-    "requirements.txt", "pyproject.toml", "setup.py", "Pipfile", "Dockerfile", ".gitlab-ci.yml", "Jenkinsfile",
+    "requirements.txt", "pyproject.toml", "setup.py", "Pipfile", "Dockerfile", ".gitlab-ci.yml", "Jenkinsfile", "go.work", "pnpm-workspace.yaml",
     "Chart.yaml", "Cargo.toml", "Gemfile", "index.php", "artisan", "manage.py",
     "APP_UNPACK.json",          # cli app 이 푼 모바일 앱 폴더 (안의 assets/package.json 따위로 쪼개지지 않게)
 }
@@ -36,6 +36,21 @@ DEPTH = 6
 
 def _ext(name: str) -> str:
     return os.path.splitext(name)[1].lower()
+
+
+COMPOSE = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
+
+
+def _builds_here(p: Path, names: set[str]) -> bool:
+    """compose 파일이 바로 아래 폴더들을 빌드한다 (build: ./api): 서비스 여럿을 담은 프로젝트의 맨 위다"""
+    for f in COMPOSE:
+        if f in names:
+            for l in (read_text(p / f) or "").split("\n"):
+                k, _, v = l.strip().partition(":")
+                d = v.strip().strip("\"'").removeprefix("./").split("/")[0]
+                if k in ("build", "context") and d in names and d != ".":
+                    return True
+    return False
 
 
 def _is_repo(names: set[str]) -> str:
@@ -66,7 +81,7 @@ def find_repos(root: Path, with_kind: bool = False):
             dirnames[:] = []
             continue
         exts = {_ext(f) for f in filenames}
-        if kind or exts & SOURCE or names & TOP:
+        if kind or exts & SOURCE or names & TOP or _builds_here(p, names):
             loose.append(p)
         if p == root:
             top = bool(kind or exts & (SOURCE | SCRIPT) or names & (LAYOUT | TOP | {"index.html", "index.htm"}))

@@ -220,6 +220,7 @@ class Workspace:
             return [f"{x.get('detail')} @ {x.get('repo')}/{x.get('file')}:{x.get('line')}: {x.get('code', '')[:120]}" for x in lst[:8]]
         return {"route": f"{p['entry'].get('method')} {p['entry'].get('path')}", "exposure": p["exposure"],
                 "external_paths": p["ext_paths"], "auth": p["auth"]["status"],
+                "other_addresses": [f"{x['method']} {x['path']} (인증: {x['auth']})" for x in self.g.other_addresses(fid)[:8]],
                 "auth_evidence": [f"{e.get('kind')}: {e.get('detail')}" for e in (p["auth"].get("evidence") or [])[:5]],
                 "inputs": [f"{i['name']} ({i['where']}{', id' if i['id_like'] else ''}{', 객체' if i['whole'] else ''})" for i in p["inputs"]],
                 "role_checks": evs(p["role"]), "principal_uses": evs(p["principal"]), "owner_compares": evs(p["owner_cmp"]),
@@ -230,10 +231,11 @@ class Workspace:
     def find_routes(self, path):
         q = (path or "").lower()
         out = []
-        for fid, e in self.g.entries.items():
+        for e in self.g.registrations():
             if q in e["path"].lower():
+                fid = e["fid"]
                 out.append({"fid": fid, "route": f"{e['method']} {e['path']}", "repo": e["repo"],
-                            "exposure": (self.g.exposure.get(fid) or {}).get("status"), "auth": (self.g.auth.get(fid) or {}).get("status")})
+                            "exposure": (self.g.exposure.get(fid) or {}).get("status"), "auth": (e.get("judged") or self.g.auth.get(fid) or {}).get("status")})
         gw = [f"{r['kind']} {r['path']} → {r.get('target')} ({r['repo']}/{r['file']})" for r in self.g.edge_routes
               if q in (r.get("path") or "").lower()][:20]
         return {"entries": out[:40], "gateway_routes": gw}
@@ -271,7 +273,9 @@ def packet_text(c: dict, snippets: list[dict]) -> str:
     ev = [f"- [{e.get('kind')}] {e.get('detail')} @ {e.get('repo')}/{e.get('file')}:{e.get('line')}  {e.get('code', '')[:160]}"
           for e in c.get("evidence", [])[:40]]
     sn = [f"### {s['repo']}/{s['file']} (기준 {s['focus']}행)\n{s['code']}" for s in snippets[:8]]
-    return ("## 후보\n```json\n" + json.dumps(keep, ensure_ascii=False, indent=1, default=str)[:14000] + "\n```\n"
+    off = [f"- {e.get('detail')} @ {e.get('repo')}/{e.get('file')}:{e.get('line')}" for e in c.get("evidence", []) if str(e.get("kind") or "").startswith("gate-off:")]
+    return (("## 적혀 있지만 이 요청에는 돌지 않는 검사 (분석기가 확인한 것이다. 없는 것으로 친다. 틀렸다고 보면 어느 줄 때문인지 적는다)\n" + "\n".join(off) + "\n\n" if off else "") +
+            "## 후보\n```json\n" + json.dumps(keep, ensure_ascii=False, indent=1, default=str)[:14000] + "\n```\n"
             "## 코드가 모은 근거\n" + "\n".join(ev) + "\n\n## 관련 코드\n" + "\n\n".join(sn))
 
 

@@ -11,6 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..common import dumps_line, write_json
+from .claims import logged
 from .logic import SourceCache, _ev, _key, analyze_logic
 
 PRIO_BY_VERDICT = {"STORED": "P1", "CONFIG": "P3", "CLIENT_SIDE": "P2", "EXTERNAL": "P1", "FRONTEND_CALLED": "P1", "DIRECT_FILE": "P1", "EXPOSURE_UNKNOWN": "P1", "INTERNAL_ENTRY": "P2",
@@ -305,6 +306,12 @@ def _low_tier(c: dict, g=None) -> str:
     return ""
 
 
+def _address(c: dict) -> tuple:
+    """이름 없는 처리 함수(app.get('/a', (req, res) => …))는 파일 안에서 이름이 모두 같다. 주소가 다르면 다른 기능이다"""
+    e = c.get("entry") or {}
+    return (e.get("method"), e.get("path")) if "<" in (c.get("fn") or "") and c["fn"] != "<file>" and e.get("path") else ()
+
+
 def _merge_same_function(cands: list[dict]) -> list[dict]:
     """한 함수 안에서 같은 유형·같은 판정으로 여러 줄이 잡히면 검토는 함수 단위로 한 번이면 된다 — 맨 앞(우선순위·점수 순) 하나만 남기고
     나머지 위치는 그 후보의 also 에 적는다. 위치 정보는 버리지 않는다. (세 검증 세트에서 잃는 정답 없이 후보 7~11% 감소)"""
@@ -313,7 +320,7 @@ def _merge_same_function(cands: list[dict]) -> list[dict]:
         if c.get("type") != "INJECTION" or not c.get("fn"):
             out.append(c)
             continue
-        k = (c["repo"], c["file"], c["fn"], c.get("cat"), (c.get("facts") or {}).get("verdict"))
+        k = (c["repo"], c["file"], c["fn"], c.get("cat"), (c.get("facts") or {}).get("verdict"), _address(c))
         h = head.get(k)
         if h is None:
             head[k] = c
@@ -385,10 +392,14 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     logic = analyze_logic(g, ckpt_dir)
     inj = _injection_candidates(g, findings)
     _attach_requests(g, inj)
-    cands = inj + _template_candidates(g) + logic
+    told = getattr(g, "claim_lines", None) or ()              # 쿠키·헤더로 신원을 정하는 줄은 인가 후보가 요청 원문까지 갖춰 적었다
+    cands = inj + [c for c in _template_candidates(g) if (c.get("facts") or {}).get("rule") != "trusted-identity-header" or (c["repo"], c["file"], c["line"]) not in told and
+                   not logged(c["evidence"][0]["code"])] + logic
     rank = {"P1": 0, "P2": 1, "P3": 2}
     seen, out = {}, []
     for c in sorted(cands, key=lambda c: (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])):
+        if (h := seen.get(c["key"])) and c["type"] == "INJECTION" and _address(c) != _address(h):          # 코드 줄이 똑같은 다른 주소 (먼저 온 것은 열쇠를 그대로 둔다 — 전에 남긴 판정이 이어진다)
+            c["key"] = _key(c["key"], *_address(c))
         if h := seen.get(c["key"]):
             if c["type"] == "INJECTION" and c["line"] != h["line"]:          # 한 함수에 똑같은 코드가 또 있다: 줄 번호는 남긴다
                 h.setdefault("also", []).append(_also(c, same=True))

@@ -75,6 +75,60 @@ def opinion(title: str, verdict: str, why: str, cs: list) -> str:
     return f"### {title}: {verdict}\n{plain.text(why).strip()[:2600] or '(이유를 적지 않았다)'}\n\n도구가 열어 본 근거 줄:\n{lines_text(cs)}"
 
 
+# ------------------------------------------------------------------ 문 점검: 주소마다 맞춘다
+def _segs(path: str) -> list:
+    return [x for x in path.split("?")[0].strip("/").lower().split("/") if x]
+
+
+def _same_path(known: str, said: str) -> bool:
+    """/orders/{id} 와 /orders/:id · /orders/17 은 같은 주소다"""
+    a, b = _segs(known), _segs(said)
+    return len(a) == len(b) and all(x == y or x[:1] in "{:<*[" for x, y in zip(a, b))
+
+
+def _asked(text: str) -> list:
+    """글에 적힌 요청 → [(메서드, 경로)]. 'DELETE /orders/{id} — 로그인한 아무나'"""
+    out, was = [], ""
+    for w in plain.text(text).replace("`", " ").replace(",", " ").split():
+        if w[:1] == "/" and len(w) > 1 and not w.startswith("//"):
+            out.append((was, w.rstrip(".:;")))
+        was = w if w in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY") else was if w[:1] in "/·|" else ""
+    return out
+
+
+def opened(answer: dict, entries: list) -> dict:
+    """문 점검의 답이 '지나간다' 고 적은 주소 → {주소: 그 자리}. entries 는 묶음의 주소 목록 [[메서드, 경로, 파일, 줄, 바깥 주소들]].
+    적힌 주소로 찾고, 주소를 안 적었으면 처리 코드의 파일과 줄로 찾는다. 설정 줄처럼 주소가 아닌 자리는 뺀다"""
+    f = answer.get("finding") if isinstance(answer.get("finding"), dict) else {}
+    rows = [x for x in (f.get("locations") or answer.get("locations") or []) if isinstance(x, dict)]
+    out: dict = {}
+
+    def known(m, p):
+        hits = [e for e in entries if any(_same_path(x, p) for x in [e[1], *e[4]])]
+        exact = [e for e in hits if any(_segs(x) == _segs(p) for x in [e[1], *e[4]])] or hits
+        return [e for e in exact if not m or e[0] in ("", "ANY", "*", m)][:1] if m else exact
+    for x in rows:
+        file, line = str(x.get("file") or "").replace("\\", "/"), plain.num(x.get("line"))
+        got = [e for m, p in _asked(x.get("what")) for e in known(m, p)]
+        if not got and file and line:
+            near = [e for e in entries if (e[2] == file or e[2].endswith("/" + file.lstrip("./"))) and e[3] <= line + 3]
+            got = sorted(near, key=lambda e: -e[3])[:1]
+        for e in got:
+            out.setdefault(f"{e[0]} {e[1]}".strip(), {"file": e[2], "line": e[3], **{k: v for k, v in x.items() if v}})
+    if not out:
+        for m, p in _asked(f.get("request") or answer.get("request"))[:1]:
+            for e in known(m, p):
+                out.setdefault(f"{e[0]} {e[1]}".strip(), {"file": e[2], "line": e[3], "what": f"{e[0]} {e[1]}".strip()})
+    return out
+
+
+def doors(a: dict, b: dict, c: dict | None = None) -> tuple:
+    """둘 다 뚫린다고 한 문 점검 → (둘 다 적은 주소, 한쪽만 적은 주소, 그 가운데 세 번째 검토도 지나간다고 본 것)"""
+    both = [k for k in a if k in b]
+    lone = [k for k in [*a, *b] if k not in both]
+    return both, list(dict.fromkeys(lone)), [k for k in dict.fromkeys(lone) if c and k in c]
+
+
 # ------------------------------------------------------------------ 대시보드 AI 에게 주는 말
 CROSS = """
 [서로의 근거 확인]

@@ -59,7 +59,8 @@ def walk(root):
         if mac:
             dirs[:] = [unicodedata.normalize("NFC", x) for x in dirs]
             files = [unicodedata.normalize("NFC", x) for x in files]
-        yield d, dirs, files
+        dirs.sort(key=lambda x: (x.upper(), x))
+        yield d, dirs, sorted(files, key=lambda x: (x.upper(), x))
 
 
 def read_source(path) -> str:

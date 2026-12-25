@@ -34,6 +34,24 @@
 - **뚫림**: 요청이 보낸 번호로 찾거나 바꾸고, 로그인한 사람의 번호와 비교하지 않는다.
 - **막힘**: 세션·토큰의 번호를 쓰거나, 요청의 번호와 같은지 비교해 다르면 거절한다.
 
+## identity.settings-list — 열어 둘 주소가 코드가 아니라 설정 파일에 있다
+> 신호: 위 문이 묻는 설정, 저장소의 설정 파일에서 못 찾은 설정
+- **확인**: 문의 코드가 목록을 이름으로만 묻는다: `@Value("${auth.open}")`, `@ConfigurationProperties`, `getInitParameter`, `config('gate.open')`, `GetSection("Auth:Open")`, `IOptions<…>`, `process.env.OPEN_PATHS`, `settings.OPEN_PATHS`, `viper.GetStringSlice`. 그 이름이 적힌 설정 줄을 찾아, 적힌 주소를 하나씩 이 주소에 대 본다. 비교하는 방법은 코드에서 읽는다(똑같은지, 앞부분만인지, `*`·`**` 모양인지). 환경마다 파일이 따로 있으면(`application-prod.yml`, `appsettings.Production.json`, `.env.production`) 그 값이 앞의 것을 덮어쓴다.
+- **뚫림**: 이 주소가 목록의 모양에 들어간다. 목록에 `/`, `/api/**`, `/**/list` 처럼 넓은 것이 있다. 앞부분만 비교하는데 `/open` 이라고 적어 `/open-admin` 까지 열린다. 운영 설정에만 넓은 주소가 더 적혀 있다.
+- **막힘**: 이 주소가 들어가는 것이 목록에 없다. 목록을 저장소에서 못 찾았으면 막힌다고 적지 말고 `UNSURE` 로 두고, 확인할 설정 이름을 적는다.
+
+## identity.only-loads — 누구인지 읽기만 하고 거절하지 않는 검사
+> 신호: req.user =, request.user =, g.user =, ctx.state.user, c.Set("user, setAttribute("user, jwt.decode(, ParseUnverified, decodeToken, atob(, verify_signature
+- **확인**: 이름이 auth·login·token 인 검사의 본문을 열어, 토큰이 **없을 때**와 **틀렸을 때** 각각 몇 번 줄에서 끝나는지 적는다. 하나라도 다음으로 넘어가면 그 경우는 열려 있다.
+- **뚫림**: 없으면 사용자 정보만 비운 채 넘긴다. 헤더가 있는지만 본다. 서명은 안 보고 내용만 푼다(Node 의 `jwt.decode`, PyJWT 의 `verify_signature: False`, Go 의 `ParseUnverified`, 직접 base64 풀기). 오류를 잡아 기록만 하고 넘긴다.
+- **막힘**: 두 경우 모두 거절한다. 또는 그 뒤의 검사나 본문이 사용자가 비어 있으면 거절한다.
+
+## identity.method-skip — 요청 방식에 따라 검사를 건너뛴다
+> 신호: "OPTIONS", 'OPTIONS', SAFE_METHODS, req.method, request.method, .getMethod(), r.Method, REQUEST_METHOD
+- **확인**: 검사 첫머리의 조건에 이 요청의 방식을 넣어 본다.
+- **뚫림**: `GET` 을 통째로 통과시키는데 이 기능이 `GET` 으로 남의 정보를 주거나 값을 바꾼다. 검사는 `POST` 만 보는데 처리기는 모든 방식을 받는다. `OPTIONS` 를 통과시키는데 처리기가 `OPTIONS` 로도 돈다(`app.all`, 방식을 안 가리는 PHP 파일).
+- **막힘**: 이 요청의 방식은 건너뛰는 조건에 들지 않는다. 또는 `OPTIONS` 만 통과시키고 처리기는 그 방식을 받지 않는다.
+
 ## identity.other-door — 같은 일을 하는 다른 문
 > 신호: v1, v2, mobile, export, download, batch, /graphql, WebSocket, SseEmitter, MessageMapping
 - **확인**: 같은 서비스 함수를 부르는 다른 진입점(옛 버전, 모바일, 내보내기, 웹소켓, GraphQL)을 찾아 확인하는 줄을 나란히 적는다.

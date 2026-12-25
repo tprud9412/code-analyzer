@@ -278,8 +278,9 @@ class _Builder:
         for v in pvars:
             locs.setdefault("path", {}).setdefault(v, _sample(v))
         meth = (e.get("method") or "ANY").upper()
-        if meth in ("ANY", "", "*"):
-            meth = "POST" if any(k in locs for k in ("form", "json", "file", "body")) else "GET"
+        if "," in meth or meth in ("ANY", "", "*"):
+            vs = [v.strip() for v in meth.split(",")] if "," in meth else ["GET", "POST"]
+            meth = next((v for v in vs if (v in ("POST", "PUT", "PATCH")) == any(k in locs for k in ("form", "json", "file", "body"))), vs[0])
         if "query_or_form" in locs:
             locs.setdefault("form" if meth in ("POST", "PUT", "PATCH") else "query", {}).update(locs.pop("query_or_form"))
         req = {"method": meth, "path": path, "path_params": locs.get("path", {}), "query": locs.get("query", {}),

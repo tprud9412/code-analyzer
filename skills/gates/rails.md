@@ -7,14 +7,14 @@
 
 ## rails.skip — 물려받은 확인을 이 컨트롤러가 껐나
 > 신호: skip_before_action, before_action, skip_authorization_check
-- **확인**: 부모 클래스를 끝까지 따라가 `before_action` 을 모으고, `skip_before_action` 과 `only`·`except` 목록에서 이 액션을 찾는다. 부모가 `ApplicationController` 인지 `ActionController::API` 인지도 본다.
-- **뚫림**: `skip_before_action :authenticate_user!` 에 이 액션이 들어간다. `only: [:edit]` 뿐이라 실제로 저장하는 `update` 가 빠졌다.
+- **확인**: 부모 클래스를 끝까지 따라가 `before_action` 을 모으고, `skip_before_action` 과 `only`·`except` 목록에서 이 액션을 찾는다. `if:`·`unless:` 가 붙었으면 이 요청에서 어느 쪽인지도 정한다. 부모가 `ApplicationController` 인지 `ActionController::API` 인지도 본다.
+- **뚫림**: `skip_before_action :authenticate_user!` 에 이 액션이 들어간다. `if: -> { request.format.html? }` 라서 `.json` 으로 부르면 돌지 않는다. `only: [:edit]` 뿐이라 실제로 저장하는 `update` 가 빠졌다. **같은 이름**의 `before_action` 을 `only:` 를 달아 다시 적었다(뒤에 적은 것이 앞의 것을 대신해서, 전체에 걸려 있던 확인이 그 액션만 남는다).
 - **막힘**: 이 액션에 확인이 걸리고, 그 메서드가 실패하면 `redirect_to`·`render`·`head` 를 부른다.
 
 ## rails.halt — before_action 은 응답을 만들어야 멈춘다
 > 신호: before_action, return false, return unless
-- **확인**: 확인 메서드가 실패할 때 `render`·`redirect_to`·`head`·예외 중 하나로 끝나는지 본다.
-- **뚫림**: `return false` 나 `return` 만 한다. 액션이 그대로 실행된다.
+- **확인**: 확인 메서드가 실패할 때 `render`·`redirect_to`·`head`·예외 중 하나로 끝나는지 본다. 확인을 **액션 본문 안에서** 하면 `redirect_to` 뒤에 `return` 이 있는지 본다(본문에서는 `redirect_to` 가 멈추지 않는다).
+- **뚫림**: `return false` 나 `return` 만 한다. 본문에서 `redirect_to` 만 하고 아래 줄이 이어진다. 액션이 그대로 실행된다.
 - **막힘**: 응답을 만들거나 예외를 낸다.
 
 ## rails.scope — 누구의 것에서 찾나

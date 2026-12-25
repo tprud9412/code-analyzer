@@ -2,7 +2,7 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 22개 · 인증 안내 14개 스택 · 섹션 219개
+유형 22개 · 인증 안내 14개 스택 · 섹션 238개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
@@ -257,8 +257,9 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `dotnet.allow-anonymous` — AllowAnonymous 가 있으면 Authorize 는 무시된다  (gates/dotnet.md:8)
 - `dotnet.no-attribute` — 표시가 없는 주소의 기본값  (gates/dotnet.md:14)
 - `dotnet.minimal` — 최소 API 는 하나하나 적는다  (gates/dotnet.md:20)
-- `dotnet.roles` — 역할을 적는 방법  (gates/dotnet.md:26)
-- `dotnet.webconfig` — web.config 의 authorization  (gates/dotnet.md:32)
+- `dotnet.path-compare` — 미들웨어가 주소를 글자로 비교한다  (gates/dotnet.md:26)
+- `dotnet.roles` — 역할을 적는 방법  (gates/dotnet.md:32)
+- `dotnet.webconfig` — web.config 의 authorization  (gates/dotnet.md:38)
 
 ## Go — gin · echo · chi · fiber · gorilla/mux · net/http
 
@@ -266,7 +267,8 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `go.abort` — 응답을 쓰는 것과 멈추는 것은 다르다  (gates/go.md:14)
 - `go.wrap` — 감싸지 않은 처리기  (gates/go.md:20)
 - `go.skipper` — 건너뛰는 조건  (gates/go.md:26)
-- `go.empty-user` — 사용자가 없을 때 빈 값이 온다  (gates/go.md:32)
+- `go.verify-only` — 토큰을 읽기만 하는 미들웨어  (gates/go.md:32)
+- `go.empty-user` — 사용자가 없을 때 빈 값이 온다  (gates/go.md:38)
 
 ## 신원을 넘겨받는 자리 (스택과 상관없이)
 
@@ -275,7 +277,10 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `identity.internal-path` — 내부용이라 확인을 안 한 주소  (gates/identity.md:19)
 - `identity.empty-secret` — 비밀값이 비어 있으면 통과한다  (gates/identity.md:25)
 - `identity.body-user` — 요청이 보낸 사용자 번호를 쓴다  (gates/identity.md:31)
-- `identity.other-door` — 같은 일을 하는 다른 문  (gates/identity.md:37)
+- `identity.settings-list` — 열어 둘 주소가 코드가 아니라 설정 파일에 있다  (gates/identity.md:37)
+- `identity.only-loads` — 누구인지 읽기만 하고 거절하지 않는 검사  (gates/identity.md:43)
+- `identity.method-skip` — 요청 방식에 따라 검사를 건너뛴다  (gates/identity.md:49)
+- `identity.other-door` — 같은 일을 하는 다른 문  (gates/identity.md:55)
 
 ## Kubernetes Ingress · Service
 
@@ -294,7 +299,8 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `mesh-apigw.traefik` — 라우터마다 미들웨어를 따로 단다  (gates/mesh-apigw.md:32)
 - `mesh-apigw.serverless-authorizer` — 함수 이벤트마다 authorizer 가 따로다  (gates/mesh-apigw.md:38)
 - `mesh-apigw.function-url` — 함수에 직접 가는 주소  (gates/mesh-apigw.md:44)
-- `mesh-apigw.oauth2-proxy` — 건너뛰는 주소의 정규식  (gates/mesh-apigw.md:50)
+- `mesh-apigw.azure-level` — Azure Functions 의 authLevel 과 적지 않았을 때의 값  (gates/mesh-apigw.md:50)
+- `mesh-apigw.oauth2-proxy` — 건너뛰는 주소의 정규식  (gates/mesh-apigw.md:56)
 
 ## Express · Koa · Fastify · NestJS · Next.js
 
@@ -302,27 +308,35 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `node.per-method` — 메서드마다 따로 단다  (gates/node.md:14)
 - `node.no-return` — 401 을 보내고도 다음으로 넘어간다  (gates/node.md:20)
 - `node.path-compare` — 미들웨어가 주소를 직접 비교한다  (gates/node.md:26)
-- `node.optional` — 토큰이 없어도 지나가는 설정  (gates/node.md:32)
-- `node.trust-proxy` — 접속 주소로 허용한다  (gates/node.md:38)
-- `node.nest-guard` — 이 메서드에 걸리는 가드를 모은다  (gates/node.md:44)
-- `node.nest-roles` — 역할 표시가 없으면 통과시키는 가드  (gates/node.md:50)
-- `node.nest-order` — 역할 가드가 로그인 가드보다 먼저 돈다  (gates/node.md:56)
-- `node.next-matcher` — Next.js 미들웨어가 이 주소에서 돌기는 하나  (gates/node.md:62)
-- `node.next-version` — 미들웨어를 건너뛰는 옛 버전  (gates/node.md:68)
-- `node.next-action` — 서버 액션은 누구나 부를 수 있는 주소다  (gates/node.md:74)
-- `node.fastify-scope` — Fastify 훅은 그 플러그인 안에만 걸린다  (gates/node.md:80)
+- `node.mount-path` — 앞부분을 두고 붙인 미들웨어 안에서는 req.path 가 짧다  (gates/node.md:32)
+- `node.not-a-check` — 이름은 인증 같지만 아무도 막지 않는 미들웨어  (gates/node.md:38)
+- `node.optional` — 토큰이 없어도 지나가는 설정  (gates/node.md:44)
+- `node.trust-proxy` — 접속 주소로 허용한다  (gates/node.md:50)
+- `node.nest-guard` — 이 메서드에 걸리는 가드를 모은다  (gates/node.md:56)
+- `node.nest-roles` — 역할 표시가 없으면 통과시키는 가드  (gates/node.md:62)
+- `node.nest-order` — 역할 가드가 로그인 가드보다 먼저 돈다  (gates/node.md:68)
+- `node.next-matcher` — Next.js 미들웨어가 이 주소에서 돌기는 하나  (gates/node.md:74)
+- `node.next-version` — 미들웨어를 건너뛰는 옛 버전  (gates/node.md:80)
+- `node.next-action` — 화면에서 한 확인은 서버 액션과 route.ts 에 걸리지 않는다  (gates/node.md:86)
+- `node.fastify-scope` — Fastify 훅은 그 플러그인 안에만 걸린다  (gates/node.md:92)
 
 ## Laravel · Symfony · CodeIgniter · 순수 PHP · WordPress
 
 - `php.laravel-group` — 라우트가 어느 묶음 안에 있나  (gates/php.md:8)
 - `php.laravel-except` — 컨트롤러 생성자의 only / except  (gates/php.md:14)
 - `php.laravel-policy` — 폼 요청과 정책이 정말 확인하나  (gates/php.md:20)
-- `php.symfony` — access_control 은 처음 맞는 줄 하나만 본다  (gates/php.md:26)
-- `php.codeigniter` — 자동 라우팅으로 필터를 비켜 간다  (gates/php.md:32)
-- `php.no-exit` — header('Location') 뒤에도 코드는 계속 돈다  (gates/php.md:38)
-- `php.include` — 확인 파일을 부르지 않은 페이지  (gates/php.md:44)
-- `php.wp-hook` — WordPress 훅마다 부를 수 있는 사람이 다르다  (gates/php.md:50)
-- `php.wp-rest` — REST 라우트의 permission_callback  (gates/php.md:56)
+- `php.laravel-nested` — 주소에 모델이 둘이면 서로의 것인지 따로 확인해야 한다  (gates/php.md:26)
+- `php.symfony` — access_control 은 처음 맞는 줄 하나만 본다  (gates/php.md:32)
+- `php.events` — 이벤트에 걸어 둔 공통 확인은 언제 도는가  (gates/php.md:38)
+- `php.mvc-list` — Yii2 의 AccessControl, CakePHP 의 allowUnauthenticated  (gates/php.md:44)
+- `php.codeigniter` — 자동 라우팅으로 필터를 비켜 간다  (gates/php.md:50)
+- `php.ci-hooks` — CodeIgniter 3 의 훅은 켜야 돈다  (gates/php.md:56)
+- `php.htaccess` — .htaccess 로 막은 폴더는 nginx 에서 열린다  (gates/php.md:62)
+- `php.self-path` — 지금 페이지가 어디인지를 주소의 글자로 정한다  (gates/php.md:68)
+- `php.no-exit` — header('Location') 뒤에도 코드는 계속 돈다  (gates/php.md:74)
+- `php.include` — 확인 파일을 부르지 않은 페이지  (gates/php.md:80)
+- `php.wp-hook` — WordPress 훅마다 부를 수 있는 사람이 다르다  (gates/php.md:86)
+- `php.wp-rest` — REST 라우트의 permission_callback  (gates/php.md:92)
 
 ## nginx · Apache 앞단
 
@@ -346,7 +360,9 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `python.flask-before` — before_request 가 걸리는 범위  (gates/python.md:38)
 - `python.fastapi-scope` — 의존성이 이 라우트까지 내려오나  (gates/python.md:44)
 - `python.optional-token` — 토큰이 없으면 None 을 주는 의존성  (gates/python.md:50)
-- `python.middleware-list` — 직접 만든 미들웨어의 예외  (gates/python.md:56)
+- `python.token-only` — 토큰을 꺼내기만 하고 맞는지는 보지 않는다  (gates/python.md:56)
+- `python.login-required-middleware` — 전체에 건 로그인 확인이 DRF 에는 걸리지 않는다  (gates/python.md:62)
+- `python.middleware-list` — 직접 만든 미들웨어의 예외  (gates/python.md:68)
 
 ## Ruby on Rails
 
@@ -363,11 +379,13 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `servlet.no-return` — 로그인 화면으로 보내고도 계속 실행한다  (gates/servlet.md:20)
 - `servlet.interceptor-path` — 인터셉터가 이 주소에 걸리나  (gates/servlet.md:26)
 - `servlet.interceptor-annotation` — 표시가 있는 메서드만 검사한다  (gates/servlet.md:32)
-- `servlet.security-constraint` — web.xml 의 메서드 목록  (gates/servlet.md:38)
-- `servlet.struts` — 자기 interceptor-ref 를 적은 액션은 기본 묶음을 잃는다  (gates/servlet.md:44)
-- `servlet.jsp-direct` — WEB-INF 밖의 JSP 는 바로 열린다  (gates/servlet.md:50)
-- `servlet.egov` — 전자정부 프레임워크의 권한은 DB 에 있을 수 있다  (gates/servlet.md:56)
-- `servlet.jaxrs` — JAX-RS 의 애너테이션과 필터  (gates/servlet.md:62)
+- `servlet.custom-mark` — 직접 만든 표시는 읽는 코드가 있어야 일한다  (gates/servlet.md:38)
+- `servlet.login-param` — 로그인 정보를 인자로 받는 것은 확인이 아니다  (gates/servlet.md:44)
+- `servlet.security-constraint` — web.xml 의 메서드 목록  (gates/servlet.md:50)
+- `servlet.struts` — 자기 interceptor-ref 를 적은 액션은 기본 묶음을 잃는다  (gates/servlet.md:56)
+- `servlet.jsp-direct` — WEB-INF 밖의 JSP 는 바로 열린다  (gates/servlet.md:62)
+- `servlet.egov` — 전자정부 프레임워크의 권한은 DB 에 있을 수 있다  (gates/servlet.md:68)
+- `servlet.jaxrs` — JAX-RS 의 애너테이션과 필터  (gates/servlet.md:74)
 
 ## Shiro · Sa-Token
 
@@ -393,13 +411,14 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `spring-security.first-match` — 경로 규칙은 위에서부터 처음 맞는 하나만 쓴다  (gates/spring-security.md:8)
 - `spring-security.http-method` — 메서드를 적은 규칙은 그 메서드에만 걸린다  (gates/spring-security.md:14)
 - `spring-security.pattern` — 규칙의 모양과 실제 주소가 어긋난다  (gates/spring-security.md:20)
-- `spring-security.no-rule` — 어느 규칙에도 안 맞는 주소의 처리가 방식마다 다르다  (gates/spring-security.md:26)
-- `spring-security.ignoring` — ignoring 은 로그인 확인까지 통째로 건너뛴다  (gates/spring-security.md:32)
-- `spring-security.multi-chain` — 체인이 여러 개면 하나만 고른다  (gates/spring-security.md:38)
-- `spring-security.method-off` — 애너테이션을 켜지 않으면 장식일 뿐이다  (gates/spring-security.md:44)
-- `spring-security.method-option` — 켜긴 했는데 그 애너테이션은 안 켰다  (gates/spring-security.md:51)
-- `spring-security.method-proxy` — 같은 클래스 안에서 부르면 검사하지 않는다  (gates/spring-security.md:57)
-- `spring-security.anonymous` — 로그인 안 한 사람도 인증 객체를 가진다  (gates/spring-security.md:63)
-- `spring-security.filter-skip` — 토큰 필터를 건너뛴 요청은 누가 막나  (gates/spring-security.md:69)
-- `spring-security.context-path` — 규칙에 적는 주소에는 앞부분(context path)이 빠진다  (gates/spring-security.md:75)
-- `spring-security.regex` — 정규식 규칙은 물음표 뒤까지 본다  (gates/spring-security.md:81)
+- `spring-security.two-paths` — 주소를 여러 개 적은 메서드는 주소마다 규칙이 다르다  (gates/spring-security.md:26)
+- `spring-security.no-rule` — 어느 규칙에도 안 맞는 주소의 처리가 방식마다 다르다  (gates/spring-security.md:32)
+- `spring-security.ignoring` — ignoring 은 로그인 확인까지 통째로 건너뛴다  (gates/spring-security.md:38)
+- `spring-security.multi-chain` — 체인이 여러 개면 하나만 고른다  (gates/spring-security.md:44)
+- `spring-security.method-off` — 애너테이션을 켜지 않으면 장식일 뿐이다  (gates/spring-security.md:50)
+- `spring-security.method-option` — 켜긴 했는데 그 애너테이션은 안 켰다  (gates/spring-security.md:57)
+- `spring-security.method-proxy` — 같은 클래스 안에서 부르면 검사하지 않는다  (gates/spring-security.md:63)
+- `spring-security.anonymous` — 로그인 안 한 사람도 인증 객체를 가진다  (gates/spring-security.md:69)
+- `spring-security.filter-skip` — 토큰 필터를 건너뛴 요청은 누가 막나  (gates/spring-security.md:75)
+- `spring-security.context-path` — 규칙에 적는 주소에는 앞부분(context path)이 빠진다  (gates/spring-security.md:81)
+- `spring-security.regex` — 정규식 규칙은 물음표 뒤까지 본다  (gates/spring-security.md:87)

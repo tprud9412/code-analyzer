@@ -160,7 +160,7 @@ def main() -> int:
         assert "by_column" not in by and ix["stages"]["B1"]["호출자가 전부 고정값"] == 1, ix["stages"]       # 호출자가 고정값만 넘기면 거른다
         wide = RP.make(src, an, None, wide=True)
         assert {p["name"]: p for p in wide["packets"]}["save_note"]["kind"] == "B5"
-        assert set(ix["left_out"]) == {"A", "B1", "B2", "B3", "B4", "B5", "B6"} and not any(ix["left_out"].values()), ix["left_out"]
+        assert set(ix["left_out"]) == {"A", "B0", "B1", "B2", "B3", "B4", "B5", "B6"} and not any(ix["left_out"].values()), ix["left_out"]
         b1 = io.open(out / "batch_01.md", encoding="utf-8").read()
         b2 = io.open(out / "batch_02.md", encoding="utf-8").read()
         assert "`k1`" in b1 and "A 후보 판정" in b1 and "readfile" in b1 and "## 할 일" in b1 and "결론 규칙" in b1

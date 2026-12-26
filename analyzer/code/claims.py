@@ -197,7 +197,7 @@ class Claims:
             around[(fn["repo"], fn["file"])].append((fn["line"], fn.get("end_line") or fn["line"]))
         by_fn = {}                                           # 한 검사가 헤더 여럿(X-Auth-User, X-Auth-Roles)을 읽으면 한 일이다
         for k in list(spots):
-            for f in {f for f, _c, _e, own in spots[k] if not own}:
+            for f in dict.fromkeys(f for f, _c, _e, own in spots[k] if not own):
                 if (to := by_fn.setdefault((k[0], k[1], f), k)) != k:
                     spots[to] += [x for x in spots.pop(k, [])]
                     break

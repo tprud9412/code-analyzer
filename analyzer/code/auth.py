@@ -14,20 +14,22 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from ..common import CHANGING, guarded
+from ..common import CHANGING, guarded, spared
 from . import modules as M
 from . import pathrules as PR
 from . import sinks as S
 from .actions import Actions, action_id, hits
 from .address import Here, route
-from .anon import METHOD, Marks, echoed
+from .abuse import words_of
+from .anon import BEAN, EITHER, FULL, METHOD, Marks, echoed
 from .everywhere import Everywhere
 from .gateoff import GateOff, strength
 from .jsgates import JsGates
 from .keys import kind
+from .livewire import FRAME as LIVE, live_of
 from .mounts import covers
 from .passes import Spared
-from .pathrules import ant_regex, path_match
+from .pathrules import ant_regex, listed, outside, path_match
 from .struts import applies
 from .unwired import Unwired
 
@@ -58,15 +60,17 @@ _LARAVEL_AUTH_MW = re.compile(r"(?i)^(auth(\.\w+)?(:.*)?|admin\w*|role(:.*)?|rol
                               r"scopes?:.+|verified|twofactor|2fa|mfa|password\.confirm|staff|moderator|superadmin|"
                               r"auth\.(basic|session|jwt)|jwt(\.\w+)?|sanctum|passport|api_?key)$")
 _GATE_WORDS = {"auth", "login", "token", "jwt", "session", "security", "sso", "permission"}
+_RIGHTS = frozenset(("role", "roles", "permission", "permissions", "scope", "scopes", "policy", "policies", "ability", "abilities", "privilege", "privileges", "right", "rights", "authority", "authorities", "acl", "allow"))
 # HTTP 요청이 아닌 진입점: 로그인 인증 대상이 아님 (메시지 소비자 / 모바일 컴포넌트 / 데스크톱 IPC / 배치)
 _VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
-NON_HTTP_FW = {"message", "android", "ios", "electron", "cron", "scheduler", "batch", "cli", "task", "event", "ipc", "mq",
+NON_HTTP_FW = {"message", "android", "ios", "electron", "cron", "scheduler", "batch", "cli", "task", "event", "ipc", "mq", "chatbot",
                "kafka", "rabbitmq", "sqs", "jms", "celery", "sidekiq", "quartz"}
 # 라우트 단위 인증 적용 방식을 모두 모델링한 프레임워크 — 아무것도 안 걸리면 '인증 미적용(공개 추정)'
 _MODELED_FW = {"express", "fastify", "koa", "hapi", "nestjs", "fastapi/flask", "flask", "fastapi", "starlette", "litestar",
                "bottle", "sanic", "aiohttp", "falcon", "tornado", "laravel", "slim", "rails", "sinatra", "grape", "gin", "echo",
                "fiber", "chi", "gorilla", "go", "net/http", "aspnet", "aspnet-minimal", "nextjs", "nextjs-api", "nextjs-page",
-               "serverless"}
+               "serverless", "prestashop", "magento", "magento1", "opencart", "cakephp", "thinkphp", "drupal", "loopback", "adonis", "elysia", "worker", "deno", "bun", "vercel", "firebase",
+               "firebase-call", "node-http", "vertx", "play", "beego", "cherrypy", "channels", "gradio", "streamlit", "chainlit", "grpc"}
 # 테스트/예제 코드 안의 라우트 (운영 진입점 아님)
 _TEST_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|specs|testing|e2e|fixtures?|examples?|samples?|demo)(/|$)|"
                         r"\.(test|spec)\.[jt]sx?$|_test\.(go|py)$|(^|/)test_[^/]+\.py$|Tests?\.(java|kt|cs|php)$")
@@ -85,8 +89,19 @@ def _ev(kind, detail, file="", line=0, repo="", code=""):
 
 
 # 등록마다 다른 것 · 한 번의 판정에만 속하는 것
-_OF_ADDRESS = ("method", "path", "framework", "file", "line", "code", "confidence", "note", "missed", "mw_at", "on")
-_OF_ONE = ("alts", "alt_paths", "missed", "mw_at", "on", "gate_off", "auth_order_issue", "judged")
+_OF_ADDRESS = ("method", "path", "framework", "file", "line", "code", "confidence", "note", "missed", "mw_at", "mws", "on")
+_OF_ONE = ("alts", "alt_paths", "missed", "mw_at", "mws", "on", "gate_off", "auth_order_issue", "judged")
+
+
+def to_front(g, e: dict, x: dict, r: dict) -> None:
+    """진입점 e 의 다른 주소 x 를 대표로 올리고, 여태의 대표는 r 로 판정된 다른 주소로 내린다"""
+    old = {k: e[k] for k in ("fid", "repo", *_OF_ADDRESS) if k in e} | {"judged": r}
+    e["alts"] = [old if y is x else y for y in e["alts"]]
+    for k in ("missed", "mw_at", "mws", "on"):
+        e.pop(k, None)
+    e.update({k: x[k] for k in _OF_ADDRESS if k in x})
+    e["alt_paths"] = [(y["method"], y["path"]) for y in e["alts"]]
+    g._entries_ver = g.__dict__.get("_entries_ver", 0) + 1
 
 
 _WHO_FILLS = re.compile(r"(?i)user|member|login|auth|session|account|principal")
@@ -112,7 +127,7 @@ class AuthDetector:
         self.unwired = Unwired(g, self.sv, self.off)
         self.js, self.all = JsGates(self), Everywhere(self)
         self._fills = None                                   # 레포 → 파라미터를 채우는 것들 (HandlerMethodArgumentResolver)
-        self.hooks, self._marks, self._no_marks = {}, {}, Marks((), ())          # 근거 → 그 인터셉터의 검사 함수들 · 붙은 표시의 모음 · 아무 표시도 없는 기능
+        self.hooks, self._marks, self._no_marks, self._marked_by = {}, {}, Marks((), ()), {}          # 근거 → 그 인터셉터의 검사 함수들 · 붙은 표시의 모음 · 아무 표시도 없는 기능
         for lst in g.classes.values():
             for c in lst:
                 for m in c["methods"]:
@@ -265,7 +280,7 @@ class AuthDetector:
             if fn["kind"] == "file" and fn["lang"] in ("typescript", "tsx", "javascript"):
                 txt = "\n".join(g._file_lines(fn["repo"], fn["file"]) or [])
                 for gm in re.finditer(r"provide\s*:\s*APP_GUARD\s*,\s*use(?:Class|Existing)\s*:\s*(\w+)", txt) if "APP_GUARD" in txt else ():
-                    if S.auth_like(gm.group(1)) and not self.off.passes.idle(fn["repo"], fn["file"], gm.group(1)):
+                    if (S.auth_like(gm.group(1)) or self.off.gate(fn["repo"], fn["file"], gm.group(1))) and not self.off.passes.idle(fn["repo"], fn["file"], gm.group(1)):
                         self.global_guard[fn["repo"]].append(self._hooked(_ev("nest-app-guard", f"APP_GUARD → {gm.group(1)}", fn["file"],
                                                                               txt.count("\n", 0, gm.start()) + 1, fn["repo"], gm.group(0)), [gm.group(1)]))
         for fid, fn in g.funcs.items():
@@ -274,6 +289,9 @@ class AuthDetector:
                     for a in asg:
                         if "APP_GUARD" in a.get("text", "") and S.auth_like(a.get("text", "")):
                             self.global_guard[fn["repo"]].append(_ev("nest-app-guard", a["text"][:120], fn["file"], a["line"], fn["repo"]))
+        for repo, xs in self.global_guard.items():           # 같은 등록을 두 길로 찾았으면 가드의 본문까지 아는 쪽만 둔다
+            known = {x["file"] for x in xs if id(x) in self.hooks}
+            self.global_guard[repo] = [x for x in xs if id(x) in self.hooks or x["file"] not in known]
         # Django REST framework 기본 권한 (settings.py REST_FRAMEWORK) / 로그인 미들웨어
         self.drf_default = defaultdict(list)     # repo -> [(걸리는 뷰의 종류: drf | django | "" 모두, ev)]
         for fid, fn in g.funcs.items():
@@ -384,7 +402,8 @@ class AuthDetector:
         hs, skips = self.hooks.get(id(ev)), self.off.passes.skips
         if not hs:
             return None
-        marks = self._marks_on(fn, e, c) if hs[0]["name"] in ("preHandle", "filter") or hs[0]["lang"] in ("csharp", "python") else None           # 서블릿 필터는 어느 기능으로 가는지 모른다
+        nest = hs[0]["name"] == "canActivate" and bool(self.off._nest_marks(fn["repo"])["decos"])
+        marks = self._worn(fn, c) if nest else self._marks_on(fn, e, c) if hs[0]["name"] in ("preHandle", "filter") or hs[0]["lang"] in ("csharp", "python") else None           # 서블릿 필터는 어느 기능으로 가는지 모른다
         away = [(h, x) for h in hs if (x := self.off.passes.by_path(h, marks))]             # sequence(load, gate) 의 load 는 어느 주소에서나 지나간다
         if not all(skips(h, marks) or any(h is y for y, _ in away) for h in hs):
             self._stood[id(ev)] = hs, marks, self.off.passes.here, self.off.passes.verb
@@ -399,6 +418,8 @@ class AuthDetector:
             return "UNKNOWN", ev
         if marks is None:
             return None
+        if nest:
+            return self._nest_lets(hs, marks, fn, who)
         if not all(skips(h, self._no_marks) for h in hs):    # 표시가 붙어 있어서 지나간다
             on = sorted(n for n, _ in marks.asked if n in marks.method | marks.cls)
             return "PUBLIC", _ev("annotation", f"@{on[0] if on else '?'} 가 붙은 기능은 {who} 가 확인하지 않는다 (로그인하지 않아도 부르게 둔 기능)", fn["file"], fn["line"], fn["repo"])
@@ -407,6 +428,50 @@ class AuthDetector:
         if onc:
             self._off.append(_ev("mark-on-class", f"클래스에 붙인 @{onc[0]} 는 무시된다 — {who} 는 메서드에 붙은 표시만 읽는다", hs[0]["file"], hs[0]["line"], hs[0]["repo"]))
         return ("UNKNOWN", _ev("mark-missing", f"{who} 는 {' · '.join('@' + n for n in want)} 가 붙은 기능만 확인한다 — 이 기능에는 붙어 있지 않다", hs[0]["file"], hs[0]["line"], hs[0]["repo"])) if want else None
+
+    def _worn(self, fn: dict, c: dict | None) -> Marks:
+        """NestJS: 처리 함수와 클래스에 붙은 표시의 열쇠와 값 (@Allow(Permission.ReadOrder) → PERMISSIONS_METADATA_KEY)"""
+        meta = {}
+        for at, lst in ((METHOD, fn["annotations"]), (BEAN, [a for cc in (self.g._chain_of(c) if c else [])[::-1] for a in cc["annotations"]])):
+            for a in lst:
+                if got := self.off.worn(fn["repo"], a):
+                    meta.setdefault(got[0], {})[at] = got[1]
+        k = tuple(sorted((key, w, str(v)) for key, d in meta.items() for w, v in d.items()))
+        if k not in self._marks:
+            self._marks[k] = Marks((), (), meta=meta)
+        return self._marks[k]
+
+    def _nest_lets(self, hs: list, marks: Marks, fn: dict, who: str) -> tuple | None:
+        """NestJS 가드가 지나가게 하는 까닭: 붙은 표시(@Public) 때문인가, 표시(@Allow)가 붙지 않아서인가"""
+        skips, bare = self.off.passes.skips, self._marks.setdefault("nest", Marks((), (), meta={}))
+        decos, asked = self.off._nest_marks(fn["repo"])["decos"], {k for k, _ in marks.asked}
+        if marks.meta and not all(skips(h, bare) for h in hs):
+            on = next((a for a in fn["annotations"] if decos.get(a["name"]) in asked), {"name": next((n for n, k in decos.items() if k in marks.meta), "SetMetadata")})
+            return "PUBLIC", _ev("annotation", f"@{on['name']}({' '.join(map(str, on.get('args') or []))[:60]}) 가 붙은 기능은 {who} 가 확인하지 않는다 (로그인하지 않아도 부르게 둔 기능)", fn["file"], fn["line"], fn["repo"])
+        same = [n for n, k in decos.items() if k in marks.meta and any(key == k and (at is EITHER or at in marks.meta[k]) for key, at in marks.asked)]        # 보는 자리에 붙어 있지만 적힌 값 때문에 지나간다: @Allow(Permission.Public)
+        if same:
+            a = next((a for a in fn["annotations"] if a["name"] in same), {"name": same[0]})
+            return "PUBLIC", _ev("annotation", f"@{a['name']}({' '.join(map(str, a.get('args') or []))[:60]}) 라고 적어서 {who} 가 지나가게 한다", fn["file"], fn["line"], fn["repo"])
+        want = [n for n, k in decos.items() if k in asked and any(not skips(h, self._marks.setdefault(("nest", n), Marks((), (), meta={k: {METHOD: FULL, BEAN: FULL}}))) for h in hs)]
+        return ("UNKNOWN", _ev("mark-missing", f"{who} 는 {' · '.join('@' + n for n in sorted(want)[:4])} 가 붙은 기능만 확인한다 — 이 기능에는 붙어 있지 않다", hs[0]["file"], hs[0]["line"], hs[0]["repo"])) if want else None
+
+    def _by_mark(self, ev: dict, fn: dict, c: dict | None) -> dict:
+        """이 가드가 읽는 표시가 역할·권한이면 근거에 적는다"""
+        hs = self.hooks.get(id(ev)) or [{}]
+        a = next((a for a in fn["annotations"] if (k := self.off._nest_marks(fn["repo"])["decos"].get(a["name"])) and words_of(k + " " + a["name"]) & _RIGHTS), None) if hs[0].get("name") == "canActivate" else None
+        if a is None:
+            return ev
+        k = id(ev), fn["id"]
+        if k not in self._marked_by:
+            said = " ".join(map(str, a.get("args") or []))
+            self._marked_by[k] = {**ev, "detail": f"{ev['detail']} 가 @{a['name']}({said[:80]}) 를 확인한다", "role": not any(w in said.lower() for w in ("public", "owner", "authenticated", "anonymous", "guest"))}
+        if id(ev) in self._stood:
+            self._stood[id(self._marked_by[k])] = self._stood[id(ev)]
+        return self._marked_by[k]
+
+    def _nest(self, e: dict, c: dict | None) -> bool:
+        """NestJS 의 처리 함수인가 (@Resolver 클래스의 GraphQL 까지)"""
+        return e["framework"] == "nestjs" or e["framework"] == "graphql" and any(a["name"] == "Resolver" for cc in (self.g._chain_of(c) if c else []) for a in cc["annotations"])
 
     def _let_by(self, ev: dict, fn: dict, e: dict, c: dict | None) -> bool:
         """이 검사가 지금 보는 요청 방식이나 주소, 붙은 표시 때문에 확인하지 않고 지나가게 하는가. 그렇다면 까닭을 남긴다"""
@@ -865,18 +930,12 @@ class AuthDetector:
         free = next((s for s in seen if s[1]["status"] in ("UNKNOWN", "PUBLIC") and s[1].get("sub") != "N/A"), None)
         low = free or next((s for s in seen if s[1]["status"] == "LIKELY"), seen[0])
         shut = next((s for s in seen if s[1]["status"] == "REQUIRED"), None)
-        if free and shut:
+        if free and shut and free[0].get("framework") != LIVE:          # 컴포넌트를 부르는 주소의 문은 화면을 보고 나중에 정한다 (livewire.settle)
             x, at = shut[0], free[0]
             low = (*low[:2], self.off.useful([_ev("other-address", f"{x['method']} {x['path']} 로 부르면 로그인을 확인하지만({shut[1]['decisive']['detail'][:80]}) 같은 기능을 여는 {at['method']} {at['path']} 에는 그 확인이 걸려 있지 않다",
                                                  at["file"], at["line"], at["repo"], at["code"]), *low[2]], low[1]))
         if low[0] is not e:                                  # 가장 열린 주소를 대표로 둔다
-            old = {k: e[k] for k in ("fid", "repo", *_OF_ADDRESS) if k in e} | {"judged": r}
-            e["alts"] = [old if x is low[0] else x for x in e["alts"]]
-            for k in ("missed", "mw_at", "on"):
-                e.pop(k, None)
-            e.update({k: low[0][k] for k in _OF_ADDRESS if k in low[0]})
-            e["alt_paths"] = [(x["method"], x["path"]) for x in e["alts"]]
-            g._entries_ver = g.__dict__.get("_entries_ver", 0) + 1
+            to_front(g, e, low[0], r)
         return low[1], low[2]
 
     def _judge(self, fid: str) -> tuple:
@@ -995,7 +1054,7 @@ class AuthDetector:
         ev = None
         if e["framework"] in ("spring", "webflux", "spring-xml"):
             ev = self.off.dead_anno(at["repo"], at["file"], a, at["line"])
-        elif e["framework"] == "nestjs":
+        elif self._nest(e, self.classes_by_fid.get(fn["id"])):
             if self._guards is None:
                 own = [x for cc in [fn] + (self.g._chain_of(self.classes_by_fid[fn["id"]]) if fn["id"] in self.classes_by_fid else []) for x in cc.get("annotations") or []]
                 self._guards = " ".join([x["detail"] for x in self.mine("global_guard", fn["repo"], fn["file"])] + [" ".join(map(str, x.get("args") or [])) for x in own if x["name"] == "UseGuards"])
@@ -1158,7 +1217,7 @@ class AuthDetector:
             #   CodeIgniter $this->api->auth() / if (!$this->session->userdata('logged_in')) redirect('login')
             #   Yii/Cake beforeAction·beforeFilter, Python __init__/dispatch, Java 생성자
             for cc in chain:
-                for mname in ("__construct", "__init__", "initialize", "init", "beforeAction", "beforeFilter", "dispatch",
+                for mname in ("__construct", "__init__", "initialize", "_initialize", "init", "beforeAction", "beforeFilter", "dispatch", "Prepare",
                               "_remap", "before", "setup", cc["name"], *(("prepare",) if any("RequestHandler" in b for x in chain for b in x.get("bases") or []) else ())):             # Tornado
                     for mid in self.g.methods.get((cc["repo"], cc["name"], mname), []):
                         mf = g.funcs.get(mid)
@@ -1185,6 +1244,15 @@ class AuthDetector:
                         bg = self._body_guard(mf, 1) if at_ is None else None          # 묻기만 하고 그대로 두는 것은 막는 것이 아니다
                         if bg:
                             return result("REQUIRED", {**bg, "detail": f"{cc['name']}.{mname}(): {bg['detail']}"})
+        # 틀이 스스로 정해 둔 것 (관리자 화면 · 결제 알림 주소 · 적지 않으면 잠그는 틀): places.py
+        door = e.get("door")
+        if door:
+            got = self._page_guard(fn) if door["status"] == "PUBLIC" else None                     # 열어 둔 주소라도 본문이 스스로 확인할 수 있다
+            return result(*got, [door]) if got else result(door["status"], door)
+        for f in e.get("opened") or ():                      # 웹소켓: 메시지보다 먼저, 연결을 맺을 때 확인한다
+            x = g.funcs.get(f)
+            if x is not None and self.off.passes.greets(x):
+                return result("REQUIRED", _ev("socket-door", "연결을 맺을 때 로그인하지 않은 쪽은 받지 않는다", x["file"], x["line"], repo, (g._file_lines(x["repo"], x["file"]) or [""])[x["line"] - 1].strip()[:200]))
         # 3. 라우트 미들웨어 (Express/Laravel)
         note = e.get("note", "")
         if note.startswith("미들웨어:"):
@@ -1215,10 +1283,16 @@ class AuthDetector:
             if d:
                 return result(*d)
         # 3-1. 프레임워크 전역 설정
-        glob = self.mine("global_guard", repo, at) if e["framework"] == "nestjs" else self.mine("cs_global", repo, at) if fn["file"].endswith((".cs", ".cshtml")) else []
+        nest = self._nest(e, c)
+        glob = self.mine("global_guard", repo, at) if nest else self.mine("cs_global", repo, at) if fn["file"].endswith((".cs", ".cshtml")) else []
+        if nest and glob:                                    # 가드가 여럿이면 모두 지나가야 한다: 반드시 막는 가드가 하나라도 있으면 열린 기능이 아니다
+            lets = [(x, self._lets(x, fn, e, c)) for x in glob]
+            got = next((r for _x, r in lets if r and r[0] == "PUBLIC"), None)
+            if got and not any(r is None and (hs := self.hooks.get(id(x))) and all(self.off.passes.blocks(h) for h in hs) for x, r in lets):
+                return result(*got)
         glob = [x for x in glob if not self._let_by(x, fn, e, c)]
         if glob:
-            return result("REQUIRED", glob[0])
+            return result("REQUIRED", self._by_mark(glob[0], fn, c) if nest else glob[0])
         if e["framework"] in ("drf", "django") and not self._perm_off:
             kind = "drf" if e["framework"] == "drf" or self._is_drf(fn, c) else "django"
             dj = [x for x in self.mine("drf_default", repo, at, lambda x: x[1]) if x[0] in ("", kind)]
@@ -1441,12 +1515,14 @@ class AuthDetector:
             return None
         if got == "open" or r is not None and not r.unsure and not r.asked:                       # 누구인지 묻는 데가 없다: if (!user) 는 찾는 회원이 없다는 뜻이다
             return None
-        bg = self._body_guard(fn)
+        # 끝까지 돌려 보니 로그인하지 않은 요청이 거절당하지 않고 지나간다: if user.is_authenticated and order.user_id != user.id: abort(403)
+        bg = self._body_guard(fn, free=r is not None and r.free and not (r.unsure or r.vague) and r.where is None)
         return ("REQUIRED", bg) if bg else None
 
-    def _body_guard(self, fn, depth=0):
+    def _body_guard(self, fn, depth=0, free=False):
         """본문 앞쪽(최대 13줄)에서 로그인 여부를 확인하고 거부(401/로그인 이동/예외/종료)하는 코드.
-        위험 호출보다 먼저 와야 하고, 첫머리에서 부르는 프로젝트 헬퍼(protected! / requireUserId)는 한 단계 따라간다"""
+        위험 호출보다 먼저 와야 하고, 첫머리에서 부르는 프로젝트 헬퍼(protected! / requireUserId)는 한 단계 따라간다.
+        free: 돌려 보아서 조건문들은 이미 안다. 모르는 라이브러리를 부르는 것만 이름으로 찾는다"""
         if fn.get("kind") == "file" and fn.get("lang") != "php":
             return None
         try:
@@ -1501,6 +1577,8 @@ class AuthDetector:
             if auth_vars and re.search(r"\b(" + "|".join(map(re.escape, auth_vars)) + r")\b", seg) and \
                     (self._BG_EXIT_AUTH.search(win) or re.search(r"(?i)\b(raise|throw|abort|redirect\w*)\b", win)):
                 return _ev("body-guard", f"본문 인증 호출 결과 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
+            if free:
+                continue
             if self._BG_STRONG.search(seg) and self._BG_EXIT_ANY.search(win) and \
                     not re.search(r"(?i)\b(404|not_?found)\b", win[:200]):
                 return _ev("body-guard", f"본문 로그인 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
@@ -1574,14 +1652,18 @@ class AuthDetector:
                            fn["file"], 1, fn["repo"])
         return None
 
-    def _lara_gate(self, repo: str, file: str, text: str) -> bool:
-        """middleware(…) 에 적힌 것 가운데 로그인·역할을 확인하고 막는 것이 있는가. 별칭('member')은 Kernel.php · bootstrap/app.php 에서 클래스를 찾아 본문을 본다"""
+    def lara_names(self, repo: str) -> dict:
+        """Kernel.php · bootstrap/app.php 에 적은 별칭 → 클래스 이름"""
         if repo not in self._lara:
             self._lara[repo] = {m.group(1): m.group(2).rsplit("\\", 1)[-1] for f in self.g.repo_files.get(repo, ()) if f.endswith(("Kernel.php", "bootstrap/app.php"))
                                 for m in re.finditer(r"""['"]([\w.-]+)['"]\s*=>\s*([\w\\]+)::class""", "\n".join(self.g._file_lines(repo, f) or []))}
+        return self._lara[repo]
+
+    def _lara_gate(self, repo: str, file: str, text: str) -> bool:
+        """middleware(…) 에 적힌 것 가운데 로그인·역할을 확인하고 막는 것이 있는가. 별칭('member')은 Kernel.php · bootstrap/app.php 에서 클래스를 찾아 본문을 본다"""
         names = [x.split(":")[0] for x in re.findall(r"['\"]([^'\"]+)['\"]", text or "")] + [re.split(r"\W", x)[-1] for x in (text or "").split("::class")[:-1]]
         for n in dict.fromkeys(names or [_strip(text)]):
-            cls = self._lara[repo].get(n, n)
+            cls = self.lara_names(repo).get(n, n)
             if (S.auth_like(n) or _LARAVEL_AUTH_MW.match(n) or self.off.gate(repo, file, cls)) and not self._lara_idle(repo, file, cls):
                 return True
             self._weak(repo, file, [cls])
@@ -1656,7 +1738,7 @@ class AuthDetector:
                 for c in g._calls_by_caller.get(tgt_caller.get(f["id"], ""), []):
                     if c["name"] == "group" and f["line"] in (c["line"], c["line"] - (c.get("recv") or "").count("\n")) and (
                             any(self._lara_gate(repo, file, t) for t in _mw_texts(c["recv"])) or
-                            any("middleware" in a["text"] and self._lara_gate(repo, file, a["text"].split("middleware", 1)[1]) for a in c["args"])):
+                            any(self._lara_gate(repo, file, x) for t in outside(c["args"]) for x in listed(t, "middleware"))):
                         return "REQUIRED", _ev("laravel", "auth 미들웨어 그룹 안의 라우트", file, c["line"], repo, c["code"])
         return None
 
@@ -1755,6 +1837,14 @@ def detect_auth(g) -> None:
         g.auth[fid] = explain(fid, e, r)
         for x in e.get("alts") or ():
             x["judged"] = explain(fid, x, x.get("judged") or r)
+    with spared("Livewire 판정"):
+        live_of(g).settle()                                  # Livewire: 컴포넌트를 보여 주는 화면의 판정을 따른다
     for r in g.auth.values():
         cnt[r.get("sub") or r["status"]] += 1
     print(f"[graph] 인증 판정 {dict(cnt)}")
+    from .before import Before
+    g.before = {}
+    with spared("틀이 부르는 함수"):
+        g.before = Before(det).run()
+    if g.before:
+        print(f"[graph] 틀이 부르는 함수 {len(g.before):,}개를 주소와 이었습니다")

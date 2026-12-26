@@ -7,21 +7,30 @@ from pathlib import Path
 out = Path(sys.argv[1])
 F = json.loads((out / "findings.json").read_text(encoding="utf-8"))
 C = json.loads((out / "candidates.json").read_text(encoding="utf-8"))
+
+
+def at(repo: str, file: str) -> tuple:
+    """안쪽 폴더로 나뉜 저장소(grp/앱/안쪽)는 앱 이름과 안쪽부터의 경로로 되돌린다"""
+    p = repo.split("/")
+    p = p[1:] if p[0] == "grp" and len(p) > 1 else p
+    return p[0], "/".join([*p[1:], file])
+
+
 by = defaultdict(list)
 for f in F:
     if f["verdict"] == "SANITIZED":
         continue
     s = f["sink"]
-    by[(s["repo"].split("/")[-1], s["file"])].append(s["cat"])
+    by[at(s["repo"], s["file"])].append(s["cat"])
     for st in (f.get("paths") or [{}])[0].get("steps", []):
         if st.get("file"):
-            by[((st.get("repo") or s["repo"]).split("/")[-1], st["file"])].append(s["cat"])
+            by[at(st.get("repo") or s["repo"], st["file"])].append(s["cat"])
 for c in C:
     if c["type"] == "INJECTION" and (c.get("facts") or {}).get("verdict") == "SANITIZED":
         continue
     if c.get("facts", {}).get("baseline"):
         continue
-    by[(c["repo"].split("/")[-1], c["file"])].append(c["cat"])
+    by[at(c["repo"], c["file"])].append(c["cat"])
 
 D = "app/src/main/java/jakhar/aseem/diva/"
 B = "InsecureBankv2/app/src/main/java/com/android/insecurebankv2/"

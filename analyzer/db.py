@@ -93,6 +93,11 @@ class DB:
             self.con.executescript(SCHEMA)
             self.con.commit()
 
+    def __del__(self):
+        con = self.__dict__.get("con")          # 연결은 자기 문장 캐시와 서로 가리켜서 놓기만 해서는 닫히지 않는다 → 다른 분석을 열어도 앞 폴더가 잠겨 있었다
+        if con:
+            con.close()
+
     # ------------------------------------------------------------ 기록 로그
     def append(self, name: str, rec: dict) -> None:
         stream = STREAMS.get(name, name)

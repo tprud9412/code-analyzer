@@ -63,6 +63,13 @@ def lit(self, n) -> str | None:
     return None
 
 
+class Quiet:
+    """라우터를 따라가지 않는다: 무엇을 물어도 모른다고 답한다"""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+
 class Routers:
     """한 파일의 라우터들. 언어마다 다른 것은 value(식 → 라우터)와 call(부르는 자리)이다"""
 

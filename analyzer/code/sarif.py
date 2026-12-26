@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from ..common import write_json
 
 CWE = {"SQLI": 89, "NOSQLI": 943, "GRAPHQL": 943, "CMDI": 78, "PATH": 22, "LFI": 98, "SSRF": 918, "XSS": 79, "SSTI": 1336, "XXE": 611,
        "DESER": 502, "CODE": 94, "LDAP": 90, "XPATH": 643, "PROTO": 1321, "REDIRECT": 601, "HEADER": 113, "JNDI": 917,
-       "REFLECT": 470, "AUTHZ": 285, "IDOR": 639, "MASS_ASSIGN": 915, "AUTH": 287, "CONFIG": 16, "DOS": 400, "RACE": 362, "ABUSE": 799,
+       "REFLECT": 470, "AUTHZ": 285, "IDOR": 639, "MASS_ASSIGN": 915, "AUTH": 287, "CONFIG": 16, "DOS": 400, "RACE": 362, "ABUSE": 799, "PAY": 345, "CONTRACT": 284, "LLM": 1426, "GUARD": 693,
        "STATE": 841, "STATE_SKIP": 841, "STATE_FLOW": 841, "CLIENT_STATE": 602, "CRYPTO": 327, "TRUST": 501}
 SEV_SCORE = {"critical": 9.5, "high": 8.0, "medium": 5.5, "low": 3.0}
 LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
@@ -44,8 +43,8 @@ def _line_hash(code: str, n: int = 1) -> str:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16] + f":{n}"
 
 
-def _rule(rid: str, cat: str, sev: str, desc: str, prec: str) -> dict:
-    cwe = CWE.get(cat)
+def _rule(rid: str, cat: str, sev: str, desc: str, prec: str, cwe: int | None = None) -> dict:
+    cwe = cwe or CWE.get(cat)
     tags = ["security", cat.lower()] + ([f"external/cwe/cwe-{cwe:03d}"] if cwe else [])
     return {"id": rid, "name": re.sub(r"[^A-Za-z0-9]", "", rid.title()) or rid,
             "shortDescription": {"text": desc[:200] or cat},
@@ -98,7 +97,7 @@ def build_sarif(findings: list[dict], candidates: list[dict] | None = None, verd
         if v and v.get("verdict") == "FALSE_POSITIVE":
             sup.append({"kind": "external", "status": "accepted",
                         "justification": f"{'AI 이중 검증 합의' if v.get('source') == 'llm-consensus' else v.get('source', '')}: {(v.get('reason') or '')[:300]}"})
-        path_sig = "|".join(f"{st.get('repo')}/{st.get('file')}:{st.get('kind')}" for st in steps)
+        path_sig = "|".join(f"{st.get('repo')}/{st.get('file')}:{st.get('kind')}" for st in steps if st.get("kind") != "made")      # 덧붙인 설명이다. 같은 결과의 지문은 그대로 둔다
         props = {
             "x-verdict": f["verdict"], "x-category": f.get("category"), "x-confidence": f.get("confidence"),
             "x-source-confirmed": bool(f.get("source_confirmed")),
@@ -132,12 +131,13 @@ def build_sarif(findings: list[dict], candidates: list[dict] | None = None, verd
     for c in candidates or []:
         if c.get("type") == "INJECTION":
             continue
-        rid = f"{c['type'].lower()}/{c['cat'].lower()}"
+        own = c["type"] in ("PAY", "LLM", "CONTRACT", "GUARD") and (c.get("facts") or {}).get("rule")          # 세부 규칙마다 다른 결함이다
+        rid = f"{c['type'].lower()}/{own or c['cat'].lower()}"
         sev = {"P1": "high", "P2": "medium", "P3": "low"}.get(c.get("priority"), "medium")
         if c.get("facts", {}).get("baseline"):
             continue          # 근거 없는 기본 점검 후보는 SARIF 에 넣지 않음 (노이즈)
         if rid not in rules:
-            rules[rid] = _rule(rid, c["cat"], sev, c.get("title", ""), "low" if c["type"] in ("AUTHZ", "RACE", "STATE_FLOW") else "medium")
+            rules[rid] = _rule(rid, c["cat"], sev, c.get("title", ""), "low" if c["type"] in ("AUTHZ", "RACE", "STATE_FLOW") else "medium", c.get("cwe"))
         v = (verdicts.get(c["key"]) or {}).get("current")
         res = {"ruleId": rid, "level": LEVEL.get(sev, "warning"), "rank": {"P1": 80.0, "P2": 55.0, "P3": 30.0}.get(c.get("priority"), 50.0),
                "message": {"text": (c.get("title", "") + " — " + "; ".join(c.get("flags", [])[:3]))[:1000]},

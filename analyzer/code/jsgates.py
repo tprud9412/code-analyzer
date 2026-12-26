@@ -31,6 +31,7 @@ class JsGates:
     def __init__(self, det):
         self.det, self.g, self.off = det, det.g, det.off
         self.own: set[tuple] = set()                         # (레포, 파일, 줄): 처리 함수 자리에 적은 것이 곧 검사인 줄
+        self.seen: list[tuple] = []                          # 로그인 확인이 아닌 것까지 모두: (레포, 파일, 호출, 건 것들, 자리) (before.py)
 
     # ------------------------------------------------------------ 모으기
     def collect(self, repo: str, fn: dict, c: dict) -> None:
@@ -53,6 +54,7 @@ class JsGates:
             return                                           # 어디에 거는지 풀지 못하면 전체에 걸린 것으로 넓히지 않는다
         there["exact"], there["use"] = c["name"] == "all" and "*" not in pfx, c["name"] == "use"
         there["pfx"] = pfx.rstrip("*")
+        self.seen.append((repo, file, c, mws, there))
         if inl or named:
             ev = _ev("middleware", f"{recv}.{c['name']}({', '.join(m[:40] for m in mws)})", file, c["line"], repo, c["code"])
             if any(re.search(r"(?i)admin\w{0,20}(?:token|key|secret|password|credential)", fulls[x][1]) for x in inl):

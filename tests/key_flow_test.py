@@ -675,6 +675,8 @@ export class OrderController {
   mine(@Body() dto: OrderDto, @Req() req) { return this.orders.mine(dto, req.user.id); }
   @Post('spread')
   spread(@Body() dto: OrderDto, @Req() req) { return this.orders.spread({ ...dto, userId: req.user.id }); }
+  @Post('look')
+  look(@Body() dto: OrderDto, @Req() req) { return this.orders.look({ orderId: dto.orderId, userId: req.user.id }); }
   @Post('prisma')
   prisma(@Body() dto: OrderDto) { return this.orders.viaPrisma(dto); }
   @Post('add')
@@ -706,6 +708,9 @@ export class OrderService {
   }
   async spread(args) {
     return this.repo.update({ id: args.orderId, userId: args.userId }, { memo: args.memo });
+  }
+  async look(args) {
+    return this.repo.findOne({ where: { id: args.orderId, userId: args.userId } });
   }
   async viaPrisma(dto) {
     return this.prisma.order.update({ where: { id: dto.orderId }, data: { memo: dto.memo } });

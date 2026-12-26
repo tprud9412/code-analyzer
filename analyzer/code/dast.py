@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..common import write_json
+from .livewire import FRAME as LIVE, PATH as LIVE_PATH, live_of
 
 SCHEMA = "code-analyzer/dast-targets@1"
 MARK = "dast7x31"                 # 반사 확인용 고유 문자열
@@ -26,7 +27,7 @@ CANARY = "dast-canary.invalid"    # 외부 리다이렉트 확인용 (예약 TLD
 _CWE = {"SQLI": 89, "NOSQLI": 943, "GRAPHQL": 943, "CMDI": 78, "PATH": 22, "LFI": 98, "SSRF": 918, "XSS": 79, "SSTI": 1336,
         "XXE": 611, "DESER": 502, "CODE": 94, "LDAP": 90, "XPATH": 643, "PROTO": 1321, "REDIRECT": 601, "HEADER": 113,
         "JNDI": 917, "REFLECT": 470, "AUTHZ": 285, "IDOR": 639, "MASS_ASSIGN": 915, "AUTH": 287, "DOS": 400, "RACE": 362, "ABUSE": 799,
-        "UPLOAD": 434, "TRUST": 501, "STATE_SKIP": 841}
+        "PAY": 345, "CONTRACT": 284, "LLM": 1426, "GUARD": 693, "UPLOAD": 434, "TRUST": 501, "STATE_SKIP": 841}
 
 _SQL_ERR = (r"(?i)(SQL syntax|mysql_fetch|ORA-\d{5}|PostgreSQL.*ERROR|psycopg2?\.|pg_query|SQLite(3)?::|sqlite3\.|"
             r"OperationalError|ProgrammingError|unrecognized token|syntax error at or near|Unclosed quotation mark|"
@@ -215,8 +216,10 @@ class _Builder:
     # ------------------------------------------------------------ 공통
     def entry_of(self, c) -> str | None:
         """후보가 속한 진입점 fid"""
-        if c.get("type") in ("AUTHZ", "MASS_ASSIGN", "RACE", "ABUSE", "STATE", "STATE_SKIP", "IDOR") and c.get("fid") in self.g.entries:
+        if c.get("type") in ("AUTHZ", "MASS_ASSIGN", "RACE", "ABUSE", "STATE", "STATE_SKIP", "IDOR", "PAY", "LLM", "GUARD") and c.get("fid") in self.g.entries:
             return c["fid"]
+        if (c.get("facts") or {}).get("entry_fid") in self.g.entries:          # 안쪽 함수에서 찾은 것: 거기에 이르는 진입점
+            return c["facts"]["entry_fid"]
         for st in (c.get("facts") or {}).get("path") or []:
             if st.get("kind") == "entry":
                 if st.get("fid") in self.g.entries:
@@ -278,7 +281,7 @@ class _Builder:
         for v in pvars:
             locs.setdefault("path", {}).setdefault(v, _sample(v))
         meth = (e.get("method") or "ANY").upper()
-        if "," in meth or meth in ("ANY", "", "*"):
+        if "," in meth or meth in ("ANY", "ALL", "USE", "", "*"):
             vs = [v.strip() for v in meth.split(",")] if "," in meth else ["GET", "POST"]
             meth = next((v for v in vs if (v in ("POST", "PUT", "PATCH")) == any(k in locs for k in ("form", "json", "file", "body"))), vs[0])
         if "query_or_form" in locs:
@@ -301,7 +304,20 @@ class _Builder:
                         "graphql": {"operation": kw, "field": field, "args": args,
                                     "query_template": kw + " { " + field + ("(" + ", ".join(f'{a}: {{{{{a}}}}}' for a in args) + ")" if args else "") + " }",
                                     "note": "인자 값은 JSON 리터럴로 치환 (문자열이면 \"...\"). 반환이 객체면 선택 집합 { __typename } 추가"}})
+        if e.get("framework") == LIVE:                       # 모든 컴포넌트가 한 주소를 쓴다. 무엇을 부를지는 본문에 적는다
+            part = live_of(self.g).sent(e, self.g.funcs.get(efid) or {}, [i["name"] for i in inputs or [] if i.get("where") == LIVE], _sample)
+            req.update({"method": "POST", "path": LIVE_PATH.rstrip("#"), "query": {}, "form": {}, "content_type": "application/json", "headers": {"X-Livewire": "true"},
+                        "json": {"_token": "{{CSRF}}", "components": [part]},
+                        "livewire": {"component": e["path"][len(LIVE_PATH):].rpartition(".")[0], "action": e["path"].rpartition(".")[2], "page": (self.g.auth.get(efid) or {}).get("page"),
+                                     "note": "보내기 전에 page 를 같은 세션으로 열어, HTML 의 wire:snapshot 값을 {{SNAPSHOT}} 에, data-csrf 값을 {{CSRF}} 에 넣는다. 주소는 HTML 의 data-update-uri 가 우선이다"}})
         return req
+
+    @staticmethod
+    def _spot(req: dict, name: str) -> str:
+        """Livewire 본문에서 이 이름의 값이 놓인 자리: components.0.updates.term · components.0.calls.0.params.0"""
+        part = req["json"]["components"][0]
+        hit = next((k for k in part["updates"] if k == name or k.startswith(name + ".")), None)
+        return f"components.0.updates.{hit}" if hit is not None else ""
 
     def loc_of(self, where, efid):
         """입력 위치 이름 → 요청 위치 (이름 있는 본문 필드는 JS/TS 면 json, 그 외 form)"""
@@ -389,14 +405,14 @@ class _Builder:
             if efid is None:
                 skipped["진입점 없음 (설정/정적 항목)"] += 1
                 continue
-            if (self.g.entries[efid].get("method") or "").upper() in ("EVENT", "MQ", "IPC", "CRON", "CLI", "TASK", "WS"):
-                skipped["HTTP 가 아닌 진입점 (이벤트/큐/IPC/WebSocket)"] += 1
+            if (self.g.entries[efid].get("method") or "").upper() in ("EVENT", "MQ", "IPC", "CRON", "CLI", "TASK", "WS", "MCP", "TOOL", "RPC", "GRPC", "BOT"):
+                skipped["HTTP 가 아닌 진입점 (이벤트/큐/IPC/WebSocket/AI 도구)"] += 1
                 continue
             p = self.profiles.get(efid) or {}
             inputs = (c.get("facts") or {}).get("inputs") or p.get("inputs") or []
             req = self.request_of(efid, inputs)
             lang = self.lang_of(c, efid)
-            t = {"id": c.get("key"), "priority": prio, "category": cat, "type": typ, "cwe": _CWE.get(cat),
+            t = {"id": c.get("key"), "priority": prio, "category": cat, "type": typ, "cwe": c.get("cwe") or _CWE.get(cat),
                  "title": c.get("title"), "confidence": (c.get("facts") or {}).get("confidence") or ("high" if prio == "P1" else "medium"),
                  "exposure": (self.g.exposure.get(efid) or {}).get("status"),
                  "endpoint": {"method": req["method"], "path": req["path"], "framework": self.g.entries[efid].get("framework"),
@@ -416,6 +432,11 @@ class _Builder:
                 if not pts:
                     skipped["주입 지점(외부 입력) 없음"] += 1
                     continue
+                if "livewire" in req:                        # 값이 놓이는 자리까지 적는다
+                    takes = [n for n, _t, _m in live_of(self.g).args(self.g.funcs.get(efid) or {})]
+                    for x in pts:
+                        x.update({"in": "json", "at": self._spot(req, x["name"] or "") or (f"components.0.calls.0.params.{takes.index(x['name'])}" if x["name"] in takes and req["json"]["components"][0]["calls"]
+                                                                                           else "components.0.updates." + next(iter(req["json"]["components"][0]["updates"]), ""))})
                 pl = _payloads(cat, lang, pts[0]["in"], (c.get("facts") or {}).get("rule") or c.get("title") or "")
                 if not pl:
                     skipped[f"페이로드 없는 유형 {cat}"] += 1
@@ -453,7 +474,8 @@ class _Builder:
             else:
                 skipped[f"동적 시험 방법 없음 ({cat})"] += 1
                 continue
-            k = (req["method"], req["path"], cat, json.dumps((t.get("test") or {}).get("injection_points"), sort_keys=True))
+            at = req["path"] + ("#" + req["livewire"]["component"] + "." + req["livewire"]["action"] if "livewire" in req else "")
+            k = (req["method"], at, cat, json.dumps((t.get("test") or {}).get("injection_points"), sort_keys=True))
             if k in seen:
                 skipped["중복 (같은 요청·유형)"] += 1
                 continue
@@ -466,6 +488,7 @@ class _Builder:
             (t.get("test") or {}).get("kind") == "authz" for t in targets) else set()))
         return {"schema": SCHEMA, "generated_at": datetime.now().isoformat(timespec="seconds"),
                 "placeholders": {"{{BASE_URL}}": "대상 서비스 기본 URL (예: https://staging.example.com)",
+                                 "{{SNAPSHOT}} / {{CSRF}}": "Livewire 화면을 연 뒤 HTML 에서 읽는 값 (request.livewire.note)",
                                  "{{OOB_URL}} / {{OOB_HOST}}": "OOB 콜백 수신 주소 (interactsh/Burp Collaborator 등)",
                                  "{{TARGET_PORT}}": "대상 서비스 포트",
                                  "{{account.username}} / {{account.password}}": "로그인할 계정 (DAST 설정에서 채움, 이 파일엔 없음)"},

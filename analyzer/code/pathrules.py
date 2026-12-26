@@ -316,6 +316,20 @@ def texts_of(text: str, key: str) -> list:
     return [x for x in rest.replace('"', "'").split("'")[1::2] if x]
 
 
+def listed(text: str, key: str) -> list:
+    """'middleware' => ['web', Lock::class, 'role:a,b'] · 'middleware' => 'auth' 의 항목들을 적힌 그대로"""
+    i = max(text.find(f"'{key}'"), text.find(f'"{key}"'))
+    rest = text[i + len(key) + 2:].partition("=>")[2].lstrip() if i >= 0 else ""
+    if rest.startswith("array("):
+        rest = rest[5:]
+    return split(rest[1:close(rest, 0)]) if rest[:1] in ("[", "(") else [x.rstrip(")] ") for x in split(rest)[:1]]
+
+
+def outside(args: list) -> list:
+    """라우트 묶음을 만드는 부르기의 인자 가운데 함수가 아닌 것의 글. 함수 본문에 적힌 주소와 미들웨어는 안쪽 묶음의 것이다"""
+    return [a["text"] for a in args if not a["text"].lstrip().removeprefix("static ").lstrip().startswith(("function", "fn"))]
+
+
 def path_match(pattern: str, path: str) -> bool:
     if not pattern:
         return False

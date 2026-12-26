@@ -1,7 +1,7 @@
 """진입점 하나 → 그대로 붙여 넣어 보낼 수 있는 HTTP 요청 원문.
 
 본문 전체를 채운다: DTO 필드(안쪽 객체까지), 프론트가 실제로 보내는 필드, 폼·JSON·파일 형식, 코드가 읽는 헤더와 쿠키, 로그인 방식(쿠키/토큰).
-사람이 바꿀 곳은 정해진 표시뿐이다: {{HOST}} 대상 주소, {{SESSION}} 세션 쿠키 값, {{TOKEN}} 토큰, {{CSRF}} CSRF 토큰.
+사람이 바꿀 곳은 정해진 표시뿐이다: {{HOST}} 대상 주소, {{SESSION}} 세션 쿠키 값, {{TOKEN}} 토큰, {{CSRF}} CSRF 토큰, {{SNAPSHOT}} 화면이 들고 있는 값(Livewire).
 설명은 요청 안에 넣지 않고 notes 로 따로 준다 (요청에 섞이면 그대로 보낼 수 없다).
 """
 from __future__ import annotations
@@ -10,9 +10,10 @@ import json
 import re
 
 from .bound import bound_of
+from .livewire import FRAME as LIVE, PATH as LIVE_PATH, live_of
 from .reqread import wire_header
 
-NOT_HTTP = {"EVENT", "MQ", "IPC", "CRON", "CLI", "TASK", "WS", "MCP", "JOB", "RPC", "GRPC"}
+NOT_HTTP = {"EVENT", "MQ", "IPC", "CRON", "CLI", "TASK", "WS", "MCP", "TOOL", "JOB", "RPC", "GRPC", "BOT"}
 _NO_BODY = {"GET", "HEAD", "DELETE", "OPTIONS"}
 _COOKIE = (("spring", "JSESSIONID"), ("servlet", "JSESSIONID"), ("jsp", "JSESSIONID"), ("struts", "JSESSIONID"), ("jax", "JSESSIONID"), ("django", "sessionid"),
            ("drf", "sessionid"), ("flask", "session"), ("laravel", "laravel_session"), ("php", "PHPSESSID"), ("codeigniter", "ci_session"), ("wordpress", "wordpress_logged_in"),
@@ -200,7 +201,7 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
     from .dast import _norm_path
     e, fn, notes = p["entry"], la.g.funcs.get(fid) or {}, []
     method = (e.get("method") or "GET").upper()
-    if method in NOT_HTTP or (e.get("framework") or "") in ("android", "ios", "cli", "message", "mcp"):
+    if method in NOT_HTTP or (e.get("framework") or "") in ("android", "ios", "cli", "message", "mcp", "llm-tool"):
         return "", ["HTTP 로 부르는 자리가 아니라 붙여 넣을 요청이 없습니다"]
     lang, fw, repo = fn.get("lang") or "", (e.get("framework") or "").lower(), e.get("repo") or fn.get("repo")
     path, _pv = _norm_path((p.get("ext_paths") or [e.get("path") or "/"])[0])
@@ -208,7 +209,7 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
         path = "/" + path
     ins = [i for i in p.get("inputs") or []]
     named = [i for i in ins if not i["whole"] and not i["name"].startswith("(") and not i.get("inside") and i["where"] != "request"]
-    if "," in method or method in ("ANY", "REQUEST", "ALL", "*", ""):
+    if "," in method or method in ("ANY", "REQUEST", "ALL", "USE", "*", ""):
         sends = bool(body or any(i["where"] in ("body", "form", "json", "post", "multipart", "files") or i["whole"] for i in ins))
         vs = [v.strip() for v in method.split(",")] if "," in method else ["GET", "POST"]
         method = next((v for v in vs if (v in ("POST", "PUT", "PATCH")) == sends), vs[0])
@@ -254,7 +255,7 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
             form[n] = v
         else:
             query[n] = v
-    for i in ins:
+    for i in ins if fw != LIVE else ():
         if not i["whole"]:
             continue
         w, v = (i["where"] or "").lower(), None
@@ -309,8 +310,21 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
             files["file"] = "x"
     for v in re.findall(r"\{(\w+)\}", path):          # 코드에서 타입을 못 본 경로 값
         path = path.replace("{" + v + "}", _enc(value(v)))
-    gm = path.partition("#")
-    if gm[1]:
+    gm, page = path.partition("#"), ""
+    if fw == LIVE:                                           # 모든 컴포넌트가 한 주소를 쓴다. 무엇을 부를지는 본문에 적는다
+        by = {i["name"]: i for i in ins}
+        part = live_of(la.g).sent(e, fn, [i["name"] for i in ins if i["where"] == LIVE], lambda n, t: val({**by.get(n, {}), "name": n, "type": t}))
+        part["updates"].update({k: value(k) if v == "..." else v for k, v in (body or {}).items()})
+        page = _norm_path(((p.get("auth") or {}).get("page") or ["", ""])[1])[0] if (p.get("auth") or {}).get("page") else ""
+        for v in re.findall(r"\{(\w+)\}", page):
+            page = page.replace("{" + v + "}", _enc(value(v) if any(w in v.lower() for w in ("slug", "name", "type", "code", "token", "key", "lang", "locale")) else 1))          # {order}: 모델의 번호
+        method, path, fw = "POST", LIVE_PATH.rstrip("#"), "laravel"
+        query, form, files, js = {}, {}, {}, {"_token": "{{CSRF}}", "components": [part]}
+        hdr["X-Livewire"] = "true"
+        notes.append(f"화면({page or '이 컴포넌트가 놓인 화면'})을 열고 아무 버튼이나 눌러 잡힌 /livewire/update 요청에서 updates 와 calls 만 위처럼 바꾸면 됩니다. "
+                     "{{SNAPSHOT}} 은 서버가 서명한 값이라 지어낼 수 없고, {{CSRF}} 는 화면 HTML 의 data-csrf 값입니다")
+        notes.append("Livewire 4 는 주소가 /livewire-<글자 8개>/update 입니다. 화면 HTML 의 data-update-uri 에 적혀 있습니다")
+    elif gm[1]:
         op, _, field = gm[2].partition(".")
         args = "(" + ", ".join(f"{k}: {_gql(v)}" for k, v in gq.items()) + ")" if gq else ""
         method, path = "POST", gm[0] or "/graphql"
@@ -350,12 +364,12 @@ def build(la, fid: str, p: dict, mode: str = "plain", body: dict | None = None, 
         notes.append("로그인이 필요한지 코드에서 확인하지 못했습니다. 세션을 뺀 요청도 보내 보세요")
     if method not in ("GET", "HEAD", "OPTIONS"):
         csrf = "X-CSRFToken" if "django" in fw else (ui.csrf_header(repo) if ui else "")
-        if csrf and not th:
+        if csrf and not th and "{{CSRF}}" not in data:
             hs.append((csrf, "{{CSRF}}"))
             if "django" in fw:
                 cookies["csrftoken"] = "{{CSRF}}"
             notes.append("CSRF 토큰이 필요합니다. 같은 세션으로 연 화면에서 값을 가져와 {{CSRF}} 에 넣으세요")
-        hs += [("Origin", "https://{{HOST}}"), ("Referer", "https://{{HOST}}/")]
+        hs += [("Origin", "https://{{HOST}}"), ("Referer", "https://{{HOST}}" + (page or "/"))]
     have = {k.lower() for k, _ in hs} | {"content-length", "cookie", "host", "connection"}
     for k, v in [*head.items(), *((k, v) for k, v in hdr.items() if v and v != "Bearer ")]:
         if k.lower() not in have:

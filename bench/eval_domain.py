@@ -23,14 +23,29 @@ E.CVE_RE = re.compile(f"({ID})")
 IN_REPO = re.compile(ID + r"/(.*)$")
 # 어떤 유형에든 인정하지 않는 것: 진입점 전수 목록(baseline)은 원래 채점기가 strict 에서 뺀다
 E.AC_INJ_CATS = set(E.AC_INJ_CATS) | {"LOG", "UPLOAD", "MASS_ASSIGN", "JNDI", "PAY", "CRYPTO", "SECRET", "PROMPT"}
-MORE = {"ABUSE", "RACE"}                                       # 후보 유형이 곧 범주인 것
+MORE = {"ABUSE", "RACE", "PAY", "LLM", "CONTRACT", "GUARD"}             # 후보 유형이 곧 범주인 것
 E.REL = {**E.REL,
-         "A": {"AUTH", "TRUST", "AC", "CONFIG", "ABUSE", "PAY", "CRYPTO"},
-         "P": {"AC", "AUTH", "TRUST", "RACE", "ABUSE", "MASS_ASSIGN", "PAY", "CRYPTO", "CONFIG", "PROTO", "CMDI", "CODE", "DOS"},
-         "R": {"SECRET", "LOG", "CONFIG", "AC", "AUTH", "TRUST"},
+         "A": {"AUTH", "TRUST", "AC", "CONFIG", "ABUSE", "PAY", "CRYPTO", "LLM", "CONTRACT", "GUARD"},
+         "P": {"AC", "AUTH", "TRUST", "RACE", "ABUSE", "MASS_ASSIGN", "PAY", "CRYPTO", "CONFIG", "PROTO", "CMDI", "CODE", "DOS", "LLM", "CONTRACT", "GUARD"},
+         "R": {"SECRET", "LOG", "CONFIG", "AC", "AUTH", "TRUST", "LLM"},
          "S": {"DOS", "ABUSE", "MEMORY"},
-         "Q": {"CRYPTO", "AUTH", "TRUST", "CONFIG"},
-         "D": E.REL["D"] | {"UPLOAD"}, "H": E.REL["H"] | {"SQLI", "PROMPT"}, "R2": set()}
+         "Q": {"CRYPTO", "AUTH", "TRUST", "CONFIG", "PAY", "CONTRACT"},
+         "D": E.REL["D"] | {"UPLOAD"}, "H": E.REL["H"] | {"SQLI", "PROMPT", "LLM", "GUARD"}, "R2": set()}
+_load = E.load_json
+
+
+def load_json(p, default=None):
+    """고치기 전 판에 고친 파일이 하나도 없는 권고(새 파일만 더한 뒤처리)는 맞힐 수 없으므로 뺀다"""
+    got = _load(p, default)
+    if Path(p).name != "truth.json" or not isinstance(got, list):
+        return got
+    out = [t for t in got if any(f.get("pre_exists", True) for f in t["files"])]
+    if len(out) < len(got):
+        print(f"고치기 전 판에 고친 파일이 없어 뺀 것 {len(got) - len(out)}건: {', '.join(t['cve'] for t in got if t not in out)}")
+    return out
+
+
+E.load_json = load_json
 _items = E3._items_with_templates
 
 
@@ -51,7 +66,9 @@ def items(out_dir):
             continue
         ent = c.get("entry") or {}
         lines = {int(c.get("line") or 0)} | ({int(ent["line"])} if ent.get("line") and E.norm(ent.get("file", "")) == E.norm(c.get("file", "")) else set())
-        it = {"src": "candidate", "type": c["type"], "sub": f"{c['type']}:{c['cat']}", "kcat": c["type"] if c["type"] in MORE else c["cat"], "cve": cve,
+        # 폴더 이름의 앞글자만 보는 확인(guard/edge, CWE-22)은 경로 이탈로 센다
+        kcat = "PATH" if c["type"] == "GUARD" and c.get("cwe") == 22 else c["type"] if c["type"] in MORE else c["cat"]
+        it = {"src": "candidate", "type": c["type"], "sub": f"{c['type']}:{c['cat']}", "kcat": kcat, "cve": cve,
               "file": strip_prefix(c.get("repo", ""), c.get("file", "")), "lines": sorted(x for x in lines if x > 0), "fn": c.get("fn") or "",
               "priority": c.get("priority"), "baseline": False, "route": "", "flags": (c.get("flags") or [])[:4]}
         k = (it["cve"], it["file"], tuple(it["lines"]), it["kcat"])

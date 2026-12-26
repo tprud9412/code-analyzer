@@ -49,7 +49,10 @@ LOW_CASES = [
     ({"type": "AUTHZ", "facts": {}, "flags": ["인증 미확인 상태로 데이터 변경까지 도달", "같은 클래스의 다른 진입점(GET /a)에는 권한 검사가 있음"]}, False),
     ({"type": "AUTHZ", "facts": {}, "flags": ["식별자 입력이 데이터 접근까지 가는데 로그인 사용자 사용/비교가 보이지 않음 (IDOR 의심)"]}, False),
     ({"type": "AUTHZ", "facts": {}, "flags": []}, False),
-    ({"type": "MASS_ASSIGN", "facts": {}, "flags": []}, False),
+    ({"type": "MASS_ASSIGN", "facts": {}, "flags": []}, True),
+    ({"type": "MASS_ASSIGN", "facts": {}, "flags": ["민감해 보이는 필드를 받을 수 있음: status"]}, True),
+    ({"type": "MASS_ASSIGN", "facts": {}, "flags": ["민감해 보이는 필드를 받을 수 있음 (프론트는 안 보냄): role"]}, False),
+    ({"type": "MASS_ASSIGN", "facts": {}, "flags": ["요청 객체 전체가 저장/복사 호출로 전달됨: save"]}, False),
     # 이름부터 명령인 매개변수를 실행하는 호출자 없는 함수: 그 함수의 용도 (뒤로). 다른 이름·호출자 있는 경우·경로 sink 는 대기열에 남는다
     ({"type": "INJECTION", "cat": "CMDI", "facts": {"sev": "critical", "verdict": "NO_CALLER", "path": [{"flow": "파라미터 cmd(#0)"}]}}, True),
     ({"type": "INJECTION", "cat": "CMDI", "facts": {"sev": "critical", "verdict": "NO_CALLER", "path": [{"flow": "파라미터 shellCommand(#1) / 경유: c(L3)"}]}}, True),

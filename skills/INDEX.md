@@ -2,30 +2,34 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 22개 · 인증 안내 14개 스택 · 섹션 238개
+유형 26개 · 인증 안내 14개 스택 · 섹션 280개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
 | [남용 · 횟수 제한 · 혜택 중복](types/abuse.md) | ABUSE | 4 |
-| [AI 에이전트 · MCP 도구 서버](types/agent.md) | AGENT | 6 |
+| [AI 챗봇 · 에이전트 · MCP 도구 서버](types/agent.md) | AGENT, LLM | 14 |
 | [개발자 가정 (코드가 참이라고 믿고 쓰는 것)](types/assume.md) | ASSUME | 9 |
 | [인증 (신원 확인 · 세션 · 토큰 · 서명)](types/authn.md) | AUTH, TRUST, CONFIG | 5 |
-| [인가 (권한·소유자 확인)](types/authz.md) | AUTHZ, AUTH, IDOR, MASS_ASSIGN | 5 |
+| [인가 (권한·소유자 확인)](types/authz.md) | AUTHZ, AUTH, IDOR, MASS_ASSIGN | 6 |
 | [명령 주입](types/cmdi.md) | CMDI | 4 |
 | [코드 실행 (eval · 템플릿 · 리플렉션 · JNDI)](types/code.md) | CODE, SSTI, REFLECT, JNDI | 4 |
 | [보안 설정 (CSRF · CORS · TLS · 디버그 · 비밀값)](types/config.md) | CONFIG, LOG | 5 |
+| [스마트 컨트랙트 (Solidity)](types/contract.md) | CONTRACT | 8 |
 | [암호 사용](types/crypto.md) | CONFIG, AUTH | 5 |
 | [역직렬화](types/deser.md) | DESER | 4 |
 | [서비스 거부 (자원 고갈)](types/dos.md) | DOS, REDOS | 4 |
+| [지나갈 수 있는 확인](types/guard.md) | GUARD | 8 |
 | [업무 로직 · 프로토타입 오염 · 정보 노출](types/logic.md) | LOGIC, PROTO, INFO, GRAPHQL | 5 |
 | [메모리 안전 (C/C++)](types/memory.md) | MEMORY, FORMAT | 5 |
 | [셸 스크립트 · 바이너리 · 빌드 산출물](types/native.md) | CMDI, CONFIG, MEMORY | 5 |
 | [경로 조작 · 파일 접근](types/path.md) | PATH, LFI, UPLOAD | 5 |
-| [경쟁 조건 · 동시성](types/race.md) | RACE | 3 |
+| [결제 · 잔액 · 환불](types/pay.md) | PAY | 7 |
+| [경쟁 조건 · 동시성](types/race.md) | RACE | 7 |
 | [리다이렉트 · 응답 헤더 조작](types/redirect.md) | REDIRECT, HEADER | 4 |
 | [SQL · 질의 주입](types/sqli.md) | SQLI, NOSQLI, GRAPHQL, LDAP, XPATH | 5 |
 | [SSRF (서버가 대신 보내는 요청)](types/ssrf.md) | SSRF, REQ_PATH | 5 |
 | [검증 로직 결함 (방어가 있긴 한데 틀린 경우)](types/validation.md) | VALIDATION | 9 |
+| [지갑 · 서명 로그인 · 입출금](types/wallet.md) | PAY | 5 |
 | [XSS (출력 시 스크립트 주입)](types/xss.md) | XSS, TEMPLATE | 5 |
 | [XML 외부 엔티티 (XXE)](types/xxe.md) | XXE | 3 |
 
@@ -38,7 +42,7 @@
 - `abuse.duplicate-benefit` — 쿠폰·이벤트·포인트를 동시 요청으로 여러 번 받는다  (types/abuse.md:24)
 - `abuse.unlimited-use` — 쿠폰·코드를 사용 처리 없이 적용한다  (types/abuse.md:33)
 
-## AI 에이전트 · MCP 도구 서버
+## AI 챗봇 · 에이전트 · MCP 도구 서버
 
 도구의 인자는 모델이 채운다. 모델은 자기가 읽은 문서·웹 페이지·이슈·파일에 든 지시를 따를 수 있으므로 도구 인자는 **외부 입력**이다. 공개된 MCP 서버 취약점의 절반이 명령 주입, 그다음이 경로 조작·인증 없는 접근·DNS 리바인딩·SSRF 다(53건 집계: 27·9·6·4·3). 넷 중 셋은 도구를 부를 때, 나머지는 등록·시작할 때 터진다.
 
@@ -48,6 +52,14 @@
 - `agent.transport` — 네트워크로 여는 도구 서버의 인증·출처 확인  (types/agent.md:33)
 - `agent.generated-output` — 읽어 온 값으로 코드·설정·프롬프트를 만든다  (types/agent.md:42)
 - `agent.implicit-trust` — 확인 없이 설치·실행·승인한다  (types/agent.md:51)
+- `agent.confirm` — 사람이 확인했다는 표시를 AI 가 스스로 채운다  (types/agent.md:60)
+- `agent.answer-sink` — 모델의 답을 코드·명령·SQL·화면에 그대로 쓴다  (types/agent.md:69)
+- `agent.key-exposure` — 서버가 가진 모델 열쇠가 밖으로 나간다  (types/agent.md:78)
+- `agent.sandbox` — 코드를 가두는 곳에서 빠져나갈 수 있다  (types/agent.md:87)
+- `agent.roles` — 대화 기록·지시문을 보내는 쪽이 정한다  (types/agent.md:96)
+- `agent.data-scope` — 남의 대화·문서·기억을 읽는다  (types/agent.md:105)
+- `agent.url-prompt` — 주소에 적힌 문장을 화면이 스스로 보낸다  (types/agent.md:114)
+- `agent.cost` — 돈이 드는 모델 호출을 아무나 계속 부른다  (types/agent.md:123)
 
 ## 개발자 가정 (코드가 참이라고 믿고 쓰는 것)
 
@@ -81,7 +93,8 @@
 - `authz.idor` — 식별자만으로 남의 데이터에 접근한다  (types/authz.md:15)
 - `authz.mass-assignment` — 요청 객체를 통째로 저장한다  (types/authz.md:24)
 - `authz.scope-confusion` — 확인한 범위와 실행한 범위가 다르다  (types/authz.md:33)
-- `authz.state-bypass` — 단계·상태 확인을 건너뛴다  (types/authz.md:42)
+- `authz.body-ref` — 본문에 적은 다른 자료의 번호를 확인하지 않는다  (types/authz.md:42)
+- `authz.state-bypass` — 단계·상태 확인을 건너뛴다  (types/authz.md:51)
 
 ## 명령 주입
 
@@ -111,6 +124,19 @@
 - `config.secrets` — 비밀값이 코드·로그·응답에 있다  (types/config.md:33)
 - `config.debug-exposure` — 개발·관리 기능이 열려 있다  (types/config.md:42)
 
+## 스마트 컨트랙트 (Solidity)
+
+배포한 계약은 누구나 어떤 순서·어떤 값으로든 부를 수 있고 고칠 수 없다. 외부에서 부를 수 있는 함수마다 누가
+
+- `contract.access` — 아무나 주인 노릇을 한다  (types/contract.md:6)
+- `contract.reenter` — 보낸 뒤에 기록을 고친다 (재진입)  (types/contract.md:15)
+- `contract.signature` — 서명을 다시 쓰거나 빈 값으로 지나간다  (types/contract.md:24)
+- `contract.price` — 값·난수·몫을 그 자리에서 움직일 수 있다  (types/contract.md:33)
+- `contract.arith` — 셈이 넘치거나, 한 번 받은 돈을 여러 번 센다  (types/contract.md:42)
+- `contract.stuck` — 누군가 거절하면 모두가 멈춘다  (types/contract.md:51)
+- `contract.visible` — 체인에 올린 것은 누구나 본다  (types/contract.md:60)
+- `contract.slots` — 이름이 아니라 자리에 적힌다  (types/contract.md:69)
+
 ## 암호 사용
 
 알고리즘 이름보다 "무엇을 지키려고 쓰는가" 가 중요하다. 같은 MD5 호출도 용도에 따라 취약점이기도 하고 아니기도 하다.
@@ -138,6 +164,19 @@
 - `dos.unbounded-size` — 크기·개수·깊이에 상한이 없다  (types/dos.md:15)
 - `dos.decompression` — 압축 해제 결과가 폭증한다  (types/dos.md:24)
 - `dos.algorithmic` — 최악 입력에서 느려지는 처리  (types/dos.md:33)
+
+## 지나갈 수 있는 확인
+
+막는 코드는 있다. 그런데 보내는 쪽이 적는 값으로 가리거나, 모르는 경우를 통과로 치거나, 기본으로 꺼져 있어서 그냥 지나간다.
+
+- `guard.host` — 이 컴퓨터에서 온 요청인지를 Host 로 가린다  (types/guard.md:6)
+- `guard.source-ip` — 접속 주소를 보내는 쪽이 적는 머리글에서 읽는다  (types/guard.md:15)
+- `guard.fail-open` — 모르거나 꺼져 있으면 지나간다  (types/guard.md:24)
+- `guard.command-list` — 허용한 프로그램이 다른 명령을 돌린다  (types/guard.md:33)
+- `guard.logged-in-only` — 로그인했을 때만 주인인지 본다  (types/guard.md:42)
+- `guard.stale-access` — 한 번 내준 접근이 계속 통한다  (types/guard.md:51)
+- `guard.folder-prefix` — 정한 폴더 안인지를 앞글자만으로 가린다  (types/guard.md:60)
+- `guard.fetched-binary` — 받아 온 실행 파일이 바뀌었는지 보지 않는다  (types/guard.md:69)
 
 ## 업무 로직 · 프로토타입 오염 · 정보 노출
 
@@ -179,13 +218,29 @@
 - `path.upload` — 업로드된 파일의 이름·종류·위치  (types/path.md:33)
 - `path.include` — 포함·불러오기 경로를 외부가 정한다  (types/path.md:42)
 
+## 결제 · 잔액 · 환불
+
+돈을 받지 않았는데 받은 것으로 치거나, 적은 돈으로 큰 것을 주거나, 한 번 받은 돈을 여러 번 쳐 준다. 위험한 함수 호출이 없어 주입 규칙에는 걸리지 않는다.
+
+- `pay.unverified` — 결제 결과를 확인하지 않고 완료로 처리한다  (types/pay.md:6)
+- `pay.binding` — 다른 결제 건이나 다른 금액을 이 주문에 붙인다  (types/pay.md:15)
+- `pay.replay` — 같은 결제를 여러 번 쳐 준다  (types/pay.md:24)
+- `pay.amount` — 낼 돈·받을 돈을 요청이 정한다  (types/pay.md:33)
+- `pay.overflow` — 수량을 아주 크게 보내면 금액이 넘쳐 음수가 된다  (types/pay.md:42)
+- `pay.refund` — 낸 돈보다 많이, 남의 결제를, 또는 여러 번 환불한다  (types/pay.md:51)
+- `pay.self-transfer` — 나에게 보내면 잔액이 늘어난다  (types/pay.md:60)
+
 ## 경쟁 조건 · 동시성
 
-확인과 실행 사이에 상태가 바뀐다. 정적 분석은 "잠금이 안 보인다" 까지만 말할 수 있어 건수가 많고 정확도가 낮다 — 돈·수량·1회용 자원에만 집중한다.
+확인과 실행 사이에 다른 요청이 끼어든다. 같은 요청 여러 개를 한꺼번에 보내 잔액보다 많이 쓰고, 쿠폰·환불·보상을 여러 번 받는다. 돈·혜택·수량·한 번만 되어야 하는 일은 확인하는 줄과 바꾸는 줄을 짝지어 찾고, 그 밖의 값은 참고 목록에만 남긴다.
 
-- `race.check-then-act` — 확인하고 나서 쓴다 (한도·잔액·재고·1회용)  (types/race.md:6)
-- `race.file-toctou` — 파일 상태 확인과 사용 사이  (types/race.md:15)
-- `race.async-state` — 비동기 처리 중 공유 상태가 바뀐다  (types/race.md:24)
+- `race.check-then-act` — 남은 값을 확인하고 나서 따로 바꾼다 (잔액·재고·한도)  (types/race.md:6)
+- `race.once` — 이미 있는지 확인하고 나서 새로 적거나 준다 (한 번만 되는 일)  (types/race.md:15)
+- `race.state` — 상태를 확인하고 나서 처리한다 (환불·취소·1회용 토큰)  (types/race.md:24)
+- `race.lost-update` — 읽은 값에서 빼서 그대로 적는다  (types/race.md:33)
+- `race.give-first` — 먼저 주고 나중에 뺀다  (types/race.md:42)
+- `race.file-toctou` — 파일 상태 확인과 사용 사이  (types/race.md:51)
+- `race.async-state` — 비동기 처리 중 공유 상태가 바뀐다  (types/race.md:60)
 
 ## 리다이렉트 · 응답 헤더 조작
 
@@ -229,6 +284,16 @@
 - `validation.incomplete-fix` — 이전 패치가 한 군데만 고쳤다  (types/validation.md:62)
 - `validation.type-confusion` — 타입·형태를 가정한다  (types/validation.md:71)
 - `validation.partial-coverage` — 일부 필드·경로·메서드만 검사한다  (types/validation.md:80)
+
+## 지갑 · 서명 로그인 · 입출금
+
+체인 위의 일은 되돌릴 수 없다. 열쇠가 새거나, 서명을 잘못 확인하거나, 남의 거래를 입금으로 치면 자산이 바로 나간다. 서버가 체인·지갑과 만나는 자리를 본다.
+
+- `wallet.sign-login` — 지갑 주소나 서명을 제대로 확인하지 않고 로그인시킨다  (types/wallet.md:6)
+- `wallet.deposit` — 거래 번호만 보고 입금으로 친다  (types/wallet.md:15)
+- `wallet.key` — 개인키·복구 구문을 약하게 만들거나 흘린다  (types/wallet.md:24)
+- `wallet.oracle` — 요청이 정한 내용에 서버의 지갑이 서명하거나 보낸다  (types/wallet.md:33)
+- `wallet.slippage` — 바꿀 때 받을 최소 수량을 정하지 않는다  (types/wallet.md:42)
 
 ## XSS (출력 시 스크립트 주입)
 
@@ -326,17 +391,18 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `php.laravel-except` — 컨트롤러 생성자의 only / except  (gates/php.md:14)
 - `php.laravel-policy` — 폼 요청과 정책이 정말 확인하나  (gates/php.md:20)
 - `php.laravel-nested` — 주소에 모델이 둘이면 서로의 것인지 따로 확인해야 한다  (gates/php.md:26)
-- `php.symfony` — access_control 은 처음 맞는 줄 하나만 본다  (gates/php.md:32)
-- `php.events` — 이벤트에 걸어 둔 공통 확인은 언제 도는가  (gates/php.md:38)
-- `php.mvc-list` — Yii2 의 AccessControl, CakePHP 의 allowUnauthenticated  (gates/php.md:44)
-- `php.codeigniter` — 자동 라우팅으로 필터를 비켜 간다  (gates/php.md:50)
-- `php.ci-hooks` — CodeIgniter 3 의 훅은 켜야 돈다  (gates/php.md:56)
-- `php.htaccess` — .htaccess 로 막은 폴더는 nginx 에서 열린다  (gates/php.md:62)
-- `php.self-path` — 지금 페이지가 어디인지를 주소의 글자로 정한다  (gates/php.md:68)
-- `php.no-exit` — header('Location') 뒤에도 코드는 계속 돈다  (gates/php.md:74)
-- `php.include` — 확인 파일을 부르지 않은 페이지  (gates/php.md:80)
-- `php.wp-hook` — WordPress 훅마다 부를 수 있는 사람이 다르다  (gates/php.md:86)
-- `php.wp-rest` — REST 라우트의 permission_callback  (gates/php.md:92)
+- `php.livewire` — Livewire 는 버튼이 없는 메서드도 부를 수 있다  (gates/php.md:32)
+- `php.symfony` — access_control 은 처음 맞는 줄 하나만 본다  (gates/php.md:38)
+- `php.events` — 이벤트에 걸어 둔 공통 확인은 언제 도는가  (gates/php.md:44)
+- `php.mvc-list` — Yii2 의 AccessControl, CakePHP 의 allowUnauthenticated  (gates/php.md:50)
+- `php.codeigniter` — 자동 라우팅으로 필터를 비켜 간다  (gates/php.md:56)
+- `php.ci-hooks` — CodeIgniter 3 의 훅은 켜야 돈다  (gates/php.md:62)
+- `php.htaccess` — .htaccess 로 막은 폴더는 nginx 에서 열린다  (gates/php.md:68)
+- `php.self-path` — 지금 페이지가 어디인지를 주소의 글자로 정한다  (gates/php.md:74)
+- `php.no-exit` — header('Location') 뒤에도 코드는 계속 돈다  (gates/php.md:80)
+- `php.include` — 확인 파일을 부르지 않은 페이지  (gates/php.md:86)
+- `php.wp-hook` — WordPress 훅마다 부를 수 있는 사람이 다르다  (gates/php.md:92)
+- `php.wp-rest` — REST 라우트의 permission_callback  (gates/php.md:98)
 
 ## nginx · Apache 앞단
 

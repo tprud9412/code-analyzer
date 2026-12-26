@@ -45,6 +45,7 @@ class Everywhere:
     def __init__(self, det):
         self.det, self.g, self.off = det, det.g, det.off
         self.of = defaultdict(list)                          # 레포 → 모은 것들
+        self.any = defaultdict(list)                         # 레포 → 로그인 확인이 아닌 것까지 모두 (before.py)
         self.micro = Micro(self.g)
 
     # ------------------------------------------------------------ 담기
@@ -57,6 +58,7 @@ class Everywhere:
         for f in fns if mode else ():
             ps.modes[f["id"]] = mode
         one = {"ev": _ev("app-gate", f"{said}", file, line, repo, code[:160]), "fns": fns, "fws": fws, "idle": None, "sure": False, "trail": None, "inc": None, "exc": (), "rx": None, "when": None, "root": None, "group": "", **more}
+        self.any[repo].append(one)
         n = name or fns[0].get("cls") or fns[0]["name"]
         one["sure"] = any(off.guarding(f) for f in fns)
         if not one["sure"]:
@@ -241,7 +243,7 @@ class Everywhere:
         while up["kind"] != "file" and up["id"] not in seen:  # builder.UseStaff() 안에 적은 것 · UseWhen(조건, b => b.UseMiddleware<X>())
             seen.add(up["id"])
             if up["kind"] == "anon":
-                box = next((x for x in g.calls_in_repo(repo) if x["name"] in ("UseWhen", "MapWhen", "Map") and x["line"] <= up["line"] and g.funcs[x["caller"]]["file"] == file and up["line"] <= x["line"] + sum(a["text"].count("\n") for a in x["args"]) + 1 and x["args"]), None)
+                box = next((x for x in g.calls_in_file(repo, file) if x["name"] in ("UseWhen", "MapWhen", "Map") and x["line"] <= up["line"] and up["line"] <= x["line"] + sum(a["text"].count("\n") for a in x["args"]) + 1 and x["args"]), None)
                 if box is None:
                     break
                 if box["name"] == "Map" and box["args"][0]["literal"]:

@@ -38,8 +38,8 @@ class Micro:
         """이 부르기를 감싼 path("…", () -> { … }) 들의 앞 주소"""
         k = (repo, file)
         if k not in self._groups:
-            self._groups[k] = sorted(((*map(int, c["cid"].split(":")), _lit(c["args"][0]["text"])) for c in self.g.calls_in_repo(repo)
-                                      if c["name"] == "path" and len(c["args"]) == 2 and c["args"][0]["literal"] and c.get("cid") and self.g.funcs[c["caller"]]["file"] == file), key=lambda x: (x[0], -x[1]))
+            self._groups[k] = sorted(((*map(int, c["cid"].split(":")), _lit(c["args"][0]["text"])) for c in self.g.calls_in_file(repo, file)
+                                      if c["name"] == "path" and len(c["args"]) == 2 and c["args"][0]["literal"] and c.get("cid")), key=lambda x: (x[0], -x[1]))
         a = int(cid.split(":")[0]) if cid else -1
         out = ""
         for s, e, p in self._groups[k]:

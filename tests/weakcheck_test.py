@@ -31,8 +31,6 @@ CASES = [
     ("비밀값 없음 → 통과", "php", "if (!$webhookSecret) {\n    return json_decode($body);\n}", "unset-secret-skips-verify"),
     ("비밀값 없음 → 거부", "php", "if (!$webhookSecret) {\n    throw new Exception('x');\n}\nreturn json_decode($body);", None),
     ("비밀값 없음 → False", "python", "if not secret:\n    return False\nreturn json.loads(body)", None),
-    ("MCP HTTP", "js", "const t = new StreamableHTTPServerTransport({});\napp.listen(port);", "mcp-http-no-origin-check"),
-    ("MCP HTTP + allowedHosts", "js", "const t = new StreamableHTTPServerTransport({ allowedHosts: h });\napp.listen(port);", None),
     ("자료로 import", "python", 'name = data["module"]\nm = importlib.import_module(name)\nreturn getattr(m, "f")', "py-import-from-data"),
     ("허용 목록 뒤 import", "python", 'name = data["module"]\nif name not in ALLOWED:\n    raise ValueError\nm = importlib.import_module(name)\nreturn getattr(m, "f")', None),
     ("kubeconfig", "go", "cfg, err := clientcmd.RESTConfigFromKubeConfig(data)", "kubeconfig-exec-provider"),

@@ -8,10 +8,11 @@ from __future__ import annotations
 import re
 
 from ..common import to_utf8
+from . import bangs
 from . import sinks as S
 from .abuse import words_of
 from .address import ANY, FREE, MANY, NOWHERE, Lit, Route, Rx, next_rx
-from .anon import _CALL, _DEFINE, _NAME, _DENIES, _HANDS, _LAMBDA, _SIGNED, _is_me, ASKING, BLANK, EMPTY, FAKE, FALL, FULL, GO, HAND, LOST, MADE, NO, SKIP, STOP, TASK, THROW, YES, Marks, Pair, Run, blend, node, text, truth
+from .anon import _CALL, _DEFINE, _NAME, _DENIES, _HANDS, _LAMBDA, _SIGNED, _is_me, ASKING, BLANK, EMPTY, FAKE, FALL, FULL, GO, HAND, LOST, MADE, NO, SKIP, STOP, TASK, THROW, YES, Marks, Pair, Run, blend, builds, node, text, truth
 from .consts import Consts
 from .handlers import Handlers
 from .imported import FOLLOW, JS, family, required
@@ -30,6 +31,7 @@ _FIRM = frozenset(("require", "requires", "required", "ensure", "ensures", "must
                    "enforce", "assert", "is", "has", "can", "restrict", "deny", "allow"))
 _FIRM_END = frozenset(("auth", "jwt", "sso", "guard", "filter", "interceptor", "middleware", "handler", "hook", "required", "only", "check", "checker", "validator", "verifier", "verification", "validation", "authenticated", "authorized", "authentication",
                        "authorization", "authenticator", "authorizer", "login", "session", "token", "protect", "protected", "access", "permission", "permissions", "permitted", "admin", "role", "roles", "gate", "mw", "attribute", "advice", "aspect"))
+_KIND = frozenset(("filter", "interceptor", "middleware", "handler", "hook", "mw", "attribute", "advice", "aspect"))
 # 라이브러리의 로그인 확인을 '없어도 지나가게' 바꾸는 옵션
 _LOOSE = ("credentialsRequired:false", "passthrough:true", "mode:'try'", 'mode:"try"', "optional:true", "required:false", "optional=True")
 _LOADS = ("frombase64", "readvalue", "readobject", "fromjson", "deserial", "unserial", "parseobject", "unmarshal", "readtree", "tobean", "yaml", "loads", "unpickl", "json_decode")
@@ -67,7 +69,7 @@ _FINDS = ("find", "get", "load", "fetch", "select", "query", "search", "lookup",
 _HASHES = frozenset(("hash", "hmac", "digest", "hexdigest", "md5", "sha1", "sha256", "sha512", "sign", "signature", "checksum", "mac"))
 _CRYPTO = ("crypto", "hmac", "hashlib", "createhash", "messagedigest", "mac.getinstance", "sha256", "sha512", "bcrypt", "argon2")
 _ENDS = frozenset(("all", "first", "one", "last", "get", "find", "count", "exists", "single", "scalar", "scalars", "list", "tolist", "toarray", "exec", "execute", "fetch", "fetchall", "fetchone", "paginate", "pluck", "one_or_none", "firstordefault",
-                   "singleordefault", "getresultlist", "getsingleresult", "values", "iterator", "stream"))          # 만들던 조회를 실제로 묻는 말
+                   "singleordefault", "getresultlist", "getsingleresult", "values", "iterator", "stream", "get_or_404", "first_or_404", "one_or_404", "firstorfail", "findorfail"))          # 만들던 조회를 실제로 묻는 말
 _WRITES = ("save", "update", "upsert", "insert", "delete", "remove", "destroy", "create", "add", "send", "write", "upload", "store", "put", "patch", "post", "pay", "transfer", "register", "approve", "cancel", "publish", "unlink", "charge", "refund")
 _HEAVY = tuple("""save update upsert insert delete remove destroy create add find select query exec send fetch load read write upload download store put patch post pay order transfer register approve cancel publish move copy unlink mkdir open
 import export charge refund grant revoke reset change mysql pg_ sqlite_ oci_ odbc_ file_get file_put curl_exec getall getlist getone getby get_all get_list get_one get_by list search count_by countby aggregate run call invoke process handle apply submit""".split())
@@ -89,11 +91,30 @@ class Spared(tuple):
     """먼저 도는 함수가 이 주소는 그냥 보낸다 → (빼 두었다, 맞은 글)"""
 
 
+ANYWHERE = "*"                                               # 주소를 읽지 않고 나온 답이 놓이는 자리: 모든 주소가 같이 쓴다
+_BUSY = (None, FALL | STOP | THROW, False, None)             # 돌려 보는 중에 다시 불렸다 (서로 부르는 함수)
+
+
+class _Read:
+    """요청의 주소(address.Here). 무엇이든 꺼내 보면 box.read 가 는다"""
+    __slots__ = ("at", "box")
+
+    def __init__(self, at, box):
+        self.at, self.box = at, box
+
+    def __getattr__(self, k):
+        self.box.read += 1
+        return getattr(self.at, k)
+
+
 class Passes:
     def __init__(self, g, sv):
         self.born, self._blind = {}, {}
+        self.read = 0                                        # 지금 판정하는 기능의 주소를 꺼내 본 횟수
         self.verb, self.verbs = "", {}                       # 지금 판정하는 기능의 요청 방식 · 요청 방식을 보는 함수인가
         self.here, self.places = None, {}                    # 지금 판정하는 기능의 주소(address.Here) · 주소를 보는 함수인가
+        self.socks = {f for e in g.entries.values() for f in e.get("opened") or ()}             # 웹소켓 연결을 맺을 때 도는 함수들
+        self._greets = {}
         self.modes = {}                                      # 함수 → 어떻게 도는가를 틀이 정해 둔 것 (everywhere.py)
         self.drops: dict[tuple, list] = {}                   # (레포, 파일, 미들웨어) → 건너뛰는 조건으로 준 함수들
         self.twists: dict[tuple, list] = {}                  # 검사들 → [넣어 본 기능 수, 통한 방법들]
@@ -226,7 +247,9 @@ class Passes:
         """막겠다고 말하는 이름인가 (optionalAuth · loadUser 는 아니다). 앱 전체에 건 것이면 더 분명해야 한다: requireLogin · LoginFilter 는 그렇고 jwtChallenges · updateAuthenticatedUsers 는 아니다"""
         n = name.rsplit(".", 1)[-1]
         ws = S.words_in(n) or [""]
-        return not _SOFT.search(n) and (not everywhere or ws[0] in _FIRM or ws[-1] in _FIRM_END)
+        while len(ws) > 1 and ws[-1] in _KIND:               # ImpersonateMiddleware · LocaleFilter: 어디에 거는지를 말할 뿐이다
+            ws = ws[:-1]
+        return not _SOFT.search(n) and (not everywhere or ws[0] in _FIRM or ws[-1] in _FIRM_END or ws[-1] in ("security", "secure", "key", "keys") or S.auth_like(n))
 
     # ------------------------------------------------------------------ 답
     def passes(self, fn: dict) -> bool:
@@ -412,7 +435,7 @@ class Passes:
     def _true(self, fn: dict, src: bytes, n) -> bool | None:
         """조건으로 넘긴 함수가 지금 보는 주소에서 참인가"""
         r = Run(self, fn, src, family(fn["lang"]), "help", "none", False, 1)
-        r.here, r.method = self.here, self.verb
+        r.here, r.method = self._seat(self.here), self.verb
         return truth(r._apply(n, None))
 
     def dropped(self, repo: str, file: str, name: str) -> bool | None:
@@ -461,16 +484,40 @@ class Passes:
         if fn["id"] not in self.verbs:
             self.verbs[fn["id"]] = "method" in (self.g._fn_src(fn) or "").lower()
         verb = self.verb if self.verbs[fn["id"]] else ""
-        k = (fn["id"], world, sure, marks, verb, here)
-        if k not in self.runs:
-            fnode, src = self._node(fn)
-            r = self.runs[k] = Run(self, fn, src, family(fn["lang"]), "chain", world, sure)       # 서로 부르는 의존성은 out 이 0 인 채로 만난다
-            r.marks, r.method, r.here = marks, verb, here
+        k = (fn["id"], world, sure, marks, verb)
+        r = self.runs.get((k, ANYWHERE)) if here is not None else None
+        if r is None and (r := self.runs.get((k, here))) is not None:
+            self.read += here is not None and r.done
+        if r is None:
+            (fnode, src), n = self._node(fn), self.read
+            r = self.runs[(k, here)] = Run(self, fn, src, family(fn["lang"]), "chain", world, sure)       # 서로 부르는 의존성은 out 이 0 인 채로 만난다
+            r.marks, r.method, r.here, r.sock = marks, verb, self._seat(here), fn["id"] in self.socks
             if fn["kind"] == "born":
                 r.out, r.asked = self._maker(fn["said"], world, fn["mod"]), 1
             elif fnode is not None:
                 r.out = self._run(r, fn, fnode)
-        return self.runs[k]
+            r.done = True
+            if here is not None and self.read == n:
+                self.runs[(k, ANYWHERE)] = r
+        return r
+
+    def _seat(self, here):
+        return None if here is None else _Read(here, self)
+
+    def _once(self, memo: dict, k: tuple, here, make, busy=None):
+        """한 번만 구한다. 주소(here)를 한 번도 꺼내 보지 않고 나온 답은 다른 주소에서도 같으므로 같이 쓴다. busy: 구하는 중에 다시 물으면 줄 답"""
+        if here is not None and (k, ANYWHERE) in memo:
+            return memo[(k, ANYWHERE)]
+        if (k, here) in memo:
+            self.read += here is not None and memo[(k, here)] is not _BUSY
+            return memo[(k, here)]
+        n = self.read
+        if busy is not None:
+            memo[(k, here)] = busy
+        got = memo[(k, here)] = make()
+        if here is not None and self.read == n:
+            memo[(k, ANYWHERE)] = got
+        return got
 
     def _run(self, r: Run, fn: dict, fnode) -> int:
         fam, n, world, own = r.fam, fn["name"], r.world, r.t(fnode)
@@ -509,7 +556,7 @@ class Passes:
         elif fam == "java" and (n == "filter" and "ContainerRequestContext" in own or n == "resolveArgument") or fam == "csharp" and n in _ON_WAY:
             r.mode = "fall"
         if n == "doFilterInternal" and (skip := self._beside(fn, "shouldNotFilter")):              # 스프링: 참이면 이 필터를 건너뛴다
-            sub = self._ran(skip, world, r.sure, r.marks, r.here)
+            sub = self._ran(skip, world, r.sure, r.marks, r.here.at if r.here is not None else None)
             r.let, r.hit = r.let or sub.let, r.hit or sub.hit
             if sub.out == GO:
                 return GO
@@ -521,6 +568,7 @@ class Passes:
         if r.marks is not None and n == "preHandle" and len(ps) > 2:
             given = {ps[2]: TASK}
         vals = [given.get(p) for p in (ps[1:] if ps[:1] in (["self"], ["cls"]) else ps)] if given else ()
+        r.building = r.mode == "chain" and builds(fnode, r.src)
         return out | r.body(fnode, vals)
 
     def _dep(self, fn: dict, name: str, r: Run) -> int:
@@ -597,6 +645,8 @@ class Passes:
                 if sub.miss:
                     run.miss = run.asked
                 run.leak |= sub.leak
+                if sub.shut and not r & FALL or sub.env.get("§끊음") is YES:
+                    run._hang()
                 run.part, run.turns = run.part or sub.part, (run.turns + sub.turns)[:40]
                 run.vague |= sub.vague
                 run.cloak = run.cloak or sub.cloak
@@ -628,17 +678,18 @@ class Passes:
         return name.lower() in ("update", "final", "sum", "write") and recv is not None and any(w in run._path(recv).lower() for w in _CRYPTO)
 
     def _help(self, run: Run, f: dict, vals: list) -> tuple:
-        here = run.here if run.here is not None and (self.sees(f) or any(isinstance(v, Route) for v in vals)) else None
-        k = (f["id"], run.world, run.sure, tuple(v if isinstance(v, (str, int, tuple)) else None for v in vals), run.marks, run.page, run.method, here)
-        if k not in self.helps:
-            self.helps[k] = (None, FALL | STOP | THROW, False, None)         # 서로 부르는 함수
+        here = run.here.at if run.here is not None and (self.sees(f) or any(isinstance(v, Route) for v in vals)) else None
+        given = tuple(v if isinstance(v, (str, int, tuple)) else None for v in vals)
+
+        def make():
             fnode, src = self._node(f)
-            if fnode is not None:
-                sub = Run(self, f, src, run.fam, "help", run.world, run.sure, run.depth + 1)
-                sub.marks, sub.page, sub.method, sub.here = run.marks, run.page, run.method, here
-                r = sub.body(fnode, k[3])
-                self.helps[k] = (_one([None if node(v) else v for v in sub.backs], run.world, sub.asked > 0), r, sub.env.get("§") is YES, sub)
-        return self.helps[k]
+            if fnode is None:
+                return _BUSY
+            sub = Run(self, f, src, run.fam, "help", run.world, run.sure, run.depth + 1)
+            sub.marks, sub.page, sub.method, sub.here, sub.sock = run.marks, run.page, run.method, self._seat(here), run.sock
+            r = sub.body(fnode, given)
+            return _one([None if node(v) else v for v in sub.backs], run.world, sub.asked > 0), r, sub.env.get("§") is YES, sub
+        return self._once(self.helps, (f["id"], run.world, run.sure, given, run.marks, run.page, run.method, run.sock), here, make, _BUSY)
 
     # ------------------------------------------------------------------ 구문 나무
     def _tree(self, repo: str, file: str, lang: str):
@@ -646,7 +697,7 @@ class Passes:
         if k not in self.trees:
             from .extract import _parser
             try:
-                src = to_utf8((self.g.root / repo / file).read_bytes())
+                src = bangs.fixed(to_utf8((self.g.root / repo / file).read_bytes()), lang)
                 self.trees[k] = (_parser(lang).parse(src), src)
             except (OSError, KeyError, ValueError):
                 self.trees[k] = None
@@ -682,10 +733,16 @@ class Passes:
     # ------------------------------------------------------------------ 일을 하는 처리 함수
     def page(self, fn: dict, method: str = "") -> tuple:
         """처리 함수 본문이 로그인하지 않은 요청을 막는가 → (판정, 돌려 본 것). 판정은 blocks 막는다 · after 거절하는 응답을 보내고도 이어서 일한다 · present 토큰이 있는지만 본다 · idle 로그인한 요청일 때만 일을 한다 · some 어떤 조건에서만 거절한다 · open 누구나 끝까지 간다 · 빈 글 모른다"""
-        k = (fn["id"], method, self.here if self.here is not None and self.sees(fn) else None)
-        if k not in self.pages:
-            self.pages[k] = self._page(fn, method if method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") else "", k[2])
-        return self.pages[k]
+        here = self.here if self.here is not None and self.sees(fn) else None
+        return self._once(self.pages, (fn["id"], method), here, lambda: self._page(fn, method if method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") else "", here))
+
+    def greets(self, fn: dict) -> bool:
+        """웹소켓: 연결을 맺을 때 도는 함수가 로그인하지 않은 쪽을 돌려보내는가. 로그인하지 않으면 끊고 로그인했으면 끊지 않는다"""
+        if fn["id"] not in self._greets:
+            go = self._live(fn)
+            none, fake, member = [go(*x) for x in (("none", True), ("fake", True), ("member", False))] if go else (None, None, None)
+            self._greets[fn["id"]] = go is not None and all((r.shut or r.out & THROW) and not r.kept and not r.unsure for r in (none, fake)) and member.kept or go is not None and self._page(fn, "", None)[0] in ("blocks", "idle")
+        return self._greets[fn["id"]]
 
     def spared(self, f, fn: dict, got) -> tuple | None:
         """여기서는 막지 않지만 따로 적지 않은 주소라면 막는 것인가 → (빼 두었다, 맞은 글). f: 주소마다 다시 돌려 볼 것 · got: 여기서 돌려 본 것"""
@@ -706,7 +763,7 @@ class Passes:
 
         def go(world, sure):
             r = Run(self, fn, src, family(fn["lang"]), "page", world, sure)
-            r.limit, r.method, r.here = 12000, method, here
+            r.limit, r.method, r.here, r.sock = 12000, method, self._seat(here), fn["id"] in self.socks
             types, annos = fn.get("param_types") or {}, fn.get("param_annos") or []
             for i, p in enumerate(fn.get("params") or []):   # 스프링: 로그인하지 않았으면 null 을 넣어 준다. 토큰을 담은 쿠키 · 헤더는 보내는 쪽이 고른다
                 on = str(annos[i]) if i < len(annos) else ""
@@ -739,18 +796,18 @@ class Passes:
 
     def hook(self, fn: dict) -> tuple | None:
         """기능보다 먼저 도는 함수(before · 생성자 · beforeAction)가 로그인하지 않은 요청을 돌려보내는 자리 (줄, 글, 스스로인가, 파일). 묻기만 하고 그대로 두면 빈 것, 모르면 None"""
-        key = (fn["id"], self.here if self.here is not None and self.sees(fn) else None)
-        if key not in self.hooks:
-            go = self._live(fn, "", key[1])
+        here = self.here if self.here is not None and self.sees(fn) else None
+
+        def make():
+            go, n = self._live(fn, "", here), self.read
             none = go("none", True) if go else None
-            got = None
-            if key[1] not in (None, NOWHERE) and (away := self.spared(lambda: self.hook(fn), fn, none)):
-                got = Spared(away)
-            elif none is not None and none.asked and not none.unsure:
-                fake = go("fake", True)
-                got = none.where if none.where and none.where[2] and fake.where else () if none.out == GO and not none.where and not none.vague else None
-            self.hooks[key] = got
-        return self.hooks[key]
+            if here not in (None, NOWHERE) and self.read != n and (away := self.spared(lambda: self.hook(fn), fn, none)):          # 주소를 보지 않았으면 다른 주소에서도 같다
+                return Spared(away)
+            if none is None or not none.asked or none.unsure:
+                return None
+            fake = go("fake", True)
+            return none.where if none.where and none.where[2] and fake.where else () if none.out == GO and not none.where and not none.vague else None
+        return self._once(self.hooks, (fn["id"],), here, make)
 
     def _page(self, fn: dict, method: str, here) -> tuple:
         go = self._live(fn, method, here)

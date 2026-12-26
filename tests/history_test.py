@@ -1,5 +1,5 @@
 """명령줄로 돌린 작업이 (결과 폴더가 어디든) 대시보드 '지난 분석' 에 보이고 불러와지는가 (analyzer/history.py)."""
-import json, os, re, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 import tmpdir
@@ -111,6 +111,10 @@ def main():
         assert history.start("app", td / "x", root) is None
         httpd.shutdown()
         httpd.server_close()
+
+        # 다른 분석을 열면 앞 분석의 파일은 놓아준다 (윈도우에서는 열려 있으면 그 결과 폴더를 지울 수 없다)
+        DBM.open_db(a / "analyzer.db"), DBM.open_db(b / "analyzer.db")
+        shutil.rmtree(a)
         DBM.close_db()
     print("OK history (명령줄 작업이 대시보드에 보임 · 불러오기 · 로그 · 실패/중단/덮어씀 표시)")
 

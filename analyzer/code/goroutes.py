@@ -9,6 +9,7 @@ import re
 
 from .extract import _t
 from .routers import Router, Routers, lit, named
+from .unroll import each
 
 _WEB = ("gin-gonic/gin", "labstack/echo", "go-chi/chi", "gorilla/mux", "gofiber/fiber", "kataras/iris", "httprouter", "net/http", "bunrouter", "httptreemux", "go-macaron")
 _NEW = frozenset(("New", "Default", "NewRouter", "NewServeMux", "NewMux", "Classic"))
@@ -112,7 +113,10 @@ class GoRouters(Routers):
 
     def _group(self, on: Router, name: str, args: list, prefix: str) -> Router:
         inside = next((a for a in args if a.type == "func_literal" and self._takes_router(a)), None)
-        rest = [a for a in args if a is not inside and lit(self.ex, a) is None]
+        rest = [a for a in args if a is not inside and lit(self.ex, a) is None and name not in ("Path", "PathPrefix")]          # 주소만 받는다
+        if name in ("Path", "PathPrefix") and not prefix and args:
+            prefix = (self.ex.__dict__.get("_go_consts") or {}).get(self.text(args[0]))
+            prefix = prefix if isinstance(prefix, str) and prefix.startswith("/") else ""
         given = rest if name in ("Route", "PartyFunc") or name == "Group" and not prefix and inside is None else []         # r.Route("/boats", h.Routes)
         got = Router(on, prefix, self.names([a for a in rest if a not in given]), live=self.mode == "live")
         if inside is not None:
@@ -222,13 +226,16 @@ class GoRouters(Routers):
                 return
             if self.route(node, name, on, args):
                 return
-        for i, a in enumerate(args):
-            if (got := self.value(a)) is not None:
-                self.hand(i, got, cid=self.ex.cid(node), line=node.start_point[0] + 1)
+        self.pass_on(node, args)
         if recv is not None and recv.type == "identifier" and (cls := self._holder(self.text(recv))):                # s.routes(): s 가 쥔 라우터도 함께 넘어간다
             for key, r in list(self.scope[self.fn["id"]].items()):
                 if key.startswith(f".{cls}."):
                     self.hand(key.split(".")[2], r, cid=self.ex.cid(node), line=node.start_point[0] + 1)
+
+    def pass_on(self, node, args: list) -> None:
+        for i, a in enumerate(args):
+            if (got := self.value(a)) is not None:
+                self.hand(i, got, cid=self.ex.cid(node), line=node.start_point[0] + 1)
 
     def verbs(self, args: list) -> str:
         """"GET" · http.MethodGet · []string{"GET", "POST"} → GET,POST"""
@@ -251,16 +258,22 @@ class GoRouters(Routers):
         return lit(self.ex, n)
 
     def route(self, node, name: str, on: Router, args: list) -> bool:
-        ex, line = self.ex, node.start_point[0] + 1
+        ex, line, how, at = self.ex, node.start_point[0] + 1, None, None
         verb = name.upper() if name.upper() in VERBS else ""
         if not verb and name not in _ROUTES:
             return False
         if name in ("Handler", "HandlerFunc") and len(args) == 1 and on.over is not None:       # r.Path("/x").Methods("GET").HandlerFunc(h)
             path = ""
+        elif len(args) < 2:                                  # 주소와 처리 함수가 다 있어야 한다: v.Any() · x.Get(key) 는 라우트가 아니다
+            return False
         else:
             said = self.verbs(args[:1]) if len(args) > 2 else ""                                # r.Handle("GET", "/x", h)
-            verb, args = said or verb, args[1:] if said else args
-            path, args = self.path(args[0]) if len(args) > 1 else None, args[1:]
+            if not said and not verb and len(args) > 2 and name not in ("Any", "All") and lit(ex, args[0]) is None and \
+                    ("method" in self.text(args[0]).lower() or (lit(ex, args[1]) or "").startswith("/")):                      # r.Handle(route.Method, route.Path, h)
+                how = args[0]
+            verb, args = said or verb, args[1:] if said or how is not None else args
+            at = args[0]
+            path, args = self.path(args[0]), args[1:]
             if path is None or lit(ex, args[0]) is not None and len(args) == 1:
                 return False
         if path and not verb and name in ("Handle", "HandleFunc"):                              # Go 1.22 의 net/http: "GET /orders/{id}" · "api.example.com/orders/{$}"
@@ -284,7 +297,7 @@ class GoRouters(Routers):
             self.mount(got, "", on)                          # 다른 라우터를 이 주소 아래에 단다. 안쪽 라우터는 주소를 처음부터 다시 본다
             if got.root[0] != "call" or got.inner:
                 return True
-        wraps = []
+        wraps, whole = [], body
         while body is not None and body.type == "call_expression":
             n2, r2, a2 = self.parts(body)
             if n2 not in _PLAIN:
@@ -298,9 +311,30 @@ class GoRouters(Routers):
         else:
             said = (rec["handler"] or (wraps or [""])[-1]).removesuffix("{}")
             rec.update(handler_ref=said.split(".")[-1], handler_qual=said.rpartition(".")[0], factory=not rec["handler"])
+        self._spelled(node, rec, path, at, how, whole)
         self.made.append((rec, on, self.now(on), self.names(own) + (wraps if "handler_id" in rec else [])))
         ex.routes.append(rec)
         return True
+
+    def _spelled(self, node, rec: dict, path: str, at, how, body) -> None:
+        """주소가 글자가 아니면(route.Pattern · 이름 붙인 상수) 그것이 어디서 오는지 적어 둔다. 풀지 못하면 위에서 읽은 대로 둔다"""
+        chain, n = {}, node.parent                           # router.Methods(m).Path(p).Name(n).Handler(h) · mux.HandleFunc(p, h).Methods(m)
+        while n is not None and n.type in ("selector_expression", "call_expression"):
+            if n.type == "call_expression":
+                k, _r, a = self.parts(n)
+                chain.setdefault(k, a)
+            n = n.parent
+        n = self.parts(node)[1]
+        while n is not None and n.type == "call_expression":
+            k, n, a = self.parts(n)
+            chain.setdefault(k, a)
+        at = at if at is not None else (chain.get("Path") or [None])[0]
+        how = how if how is not None else (chain.get("Methods") or [None])[0]
+        if at is None or lit(self.ex, at) is not None or body is None:
+            return
+        x = each(self.ex, node, at, ["s", rec["method"]] if how is None else how, body)
+        if x is not None:
+            rec["each"], rec["slot"] = x, path
 
     def _held(self, args: list):
         """감싸는 함수의 인자 가운데 처리 함수: 익명 함수 > 부른 것 > 이름"""

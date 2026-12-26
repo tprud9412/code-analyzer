@@ -1,6 +1,6 @@
 # Laravel · Symfony · CodeIgniter · 순수 PHP · WordPress
 > 확장자: .php, .yaml, .yml, .xml, .htaccess, .json
-> 신호: Route::, ->middleware(, access_control, security.yaml, $_SESSION, session_start, add_action(, register_rest_route, permission_callback, CodeIgniter, Illuminate, AccessControl, getSubscribedEvents, addListener(
+> 신호: Route::, ->middleware(, access_control, security.yaml, $_SESSION, session_start, add_action(, register_rest_route, permission_callback, CodeIgniter, Illuminate, AccessControl, getSubscribedEvents, addListener(, Livewire
 > 층: 5
 > 문: Route::middleware(, ->group(, Route::group(, access_control:, firewalls:, public $globals, $routeMiddleware, $middlewareGroups, ->withMiddleware(, add_action(, register_rest_route(, setAutoRoute(, function handle(, function behaviors(, getSubscribedEvents(, addListener(, allowUnauthenticated(
 > 순서: 라우트 파일의 묶음 → 라우트·컨트롤러 미들웨어 → 폼 요청·정책 → 본문
@@ -28,6 +28,12 @@
 - **확인**: `/users/{user}/orders/{order}` 에서 `$order` 가 `$user` 의 것인지 확인되는지 본다. Laravel 은 `{order:slug}` 처럼 열쇠를 적거나 `scopeBindings()` 를 붙였을 때만 그것을 확인한다.
 - **뚫림**: 둘 다 없다. 권한은 `$user` 로만 보고 `$order` 는 남의 것이 와도 그대로 쓴다.
 - **막힘**: `scopeBindings()` 가 있다. 또는 `$user->orders()->findOrFail(...)` 로 다시 찾거나 정책이 `$order` 의 주인을 본다.
+
+## php.livewire — Livewire 는 버튼이 없는 메서드도 부를 수 있다
+> 신호: Livewire, wire:click, #[Locked], #[On(, @livewire(, <livewire:
+- **확인**: 컴포넌트의 public 메서드는 화면에 버튼이 없어도 브라우저가 이름을 적어 부를 수 있다. 로그인은 그 컴포넌트를 보여 주는 화면의 라우트를 따른다. 여러 화면에 놓였으면 로그인 없이 열리는 화면이 하나라도 있는지 본다. 소유자는 **바꾸는 메서드 안에서** 확인하는지 본다.
+- **뚫림**: `authorize` 가 `mount()` 에만 있다(`mount` 는 처음 열 때 한 번만 돈다). `#[Locked]` 없는 public 속성에 번호·금액·단계를 담아 두고 그대로 믿는다. 브라우저가 고쳐 보낼 수 있다. 메서드가 받은 번호로 바로 찾는다: `delete($id) { Post::find($id)->delete(); }`.
+- **막힘**: 바꾸는 메서드 안에서 `$this->authorize(...)` 를 부르거나 `Auth::user()->orders()->findOrFail($id)` 로 다시 찾는다. 번호를 담은 속성에 `#[Locked]` 가 있거나, 속성이 모델이다(담긴 모델의 번호는 바꿔 보낼 수 없다).
 
 ## php.symfony — access_control 은 처음 맞는 줄 하나만 본다
 > 신호: access_control, firewalls:, IsGranted, denyAccessUnlessGranted, PUBLIC_ACCESS

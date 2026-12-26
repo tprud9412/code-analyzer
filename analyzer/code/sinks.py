@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import functools
 import re
+import warnings
 from pathlib import Path
 
 import yaml
 
+from . import charset, turned
 from .benign import fixed_include
 from .pathrules import close
 
@@ -214,6 +216,11 @@ rule("java-cookie-value", "HEADER", "low", "java", ["Cookie"], recv="new", kind=
 rule("java-senderror-xss", "XSS", "medium", "java", ["sendError"], recv=r"(?i)resp|response|res$", args=[1], require_source=True)
 rule("java-writer-xss", "XSS", "medium", "java", ["write", "print", "println", "append", "format", "printf"],
      recv=r"getWriter\(\)|^(out|writer|pw|printWriter|resWriter)$", args="all", require_source=True)
+rule("java-stream-page", "XSS", "medium", "java", ["write", "print", "println"], recv=r"getOutputStream\(\)$|getResponseBody\(\)$", ctx=r"""["'][^"'<]*<[a-zA-Z/!]|text/html""", require_source=True)
+rule("java-javalin-html", "XSS", "medium", "java", ["html"], recv=r"^(ctx|context|it|Context)$", require_source=True, if_file=r"io\.javalin")
+rule("java-vertx-end", "XSS", "medium", "java", ["end", "write"], recv=r"response\(\)|^(res|resp|response|HttpServerResponse)$", require_source=True, if_file=r"io\.vertx",
+     ctx=r"""["'][^"'<]*<[a-zA-Z/!]|text/html""")
+rule("kt-respond-html", "XSS", "medium", "java", ["respondText", "respondBytes"], args="all", code=r"Text\.Html|text/html", require_source=True)                # Ktor
 rule("java-ldap-unboundid", "LDAP", "high", "java", ["search", "searchForEntry", "searchForObject", "asyncSearch"],
      recv=r"(?i)conn$|connection$|pool$|^LDAP(Connection|Interface|ConnectionPool)$", args="all", require_source=True)
 rule("java-ldap", "LDAP", "high", "java", ["search"], recv=r"(?i)(ctx|ldap|dircontext|template)", args=[0, 1])
@@ -236,6 +243,10 @@ rule("php-db-method", "SQLI", "critical", "php", ["query", "exec", "prepare", "m
                                                    "createNativeQuery", "createQuery"],
      recv=r"(?i)^(?!.*(xpath|dom|xml))\S")
 rule("php-wpdb", "SQLI", "critical", "php", ["get_results", "get_row", "get_var", "get_col"], recv=r"(?i)wpdb")
+# PrestaShop 의 Db::getInstance()->executeS($sql) · ThinkPHP 의 Db::execute($sql). PDO 의 $stmt->execute([$x]) 는 값을 따로 넘기는 것이다
+rule("php-shop-db", "SQLI", "critical", "php", ["executeS", "getRow", "getValue", "execute"], recv=r"^\\?Db($|::getInstance\()")
+# Zend_Db · Magento 의 $connection->fetchRow("select … $x"). 옛 앱의 $db->fetchRow($result) 는 질의가 아니라 결과를 받는다 → 이어 붙인 글만 본다
+rule("php-db-fetch", "SQLI", "critical", "php", ["fetchRow", "fetchCol", "fetchPairs", "fetchAssoc"], args=[0], concat=True)
 rule("php-laravel-raw", "SQLI", "critical", "php", ["raw", "whereRaw", "orWhereRaw", "selectRaw", "orderByRaw",
                                                      "havingRaw", "groupByRaw", "fromRaw"])
 rule("php-laravel-db", "SQLI", "critical", "php", ["select", "insert", "update", "delete", "statement", "unprepared"],
@@ -248,7 +259,8 @@ rule("php-orderby-input", "SQLI", "medium", "php", ["orderBy", "order_by", "orde
 rule("php-backtick", "CMDI", "critical", "php", ["`backtick`"], kind="shell", args="all")
 rule("php-eval", "CODE", "critical", "php", ["eval", "assert"], recv="")
 rule("php-create-function", "CODE", "critical", "php", ["create_function"], recv="", args="all")
-rule("php-var-func", "CODE", "high", "php", name_re=r"^\$\w+$", recv="", args="all", require_source=True)
+# $f($x): 위험한 것은 넘기는 값이 아니라 부를 함수의 이름을 바깥에서 고르는 것이다. $next($request) 나 변수에 담은 클로저는 아니다
+rule("php-var-func", "CODE", "high", "php", name_re=r"^\$\w+$|^\$_(GET|POST|REQUEST|COOKIE)\[", recv="", args="all", always=True, require_source=True)
 rule("php-callback", "CODE", "high", "php", ["call_user_func", "call_user_func_array"], recv="", require_source=True)
 # 문자열을 템플릿 소스로 렌더링 (SilverStripe SSViewer / TemplateEngine): 편집 가능한 메일 제목·본문 같은 저장값이 들어가면
 # 템플릿 문법이 실행된다 (CWE-1336). 저장값을 거치는 2차 유형이라 외부 입력 확인을 요구하지 않는다.
@@ -267,7 +279,8 @@ rule("php-xxe", "XXE", "high", "php", ["simplexml_load_string", "loadXML", "load
 rule("php-ldap", "LDAP", "high", "php", ["ldap_search", "ldap_list", "ldap_read"], recv="", args=[2])
 # 수신자가 임의의 호출 결과(`getDb()->query($sql)`)이면 XPath 가 아니라 DB 질의다 — 이름에 xpath/dom/xml 이 있을 때만 본다
 rule("php-xpath", "XPATH", "high", "php", ["query", "evaluate", "xpath"], recv=r"(?i)xpath|dom|xml", concat=True)
-rule("php-laravel-download", "PATH", "high", "php", ["download", "file", "streamDownload"], recv=r"response\(\)|Response")
+# streamDownload(함수, 이름) 의 첫 인자는 내용을 내보내는 함수다: 여는 파일이 없다
+rule("php-laravel-download", "PATH", "high", "php", ["download", "file"], recv=r"response\(\)|Response")
 rule("php-storage", "PATH", "medium", "php", ["get", "download", "delete", "put", "readStream", "path"],
      recv=r"^Storage$|Storage::disk")
 rule("php-symfony-file", "PATH", "high", "php", ["BinaryFileResponse"], recv="new", kind="new")
@@ -280,6 +293,7 @@ rule("php-file", "PATH", "high", "php", ["file_get_contents", "fopen", "readfile
                                           "file_put_contents", "copy", "rename", "opendir", "scandir",
                                           "highlight_file", "show_source", "parse_ini_file", "fpassthru", "rmdir",
                                           "mkdir", "simplexml_load_file"], recv="", nocode=r"php://input", require_source=True)
+rule("php-glob", "PATH", "medium", "php", ["glob"], recv="", args=[0], require_source=True)
 rule("php-upload", "PATH", "high", "php", ["move_uploaded_file"], recv="", args=[1])
 rule("py-send-header-location", "REDIRECT", "medium", "python", ["send_header"], args=[1], code=r"(?i)[\"']Location[\"']")
 rule("py-send-header", "HEADER", "low", "python", ["send_header"], args=[1], require_source=True)
@@ -299,9 +313,12 @@ rule("php-mcrypt", "CONFIG", "low", "php", ["mcrypt_encrypt", "mcrypt_decrypt", 
      recv="", always=True)
 rule("php-curlopt", "SSRF", "high", "php", ["curl_setopt"], recv="", args=[2], code=r"CURLOPT_URL")
 rule("php-fsock", "SSRF", "high", "php", ["fsockopen", "pfsockopen", "get_headers"], recv="")
-rule("php-guzzle", "SSRF", "high", "php", ["get", "post", "put", "delete", "patch", "request", "getAsync",
-                                            "postAsync", "requestAsync"], recv=r"(?i)(client|guzzle|http)",
-     args=[0, 1])
+for _id, _names, _at in (("php-guzzle", ["get", "post", "put", "delete", "patch", "getAsync", "postAsync"], 0), ("php-guzzle-request", ["request", "requestAsync"], 1)):
+    rule(_id, "SSRF", "high", "php", _names,
+     # 마지막 이름이 HTTP 클라이언트여야 한다: $this->client_repo · Client::where('client_id', …) · $client->invoices() 는 자료 조회다
+     recv=r"(?i)guzzle|(?:^|\\)Http(?:Client)?(?:::|$)|(?:client|http)(?:\([^()]*\))?\)?$|new\s+[\w\\]*(?:client|http)\b",
+     unless_recv=r"(?i)(?:es|elastic|elasticsearch|opensearch|redis|predis|s3|mongo|soap|ftp|sftp|ssh|cache|memcached|pusher|sql)_?client(?:\(\))?$",
+     args=[_at])                                             # 다른 인자는 보낼 내용이다: Http::post($url, ['token' => $token])
 rule("php-unserialize", "DESER", "critical", "php", ["unserialize"], recv="", nocode=r"allowed_classes['\"]?\s*=>\s*(?:false|\[|array\()")
 # yaml 확장은 !php/object 태그로 객체를 되살린다 (yaml.decode_php=0 이 아니면)
 rule("php-yaml-parse", "DESER", "high", "php", ["yaml_parse", "yaml_parse_file", "yaml_parse_url"], recv="")
@@ -317,6 +334,9 @@ rule("php-upload-client-name", "UPLOAD", "high", "php", ["move", "storeAs", "sto
 rule("php-echo", "XSS", "medium", "php", ["echo", "print"], kind="output", args="all", require_source=True)
 rule("php-printf", "XSS", "medium", "php", ["printf", "vprintf", "print_r"], recv="", args="all", require_source=True)
 rule("php-symfony-response", "XSS", "medium", "php", ["Response"], recv="new", kind="new", require_source=True)
+rule("php-exit", "XSS", "medium", "php", ["exit", "die", "wp_die"], recv="", require_source=True)                            # 글을 내보내고 끝낸다
+rule("php-response-helper", "XSS", "medium", "php", ["response"], recv="", concat=True, require_source=True)                 # Laravel: response("<h1>" . $q)
+rule("php-response-body", "XSS", "medium", "php", ["setBody", "withStringBody", "set_output", "append_output", "setOutput"], recv=r"(?i)response|output", concat=True, require_source=True)
 
 # ====================================================================== Python
 rule("py-execute", "SQLI", "critical", "python", ["execute", "executemany", "executescript", "exec_driver_sql",
@@ -425,6 +445,9 @@ rule("py-filestorage", "PATH", "high", "python", ["save"], recv=r"(?i)(file|uplo
 rule("py-markup", "XSS", "medium", "python", ["Markup", "mark_safe", "SafeString"], recv=r"^(|markupsafe|flask|django\.utils\.safestring|jinja2)$")
 rule("py-html-response", "XSS", "medium", "python", ["HttpResponse", "HTMLResponse", "make_response", "Response"],
      args=[0], require_source=True, concat=True)
+rule("py-stream-page", "XSS", "medium", "python", ["StreamingResponse", "StreamingHttpResponse", "FileResponse"], recv=r"^(|responses|fastapi\.responses|starlette\.responses|http)$", code=r"text/html", require_source=True)
+rule("py-wfile-write", "XSS", "medium", "python", ["write", "writelines"], recv=r"(^|\.)wfile$", require_source=True)          # http.server 가 그대로 내보낸다
+rule("py-tornado-write", "XSS", "medium", "python", ["write", "finish"], recv=r"^self$", require_source=True, if_file=r"\btornado\b")
 rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "patch", "head", "options"],
      # SQLAlchemy db.session.get(Model, id) / db.session.delete(obj) 는 HTTP 가 아니다
      unless_recv=r"(?i)(^|\.)(db|database|orm|sa)\.session$|^db_?session$",
@@ -433,14 +456,17 @@ rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "
           r"(ClientSession|AsyncClient|Client|Session)\([^()]*\)$", require_source=True)     # aiohttp.ClientSession().get(url)
 rule("py-requests-req", "SSRF", "high", "python", ["request"], recv=r"(?i)(requests|httpx|session|client|http)",
      args=[1])
-rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$", require_source=True)
+rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$", require_source=True,
+     nocode=r"Request\(\s*(?:self\.)?_?scope\b")          # Request(scope, receive): 받은 요청을 감싼 Starlette 의 객체다
 rule("py-open", "PATH", "high", "python", ["open"], recv="", require_source=True)
 rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "copy", "copyfile", "move", "listdir",
                                                 "rename"], recv=r"^(os|shutil)$", require_source=True)
 # 존재/속성 확인 (파일 존재 여부 노출 · 경로 탐색) — 낮은 심각도
 rule("py-path-probe", "PATH", "low", "python", ["exists", "isfile", "isdir", "getsize", "getmtime", "stat", "access", "lstat",
-                                                "scandir", "walk", "glob", "mkdir", "makedirs"],
-     recv=r"^(os|os\.path|path|glob|shutil)$", args=[0], require_source=True)
+                                                "scandir", "walk", "mkdir", "makedirs"],
+     recv=r"^(os|os\.path|path|shutil)$", args=[0], require_source=True)
+# 찾을 이름의 꼴을 보낸 쪽이 고른다: base.glob("../../etc/*") 는 정한 폴더 밖의 이름까지 내준다
+rule("py-glob", "PATH", "medium", "python", ["glob", "rglob", "iglob"], args=[0], require_source=True)
 rule("py-pathlib-probe", "PATH", "low", "python", ["exists", "is_file", "is_dir", "stat", "glob", "rglob", "mkdir",
                                                    "lstat", "samefile", "chmod", "symlink_to"],
      recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True, require_source=True)
@@ -493,6 +519,10 @@ rule("js-mongo-input", "NOSQLI", "medium", "js", ["find", "findOne", "findOneAnd
 rule("js-spawn-shell", "CMDI", "critical", "js", ["spawn", "spawnSync", "execFile", "execFileSync"],
      recv=r"(?i)^(|child_?process|cp|childProcess|child|proc)$",
      code=r"shell\s*:\s*true|['\"](sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh|/bin/sh|/bin/bash)['\"]", args="all")
+# 셸로 부르면 배열로 따로 넘긴 인자도 한 줄로 이어져 셸이 읽는다: spawn('npx', ['tool', name], { shell: true })
+rule("js-spawn-shell-opt", "CMDI", "critical", "js", ["spawn", "spawnSync", "execFile", "execFileSync", "execa", "execaSync"],
+     recv=r"(?i)^(|child_?process|cp|childProcess|child|proc|require\(['\"]child_process['\"]\))$",
+     ctx=r"\bshell\s*:\s*(?:true\b|process\.|[A-Za-z_]\w*\s*[=!]==|['\"])", args="all")
 rule("js-child-process", "CMDI", "critical", "js", ["exec", "execSync", "spawn", "spawnSync", "execFile",
                                                      "execFileSync", "fork"],
      recv=r"(?i)^(|child_?process|cp|childProcess|shell|child|proc|require\(['\"]child_process['\"]\))$")
@@ -516,7 +546,7 @@ rule("js-res-send", "XSS", "medium", "js", ["send", "write", "end"], args=[0],
 rule("js-assign-html", "XSS", "medium", "js", ["=innerHTML", "=outerHTML", "=dangerouslySetInnerHTML", "=srcdoc"],
      kind="assign")
 rule("js-insert-html", "XSS", "medium", "js", ["insertAdjacentHTML"], args=[1])
-rule("js-ctx-body", "XSS", "medium", "js", ["=body"], recv=r"^(ctx|this|context)$", kind="assign", concat=True)
+rule("js-ctx-body", "XSS", "medium", "js", ["=body"], recv=r"^(ctx|this|context)(\.response)?$", kind="assign", concat=True)
 rule("js-location-assign", "REDIRECT", "medium", "js", ["=href", "=location"], recv=r"(?i)location|window|document|^$",
      kind="assign", require_source=True)
 rule("js-location-call", "REDIRECT", "medium", "js", ["assign", "replace"], recv=r"(?i)^(window\.)?location$")
@@ -528,10 +558,13 @@ rule("js-vm", "CODE", "critical", "js", ["runInNewContext", "runInThisContext", 
 rule("js-require", "REFLECT", "medium", "js", ["require", "import"], recv="")
 rule("js-axios", "SSRF", "high", "js", ["get", "post", "put", "delete", "patch", "head", "request", "options"],
      recv=r"(?i)(axios|http|https|httpService|client|api|request|got|superagent|needle|instance|undici|fetch)\w*$|"
-          r"^(api|http|svc|client)[A-Z0-9_]\w*$", require_source=True)
+          r"^(api|http|svc|client)[A-Z0-9_]\w*$", require_source=True,
+     # requestContextCache.get(ctx) · clientsById.get(id) · apiUrlsByHost.get(h): 묶음에서 꺼내는 것이다
+     unless_recv=r"(?i)(?:clients|requests|apis|(?:map|header|param|id|url|host|key|token|route|session|schema|response|set|list|by_?name|by_?type|by_?user|by_?path)s?|mapping|cache|context|ctx|"
+                 r"registry|store|config|options|pool|state|table|repo|repository|dao|model|collection|router|server|queue|promises|(?:redis|es|s3)_?client)$|(?-i:[a-z]To[A-Z])")
 rule("js-jwt-jku-fetch", "SSRF", "high", "js", ["fetch", "get", "request", "axios", "got"], kind=None,
      ctx=r"(?i)\.(jku|x5u)\b", always=True)
-rule("js-jwt-literal-secret", "CONFIG", "medium", "js", ["sign", "verify"], recv=r"(?i)^jwt$|jsonwebtoken|^jws$",
+rule("js-jwt-literal-secret", "CONFIG", "medium", "js", ["sign", "verify"], recv=r"(?i)^jwt$|jsonwebtoken|^jws$", nocode=r",\s*['\"][^'\"]{3,}['\"]",
      ctx=r"(?m)^\s*[\"'`][^\"'`\s]{1,}[\"'`]\s*$", always=True)
 rule("js-ssh-exec", "CMDI", "critical", "js", ["exec", "execCommand", "shell", "spawn"],
      recv=r"(?i)ssh|conn|client|session|remote", args=[0], require_source=True)
@@ -549,6 +582,9 @@ rule("js-fs", "PATH", "high", "js", ["readFile", "readFileSync", "createReadStre
                                       "readdir", "readdirSync", "rm", "rmSync", "access", "stat", "open", "openSync",
                                       "readJson", "readJSON", "outputFile", "remove", "rmdir", "rmdirSync", "existsSync"],
      recv=r"(?i)^(fs|fsp|fse|fsExtra|promises|fs\.promises|file_?system|fsModule|nodeFs|)$", args=[0], require_source=True)
+rule("js-glob", "PATH", "medium", "js", ["glob", "globSync", "globby", "globbySync", "globStream", "globStreamSync", "fg", "fastGlob"],
+     recv=r"(?i)^(|fs|fsp|fse|promises|fs\.promises|glob\w*|fg|fast_?glob)$", args=[0], require_source=True)
+rule("js-glob-sync", "PATH", "medium", "js", ["sync", "stream", "async"], recv=r"(?i)^(glob|globby|fg|fast_?glob|tinyglobby)$", args=[0], require_source=True)
 rule("js-sendfile", "PATH", "high", "js", ["sendFile", "download", "attachment"], recv=r"(?i)^(res|response|reply|ctx)$",
      args=[0], nocode=r"root\s*:")
 rule("js-unserialize", "DESER", "critical", "js", ["unserialize", "deserialize"], recv=r"(?i)serial|^$")
@@ -697,7 +733,7 @@ rule("js-libxml-noent", "XXE", "high", "js", ["parseXml", "parseXmlString", "par
 rule("java-dos-array", "DOS", "medium", "java", ["new[]"], recv="new", kind="new", args="all", require_source=True)
 rule("java-dos-sleep", "DOS", "low", "java", ["sleep"], recv=r"^(Thread|TimeUnit\.\w+)$", require_source=True)
 rule("java-redos", "DOS", "medium", "java", ["compile", "matches"], recv=r"^Pattern$", args=[0], require_source=True)
-rule("java-redos-str", "DOS", "medium", "java", ["matches", "replaceAll", "replaceFirst", "split"], args=[0], require_source=True)
+rule("java-redos-str", "DOS", "medium", "java", ["matches", "replaceAll", "replaceFirst", "split"], args=[0], unless_recv=r"(?i)matcher$", require_source=True, nocode=r"getContextPath\(\)")
 rule("java-dos-repeat", "DOS", "low", "java", ["repeat", "nCopies", "range", "rangeClosed", "limit"], args="all",
      require_source=True)
 rule("java-dos-page", "DOS", "low", "java", ["of", "setMaxResults", "setFetchSize", "limit"], recv=r"(?i)PageRequest|query|^q$|\)$",
@@ -782,7 +818,7 @@ rule("py-jwt-noverify", "AUTH", "high", "python", ["decode"], recv=r"^jwt$", cod
 rule("js-jwt-decode", "AUTH", "medium", "js", ["decode"], recv=r"^(jwt|jsonwebtoken|jwtDecode)$", always=True)
 rule("js-jwt-none", "AUTH", "high", "js", ["verify", "sign"], recv=r"^(jwt|jsonwebtoken)$", code=r"(?i)algorithms\s*:\s*\[[^\]]*['\"]none",
      always=True)
-rule("js-jwt-secret", "AUTH", "medium", "js", ["verify", "sign"], recv=r"^(jwt|jsonwebtoken)$", code=r",\s*['\"][^'\"]{3,}['\"]",
+rule("js-jwt-secret", "AUTH", "medium", "js", ["verify", "sign"], recv=r"(?i)^jwt$|jsonwebtoken|^jws$", code=r",\s*['\"][^'\"]{3,}['\"]",
      always=True)
 rule("js-cookie-flags", "CONFIG", "low", "js", ["cookie"], recv=r"(?i)^(res|response|reply|ctx\.cookies?)$",
      nocode=r"httpOnly\s*:\s*true", always=True)
@@ -805,7 +841,7 @@ rule("php-weak-hash", "CONFIG", "low", "php", ["md5", "sha1"], recv="", code=r"(
 
 # 서비스 간 HTTP 호출로 연결할 때 사용할 룰 id (SSRF sink 와 공유)
 HTTP_CLIENT_RULES = {"java-resttemplate", "java-webclient", "java-httpclient", "java-url", "php-curl", "php-curlopt",
-                     "php-guzzle", "py-requests", "py-requests-req", "py-urlopen", "js-axios", "js-fetch", "java-okhttp"}
+                     "php-guzzle", "php-guzzle-request", "py-requests", "py-requests-req", "py-urlopen", "js-axios", "js-fetch", "java-okhttp"}
 # 모듈 이름 정규화 (import 별칭 → 규칙의 수신자 이름)
 MODULE_CANON = {"fs/promises": "fs", "node:fs": "fs", "node:fs/promises": "fs", "fs-extra": "fse", "graceful-fs": "fs",
                 "node:child_process": "child_process", "child_process": "child_process", "node:vm": "vm",
@@ -817,17 +853,47 @@ MODULE_CANON = {"fs/promises": "fs", "node:fs": "fs", "node:fs/promises": "fs", 
 CLIENT_SIDE_IGNORE = {"SSRF", "SQLI", "NOSQLI", "CMDI", "PATH", "DESER", "LFI", "REFLECT", "XXE", "JNDI", "LDAP", "XPATH"}
 SEV_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 
+class _PhpJoin:
+    """PHP 에서 글을 잇는가: "… $x" · 'a' . $x · sprintf(…) · implode(…). ['id' => $x] 나 f($x, 'a') 처럼 나란히 놓인 것은 잇는 것이 아니다"""
+
+    @staticmethod
+    def search(text: str) -> bool:
+        if text.lstrip().startswith("<<<"):
+            return "$" in text and not text.lstrip().startswith("<<<'")
+        if "->expr()->" in text:                             # $qb->expr()->in('a.id', $ids): 식 빌더는 받은 글을 식에 그대로 끼운다
+            return True
+        i, n, q = 0, len(text), ""
+        while i < n:
+            ch, nxt = text[i], text[i + 1:i + 2]
+            if q:
+                if ch == "\\":
+                    i += 1
+                elif ch == q:
+                    q = ""
+                elif q == '"' and ch == "$" and (nxt.isalpha() or nxt in ("_", "{")):
+                    return True
+            elif ch in "\"'":
+                q = ch
+            elif ch == "." and nxt != "." and text[max(i - 1, 0):i] != "." and not nxt.isdigit():
+                if "$" in text or "(" in text:
+                    return True
+            elif ch in "svij" and any(text.startswith(w, i) for w in ("sprintf(", "vsprintf(", "implode(", "join(")) and not (i and (text[i - 1].isalnum() or text[i - 1] in "_>$:")):
+                return True
+            i += 1
+        return False
+
+
 _CONCAT = {
     # Kotlin 문자열 템플릿("$x", "${x}")도 결합으로 본다 (Kotlin 은 Java 규칙 공유)
     "java": re.compile(r"\+|String\.format|\.append\(|\.formatted\(|\"[^\"]*\$\{?[A-Za-z_]"),
     "swift": re.compile(r"\+|\\\(|String\(format:|\.appending\("),
     "js": re.compile(r"\+|\$\{|\.concat\(|util\.format"),
     "python": re.compile(r"\+|%|\.format\(|^[fF][\"']|^[rR]?[fF][\"']|\.join\("),
-    "php": re.compile(r"\.\s*\$|\$\w+.*[\"']|[\"'][^\"']*\$\w+|sprintf|\{\$|\.\s*\w+\("),
+    "php": _PhpJoin,
 }
 
 # ==================================================================== sanitizer
-NUMERIC = {"SQLI", "NOSQLI", "CMDI", "PATH", "LFI", "SSRF", "XSS", "CODE", "REDIRECT", "SSTI", "REFLECT"}
+NUMERIC = {"SQLI", "NOSQLI", "CMDI", "PATH", "LFI", "SSRF", "XSS", "CODE", "REDIRECT", "SSTI", "REFLECT", "HEADER", "LDAP", "XPATH", "REQ_PATH", "JNDI", "PROTO", "LOG", "FORMAT"}
 
 
 # ======================================================================== JS 추가 (공개 룰셋 대조: CodeQL / Semgrep / eslint-plugin-security / njsscan)
@@ -889,7 +955,7 @@ rule("js-send-module", "PATH", "high", "js", ["send"], recv=r"^(|send|koaSend)$"
 rule("js-zip-extract", "PATH", "medium", "js", ["extractAllTo", "extractEntryTo", "extractAllToAsync"], args=[0, 1], require_source=True)
 rule("js-location-header", "REDIRECT", "medium", "js", ["location"], recv=r"(?i)^(res|response|reply|ctx)$", args=[0], require_source=True)
 rule("js-location-sethdr", "REDIRECT", "medium", "js", ["setHeader", "set", "header", "append", "writeHead"],
-     recv=r"(?i)^(res|response|reply|ctx)$", args="all", code=r"(?i)['\"]location['\"]", require_source=True)
+     recv=r"(?i)^(res|response|reply|ctx)$", args="all", code=r"(?i)['\"]location['\"]|\blocation:", require_source=True)
 rule("js-net-connect", "SSRF", "high", "js", ["connect", "createConnection"], recv=r"^(net|tls)$", args=[0, 1], require_source=True)
 rule("js-ws-client", "SSRF", "high", "js", ["WebSocket", "HttpLink", "WebSocketLink"], recv="new", kind="new", args=[0], require_source=True)
 rule("js-jsdom-fromurl", "SSRF", "high", "js", ["fromURL"], recv=r"JSDOM", args=[0], require_source=True)
@@ -926,6 +992,13 @@ rule("py-airflow-bash", "CMDI", "high", "python", ["BashOperator"], args=[], kw=
 rule("py-subinterp", "CODE", "critical", "python", ["run_string", "run_in_subinterp", "runsource", "runcode", "run_path", "run_module"], recv=r"^(_xxsubinterpreters|_testcapi|interpreters|code|interp|console|runpy)$|Interpreter", args=[0, 1])
 rule("py-pandas-eval", "CODE", "high", "python", ["query", "eval"], recv=r"(?i)^(df|pd|pandas|\w*_?df|frame|data)$", args=[0])
 rule("py-numexpr", "CODE", "high", "python", ["evaluate"], recv=r"^(numexpr|ne)$", args=[0])
+# 수식을 읽는 기능이지만 안에서 eval 을 쓴다: sympify("__import__('os').system('id')")
+rule("py-sympy-eval", "CODE", "high", "python", ["parse_expr"], recv=r"^(sympy|sp|sym|sympy_parser|parser|)$", if_file=r"\bsympy\b", args=[0])
+rule("py-sympify", "CODE", "high", "python", ["sympify"], recv=r"^(sympy|sp|sym|)$", if_file=r"\bsympy\b", args=[0], require_source=True)          # 계산 라이브러리 안에서 늘 쓰는 것이라 밖에서 온 값일 때만
+# SQL 이 아닌 조회 언어에 값을 끼워 넣는다: executeDql(`fetch logs | filter id == "${id}"`)
+for _fam in ("js", "python", "java", "go", "csharp", "php", "ruby"):
+    rule(f"{_fam}-querylang", "NOSQLI", "high", _fam, name_re=r"(Dql|DQL|Kql|KQL|Cypher|Sparql|SPARQL|Gremlin|Promql|PromQL|Logql|LogQL|Soql|SOQL|Aql|AQL|N1ql|N1QL|Jql|JQL)([A-Z]|$)|(^|_)(dql|kql|cypher|sparql|gremlin|promql|logql|soql|aql|n1ql|jql)(_|$)",
+         concat=True, args="all", require_source=True)
 rule("py-ruamel-unsafe", "DESER", "high", "python", ["load", "load_all"], recv=r"(?i)yaml|ruamel", ctx=r"typ\s*=\s*['\"]unsafe['\"]|UnsafeLoader|Loader\s*=\s*(yaml\.)?(Loader|UnsafeLoader)\b", always=True)
 rule("py-keras-unsafe", "DESER", "high", "python", ["load_model"], ctx=r"safe_mode\s*=\s*False", always=True)
 rule("py-xmltodict", "XXE", "high", "python", ["parse"], recv=r"^xmltodict$", code=r"disable_entities\s*=\s*False")
@@ -1059,7 +1132,7 @@ rule("java-weak-keysize", "CONFIG", "medium", "java", ["initialize"], recv=r"(?i
 rule("java-hardcoded-key", "CONFIG", "medium", "java", ["SecretKeySpec", "PBEKeySpec", "DESKeySpec", "DESedeKeySpec"], recv="new", kind="new", ctx=r"\(\s*\"[^\"]+\"\.getBytes|\(\s*new\s+byte\[\]\s*\{|\"[^\"]+\"\.toCharArray\(\)", always=True)
 
 def sanitizer(id, fam, names, cats, recv=None, text=None):
-    SANITIZERS.append({"id": id, "fam": fam, "names": set(names), "cats": set(cats), "recv": recv, "text": text})
+    SANITIZERS.append({"id": id, "fam": fam, "names": set(names), "cats": {*cats, *(["GOTO"] if "REDIRECT" in cats else [])}, "recv": recv, "text": text})          # GOTO: 이동할 주소의 앞부분만 보는 REDIRECT (trace._READ_AS)
 
 
 # JS sanitizer 추가 (CodeQL UriEncodingSanitizer / JsonStringifySanitizer / SerializeJavascriptSanitizer / RegExpSanitizationCall / mongo-sanitize)
@@ -1103,7 +1176,7 @@ sanitizer("php-filter-int", "php", ["filter_var", "filter_input"], NUMERIC,
           text=r"FILTER_VALIDATE_INT|FILTER_SANITIZE_NUMBER_INT|FILTER_VALIDATE_FLOAT")
 sanitizer("php-sql-escape", "php", ["mysqli_real_escape_string", "mysql_real_escape_string", "pg_escape_string",
                                     "pg_escape_literal", "sqlite_escape_string", "quote", "escape", "escape_str",
-                                    "real_escape_string", "esc_sql"], {"SQLI"})
+                                    "real_escape_string", "esc_sql", "pSQL", "bqSQL"], {"SQLI"})
 sanitizer("php-shell", "php", ["escapeshellarg", "escapeshellcmd"], {"CMDI"})
 sanitizer("php-wpdb-prepare", "php", ["prepare"], {"SQLI"}, recv=r"(?i)wpdb")
 sanitizer("php-html", "php", ["htmlspecialchars", "htmlentities", "strip_tags", "esc_html", "esc_attr", "e",
@@ -1112,14 +1185,9 @@ sanitizer("php-basename", "php", ["basename"], {"PATH", "LFI"})
 sanitizer("py-num", "python", ["int", "float", "bool", "UUID", "Decimal"], NUMERIC, recv=r"^(|uuid|decimal)$")
 # len(x): 결과는 정수 — 주입 값이 될 수 없고, 요청 크기에 비례할 뿐이라 반복 횟수 증폭(DoS)도 아님
 sanitizer("py-len", "python", ["len"], NUMERIC | {"DOS"}, recv=r"^$")
-# 상수 사전으로 매핑한 값: COLS.get(입력, "name") 의 결과는 사전에 적힌 값(또는 기본값)이지 입력이 아니다.
-# 이름만으로는 요청 객체 별칭(QS = request.args)과 구분할 수 없으므로, 분석 대상에서 '모듈 수준에 사전 리터럴로만 정의되고
-# 함수 안에서 다시 대입되지 않는 대문자 이름'으로 확인된 것(CONST_MAP_NAMES, 역추적 시작 때 채움)에만 적용한다.
-CONST_MAP_NAMES: set = set()
 # PHP 전역 함수 가운데 본문이 인자를 드라이버의 quote() 로 감싸 돌려주기만 하는 것 (function prepare($p) { return database()->prepare($p); }
 # → Database::prepare 는 $pdo->quote($p)). 이름이 아니라 본문으로 확인하며 역추적 시작 때 채운다.
 QUOTE_FNS: set = set()
-sanitizer("py-const-map-get", "python", ["get"], NUMERIC | {"HEADER", "DESER", "XXE"}, recv=r"^[A-Z][A-Z0-9_]+$")
 sanitizer("py-shell", "python", ["quote"], {"CMDI"}, recv=r"^(shlex|pipes)$")
 sanitizer("py-nosql-str", "python", ["str"], {"NOSQLI"}, recv=r"^$")       # str() 이면 연산자 객체가 될 수 없음
 sanitizer("py-sqla-builder", "python", ["select", "insert", "update", "delete", "where", "filter", "filter_by", "values",
@@ -1128,9 +1196,10 @@ sanitizer("py-sqla-builder", "python", ["select", "insert", "update", "delete", 
 sanitizer("py-psycopg-ident", "python", ["Identifier", "Literal", "Placeholder"], {"SQLI"}, recv=r"^(sql|psycopg2\.sql)$")
 sanitizer("py-html", "python", ["escape", "clean", "conditional_escape", "strip_tags"], {"XSS"},
           recv=r"^(html|markupsafe|bleach|django\.utils\.html|cgi|)$")
+sanitizer("py-format-html", "python", ["format_html", "format_html_join", "xhtml_escape", "linkify"], {"XSS"})          # 끼우는 값을 거른다. format_html("<b>" + x) 는 py-format-html-fstr 이 본다
 sanitizer("py-xpath-quote", "python", ["replace"], {"XPATH"}, text=r"replace\([^,]{1,8},\s*['\"](&apos;|&quot;|''|\\\\')")
 sanitizer("py-basename", "python", ["basename", "secure_filename"], {"PATH", "LFI"}, recv=r"(?i)^(os\.path|path|werkzeug.*|)$")
-sanitizer("js-num", "js", ["parseInt", "parseFloat", "Number", "floor", "ceil", "round", "trunc", "toInt", "isUUID"],
+sanitizer("js-num", "js", ["parseInt", "parseFloat", "Number", "floor", "ceil", "round", "trunc", "toInt", "isUUID", "cast:int"],
           NUMERIC, recv=r"^(|Number|Math|validator|_)$")
 sanitizer("js-html", "js", ["escape", "escapeHtml", "encode", "sanitize", "sanitizeHtml", "xss", "filterXSS"],
           {"XSS"}, recv=r"(?i)^(|he|validator|DOMPurify|_|lodash|entities|xss|sanitizeHtml)$")
@@ -1172,6 +1241,8 @@ PUBLIC_WORDS += [r"^public$", r"^public\(", r"permitall", r"allow_?unauth", r"al
                  r"try_?auth", r"soft_?auth", r"authenticate\(\s*['\"](local|google|github|facebook|saml|kakao|naver)"]
 
 _COMPILED: dict = {}
+warnings.filterwarnings("ignore", "invalid escape sequence")                          # 분석하는 코드의 글을 상수로 읽어 볼 때
+warnings.filterwarnings("ignore", "Possible nested set", FutureWarning)              # 가져온 규칙의 [['"] 꼴: 뜻은 그대로인데 분석할 때마다 화면에 찍힌다
 
 
 def _rx(p):
@@ -1188,6 +1259,7 @@ _OTHER_WORD = frozenset(("log", "logs", "logging", "logger", "history", "count",
 # 이것은 guard·protect 말고 다른 인증 낱말이 없을 때만 (FeatureGuard 는 아니고 FeatureRoleGuard 는 맞다)
 _OTHER_WEAK = frozenset(("feature", "features", "flag", "flags", "null", "input", "injection", "memory", "maintenance", "timeout", "cache", "size", "schema", "audit", "metrics", "duplicate", "overflow",
                          "validate", "validator", "validation", "celebrate", "sanitize", "upload", "multer", "static", "render", "proxy", "redirect", "track", "tracking", "notify", "swagger"))
+_MOUNTS = frozenset(("router", "routers", "routes"))         # 끝이 이것이면 주소를 모아 둔 것이다: mcpAuthRouter(…), authRoutes. authRoutes.requireLogin 은 아니다
 # 마지막 낱말이 이것이면 확인하는 함수가 아니라 확인할 모양을 적은 것이다: validate(loginSchema), authValidation.register
 _SHAPES = frozenset(("schema", "schemas", "validation", "validations", "validators", "rules", "dto", "dtos", "form", "forms", "input", "inputs", "payload"))
 _STRONG = ("auth", "login", "logon", "signin", "jwt", "token", "apikey", "role", "admin", "permission", "privilege", "member", "user", "session", "sso", "acl", "credential", "passport")
@@ -1241,7 +1313,7 @@ def other_job(ident: str) -> bool:
         if any(w[-1] in _OTHER_WORD or w[-1] in _SHAPES or w[-1] == "limiters" or w[-1] in _OTHER_WEAK and not strong for w in map(words_in, re.split(r"\W+", ident)[:-1]) if w):
             return True
         ws = words_in(re.split(r"\W+", ident)[-1])
-    return any(w in _OTHER_WORD for w in ws) or bool(ws) and ws[-1] in _SHAPES or any(w in _OTHER_WEAK for w in ws) and not strong
+    return any(w in _OTHER_WORD for w in ws) or bool(ws) and (ws[-1] in _SHAPES or ws[-1] in _MOUNTS) or any(w in _OTHER_WEAK for w in ws) and not strong
 
 
 def own_job(text: str) -> str:
@@ -1333,6 +1405,17 @@ def _rule_index() -> dict:
     return _IDX
 
 
+_HTTP_LIBS = {"axios", "got", "undici", "fetch", "http", "https", "needle", "superagent", "request", "request-promise", "requestretry", "ky", "bent", "phin", "wretch"}
+
+
+def _one_line(call: dict) -> str:
+    """여러 줄에 걸쳐 적은 호출을 한 줄로 이은 글. 첫 줄에는 뒤쪽 인자({ shell: true } · verify=False)가 없다. 한 줄에 다 적은 호출이면 빈 글"""
+    args = [(a.get("name") or "", " ".join((a.get("text") or "").split())) for a in (call.get("args") or [])[:10]]
+    if all(t[:80] in call["code"] for _, t in args):
+        return ""
+    return f"{call['recv'] + '.' if call.get('recv') else ''}{call['name']}(" + ", ".join(n + "=" + t if n else t for n, t in args) + ")"
+
+
 def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> list[dict]:
     """recv_alts: 수신자의 다른 이름들 (변수 타입, import 된 모듈, FQN 축약). 하나라도 맞으면 매칭."""
     if recv_alts:
@@ -1340,16 +1423,23 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
         for rv in [call["recv"]] + [x for x in recv_alts if x and x != call["recv"]]:
             chained = rv != call["recv"] and not re.match(r"^[\w$.]+$", call["recv"] or "")
             for r in match_rules({**call, "recv": rv}, lang):
+                if rv != call["recv"] and rv not in _HTTP_LIBS and r.get("unless_recv") and _rx(r["unless_recv"]).search(call["recv"] or ""):
+                    continue          # 적힌 이름이 이미 아니라고 말한다: this.requestCache (타입 RequestContextCacheService). requests = require("axios") 는 불러온 것이 이긴다
                 if chained and r["id"].startswith(IMPORTED_PREFIXES):
                     continue          # x.compile(e).evaluate(d): 루트 변수 타입은 체인 결과 타입이 아님 (가져온 규칙만)
                 if r["id"] not in seen:
                     seen.add(r["id"])
                     out.append(r)
+        if any(r["id"] == "java-redos-str" for r in out):
+            kinds = [x for x in recv_alts if x[:1].isupper() and x.isidentifier()]
+            if kinds and not any(x in ("String", "CharSequence", "StringUtils", "Pattern") for x in kinds):
+                out = [r for r in out if r["id"] != "java-redos-str"]              # 글이 아닌 것의 matches · split: validator.matches(tag)
         order = _rule_index()["order"]
         return sorted(out, key=lambda r: order.get(r["id"], 0))
     fam = family(lang)
     out = []
     names, rx = _rule_index()["by"].get(fam, ({}, []))
+    whole = None
     cand = names.get(call["name"])
     idxs = sorted(cand + rx) if cand else rx          # 이름이 맞는 규칙 + 이름 정규식 규칙만 (전체 규칙을 훑지 않음)
     for i in idxs:
@@ -1374,11 +1464,15 @@ def match_rules(call: dict, lang: str, recv_alts: list[str] | None = None) -> li
         if r.get("unless_recv") and _rx(r["unless_recv"]).search(recv or ""):
             continue
         if r.get("code") and not _rx(r["code"]).search(call["code"]):
-            continue
+            whole = _one_line(call) if whole is None else whole
+            if not whole or not _rx(r["code"]).search(whole):
+                continue
         if r.get("nocode") and (_rx(r["nocode"]).search(call["code"]) or any(     # 여러 줄에 걸친 호출: 인자 텍스트도 본다
                 _rx(r["nocode"]).search((x.get("text") or "")[:600]) for x in (call.get("args") or [])[:6])):
             continue
         ctx = call["code"] + " " + (call.get("_ctx") or "")
+        if r["id"] == "java-redos-str" and call["name"] == "matches" and recv != "Pattern" and (len(call.get("args") or ()) != 1 or "." in recv and recv.rpartition(".")[2].isupper()):
+            continue                          # encoder.matches(보낸 암호, 저장한 해시) · HttpMethod.POST.matches(m) 는 정규식이 아니다
         if r["id"] == "php-include" and any(fixed_include(x.get("text") or "") for x in (call.get("args") or [])[:1]):
             continue                          # 기준 폴더 + 고정 파일 이름 — 고를 수 있는 것이 없다
         if r.get("ctx") and not _rx(r["ctx"]).search(ctx):
@@ -1394,15 +1488,22 @@ _PY_SQLA = re.compile(r"^(select|insert|update|delete|union_all|union|sa\.\w+|sq
                       r"\w+\.query)\(")
 
 
+def _asked_whole(a: dict) -> bool:
+    """요청에서 받은 글을 그대로 쓰는가: ->having($_GET['cond']). 조건 묶음(['id' => $_GET['id']])의 값은 따로 넘어간다"""
+    return bool(a.get("sources")) and not (a.get("text") or "").lstrip().lower().startswith(("[", "array("))
+
+
 def _concat_via_assign(fn: dict | None, a: dict, cre) -> bool:
     """인자가 변수 하나이고, 그 변수에 대입된 값이 문자열 조립이면 True (cond = "a='" + x + "'"; where(cond))"""
     if not fn or not cre:
         return False
     t = a.get("text", "").strip()
+    if t.startswith("{") and fn.get("lang") in ("javascript", "typescript", "tsx") and len(a.get("idents") or ()) < 12:          # execute({ query: sql })
+        return any(_concat_via_assign(fn, {"text": x}, cre) for x in a.get("idents") or () if x != t and x.replace("$", "_").isidentifier())
     if not re.match(r"^[\w$.]+$", t):
         return False
     for asg in (fn.get("assigns", {}).get(t) or fn.get("assigns", {}).get(t.lstrip("$")) or [])[:6]:
-        if cre.search(asg.get("text", "")) and asg.get("idents"):
+        if cre.search(asg.get("text", "")) and asg.get("idents") or cre is _PhpJoin and _asked_whole(asg):
             return True
         # 빌더로 조립: q = sb.toString() / strIO.getvalue() / "".join(parts) ← sb.append(x) / strIO.write(x)
         m = re.match(r"^\s*([\w$]+)\.(toString|getvalue|getValue|build|str|join|toStr|value)\(\s*\)\s*$", asg.get("text", "")) or \
@@ -1508,6 +1609,32 @@ _LOG_CRED_RULES = frozenset(("sg-py-config-4",))
 _CRED_WORDS = ("token", "secret", "passw", "credential", "api_key", "apikey", "private_key", "authorization", "cookie", "session_id")
 
 
+def fixed_method(call: dict, fn: dict) -> bool:
+    """call_user_func_array([$stmt, 'bind_param'], $args): 메서드 이름은 적어 둔 글자이고 대상은 만들어 둔 객체다. 밖에서 고르는 것은 넘기는 값뿐이다"""
+    t = (call["args"][0].get("text") or "").strip() if call.get("args") else ""
+    t = t[5:].strip() if t.startswith("array") else t
+    who, comma, name = t[1:-1].rpartition(",") if t[:1] in ("[", "(") else ("", "", "")
+    who, name = who.strip(), name.strip()
+    if not comma or len(name) < 3 or name[0] not in "'\"" or name[-1] != name[0] or not name[1:-1].replace("_", "").isalnum():
+        return False
+    if who.startswith(("$this", "new ", "self::", "static::", "parent::")):
+        return True
+    asg = [(a.get("text") or "").strip() for a in (fn.get("assigns") or {}).get(who.lstrip("$"), []) if not a.get("dead") and not a.get("into")]
+    return who[:1] == "$" and bool(asg) and all(s.startswith("new ") or "->" in s and s[-1:] == ")" and not _asks(s) for s in asg)
+
+
+def _asks(text: str) -> bool:
+    """요청에서 바로 꺼낸 값인가: $request->input('cls'). 다른 함수에 넘긴 것($this->prep($request->input('q')))은 아니다"""
+    from .extract import SOURCE_PATTERNS
+    depth, out = 0, []
+    for ch in text:
+        depth -= ch in ")]"
+        if depth <= 0:
+            out.append(ch)
+        depth += ch in "(["
+    return SOURCE_PATTERNS["php"].search("".join(out)) is not None
+
+
 def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> list[int]:
     """룰이 검사하는 인자 중 외부 값이 들어갈 수 있는 인자의 인덱스. -2 = 수신자 자체 (Path(x).read_text())"""
     if r["id"] in _LOG_CRED_RULES:
@@ -1559,7 +1686,7 @@ def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> li
             if a["sources"]:
                 hits.append(i)
         elif not a["literal"]:
-            if r.get("concat") and cre is not None and not cre.search(a["text"]) and not _concat_via_assign(fn, a, cre):
+            if r.get("concat") and cre is not None and not cre.search(a["text"]) and not _concat_via_assign(fn, a, cre) and not (fam == "php" and _asked_whole(a)):
                 continue
             hits.append(i)
     for i, a in enumerate(args):
@@ -1586,7 +1713,7 @@ CUSTOM_SANITIZER_NAMES = [
     (re.compile(r"(escape|quote)_?(shell|cmd|command|arg)\w*|sanitiz\w*(cmd|command|shell)", re.I), {"CMDI"}),
     (re.compile(r"escape_?(ldap|filter|dn)\w*|ldap_?escape\w*|escapeLDAP\w*", re.I), {"LDAP"}),
     (re.compile(r"escape_?xpath|xpath_?escape|sanitiz\w*xpath", re.I), {"XPATH"}),
-    (re.compile(r"(safe|validate|whitelist|allowlist|sanitiz)\w*_?(url|redirect|host)", re.I), {"REDIRECT", "SSRF"}),
+    (re.compile(r"(safe|validate|whitelist|allowlist|sanitiz)\w*_?(url|redirect|host)", re.I), {"REDIRECT", "GOTO", "SSRF"}),
 ]
 
 
@@ -1608,7 +1735,7 @@ def custom_sanitizer(call: dict, cat: str) -> dict | None:
 
 DISABLED_SANITIZERS: set = set()      # 추적기가 문맥상 무효라고 판단한 sanitizer (임시)
 ESCAPE_ONLY = {"mysqli_real_escape_string", "real_escape_string", "mysql_real_escape_string", "mysql_escape_string", "addslashes",
-               "escape_string", "escapeString", "pg_escape_string", "sqlite_escape_string", "escape", "escapeSql", "esc_sql"}
+               "escape_string", "escapeString", "pg_escape_string", "sqlite_escape_string", "escape", "escapeSql", "esc_sql", "pSQL", "bqSQL"}
 
 
 _SAN_IDX: dict = {"n": -1, "by": {}}
@@ -1630,6 +1757,9 @@ def _mod_names(mod: str | None) -> tuple:
     return (mod, mod.rsplit(".", 1)[-1]) if mod else ()
 
 
+_WIDE = NUMERIC | {"GOTO"}
+
+
 def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
     if call.get("name") in DISABLED_SANITIZERS:
         return None
@@ -1641,32 +1771,36 @@ def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
             continue
         if s["text"] and not _rx(s["text"]).search(call.get("text", "")):
             continue
-        if s["id"] == "py-const-map-get" and call.get("recv", "") not in CONST_MAP_NAMES:
-            continue
         return s
+    if s := turned.turned(call, fam, cat, _WIDE):
+        return s
+    if call.get("left") is not None and charset.safe(call["left"], cat):
+        return {"id": "charset", "fam": fam, "names": {call["name"]}, "cats": {cat}, "why": "남는 글자로는 그 자리를 벗어날 수 없음"}
     if cat == "SQLI" and call.get("name") in QUOTE_FNS and not call.get("recv") and family(lang) == "php":
         return {"id": "repo-quote-fn", "fam": "php", "names": {call["name"]}, "cats": {"SQLI"}}
     return custom_sanitizer(call, cat)
 
 
-def effective(expr: dict, lang: str, cat: str) -> tuple[list[str], list[str], list[dict]]:
-    """sanitizer 를 거친 식별자를 제외한 (식별자, 외부입력, 거친 sanitizer 목록).
+def effective(expr: dict, lang: str, cat: str, fake=None, more=None) -> tuple[list[str], list[str], list[dict]]:
+    """sanitizer 를 거친 식별자를 제외한 (식별자, 외부입력, 거친 sanitizer 목록). fake(호출, 거른다고 본 까닭) = 이름만 같고 거르지 않는 것인가. more(호출) = 표에는 없지만 거르는 것.
     안쪽·바깥쪽은 글자가 아니라 구조(up)로 가린다: escape(q.trim()) + q.trim() 의 뒤쪽은 살균되지 않았다"""
-    calls = expr.get("calls")
-    if not calls or cat in ("CUSTOM",):
+    calls, dull = expr.get("calls") or [], expr.get("dull")
+    if not calls and not dull or cat in ("CUSTOM",):
         return list(expr.get("idents", [])), list(expr.get("sources", [])), []
     keep, hit, san, prov = list(expr.get("free", [])), [], set(), set()
     for i, c in enumerate(calls):
         s = is_sanitizer(c, lang, cat)
-        if s:
+        if s and fake and fake(c, s):
+            s = None
+        if s := s or (more(c) if more else None):
             san.add(i)
-            hit.append({"name": c["name"] + (" (사용자 정의 검증 · 이름 기반 추정)" if s.get("custom") else ""), "rule": s["id"],
+            hit.append({"name": c["name"] + (" (사용자 정의 검증 · 이름 기반 추정)" if s.get("custom") else f" ({s['why']})" if s.get("why") else ""), "rule": s["id"],
                         "text": c["text"], "idents": c["idents"]})
             rv = (c.get("recv") or "").lstrip("$").split("->")[-1].split(".")[-1]
             if rv and rv.isidentifier() and rv not in ("this", "self"):
                 prov.add(rv)                           # $dbService->escape(..) 의 dbService = 살균 제공자
     wraps = {u for i in san for u in outer_calls(calls, i)}
-    raw = set(expr.get("free_src") or ()) if san else set(expr.get("sources", []))
+    raw = set(expr.get("free_src") or ()) if san or dull else set(expr.get("sources", []))
     for i, c in enumerate(calls):
         if i in san or san.intersection(outer_calls(calls, i)):
             continue                                   # 살균 호출 자신과 그 안쪽 (parseInt(req.getParameter("id")) 의 getParameter)
@@ -1705,6 +1839,7 @@ rule("go-syscall-exec", "CMDI", "critical", "go", ["Exec", "StartProcess", "Fork
 rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll", "Rename",
                                        "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate", "Lstat", "Stat"],
      recv=r"^(os|ioutil)$", args=[0], require_source=True)
+rule("go-glob", "PATH", "medium", "go", ["Glob", "FilepathGlob"], recv=r"^(filepath|zglob|doublestar)$", args=[0], require_source=True)
 rule("go-servefile", "PATH", "high", "go", ["ServeFile"], recv=r"^http$", args=[2])
 rule("go-gin-file", "PATH", "high", "go", ["File", "FileAttachment", "Attachment", "Inline", "SendFile", "Download"],
      recv=r"^(c|ctx|context)$", args=[0])
@@ -1803,6 +1938,7 @@ rule("rb-system", "CMDI", "critical", "ruby", ["system", "exec", "spawn", "`", "
 rule("rb-file", "PATH", "high", "ruby", ["read", "open", "write", "readlines", "binread", "binwrite", "delete", "unlink",
                                          "foreach", "new", "rename", "copy", "cp", "rm", "rm_rf", "mv", "readlink"],
      recv=r"^(File|IO|FileUtils|Pathname|Dir)$", args=[0])
+rule("rb-glob", "PATH", "medium", "ruby", ["glob", "entries", "children", "each_child", "[]"], recv=r"^Dir$", args=[0], require_source=True)
 rule("rb-send-file", "PATH", "high", "ruby", ["send_file", "send_data_file"], recv="", args=[0])
 rule("rb-kernel-open", "CMDI", "high", "ruby", ["open"], recv="", args=[0], require_source=True)
 rule("rb-ssrf", "SSRF", "high", "ruby", ["get", "post", "put", "delete", "get_response", "post_form", "open", "head", "patch",

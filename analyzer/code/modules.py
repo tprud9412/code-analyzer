@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from ..common import _yaml_safe_shape, read_text, walk_files
+from ..common import _yaml_safe_shape, is_test_code, read_text, walk_files
 
 MANIFESTS = {
     "pom.xml": "maven", "build.gradle": "gradle", "build.gradle.kts": "gradle", "package.json": "npm",
@@ -75,6 +75,45 @@ class Services:
             return False
         ma, mb = self.near(repo, a), self.near(repo, b)
         return ma == mb or not {(repo, ma), (repo, mb)} <= self.services
+
+
+_JS_FILES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+# 노드에서만 되는 모듈. path · url · crypto · events 는 브라우저용 대용품이 흔해 표시가 되지 않는다
+_NODE_ONLY = frozenset(("fs", "fs/promises", "child_process", "net", "tls", "dgram", "http", "https", "http2", "cluster", "worker_threads", "os", "readline", "vm", "dns", "repl", "express", "koa",
+                        "fastify", "hono", "restify", "pg", "mysql", "mysql2", "mysql2/promise", "mssql", "mongodb", "mongoose", "redis", "ioredis", "better-sqlite3", "sqlite3", "fs-extra", "execa",
+                        "shelljs", "cross-spawn", "nodemailer", "ws"))
+_BUILD_DIRS = frozenset(("scripts", "script", "build", "tools", "config", "e2e", "cypress", "playwright", ".storybook", "benchmarks"))
+
+
+def _only_builds(file: str) -> bool:
+    """빌드하거나 시험할 때만 도는 파일인가: vite.config.ts · scripts/release.mjs. 바깥에서 부를 수 없다"""
+    *dirs, name = file.lower().split("/")
+    return ".config." in name or ".setup." in name or ".stories." in name or name.startswith(("gulpfile.", "gruntfile.", "webpack.")) or any(d in _BUILD_DIRS for d in dirs) or is_test_code(file)
+
+
+def node_files(g, repo: str) -> set:
+    """화면 저장소에 함께 든 자바스크립트 가운데 서버에서 도는 파일: 주소나 AI 도구를 여는 것 · 노드에서만 되는 모듈을 쓰는 것, 그리고 그 파일들이 불러 쓰는 것"""
+    memo = g.__dict__.setdefault("_node_files", {})
+    if repo in memo:
+        return memo[repo]
+    tops = {f: top for (r, f), fid in g.file_scope.items() if r == repo and f.endswith(_JS_FILES) and (top := g.funcs.get(fid))}
+    served = {e["file"] for e in g.entries.values() if e["repo"] == repo and e["framework"] not in ("message", "android", "ios")}
+
+    def mods(top: dict) -> list:
+        return list(dict.fromkeys([str(i.get("mod") or "") for k in ("imports", "reexports") for i in (top.get(k) or {}).values()] + list(top.get("export_all") or [])))
+
+    def in_browser(f: str) -> bool:
+        return any(ln.strip()[1:].startswith("use client") for ln in g._file_lines(repo, f)[:5])
+
+    todo = [f for f, top in tops.items() if (f in served or any(m in _NODE_ONLY or m.startswith("node:") for m in mods(top))) and not _only_builds(f) and not in_browser(f)]
+    seen = memo[repo] = set()
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        todo += [x for m in mods(tops[f]) for r, x in g.resolver.resolve_module(tops[f], m) if r == repo and x in tops and x not in seen and not x.endswith((".tsx", ".jsx")) and not in_browser(x)]
+    return seen
 
 
 _BOOT_CALLS = {"FastAPI", "Flask", "Quart", "Sanic", "Starlette", "Litestar", "Bottle", "express", "fastify", "Fastify", "Koa", "createServer", "ListenAndServe", "ListenAndServeTLS",

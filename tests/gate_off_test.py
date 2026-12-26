@@ -271,8 +271,12 @@ export class AppModule {}
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 @Injectable()
 export class TokenGuard implements CanActivate {
+  constructor(private readonly jwt: JwtService) {}
   canActivate(ctx: ExecutionContext) {
-    if (!ctx.switchToHttp().getRequest().headers.authorization) throw new UnauthorizedException();
+    const req = ctx.switchToHttp().getRequest();
+    const token = (req.headers.authorization || '').split(' ')[1];
+    if (!token) throw new UnauthorizedException();
+    req.user = this.jwt.verify(token);
     return true;
   }
 }
@@ -315,6 +319,100 @@ export class HallController {
 }
 '''
 WANT["nest"] = {"DELETE /seats/:id": ("REQUIRED", ""), "DELETE /halls/:id": ("REQUIRED", "mark-on-class")}
+
+# 데코레이터를 만드는 함수가 설정이 틀렸을 때 내는 예외는 요청을 막는 것이 아니다. 안쪽에서 로그인을 확인하면 막는 것이다
+SRC["pybuild"] = r'''
+=== requirements.txt
+flask==3.0
+=== app.py
+import functools
+
+from flask import Flask, abort, request, session
+
+app = Flask(__name__)
+
+
+def with_backup(*, domain=None, id_param=None, domain_fn=None):
+    if (domain is None) == (domain_fn is None):
+        raise ValueError("exactly one of domain or domain_fn")
+
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            try:
+                keep(domain, kwargs.get(id_param or ""))
+            except OSError as err:
+                print(err)
+            return func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def role_needed(*roles):
+    if not roles:
+        raise ValueError("roles")
+
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            if session.get("user") is None:
+                abort(401)
+            if session["role"] not in roles:
+                abort(403)
+            return func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def keep(domain, name):
+    return domain, name
+
+
+@app.post("/areas/<id>")
+@with_backup(domain="area", id_param="id")
+def set_area(id):
+    return request.form["name"]
+
+
+@app.post("/zones/<id>")
+@role_needed("admin")
+def set_zone(id):
+    return request.form["name"]
+'''
+WANT["pybuild"] = {"POST /areas/<id>": ("UNKNOWN", ""), "POST /zones/<id>": ("REQUIRED", "")}
+
+SRC["jsbuild"] = r'''
+=== package.json
+{"name": "jsbuild", "dependencies": {"express": "4.19.2", "jsonwebtoken": "9.0.0"}}
+=== src/trace.js
+module.exports = function withTrace(opts) {
+  if (!opts || !opts.name) throw new Error('name is required');
+  return (req, res, next) => {
+    req.trace = opts.name + Date.now();
+    next();
+  };
+};
+=== src/login.js
+const jwt = require('jsonwebtoken');
+module.exports = function withLogin(opts) {
+  if (!opts || !opts.secret) throw new Error('secret is required');
+  return (req, res, next) => {
+    const token = (req.headers.authorization || '').split(' ')[1];
+    if (!token) return res.status(401).end();
+    req.user = jwt.verify(token, opts.secret);
+    next();
+  };
+};
+=== src/app.js
+const express = require('express');
+const withTrace = require('./trace');
+const withLogin = require('./login');
+const app = express();
+app.post('/areas/:id', withTrace({ name: 'area' }), (req, res) => res.json({ id: req.params.id }));
+app.post('/zones/:id', withLogin({ secret: process.env.SECRET }), (req, res) => res.json({ id: req.params.id }));
+app.listen(3000);
+'''
+WANT["jsbuild"] = {"POST /areas/:id": ("UNKNOWN", ""), "POST /zones/:id": ("REQUIRED", "")}
 
 # ------------------------------------------------------------------ Next.js · Express
 SRC["next"] = r'''

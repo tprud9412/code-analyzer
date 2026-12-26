@@ -9,6 +9,7 @@ CA_GRAPH_SNAPSHOT=0 이면 끈다. 저장 중 메모리가 모자라면 저장�
 """
 from __future__ import annotations
 
+import ast
 import gc
 import hashlib
 import json
@@ -28,15 +29,31 @@ _PKG = Path(__file__).resolve().parent.parent          # analyzer/
 GRAPH_ROOTS = ("code/graph.py", "code/sinks.py", "review/store.py")   # run._build / server 가 그래프를 만들 때 쓰는 모듈
 
 
+def _import_lines(path: Path) -> list:
+    """import 문들. 분석을 시작할 때마다 분석기 파일 전부에 대해 하는 일이라 파일 전체를 구문 분석하지 않고 import 로 시작하는 줄만 읽는다"""
+    try:
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except (OSError, ValueError):
+        return []
+    out, i = [], 0
+    while i < len(lines):
+        s = lines[i].strip()
+        i += 1
+        if s.startswith(("from ", "import ")):
+            while ("(" in s and ")" not in s or s.endswith("\\")) and i < len(lines):
+                s = s.rstrip("\\") + " " + lines[i].split("#")[0].strip()
+                i += 1
+            try:
+                out += ast.parse(s).body
+            except (SyntaxError, ValueError):
+                pass                                         # 설명글의 한 줄이다
+    return out
+
+
 def _imports(path: Path) -> set[Path]:
     """한 모듈이 import 하는 analyzer 패키지 안의 파일 (함수 안 지연 import 포함)"""
-    import ast
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, ValueError):
-        return set()
     out, here = set(), path.parent
-    for n in ast.walk(tree):
+    for n in _import_lines(path):
         if isinstance(n, ast.ImportFrom):
             if n.level:                                    # from .x import y / from ..x import y
                 base = here

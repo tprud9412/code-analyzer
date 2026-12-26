@@ -66,6 +66,30 @@ def _lib():
 
 
 @lru_cache(maxsize=1)
+def _index() -> dict:
+    return _lib().load()
+
+
+def guide(c: dict) -> str:
+    """이 후보를 낸 규칙을 다루는 안내 카드 한 장(skills/types)과 그 유형에서 막는 것으로 세는 것 · 세지 않는 것. 그 규칙의 카드가 없으면 빈 글"""
+    rule, cat = str((c.get("facts") or {}).get("rule") or ""), str(c.get("cat") or c.get("type") or "").lower()
+    if not rule:
+        return ""
+    try:
+        idx = _index()
+        inv = idx["inv"]["rule"]
+        sid = next((s for key in (f"{cat}/{rule}", rule) for k in sorted(inv) if key == k or k.endswith("-") and key.startswith(k) for s in sorted(inv[k])), "")
+        if not sid:
+            return ""
+        t = next(t for t in idx["types"] if t["id"] == idx["sections"][sid]["type"])
+        body = [ln for ln in _lib().section_text(idx, sid).split("\n") if ln.startswith(("- **이슈**", "- **볼 것**", "- **AI 지시**", "- **오탐 구분**"))]
+    except (OSError, ValueError, KeyError, StopIteration):          # 스킬 폴더가 없거나 색인이 옛것이면 안내 없이 본다
+        return ""
+    return f"\n\n## 이 규칙을 볼 때 — {idx['sections'][sid]['title']}\n" + "\n".join(body) + "".join(
+        f"\n- **{name}**: {t[k]}" for name, k in (("방어로 세지 않는 것", "not_defense"), ("방어로 세는 것", "defense")) if t.get(k))
+
+
+@lru_cache(maxsize=1)
 def stacks() -> dict:
     """스택 id → {title, exts, signals, doors, layer, order, cards: [...]}. 스킬 폴더가 없으면 빈 사전 (안내 없이 돌아간다)"""
     out = {}
@@ -594,8 +618,8 @@ class GateMap:
         for nm in names[:6]:
             hit = self._assign_of(rel, nm)
             if not hit:
-                for d in {x.file for x in self.doors if x.module == mod} | {f for f in self.files if f.startswith(mod + "/" if mod else "") and _ext(f) == _ext(rel) and not NOT_PRODUCT & set(f.lower().split("/")[:-1]) and
-                                                                          any(w in f.lower() for w in ("const", "secur", "auth", "config", "whitelist", "path"))}:
+                for d in sorted({x.file for x in self.doors if x.module == mod} | {f for f in self.files if f.startswith(mod + "/" if mod else "") and _ext(f) == _ext(rel) and not NOT_PRODUCT & set(f.lower().split("/")[:-1]) and
+                                                                          any(w in f.lower() for w in ("const", "secur", "auth", "config", "whitelist", "path"))}):
                     hit = self._assign_of(d, nm)
                     if hit:
                         break

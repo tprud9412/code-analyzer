@@ -9,10 +9,11 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from ..common import FAULTS, read_source
-from . import azurefn
+from ..common import fault, read_source
+from . import aitools, azurefn
 from .microjava import Micro
 from .modules import services
+from .places import Places
 
 _VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
           "all": "ANY", "any": "ANY", "route": "ANY", "websocket": "WS", "ws": "WS"}
@@ -26,11 +27,11 @@ def _q(s: str) -> str:
 
 def apply(g) -> None:
     F = _Fw(g)
-    for step in (F.azure, F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.stdio_rpc, F.handler_table, F.ruby, F.native, F.next_place, F.prefix_middlewares):
+    for step in (F.azure, F.js, F.python, F.java, F.php, F.csharp, F._cs_files, F.go, F.stdio_rpc, F.places, F.tools, F.handler_table, F.ruby, F.native, F.next_place, F.prefix_middlewares):
         try:
             step()
         except Exception as ex:  # noqa: BLE001  (한 프레임워크 규칙 실패가 전체 분석을 막지 않게)
-            FAULTS.append(f"frameworks.{step.__name__}: {type(ex).__name__} {ex}")
+            fault(f"frameworks.{step.__name__}", ex)
             print(f"[frameworks] {step.__name__} 건너뜀: {ex}")
 
 
@@ -87,6 +88,17 @@ def _mcp_call_registration(line: str) -> str:
     leaf = arg.split(".")[-1]
     return leaf if arg and leaf.isidentifier() and arg.replace(".", "").replace("_", "").isalnum() else ""
 
+def _field(name: str, lang: str = "") -> str:
+    """GraphQL 에서 부르는 이름. 함수 이름을 낙타 모양으로 바꿔 내보내는 틀이 많다: pay_order → payOrder · CancelOrder → cancelOrder · GetOrderAsync → order (C#)"""
+    if lang == "csharp":
+        name = name.removesuffix("Async") or name
+        name = name[3:] if name[:3] == "Get" and name[3:4].isupper() else name
+    if name[:1] == "_":
+        return name
+    head, *rest = name.split("_")
+    return head[:1].lower() + head[1:] + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
 class _Fw:
     def __init__(self, g):
         self.g = g
@@ -101,7 +113,7 @@ class _Fw:
             fn = g.funcs.get(c["caller"])
             if fn:
                 self.calls_by_file[(fn["repo"], fn["file"])].append(c)
-        self.n = 0
+        self.n, self._pyr = 0, {}
         for k in self.calls_by_file:        # 함수 없이 최상위 호출만 있는 라우트 파일 (CI4 Routes.php, Program.cs …)
             self.by_file.setdefault(k, [])
 
@@ -147,6 +159,14 @@ class _Fw:
 
     def azure(self):
         azurefn.entries(self)
+
+    def places(self):
+        """파일의 자리 · 이름 · 설정 파일로 주소가 정해지는 틀"""
+        Places(self).run()
+
+    def tools(self):
+        """AI 가 부르는 도구 함수"""
+        aitools.add(self)
 
     @staticmethod
     def mw(names):
@@ -245,7 +265,7 @@ class _Fw:
             #   server.setRequestHandler(CallToolRequestSchema, async (request) => …)
             #   server.tool("name", schema, async (args) => …) / server.registerTool("name", cfg, handler) / server.addTool({ name, execute })
             # 등록 래퍼: function register(name, schema, handler) { server.registerTool(name, schema, handler) } — 래퍼 호출이 곧 등록이다
-            mcp_wrap = set()
+            mcp_wrap, ends = set(), aitools._Finder(self)
             for c in calls:
                 if c["name"] in ("registerTool", "registerResource", "registerPrompt", "tool", "resource", "prompt") and \
                         len(c["args"]) >= 2 and not c["args"][0]["literal"] and c["args"][0]["text"].strip().isidentifier() and \
@@ -256,7 +276,10 @@ class _Fw:
                         continue
                     w = min(own, key=lambda f: f["end_line"] - f["line"])
                     ps = [re.sub(r"[^\w].*", "", x) for x in w["params"]]
-                    hn = _last_ident(c["args"][-1]["text"])
+                    last = c["args"][-1]["text"]
+                    hn = _last_ident(last)
+                    if hn not in ps and "=>" in last and ps[-1] and re.search(rf"\b{re.escape(ps[-1])}\b", last):
+                        hn = ps[-1]                          # (args) => wrap(name, cb)(args): 받은 처리 함수를 다른 함수로 감싸 넘긴다
                     if c["args"][0]["text"].strip() in ps and hn and hn in ps:
                         mcp_wrap.add(w["name"])
             for c in calls:
@@ -277,10 +300,11 @@ class _Fw:
                     kind = "tool:" + (tm.group(1) if tm else str(c["line"]))
                 if not kind:
                     continue
-                end = c["line"] + c["code"].count("\n") + 60
+                end = ends.end_line(repo, file, c) if c.get("cid") else c["line"] + c["code"].count("\n") + 60
                 cands = [f for f in fns if f.get("kind") in ("anon", "method") and c["line"] <= f["line"] <= end]
                 if nm == "addTool":
                     cands = [f for f in cands if f["name"] in ("execute", "handler") or f["name"].startswith("<")]
+                cands = [f for f in cands if f["name"] == f"<callback:{(recv + '.' if recv else '') + nm}>"] or cands      # 입력 모양에 적은 검사 함수(z.string().refine(…))가 아니라 넘긴 처리 함수
                 h = min(cands, key=lambda f: f["line"]) if cands else None
                 if h is None and len(c["args"]) > 1:
                     ref = c["args"][-1]["text"].strip()
@@ -493,6 +517,19 @@ class _Fw:
             if m["name"] in self._AIO_VERBS and (verb in ("*", "view") or verb == m["name"]):
                 self.add(m["id"], m["name"].upper(), path, "aiohttp", file, line, code, note)
 
+    def _pyramid(self, repo: str) -> tuple[dict, str | None]:
+        """Pyramid: config.add_route("이름", "/주소") 표와 set_default_permission 값. 저장소마다 한 번만 읽는다"""
+        got = self._pyr.get(repo)
+        if got is None:
+            rmap, dperm = {}, None
+            for c in self.g.calls_in_repo(repo):
+                if c["name"] == "add_route" and len(c["args"]) >= 2 and c["args"][0]["literal"] and c["args"][1]["literal"]:
+                    rmap[_q(c["args"][0]["text"])] = _q(c["args"][1]["text"])
+                elif c["name"] == "set_default_permission" and c["args"]:
+                    dperm = _q(c["args"][0]["text"])
+            got = self._pyr[repo] = rmap, dperm
+        return got
+
     def python(self):
         g = self.g
         for (repo, file), fns in self.by_file.items():
@@ -608,10 +645,7 @@ class _Fw:
                                          c["code"], self.mw(hooks + glob))
             self._aiohttp(repo, file, text, calls, fn_named)
             # Pyramid: config.add_route("name", "/path") + @view_config(route_name="name", permission="edit")
-            rmap = {}
-            for c in g.calls_in_repo(repo):          # 파일마다 전체 호출을 훑지 않도록 (레포 호출 색인, 원래 순서)
-                if c["name"] == "add_route" and len(c["args"]) >= 2 and c["args"][0]["literal"] and c["args"][1]["literal"]:
-                    rmap[_q(c["args"][0]["text"])] = _q(c["args"][1]["text"])
+            rmap, dperm = self._pyramid(repo)
             # MCP 도구를 데코레이터가 아니라 호출로 등록: mcp.tool()(fn) · mcp.add_tool(fn) · server.resource("uri")(fn)
             if "mcp" in text.lower():
                 for ln, raw in enumerate(text.splitlines(), 1):
@@ -626,10 +660,6 @@ class _Fw:
                     if nm == "view_config":
                         rn = _q(str(kv.get("route_name", "")))
                         perm = _q(str(kv.get("permission", "")))
-                        dperm = None
-                        for c in g.calls_in_repo(repo):  # @view_config 마다 전체 호출을 훑지 않도록
-                            if c["name"] == "set_default_permission" and c["args"]:
-                                dperm = _q(c["args"][0]["text"])
                         if perm == "NO_PERMISSION_REQUIRED" or (not perm and not dperm):
                             note = self.mw(["public(NO_PERMISSION_REQUIRED)"]) if perm else ""
                         else:
@@ -654,7 +684,7 @@ class _Fw:
                     elif nm in ("field", "mutation", "subscription") and recv in ("strawberry",) and f.get("cls"):
                         perms = re.findall(r"\w+", str(kv.get("permission_classes", "")))
                         op = "Mutation" if nm == "mutation" else ("Subscription" if nm == "subscription" else f["cls"])
-                        self.add(f["id"], "POST", f"/graphql#{op}.{f['name']}", "graphql", file, a["line"],
+                        self.add(f["id"], "POST", f"/graphql#{op}.{_field(f['name'])}", "graphql", file, a["line"],
                                  f"@strawberry.{nm}", self.mw(perms))
                     elif nm == "field" and recv and re.search(rf"(?m)^\s*{re.escape(recv)}\s*=\s*(QueryType|MutationType|"
                                                                rf"SubscriptionType|ObjectType|MutationType)\(", text) and args:
@@ -807,7 +837,7 @@ class _Fw:
                 op = next((a["name"].replace("Type", "") for a in c.get("annotations", []) if a["name"].endswith("Type")), c["name"])
                 for m in ms:
                     inherit(m)
-                    self.add(m["id"], "POST", f"/graphql#{op}.{m['name']}", "graphql", c["file"], m["line"], f"{c['name']}.{m['name']}")
+                    self.add(m["id"], "POST", f"/graphql#{op}.{_field(m['name'], 'csharp')}", "graphql", c["file"], m["line"], f"{c['name']}.{m['name']}")
 
     def _cs_files(self):
         """Razor Pages 규약: options.Conventions.AuthorizeFolder("/Admin") / AllowAnonymousToPage(...)"""
@@ -838,13 +868,17 @@ class _Fw:
 
     # ------------------------------------------------------------------ Go
     def go(self):
+        asks: dict = {}                                      # 저장소 → GraphQL 을 쓰는가. P2P 노드의 topicResolver 는 GraphQL 이 아니다
         for f in self.g.funcs.values():
             if f.get("lang") != "go" or not f.get("cls"):
                 continue
             m = re.match(r"^(query|mutation|subscription)Resolver$|^(\w+)Resolver$", f["cls"])
-            if m and f["name"][:1].isupper() and (m.group(1) or "graph/" in f["file"] or "resolver" in f["file"]):
+            if m and not m.group(1) and f["repo"] not in asks:
+                files = self.g.repo_files.get(f["repo"]) or ()
+                asks[f["repo"]] = any(x.endswith((".graphql", ".graphqls", ".gql", "gqlgen.yml", "gqlgen.yaml")) for x in files) or any("graphql" in self.text(f["repo"], x) or "gqlgen" in self.text(f["repo"], x) for x in files if x.endswith("go.mod"))
+            if m and f["name"][:1].isupper() and (m.group(1) or asks[f["repo"]] and ("graph/" in f["file"] or "resolver" in f["file"])):
                 op = (m.group(1) or m.group(2)).capitalize()
-                self.add(f["id"], "POST", f"/graphql#{op}.{f['name']}", "graphql", f["file"], f["line"], f"{f['cls']}.{f['name']}")
+                self.add(f["id"], "POST", f"/graphql#{op}.{_field(f['name'])}", "graphql", f["file"], f["line"], f"{f['cls']}.{f['name']}")
         g = self.g
         # gqlgen 스키마 디렉티브: runJob(name: String!): String! @isAuthenticated → 해당 resolver 메서드
         repos = {e["repo"] for e in g.entries.values() if e["framework"] == "graphql" and e["file"].endswith(".go")}
@@ -1075,7 +1109,7 @@ class _Fw:
                     r"current_user|context\[:user\]|context\[:viewer\]|logged_in|authenticated", am.group(3)) else ""
                 for m in ms:
                     if m["name"] == "resolve":
-                        self.add(m["id"], "POST", f"/graphql#Mutation.{c['name']}", "graphql", c["file"], m["line"], f"{c['name']}#resolve",
+                        self.add(m["id"], "POST", f"/graphql#Mutation.{_field(c['name'])}", "graphql", c["file"], m["line"], f"{c['name']}#resolve",
                                  anote)
             elif re.match(r"^(Query|Mutation|Subscription)Type$", c["name"]) or (bases & {"BaseObject", "Object"} and
                                                                                   c["name"] in ("Query", "Mutation")):
@@ -1083,7 +1117,7 @@ class _Fw:
                 fields = set(re.findall(r"(?m)^\s*field\s+:(\w+)", self.text(c["repo"], c["file"])))
                 for m in ms:
                     if m["name"] in fields:
-                        self.add(m["id"], "POST", f"/graphql#{op}.{m['name']}", "graphql", c["file"], m["line"], f"field :{m['name']}")
+                        self.add(m["id"], "POST", f"/graphql#{op}.{_field(m['name'])}", "graphql", c["file"], m["line"], f"field :{m['name']}")
 
     # ------------------------------------------------------------------ prefix 미들웨어 적용
     def prefix_middlewares(self):

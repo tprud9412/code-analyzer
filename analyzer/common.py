@@ -105,6 +105,31 @@ def main_verb(method: str) -> str:
 FAULTS: list = []
 
 
+def fault(what: str, e: Exception, at: dict | str = "", line: int = 0) -> None:
+    """실패한 자리를 적어 둔다: 하던 일 · 까닭 (우리 코드의 줄) — 읽던 소스의 자리. 끝에 사각지대로 보인다"""
+    if len(FAULTS) < 1000:
+        frame = traceback.extract_tb(e.__traceback__)[-1]
+        where = f"{at.get('repo', '')}/{at.get('file', '')}:{line or at.get('line', '')}" if isinstance(at, dict) else at
+        FAULTS.append(f"{what}: {type(e).__name__} {e} ({Path(frame.filename).name}:{frame.lineno})" + (f" — {where}" if where else ""))
+
+
+class spared:
+    """반복문의 한 바퀴를 감싼다: 예상 못 한 코드를 만나 실패하면 그 자리만 건너뛰고 적어 둔 뒤 나머지를 계속한다"""
+    __slots__ = ("what", "at", "line")
+
+    def __init__(self, what: str, at: dict | str = "", line: int = 0):
+        self.what, self.at, self.line = what, at, line
+
+    def __enter__(self) -> "spared":
+        return self
+
+    def __exit__(self, _kind, e, _tb) -> bool:
+        if not isinstance(e, Exception):
+            return False
+        fault(self.what, e, self.at, self.line)
+        return True
+
+
 def guarded(default):
     """판정을 돕는 함수가 예상 못 한 코드를 만나 실패해도 분석 전체가 멈추지 않게 한다: 답은 default(모름)로 두고 FAULTS 에 적어 끝에 알린다"""
     def wrap(f):
@@ -113,9 +138,7 @@ def guarded(default):
             try:
                 return f(*a, **k)
             except Exception as e:  # noqa: BLE001
-                at = traceback.extract_tb(e.__traceback__)[-1]
-                del FAULTS[:-200]
-                FAULTS.append(f"{f.__qualname__}: {type(e).__name__} {e} ({Path(at.filename).name}:{at.lineno})")
+                fault(f.__qualname__, e)
                 return default(*a, **k) if callable(default) else default
         return run
     return wrap
@@ -146,7 +169,8 @@ def walk_files(root: Path) -> Iterator[Path]:
         in_src = bool(_SRC_MARK.search(rel + "/")) if rel else False
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (in_src or d not in BUILD_DIRS)]
         for name in filenames:
-            yield Path(dirpath) / name
+            if not name.startswith(("_ide_helper", ".phpstorm.meta")):              # 편집기의 자동 완성용 가짜 함수들: 실행되지 않는다
+                yield Path(dirpath) / name
 
 
 def korean(raw: bytes) -> str | None:

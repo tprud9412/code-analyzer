@@ -20,8 +20,10 @@ from __future__ import annotations
 
 from ..common import guarded
 from . import address as A
+from . import sinks as S
 from .abuse import words_of
 from .address import ENV, Lit, Route, Rx
+from .pathrules import split as A_split
 
 GO, STOP, FALL, THROW, BACK = 1, 2, 4, 8, 16                  # BACK: 도우미가 부른 곳으로 돌아간다
 LEAVE, AGAIN = 32, 64                                        # 정해진 목록을 도는 동안의 break · continue
@@ -48,8 +50,13 @@ _NOT_KEY = frozenset(("idempotency", "idempotent", "websocket", "cache", "object
 _CLIENT = frozenset(("headers", "header", "cookies", "query", "body", "params", "args", "form", "values", "meta", "get", "post", "_server", "_cookie", "_get", "_post", "_request", "querystring"))       # 보내는 쪽이 고르는 값
 _BOX = _CLIENT | {"session", "sessions", "signedcookies", "signed", "encrypted", "_session"}
 _ROOTS = frozenset(("req", "request", "ctx", "context", "session", "cookies", "headers", "params", "c", "r", "this", "self", "exchange", "httpcontext", "event", "info", "sess", "flask", "_request"))
+# 넘긴 함수를 지금 부르지 않고 다른 요청이나 사건이 올 때 부르는 것: server.setRequestHandler(CallTool, f) · mcp.registerTool("x", {…}, f)
+_LATER = frozenset(("setrequesthandler", "setnotificationhandler", "registertool", "registerresource", "registerprompt", "registercommand", "addtool", "tool", "subscribe", "addeventlistener",
+                    "setinterval", "schedule", "addjob", "onshutdown", "onclose"))
 _HANDS = frozenset(("next", "done", "cb", "callback", "chain", "filterchain", "handler", "f", "fn", "func", "function", "view", "view_func", "viewfunc", "wrapped", "call_next", "endpoint", "h", "hf", "handler_func", "handlerfunc", "resolver",
                     "controller", "wrapped_function", "original", "target", "inner", "get_response"))
+_HANGS = frozenset(("close", "disconnect", "terminate", "destroy", "end", "abort"))          # 웹소켓 연결을 끊는 부르기 · 연결을 가리키는 이름
+_SOCKETS = frozenset(("ws", "socket", "client", "conn", "connection", "websocket", "session", "sock"))
 _IF = {"if_statement", "if_expression", "if", "unless", "elif_clause", "elsif", "else_if_clause", "if_modifier", "unless_modifier", "conditional_expression", "ternary_expression", "conditional"}
 _LOOP = {"for_statement", "while_statement", "for_in_statement", "enhanced_for_statement", "foreach_statement", "for_each_statement", "do_statement", "while", "until", "for", "for_range_loop", "while_modifier", "until_modifier", "do_while_statement"}
 _SWITCH = {"switch_statement", "switch_expression", "match_statement", "match_expression", "when_expression", "case", "case_match", "expression_switch_statement", "type_switch_statement", "select_statement"}
@@ -178,6 +185,10 @@ class Pair(tuple):
     """Go 함수가 돌려준 여러 값의 (처음, 마지막): return user, nil"""
 
 
+class Worn(tuple):
+    """처리 함수에 붙은 표시에 적힌 것들: @Allow(Permission.ReadOrder, Permission.Owner) → (Lit, Lit)"""
+
+
 class Shape(tuple):
     """열쇠를 적어 만든 묶음 {"error": "…"} · { ok: false } · ['ok' => false] 의 (열쇠, 값, 반드시 있는가) 들. 차례로만 적은 (None, "…") 은 열쇠가 0, 1 이다. 열쇠를 다 알지 못하면 "…" 이 들어 있다"""
 
@@ -240,14 +251,32 @@ def solid(v) -> bool:
 class Marks:
     """처리 함수(method)와 그 클래스(cls)에 붙은 표시. hidden 은 실행할 때 보이지 않는 것(@Retention(RUNTIME) 이 없다), asked 는 돌리는 동안 물어본 것"""
 
-    def __init__(self, method, cls, hidden=()):
+    def __init__(self, method, cls, hidden=(), meta=None):
         self.method, self.cls, self.hidden, self.asked = frozenset(method), frozenset(cls), frozenset(hidden), set()
+        self.meta = meta                                     # NestJS: {SetMetadata 의 열쇠: {METHOD: 값, BEAN: 값}}
+
+    def worn(self, key: str, rest: str):
+        """this.reflector.getAllAndOverride(ROLES, [context.getHandler(), context.getClass()]) 이 돌려주는 값"""
+        self.asked.add((key, EITHER if "getHandler" in rest and "getClass" in rest else BEAN if "getClass" in rest else METHOD))
+        got = self.meta.get(key) or {}
+        return next((got[w] for w, say in ((METHOD, "getHandler"), (BEAN, "getClass")) if say in rest and w in got), EMPTY)
 
     def on(self, name: str, at):
         """이 표시가 붙어 있는가. 메서드와 클래스 가운데 어디를 보는지 모르고 답이 갈리면 None"""
         self.asked.add((name, at))
         m, c = name in self.method and name not in self.hidden, name in self.cls and name not in self.hidden
         return m if at is METHOD else c if at is BEAN else m or c if at is EITHER else m if m == c else None
+
+
+def builds(fnode, src: bytes) -> bool:
+    """검사 함수를 만들어 돌려주는 함수인가: def role(*names): … def wrapper(…): … return wrapper · (opts) => { … return (req, res, next) => … }"""
+    b = fnode.child_by_field_name("body")
+    if b is None or b.type not in _BLOCKS:
+        return False
+    own = {text(x.child_by_field_name("name"), src) for c in b.named_children if (x := c.child_by_field_name("definition") or c).type in _DEFINE and x.child_by_field_name("name") is not None}
+    last = next((c for c in reversed(b.named_children) if c.type in _RETURN), None)
+    v = last.named_children[0] if last is not None and last.named_children else None
+    return v is not None and (v.type in _LAMBDA or v.type in _DEFINE or v.type in _NAME and text(v, src) in own)
 
 
 class Run:
@@ -282,7 +311,10 @@ class Run:
         # 지금 보는 기능의 주소 (address.Here) · 주소를 견준 횟수 · 마지막으로 맞은 글 · 그 글이 맞아서 들어온 가지 · 그 가지에서 넘겼다 · 정해진 목록을 도는 중인 겹
         self.here, self.ats, self.hit, self.inside, self.let, self.turning = None, 0, "", "", "", 0
         self.told_at = []                                    # 주소와 견준 글들
+        self.done = False                                    # 끝까지 돌려 보았다 (passes._ran)
+        self.building = False                                # 검사 함수를 만들어 돌려주는 바깥 함수를 도는 중: 여기서 내는 예외는 설정이 틀렸다는 것이지 요청을 막는 것이 아니다
         self.edge = False                                    # Next.js 의 middleware.ts · SvelteKit 의 handle: 무엇을 돌려주는지 보아야 막는지 안다
+        self.sock = self.shut = self.kept = False            # 웹소켓 연결을 맺는 함수 · 연결을 끊거나 받지 않는 길이 있다 · 연결을 그대로 두고 끝나는 길이 있다
 
     def t(self, n) -> str:
         return text(n, self.src)
@@ -351,9 +383,16 @@ class Run:
             self.backs.append(EMPTY)
             return BACK
         if self.mode == "page":
+            self._stay()
             self.free |= self.env.get("§거절") is not YES or self.env.get("§") is not YES
             return GO
         return self._go() if self.mode in ("fall", "resp") else STOP
+
+    def _hang(self) -> None:
+        self.shut, self.env["§끊음"] = True, YES
+
+    def _stay(self) -> None:
+        self.kept |= self.sock and self.env.get("§끊음") is not YES
 
     def _quit(self, n, r: int, hard: bool = True, at: int | None = None) -> int:
         """이 자리에서 끝난다. at 은 이 식을 돌리기 전까지 '누구인지' 를 물은 횟수"""
@@ -485,11 +524,14 @@ class Run:
         if self.mode == "help":
             self.backs.append(self._still(v))
             return BACK
+        if self.sock and v is NO:                            # 연결을 받지 않겠다고 답한다: Flask-SocketIO 의 connect · 스프링의 beforeHandshake · verifyClient
+            self._hang()
         if v is HAND:
             return self._go()
         if node(v):                                          # return wrapper · return (req, res, next) => …
             return self._closure(v)
         if self.mode == "page":
+            self._stay()
             if n is not None and self._has(n):               # return order
                 self.did[(self.fn["file"], n.start_byte, n.end_byte)] = (2, n.start_point[0] + 1, "return")
                 self.leak = True
@@ -519,11 +561,11 @@ class Run:
             self.where = (n.start_point[0] + 1, " ".join(self.t(n).split())[:100], hard, self.fn["file"])
 
     def _closure(self, fnode) -> int:
-        keep = self.mode
+        keep, building, self.building = self.mode, self.building, False
         if self.mode in ("fall", "resp") and not self.loose:
             self.mode = "chain"
         r = self.body(fnode)
-        self.mode = keep
+        self.mode, self.building = keep, building
         return r
 
     # ------------------------------------------------------------------ 문장과 식 → (값, 끝나는 길)
@@ -554,6 +596,8 @@ class Run:
         if t == "regex":                                     # /^\/login/i
             flags = n.child_by_field_name("flags")
             return Rx(("(?i)" if "i" in self.t(flags) else "") + self.t(n).strip()[1:].rpartition("/")[0]), FALL
+        if t in _THROWS and self.building:
+            return None, 0
         if t in _THROWS:
             _, r = self.seq(n.named_children)
             return None, self._quit(n, r & ~FALL | THROW)
@@ -728,7 +772,7 @@ class Run:
         """갈라졌던 길들이 다시 만난다: 길마다 다른 값은 모르는 것이다"""
         env = dict(live[0][2])
         for _, _, e, _ in live[1:]:
-            for k in {*env, *e}:
+            for k in {**env, **e}:
                 a, b = env.get(k), e.get(k)
                 if k.startswith("_SESSION.") and BOX in (a, b) and (a or b) is BOX and (k not in env or k not in e):
                     env[k] = BOX
@@ -1427,6 +1471,8 @@ class Run:
                 return NO
             if x is BLANK and (y in (BLANK, FULL) or isinstance(y, Lit)):
                 return YES if y is BLANK else NO
+            if x is BLANK and y is None and self.sure:       # c.GetHeader("X-API-Key") != cfg.Key: Go 는 없는 헤더를 "" 로 돌려준다. 열쇠는 정해 두었다고 본다
+                return NO
         return (YES if v == w else NO) if v in (YES, NO) and w in (YES, NO) else None
 
     def _include(self, n) -> int:
@@ -1652,7 +1698,7 @@ class Run:
         risky = self.box.risky(name)
         if node(v0) and not name:                            # (async () => { … })()
             return None, out | self._inline(v0, vals)
-        for c in [v for v in vals if node(v)]:               # 넘긴 함수: 부른다고 보고 안을 본다. 없는 토큰을 확인했으면 첫 인자가 오류다
+        for c in [v for v in vals if node(v)] if low not in _LATER else ():               # 넘긴 함수: 부른다고 보고 안을 본다. 없는 토큰을 확인했으면 첫 인자가 오류다
             bad = risky and any(v in (EMPTY, BLANK, FAKE) for v in vals if isinstance(v, str)) and self._params(c)[:1] in (["err"], ["error"], ["e"])
             if self.page and self.asked > at:                # find(session.uid).then((user) => …): 받는 것도 '누구인지' 를 물어 얻은 값이다
                 self.told = self.told | set(self._params(c))
@@ -1702,8 +1748,12 @@ class Run:
         if self.fam == "js" and low in ("next", "done", "cb", "callback") and args:
             v, r = self.ev(args[0])
             ok = v in (EMPTY, SKIP, HAND) or args[0].type == "object"             # tRPC 의 next({ ctx })
+            if self.sock and (not ok if low == "next" else v is NO):                     # io.use() 의 next(new Error()) · verifyClient 의 done(false, 401)
+                self._hang()
+            self._stay()
             return None, r & ~FALL | (0 if not r & FALL else self._go() if ok else STOP if solid(v) else GO | STOP)
         _, r = self.seq(args)
+        self._stay()
         return None, r & ~FALL | (self._go() if r & FALL else 0)
 
     def _ask(self, low: str, v):
@@ -1730,6 +1780,13 @@ class Run:
             if low in _GET_MARK or low in _HAS_MARK:
                 got = self._marked(n, low, one if v0 not in (METHOD, BEAN) else v0)
                 return (None if got is None else (FULL if got else EMPTY) if low in _GET_MARK else YES if got else NO), FALL
+        if fam == "js" and self.marks is not None and self.marks.meta is not None and low in ("get", "getall", "getallandoverride", "getallandmerge") and rl.split(".")[-1].endswith("reflector"):
+            s = "".join(self.t(n).split())
+            args = A_split(s[s.find("(", len("".join(root.split())) + len(low)) + 1:-1])
+            return self.marks.worn(args[0].strip("'\""), "".join(args[1:])) if len(args) > 1 else None, FALL
+        if isinstance(v0, Worn) and low == "includes" and len(vals) == 1:                         # permissions.includes(Permission.Public)
+            s = "".join(self.t(self._parts(n)[2][0]).split()).strip("'\"`")
+            return YES if s in v0 else NO if s.replace(".", "").replace("_", "").isalnum() and (s[:1].isupper() or s in str(one)) else None, FALL
         if isinstance(v0, Shape) and not v0.has(name):       # resp.get("error") · result.key?(:error) · data.update(…)
             if low in ("get", "fetch", "dig") and vals:
                 got = v0.at(key.lstrip(":"))
@@ -1857,6 +1914,18 @@ class Run:
             return (SKIP if one is EMPTY else one), FALL
         if low in ("orelsethrow", "orelse", "orelseget") and v0 in (FAKE, MADE, FULL):
             return v0, FALL
+        if self.sock and recv_name and low in _HANGS and (recv_name in self.given or recv_name.lower() in _SOCKETS):
+            self._hang()
+            return None, FALL
+        if self.sock and (not vals and low in ("getprincipal", "getuserprincipal") or vals and not self.box.callee(self.fn, n) and (_is_me(name, root) or S.auth_like(name)) and not low.startswith(("on", "set", "is", "has"))):
+            return self._mine(EMPTY), FALL                   # const user = await authenticate(req)
+        if self.sock and vals and (low in ("verify", "verifyasync", "verifyidtoken", "verifysessioncookie") and not self.box.callee(self.fn, n) or fam == "python" and low == "decode" and rl == "jwt" and len(vals) > 1 and not self._unsigned(n)):
+            f, member = next((v for v in reversed(vals) if node(v)), None), self.world == "member"           # 토큰을 어디서 꺼냈든 로그인하지 않은 쪽에게는 맞는 것이 없다
+            self._mine(None)
+            self.miss = self.miss if member else self.asked
+            if f is not None:                                # jwt.verify(token, KEY, (err, user) => …): 나머지 일은 그 안에서 한다
+                return None, self.body(f, [EMPTY, FULL] if member else [FULL, EMPTY])
+            return (FULL, FALL) if member else (None, THROW)
         if low == "jwtverify" and self.world != "member" or low == "protect" and self.edge and rl.split("(")[0] == "auth":    # @fastify/jwt: 없거나 틀리면 예외 · Clerk 의 auth.protect()
             return self._mine(None), THROW if self.world != "member" else FALL
         if low in _SAME_KIND or low == "parse" and root == "JSON":
@@ -1945,7 +2014,7 @@ class Run:
             return (Lit(self.here.ctx) if self.here.ctx else BLANK),
         if self.fam == "php" and low in ("param", "getparam") and key in ("controller", "action", "namespace") and "header" not in rl:              # $request->param('namespace') == 'App\\Admin\\'
             return (Route(self.here.space) if key == "namespace" and self.here.space else None if key == "namespace" else A.named(self.here, key, "param", ["request", "param", key], "php")),
-        if self.fam == "php" and vals and self.here.end and (low in ("routeis", "currentroutenamed") or low == "named" and "route" in rl or low == "is" and rl.lstrip("\\") == "route"):          # $request->routeIs('open.*')
+        if self.fam == "php" and vals and (low in ("routeis", "currentroutenamed") or low == "named" and "route" in rl or low == "is" and rl.lstrip("\\") == "route") and self.here.end:          # $request->routeIs('open.*')
             return (self._at(*A.call("is", "request", Route(self.here.end), vals, "php"), vals),)
         if not vals and (at := A.read(self.here, head, self.fam, self.reply)) is not None:
             return (at,)

@@ -9,9 +9,6 @@ _COMMENT = ("//", "#", "*", "/*", "<!--")
 _LOOP = ("http://localhost", "http://127.0.0.1", "http://[::1]", "ws://localhost", "ws://127.0.0.1")
 _TRANSITION = ("64:ff9b", "0xff, 0x9b", "0xff,0x9b", "nat64", "6to4", "teredo", "2002:")
 _SECRET = ("secret", "signingkey", "signing_key", "webhooktoken", "webhook_token", "webhookkey", "webhook_key")
-_ORIGIN_CHECK = ("dnsrebinding", "allowedhosts", "allowed_hosts", "allowedorigins", "allowed_origins", "headers.host", "headers.origin",
-                 "headers['origin']", "headers['host']", 'headers["origin"]', 'headers["host"]', "hostheadervalidation", "authorization", "requireauth",
-                 "requirebearerauth", "x-api-key", "createmcpexpressapp", "timingsafeequal")
 
 
 def _code(l: str) -> bool:
@@ -119,19 +116,6 @@ def _unset_secret(lines, out):
                 break
 
 
-def _mcp_http(lines, low, out):
-    if "streamablehttpservertransport(" not in low and "sseservertransport(" not in low or ".listen(" not in low:
-        return
-    if any(t in low for t in _ORIGIN_CHECK):
-        return
-    for i, l in enumerate(lines):
-        if ".listen(" in l and _code(l):
-            out.append((i + 1, "mcp-http-no-origin-check", "AUTH", "high",
-                        "MCP 서버를 HTTP 로 열면서 인증도, Host·Origin 확인도 보이지 않는다 — 같은 망의 누구나, 또는 DNS 재바인딩으로 사용자가 연 웹 페이지가 "
-                        "도구를 부를 수 있다 (CWE-306/346)"))
-            return
-
-
 def _raw_markdown(lines, low, out):
     """마크다운 속 HTML 을 정화 없이 그대로 그린다"""
     if "rehyperaw" in low and "sanitize" not in low and "dompurify" not in low:
@@ -221,7 +205,6 @@ def scan(lang: str, lines: list) -> list:
     if lang in ("python", "js", "javascript", "typescript", "php"):
         _unset_secret(lines, out)
     if lang in ("js", "javascript", "typescript"):
-        _mcp_http(lines, low, out)
         _raw_markdown(lines, low, out)
         _shell_escape(lines, low, out)
     if lang == "python":

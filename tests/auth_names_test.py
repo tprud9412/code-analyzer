@@ -13,13 +13,14 @@ protect protectRoute keycloak.protect() basicAuth({}) checkPermissions loginRequ
 checkJWTtoken tokenValidator memberOnly asyncHandler(requireLogin) [auth,upload] wrap(auth.required) [ThrottlerGuard,JwtAuthGuard] LoginCheckInterceptor JwtAuthenticationFilter this.logService.requireLogin
 auth.required authenticate_user! require_login validateUserToken authHandler.isAuthenticated permission_required AuthInterceptor SessionInterceptor login_required apiKeyAuth api_key_auth roles
 get_current_user validateApiKey authenticateRequest sessionGuard login_required(login_url='/in') LoginInterceptor AdminFilter,TokenFilter checkAccessToken isAuthorized() security.isAuthorized()
-ensureAuthorized authorizeRequest RequiresAuthorization authorise is_authorized AuthorizationFilter AuthorizeAttribute""".split()
+ensureAuthorized authorizeRequest RequiresAuthorization authorise is_authorized AuthorizationFilter AuthorizeAttribute authRoutes.requireLogin authRouter.authenticate requireBearerAuth({verifier})""".split()
 OTHER = ["cors({ origin: true, credentials: true })", "CrossOrigin", "processOrder", "blogIndex", "catalogInput", "LogInterceptor", "LogInfo", "bloginfo", "designInput", "signInfo", "BaseLesson",
          "requestProcessor", "compressor", "tabActive", "insecure", "associated", "csrf.Protect(key)", "validate(loginSchema)", "validate(authValidation.register)", "upload.single('passport')",
          "limiter('login')", "limiters.login", "verify_authenticity_token", "require_no_authentication", "isNotLoggedIn", "isNotAuthenticated", "checkNotAuthenticated", "redirectIfLoggedIn",
          "AuthenticateSession", "auth.session", "passport.deserializeUser", "protect_from_forgery", "accessControlAllowOrigin", "helmet.frameguard()", "helmet()", "passport.initialize()",
          "passport.session()", "permissionsPolicy()", "crossOriginResourcePolicy", "unprotected", "allowUnauthenticated", "isUnauthenticated", "catalogOnly", "loginSchema", "loginForm", "authorOnly",
-         "createProxyMiddleware({ target: process.env.AUTH_SERVICE_URL })", "proxy('http://auth-service')", "middleware.CORS()", "DjangoFilterBackend", "invalidateSession", "targetUser", "LoginLimiter", "unauthorized", "Unauthorized", "authorById", "loadAuthor", "authorship"]
+         "createProxyMiddleware({ target: process.env.AUTH_SERVICE_URL })", "proxy('http://auth-service')", "middleware.CORS()", "DjangoFilterBackend", "invalidateSession", "targetUser", "LoginLimiter", "unauthorized", "Unauthorized", "authorById", "loadAuthor", "authorship",
+         "mcpAuthRouter({ provider, issuerUrl })", "mcpAuthMetadataRouter(options)", "authRoutes", "auth.routes", "loginRouter"]
 
 
 def main() -> int:

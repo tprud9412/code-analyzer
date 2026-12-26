@@ -1654,6 +1654,109 @@ WANT["larfiles"] = {
     "DELETE /staff/boats/{id}": (R, "app/Http/Controllers/Staff/BoatController.php BoatController.destroy"),
 }
 
+# Laravel: 묶음과 주소에 middleware 를 여럿 적은 꼴. 로그인 확인이 첫 번째가 아니어도 읽어야 한다
+SRC["larlist"] = r'''
+=== composer.json
+{"require": {"laravel/framework": "^10.0"}}
+=== app/Http/Kernel.php
+<?php
+namespace App\Http;
+class Kernel extends HttpKernel {
+    protected $routeMiddleware = [
+        'auth' => \App\Http\Middleware\Authenticate::class,
+        'token_auth' => \App\Http\Middleware\TokenAuth::class,
+        'locale' => \App\Http\Middleware\SetLocale::class,
+        'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
+    ];
+}
+=== app/Http/Middleware/TokenAuth.php
+<?php
+namespace App\Http\Middleware;
+class TokenAuth {
+    public function handle($request, Closure $next) {
+        $user = User::where('api_token', $request->header('X-Token'))->first();
+        if (!$user) { return response()->json(['message' => 'no'], 401); }
+        auth()->login($user);
+        return $next($request);
+    }
+}
+=== app/Http/Middleware/SetLocale.php
+<?php
+namespace App\Http\Middleware;
+class SetLocale {
+    public function handle($request, Closure $next) { app()->setLocale($request->query('lang', 'ko')); return $next($request); }
+}
+=== app/Http/Controllers/BoatController.php
+<?php
+namespace App\Http\Controllers;
+class BoatController extends Controller {
+    public function destroy($id) { Boat::destroy($id); return response('', 204); }
+}
+=== routes/web.php
+<?php
+use App\Http\Controllers\BoatController;
+use App\Http\Middleware\SetLocale;
+use App\Http\Middleware\TokenAuth;
+use Illuminate\Auth\Middleware\Authenticate;
+Route::group(['middleware' => ['throttle:api', 'token_auth', 'locale'], 'prefix' => 'second'], function () {
+    Route::delete('/boats/{id}', [BoatController::class, 'destroy']);
+});
+Route::group(['prefix' => 'oldarray', 'middleware' => array('web', 'auth')], function () {
+    Route::delete('/boats/{id}', [BoatController::class, 'destroy']);
+});
+Route::prefix('classes')->middleware(['web', TokenAuth::class])->group(function () {
+    Route::delete('/boats/{id}', [BoatController::class, 'destroy']);
+});
+Route::group(['prefix' => 'open', 'middleware' => ['throttle:api', 'locale']], function () {
+    Route::delete('/boats/{id}', [BoatController::class, 'destroy']);
+    Route::delete('/late/{id}', [BoatController::class, 'destroy'])->middleware(['throttle:60,1', 'auth']);
+    Route::delete('/two/{id}', [BoatController::class, 'destroy'])->middleware('throttle:60,1', 'token_auth');
+    Route::delete('/lang/{id}', [BoatController::class, 'destroy'])->middleware([SetLocale::class]);
+});
+'''
+_BOAT = "app/Http/Controllers/BoatController.php BoatController.destroy"
+SRC["larnest"] = r'''
+=== composer.json
+{"require": {"laravel/framework": "^10.0"}}
+=== app/Http/Kernel.php
+<?php
+namespace App\Http;
+class Kernel extends HttpKernel {
+    protected $routeMiddleware = ['auth' => \App\Http\Middleware\Authenticate::class];
+}
+=== app/Http/Controllers/BoatController.php
+<?php
+namespace App\Http\Controllers;
+class BoatController extends Controller {
+    public function destroy($id) { Boat::destroy($id); return response('', 204); }
+}
+=== routes/web.php
+<?php
+use App\Http\Controllers\BoatController;
+Route::prefix('/yard')->group(function () {
+    Route::prefix('/dock')->middleware('auth')->group(function () {
+        Route::delete('/boats/{id}', [BoatController::class, 'destroy']);
+    });
+    Route::delete('/boats/{id}', [BoatController::class, 'destroy']);
+});
+Route::name('bay.')->group(static function () {
+    Route::group(['prefix' => 'bay', 'middleware' => ['auth']], function () {
+        Route::delete('/boats/{id}', [BoatController::class, 'destroy']);
+    });
+    Route::delete('/shore/boats/{id}', [BoatController::class, 'destroy']);
+});
+Route::middleware('auth')->group(function () {
+    Route::controller(BoatController::class)->prefix('ship')->group(function () {
+        Route::delete('/boats/{id}', 'destroy');
+    });
+    Route::delete('/sea/boats/{id}', [BoatController::class, 'destroy']);
+});
+'''
+WANT["larnest"] = {"DELETE /yard/dock/boats/{id}": (R, _BOAT), "DELETE /yard/boats/{id}": (U, _BOAT), "DELETE /bay/boats/{id}": (R, _BOAT), "DELETE /shore/boats/{id}": (U, _BOAT),
+                   "DELETE /ship/boats/{id}": (R, _BOAT), "DELETE /sea/boats/{id}": (R, _BOAT)}
+WANT["larlist"] = {"DELETE /second/boats/{id}": (R, _BOAT), "DELETE /oldarray/boats/{id}": (R, _BOAT), "DELETE /classes/boats/{id}": (R, _BOAT), "DELETE /open/boats/{id}": (U, _BOAT),
+                   "DELETE /open/late/{id}": (R, _BOAT), "DELETE /open/two/{id}": (R, _BOAT), "DELETE /open/lang/{id}": (U, _BOAT)}
+
 # Lumen: 배열에 적은 middleware
 SRC["lumen"] = r'''
 === app/Http/Controllers/BoatController.php
@@ -2193,11 +2296,12 @@ def judge(src: Path, cache: Path) -> dict:
     return out
 
 
-def main() -> int:
+def check(td: Path, src: dict, want: dict, only: list) -> tuple:
+    """표본마다 주소 · 판정 · 처리 함수를 맞춰 본다 → (틀린 것, 본 주소 수)"""
     from analyzer.common import FAULTS
     from gate_off_test import write
-    td, bad, n, only = tmpdir.make("ca_router_"), [], 0, sys.argv[1:]
-    for name, text in SRC.items():
+    bad, n = [], 0
+    for name, text in src.items():
         if only and name not in only:
             continue
         write(td / name, text)
@@ -2205,12 +2309,18 @@ def main() -> int:
         got = judge(td / name, td / ("cache_" + name))
         if only:
             print(name, *(f"\n  {k:34} {v}" for k, v in got.items()), sep="")
-        for k in {*WANT[name], *got}:
+        for k in {*want[name], *got}:
             n += 1
-            if [WANT[name].get(k)] != got.get(k):
-                bad.append(f"{name}: {k} — {WANT[name].get(k) or '없어야 할 주소'} 인데 {got.get(k) or '찾지 못함'}")
+            if [want[name].get(k)] != got.get(k):
+                bad.append(f"{name}: {k} — {want[name].get(k) or '없어야 할 주소'} 인데 {got.get(k) or '찾지 못함'}")
         if FAULTS:
             bad.append(f"{name}: 분석 중 실패 {FAULTS[:2]}")
+    return bad, n
+
+
+def main() -> int:
+    td, only = tmpdir.make("ca_router_"), sys.argv[1:]
+    bad, n = check(td, SRC, WANT, only)
     if not only or "exports" in only:
         more, k = exports(td)
         bad, n = bad + more, n + k

@@ -18,9 +18,29 @@ import rules_test as RT  # noqa: E402
 
 RT.WRAP["javascript"] = "function f(x, y) {{ {code}; }}"
 RT.WRAP["go"] = "package p" + chr(10) + "func f(x string, y string) {{ {code} }}"
+RT.WRAP["ruby"] = "def f(x, y)" + chr(10) + "  {code}" + chr(10) + "end"
 
 # (언어, 코드, 기대 범주 또는 None)
 C = [
+    # ---------------- 찾을 이름의 꼴 (glob)
+    ("python", 'base.glob(x)', "PATH"),
+    ("python", 'base.rglob(x)', "PATH"),
+    ("python", 'glob.glob(x)', "PATH"),
+    ("python", 'glob.iglob(os.path.join(root, x))', "PATH"),
+    ("python", 'base.glob("*.py")', None),
+    ("javascript", 'globSync(x)', "PATH"),
+    ("javascript", 'glob(x, cb)', "PATH"),
+    ("javascript", 'fg.sync(x)', "PATH"),
+    ("javascript", 'fastGlob(`${root}/${x}`)', "PATH"),
+    ("javascript", 'glob.sync("src/**/*.js")', None),
+    ("javascript", 'store.sync(x)', None),
+    ("go", 'filepath.Glob(x)', "PATH"),
+    ("go", 'filepath.Glob("/etc/app/*.conf")', None),
+    ("php", 'glob($x)', "PATH"),
+    ("php", 'glob("/srv/*.php")', None),
+    ("ruby", 'Dir.glob(x)', "PATH"),
+    ("ruby", 'Dir[x]', "PATH"),
+    ("ruby", 'Dir.glob("*.rb")', None),
     # ---------------- Go: 바인딩된 쿼리 빌더 / 안전한 표준 라이브러리는 안 잡고, 이어 붙인 조각·헤더 리다이렉트·LDAP 필터는 잡는다
     ("go", 'db.Where("name = ?", x).Find(&u)', None),
     ("go", 'db.Where("name = " + x).Find(&u)', "SQLI"),
@@ -171,6 +191,12 @@ C = [
     ("typescript", 'spawn("sh", ["-c", x])', "CMDI"),
     ("typescript", 'spawn(x, args, { shell: true })', "CMDI"),
     ("typescript", 'execFile("ls", [x])', None),
+    # 여러 줄에 걸쳐 적은 호출: 뒤쪽 인자에 적힌 선택 사항도 본다
+    ("typescript", 'spawn("npx", ["tool", x], {\n  cwd: "/",\n  shell: true,\n})', "CMDI"),
+    ("typescript", 'spawn("npx", ["tool", x], {\n  cwd: "/",\n  shell: false,\n})', None),
+    ("typescript", 'spawn("npm", ["install", x], { shell: process.platform === "win32" })', "CMDI"),
+    ("typescript", 'const o = { shell: true }; spawnSync("git", ["log", x], o)', "CMDI"),
+    ("python", 'subprocess.run(\n    f"ls {x}",\n    shell=True,\n)', "CMDI"),
     ("typescript", 'eval(x)', "CODE"),
     ("typescript", 'new Function(x)()', "CODE"),
     ("typescript", 'vm.runInNewContext(x)', "CODE"),

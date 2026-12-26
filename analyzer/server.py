@@ -1419,7 +1419,7 @@ _PAYLOAD_CLASS = {"SQLI": "sqli (boolean/time/error)", "NOSQLI": "nosqli ($ne/$g
                   "XSS": "xss (반사/저장)", "SSTI": "ssti ({{7*7}} 등)", "XXE": "xxe (외부 엔티티)", "DESER": "deserialization gadget",
                   "CODE": "code-injection", "LDAP": "ldap-injection", "XPATH": "xpath-injection", "PROTO": "prototype-pollution (__proto__)",
                   "REDIRECT": "open-redirect", "HEADER": "crlf/header-injection", "AUTHZ": "authz (다른 사용자/역할로 재요청)",
-                  "IDOR": "idor (식별자 변경)", "MASS_ASSIGN": "mass-assignment (추가 필드)", "RACE": "race (동시 요청)",
+                  "IDOR": "idor (식별자 변경)", "MASS_ASSIGN": "mass-assignment (추가 필드)", "RACE": "race (동시 요청)", "PAY": "payment (금액·수량 바꾸기, 통지 위조, 같은 번호 다시 쓰기)", "LLM": "prompt/tool (대화로 도구 부르기, Host·Origin 바꾸기)", "GUARD": "bypass (Host·X-Forwarded-For 바꾸기, 알아보지 못하는 모양으로 보내기)",
                   "DOS": "dos (큰 값/긴 입력)", "STATE_SKIP": "workflow-skip (단계 건너뛰기)"}
 
 
@@ -1452,7 +1452,7 @@ def _dast_detail(st, c: dict, cur: dict) -> dict:
         "template_engine": ((f or {}).get("sink") or {}).get("engine", ""),
         "oracle": {"SQLI": "에러 메시지/응답 길이·시간 차이", "CMDI": "시간 지연/OOB DNS", "SSRF": "OOB 콜백/내부 응답",
                    "XSS": "응답에 페이로드 그대로 반사", "PATH": "/etc/passwd 등 파일 내용", "REDIRECT": "Location 헤더가 외부 도메인",
-                   "AUTHZ": "다른 계정/권한 없는 토큰으로도 200", "IDOR": "남의 리소스가 반환", "RACE": "한도 초과 처리/중복 처리",
+                   "AUTHZ": "다른 계정/권한 없는 토큰으로도 200", "IDOR": "남의 리소스가 반환", "RACE": "한도 초과 처리/중복 처리", "PAY": "주문 상태·잔액·결제 금액이 바뀜",
                    "MASS_ASSIGN": "추가 필드가 저장됨"}.get(c.get("cat", ""), "응답 차이 확인"),
     }
     return out

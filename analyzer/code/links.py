@@ -418,6 +418,10 @@ def _event_type(g, caller: dict, arg: dict) -> str:
     return ""
 
 
+_STREAM = frozenset(("data", "end", "error", "close", "finish", "aborted", "readable", "drain", "exit", "timeout"))
+_STREAMS = frozenset(("req", "request", "res", "response", "stdout", "stderr", "stdin", "stream", "readStream", "writeStream", "proc", "process", "child", "childProcess", "subprocess", "upstream", "proxyReq", "proxyRes"))
+
+
 def link_events(g) -> None:
     consumers: dict[str, list[tuple[str, str, int, str]]] = defaultdict(list)   # key -> (fid, file, line, code)
     # ---- 소비자
@@ -457,6 +461,8 @@ def link_events(g) -> None:
             continue
         if c["name"] in ("on", "once", "addListener", "consume", "subscribe") and c["args"]:
             lits = _lits(c["args"][:1])
+            if lits and lits[0] in _STREAM and c["name"] != "consume" and c["recv"].replace("?.", ".").rsplit(".", 1)[-1] in _STREAMS:
+                continue                                     # req.on("end", …): 받은 요청이나 자식 프로세스의 글을 읽는 자리지 누가 보내는 사건이 아니다
             handlers = inline_at.get((c["caller"], c["line"]), [])
             if c["name"] == "subscribe":
                 tl = re.findall(r"topics?\s*:\s*\[?\s*['\"]([^'\"]+)", c["args"][0]["text"])

@@ -85,8 +85,11 @@ def main():
             p.write_text(text, encoding="utf-8")
         subprocess.run([sys.executable, str(ROOT / "cli.py"), "analyze", str(Path(td) / "src"), "--out", str(Path(td) / "o"), "--workers", "1"], check=True,
                        capture_output=True)
-        got = {(c["fn"], c["facts"]["abuse"]) for c in json.loads((Path(td) / "o/candidates.json").read_text(encoding="utf-8")) if c["type"] == "ABUSE"}
-    assert got == {("Wallet.transfer", "dup"), ("CouponUsage.complete", "dup"), ("login", "guess")}, got
+        rows = json.loads((Path(td) / "o/candidates.json").read_text(encoding="utf-8"))
+        got = {(c["fn"], c["facts"]["abuse"]) for c in rows if c["type"] == "ABUSE"}
+        race = {(c["fn"], c["facts"].get("rule")) for c in rows if c["type"] == "RACE"}
+    assert got == {("CouponUsage.complete", "dup"), ("login", "guess")}, got
+    assert race == {("Wallet.transfer", "limit")}, race                                              # 먼저 잠그는 transferLocked 는 아니다
     print("OK abuse_repo (잔액 덮어쓰기 · 쿠폰 사용 횟수 · 주석/로그 문구는 제한이 아님)")
 
 

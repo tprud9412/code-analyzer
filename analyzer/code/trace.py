@@ -13,9 +13,18 @@ import json
 import re
 from collections import defaultdict, deque
 
+from ..common import fault, is_test_code
+from . import charset, checks, each, outgoing, reach, reqread, turned
 from . import sinks as S
 from .bound import bound_of
+from .carried import Carried
+from .callbacks import Handed
+from .conds import Reader
 from .graph import Graph
+from .lookups import Lookups
+from .made import Made, is_born
+from .pathrules import close, split
+from .respbody import Bodies
 
 CONF_RANK = {"high": 3, "medium": 2, "low": 1}
 VERDICT_RANK = {"STORED": 6, "CONFIG": 3, "CLIENT_SIDE": 5, "EXTERNAL": 7, "FRONTEND_CALLED": 6, "DIRECT_FILE": 5, "EXPOSURE_UNKNOWN": 5, "INTERNAL_ENTRY": 4, "NOT_ROUTED": 4,
@@ -25,7 +34,7 @@ VERDICT_WEIGHT = {"STORED": 2.4, "CONFIG": 0.9, "CLIENT_SIDE": 2.0, "EXTERNAL": 
 VERDICT_LABEL = {
     "EXTERNAL": "외부 노출 경로로 도달",
     "FRONTEND_CALLED": "프론트엔드가 호출 (게이트웨이 경유 추정)",
-    "DIRECT_FILE": "PHP 파일 직접 접근",
+    "DIRECT_FILE": "파일 직접 접근 (PHP · JSP)",
     "INTERNAL_ENTRY": "내부 전용 진입점까지 도달",
     "NOT_ROUTED": "서비스는 라우팅되나 이 경로는 미포함",
     "EXPOSURE_UNKNOWN": "진입점까지 도달 (라우팅 설정이 없어 외부 노출 여부 미확인)",
@@ -67,6 +76,9 @@ NON_DATA = {"os", "sys", "path", "json", "re", "math", "time", "datetime", "logg
             "__dirname", "__filename", "module", "exports", "require", "settings", "config", "app", "np", "pd", "fs",
             "util", "crypto", "Buffer", "global", "globalThis"}
 _G = None   # Tracer 가 지정 (도우미 함수 반환값 추적용)
+_HOOK_VERBS = {"perform_create(...)": ("POST",), "create(...)": ("POST",), "perform_update(...)": ("PUT", "PATCH"), "update(...)": ("PUT", "PATCH"), "perform_destroy(...)": ("DELETE",)}
+_OWN_ARGS = frozenset(("self", "cls", "view", "queryset", "qs", "instance", "obj", "object", "model", "user"))          # 틀이 부르며 넣지만 보낸 값이 아닌 것
+_LOOKS: dict = {}
 
 
 SAFE_PARAM_ANNOS = {"ParseIntPipe", "ParseFloatPipe", "ParseBoolPipe", "ParseUUIDPipe", "ParseEnumPipe", "Min", "Max",
@@ -89,8 +101,22 @@ def _config_field(fn: dict, name: str) -> bool:
         (field in (c.get("fields") or {}) and any(a.get("name") == "ConfigurationProperties" for a in c.get("annotations", [])))
 
 
-def _safe_field(fn: dict, pname: str, field: str) -> bool:
-    """dto.age 의 age 필드에 @IsInt/@Min/@Pattern 같은 값 제한 검증이 붙어 있는지"""
+# 꼴은 보지만 위험한 글자도 지나가는 확인: 메일 주소의 앞부분에는 ' ` $ | / 를 쓸 수 있고, 주소(URL)에는 거의 다 쓸 수 있다
+_LOOSE = {"URL": (), "Email": ("XSS", "HEADER", "SSRF", "REDIRECT", "GOTO"), "IsEmail": ("XSS", "HEADER", "SSRF", "REDIRECT", "GOTO")}
+
+
+def _vouched(marks: set, held, cat: str) -> bool:
+    """값을 제한하는 표시(@IsInt · @Min · @Pattern)가 그 유형까지 막는가. 정규식을 읽었으면 그 정규식으로 가린다"""
+    marks = marks & SAFE_PARAM_ANNOS - ({"Pattern", "Matches"} if isinstance(held, list) else set())
+    return any(cat in _LOOSE[m] if m in _LOOSE else True for m in marks)
+
+
+def _holds(repo: str, held, cat: str) -> bool:
+    return held is not None and _G is not None and cat not in ("DOS", "RACE", "MEMORY") and _looks().enums.sure(repo, held, cat)
+
+
+def _safe_field(fn: dict, pname: str, field: str, cat: str = "") -> bool:
+    """dto.age 의 age 필드에 @IsInt/@Min/@Pattern 같은 값 제한 검증이 붙어 있거나 형이 값을 정하는지"""
     if _G is None:
         return False
     t = (fn.get("param_types") or {}).get(pname) or (fn.get("local_types") or {}).get(pname)
@@ -100,14 +126,20 @@ def _safe_field(fn: dict, pname: str, field: str) -> bool:
     if not c:
         return False
     ann = {a.get("name") for a in (c.get("field_annos") or {}).get(field, [])}
-    return bool(ann & SAFE_PARAM_ANNOS) or (c.get("fields") or {}).get(field, "") in SAFE_PARAM_TYPES
+    kind, held = (c.get("fields") or {}).get(field, ""), (c.get("holds") or {}).get(field)
+    if held is not None and c.get("lang", fn["lang"]) == "python" and ({"TypedDict", "NamedTuple"} & set(c.get("bases") or ()) or any(a.get("name") in ("dataclass", "define", "frozen", "s") for a in c.get("annotations") or ())):
+        held = None                                          # 적기만 하고 확인하지 않는 것
+    return _vouched(ann, held, cat) or kind in SAFE_PARAM_TYPES or _holds(fn["repo"], kind if held is None else held, cat)
 
 
-_DERIVE_RX = re.compile(r"(?i)\b(urlparse|urlsplit|urlparse\w*|URL|URI|parse|Path|PurePath|resolve|normpath|realpath|abspath|"
+_DERIVE_RX = re.compile(r"(?i)\b(gethostbyname|getaddrinfo|ip_address|getByName|getAllByName|lookup|LookupIP|LookupHost|parse_url|urlparse|urlsplit|urlparse\w*|URL|URI|parse|Path|PurePath|resolve|normpath|realpath|abspath|"
                         r"basename|unquote\w*|create|of|valueOf|toURI|getHost|netloc)\s*\(")
 
 
-_NORM_RX = re.compile(r"(?i)realpath|normalize|normpath|commonpath|getCanonical\w*|toRealPath|abspath|is_relative_to|resolve\(")
+_NOT_HOST_RX = re.compile(r"(?i)scheme|protocol|\bport\b|\.path|getPath|_PATH|\.query|getQuery|_QUERY|\.hash\b|fragment")
+_UNPACKS = re.compile(r"(?i)unquote|urldecode|rawurldecode|decodeURI|b64decode|base64_decode|URLDecoder\.decode|html_entity_decode|unescape")
+_NORM_RX = re.compile(r"(?i)realpath|normalize|normpath|commonpath|getCanonical\w*|canonical(Path|File)|toRealPath|abspath|is_relative_to|resolve\(|GetFullPath|expand_path|EvalSymlinks|filepath\.(Clean|Join|Abs|Rel)")
+_JOIN_RX = re.compile(r"\bpath\.(join|Join|Clean)\(")         # Node 와 Go 의 path.join 은 .. 을 풀어 준다 (파이썬은 아니다)
 
 
 def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
@@ -117,8 +149,7 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
     t = gd.get("text", "")
     # 검증 뒤 같은 변수를 디코딩해 다시 대입: if not validate(x): ...; x = unquote(x) → 검증 무효
     for a in (fn.get("assigns") or {}).get(gd["var"], []):
-        if a.get("line", 0) > gd.get("line", 0) and re.search(r"(?i)unquote|urldecode|rawurldecode|decodeURI|b64decode|base64_decode|"
-                                                              r"URLDecoder\.decode|html_entity_decode|unescape", a.get("text", "")):
+        if a.get("line", 0) > gd.get("line", 0) and _UNPACKS.search(a.get("text", "")):
             return True
     # SSRF: 스킴(http/https)만 확인하고 호스트는 제한하지 않음 → 내부 주소·메타데이터 그대로 요청 가능
     # 호스트 '존재' 확인(not parsed.netloc / !url.host)은 호스트 제한이 아니다 — 비교/허용 목록만 제한으로 본다
@@ -138,8 +169,9 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
             return True
         if cat == "CMDI" and re.search(r"[;|&`$]", cls):
             return True
-    if cat in ("PATH", "LFI") and re.search(r"(?i)starts?with", t) and not _NORM_RX.search(t):
-        if not any(_NORM_RX.search(a.get("text", "")) for a in (fn.get("assigns") or {}).get(gd["var"], [])):
+    if cat in _PATHS and re.search(r"(?i)starts?_?with|hasprefix|strpos|strncmp|indexOf\(", t) and ".." not in t:
+        solved = [t, *(a.get("text", "") for a in (fn.get("assigns") or {}).get(gd["var"], []))]
+        if not any(_NORM_RX.search(x) or fn["lang"] not in ("python", "ruby") and _JOIN_RX.search(x) for x in solved):
             return True
     if _G is None:
         return False
@@ -157,22 +189,252 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
     return False
 
 
-def _guarded(fn: dict, var: str, cat: str, use_line=None):
-    guards = [g for g in (fn.get("guards") or []) if not g.get("scope") or
-              (use_line is not None and g["scope"][0] <= use_line <= g["scope"][1])]
-    guards = [g for g in guards if not _weak_guard(fn, g, cat)]
-    for gd in guards:
-        if gd["var"] == var and (gd["kind"] == "any" or cat in ("PATH", "LFI") and gd["kind"] == "path" or
-                                 cat == "REDIRECT" and gd["kind"] == "redirect"):
-            return gd
-    # 파생 변수 검사: u = urlparse(x); if u.netloc not in ALLOWED: return → x 도 검증된 값
-    for gd in guards:
-        if not (gd["kind"] == "any" or cat in ("PATH", "LFI") and gd["kind"] == "path" or cat == "REDIRECT" and gd["kind"] == "redirect"):
+_PATHS = ("PATH", "LFI", "PATH~")                            # PATH~: 윈도우가 아닌 서버에서만 막히는가를 물을 때
+_HOW = ("%", "&", "*")                                       # 확인한 다음에 풀어 쓰는 값 (_opened)
+_FENCED = frozenset(("SQLI", "CMDI", "XPATH", "XSS", "CODE", "SSTI", "NOSQLI"))
+
+
+def _fenced(fn: dict, name: str, q: str, line) -> bool:
+    """이 줄에서 name 을 모두 q 로 묶은 자리에 쓰는가: "… = '$q'" · "… = '" + q + "'" · `'${q}'`"""
+    if line is None or _G is None:
+        return False
+    name = name.lstrip("$@")
+    texts = [a.get("text") or "" for lst in (fn.get("assigns") or {}).values() for a in lst if a.get("line") == line and name.split(".")[0] in {str(i).split(".")[0] for i in a.get("idents") or ()}]
+    if not texts or any(len(t) in (150, 300) for t in texts):
+        texts = [" ".join(_G._file_lines(fn["repo"], fn["file"])[line - 1:line + 3])]
+    seen = 0
+    for t in texts:
+        i = t.find(name)
+        while i >= 0:
+            j, k = i - 1, i + len(name)
+            if not (j >= 0 and (t[j].isalnum() or t[j] in "_.") or k < len(t) and (t[k].isalnum() or t[k] == "_")):
+                glued = False
+                while j >= 0 and t[j] in " \t{$(#@+.&":
+                    glued |= t[j] in "+.&"
+                    j -= 1
+                if glued and j > 0 and t[j] in "\"'`":           # 이어 붙인 글의 닫는 따옴표를 지나 그 안쪽
+                    j -= 1
+                if j < 0 or t[j] != q:
+                    return False
+                seen += 1
+            i = t.find(name, k)
+    return seen > 0
+
+
+_HOST_PARTS = frozenset(("hostname", "host", "netloc", "origin", "domain", "authority"))
+
+
+def _ours(fn: dict, name: str) -> bool:
+    """보낸 쪽이 넣은 것이 아닌 값인가: 받은 인자도 요청에서 읽은 것도 아니다"""
+    root, asg = name.split(".")[0].split("(")[0].split("[")[0], fn.get("assigns") or {}
+    ps = {str(p).lstrip("$&*.").split("=")[0].split(":")[0].strip() for p in fn.get("params") or ()}
+    if root in ps or root in ("req", "request", "params", "ctx", "_GET", "_POST", "_REQUEST", "_COOKIE", "this") or fn["lang"] == "csharp" and root == "Request":
+        return False
+    return bool(asg.get(root)) and all(not a.get("sources") and a.get("idents") and not any(i.split(".")[0] in ps for i in a["idents"]) and not any(c.get("src") for c in a.get("calls") or ()) for a in asg[root])
+
+
+def _covers(g: dict, line) -> bool:
+    """이 줄이 그 확인을 지나야만 이르는 곳인가"""
+    at = g.get("scope")
+    return not at or bool(g.get("past")) if line is None or not at else at[0] <= int(line) <= at[1]
+
+
+def _unread(fn: dict, r: dict, cat: str, deep: int) -> bool:
+    """값을 묶기는 하는데 무엇으로 묶는지 읽지 못한 기록인가"""
+    k = r["kind"]
+    return k in ("any", "table", "same") or k == "by" and _sworn(fn, r, cat, deep) is None or k == "or" and any(_unread(fn, x, cat, deep) for side in r["of"] for x in side)
+
+
+def _sworn(fn: dict, g: dict, cat: str, deep: int) -> bool | None:
+    """확인해 주는 함수가 그 답을 냈다면 넘긴 값은 안전한가. False = 다 읽었는데 이 유형에는 모자란다: 허용한 글자에 ; 가 있다.
+    그 함수를 찾지 못하거나 무엇을 보는지 읽지 못하면 None"""
+    if _G is None or deep > 3 or (dst := _callee_of(fn, g)[0]) is None:
+        return None
+    f, i, want, nth = _G.funcs[dst], g["at"], g["want"], g.get("nth", 0)
+    ps = f.get("params") or []
+    if i >= len(ps):
+        return None
+    k = (id(_G), "sworn", dst, i, want, nth, cat)
+    if k in _ENC_CACHE:
+        return _ENC_CACHE[k]
+    _ENC_CACHE[k] = None                                     # 자기를 다시 부르는 함수
+    p, backs = str(ps[i]).lstrip("$&*.").split("=")[0].split(":")[0].strip(), f.get("back") or []
+    if want is None:                                         # 멈추지 않고 돌아왔다
+        rows = [(ln, None) for ln in dict.fromkeys([r[0] for r in backs] + [f["end_line"]])]
+    else:
+        rows = [(r[0], r[1 if want else 2]) for r in backs if r[3] == nth and r[1 if want else 2] != 0]
+    short, dark = False, not rows
+    for ln, have in rows:
+        recs = [{"var": x, "line": ln, **r} for x, rs in have.items() for r in rs] if isinstance(have, dict) else []
+        if recs and _among(f, recs, p, cat, p, deep + 1, ln) or _guarded(f, p, cat, ln, deep=deep + 1):
             continue
-        for a in (fn.get("assigns") or {}).get(gd["var"], [])[:3]:
-            if var in (a.get("idents") or []) and _DERIVE_RX.search(a.get("text", "")) and a.get("line", 0) <= gd.get("line", 0):
-                return {**gd, "text": f"{gd['text']} (← {a.get('text', '')[:60]})"}
+        recs = [r for r in recs + [x for x in f.get("guards") or () if _covers(x, ln)] if r["var"] == p]
+        if not recs or any(_unread(f, r, cat, deep + 1) for r in recs):
+            dark = True
+        else:
+            short = True
+    got = False if short else None if dark else True
+    _ENC_CACHE[k] = got
+    return got
+
+
+_HOST_TEST = re.compile(r"(?i)private|loopback|internal|127\.|169\.254|localhost|allow|white|block|deny|black|is_?global|gethostby|getaddrinfo|inetaddress|dns")
+_HOST_WORD = re.compile(r"(?i)host|netloc|domain|origin|authority")
+_COMPARES = re.compile(r"(?i)[=!]=|\bin\b|includes|contains|ends_?with|starts_?with|suffix|prefix|match|test\(|equals|\bhas\(|in_array|\[")
+_TO_EMPTY = re.compile(r"[=!]==? ?(\"\"|''|null|None|nil|undefined)")
+_WORD_TEST = (re.compile(r"(?i)\.test\(|match|regex|pattern|\bre\.|preg_|includes|indexof|contains|\bin\b|\bhas|in_array|isset|exists|switch|\bcase\b|==|equals|\.\.|starts_?with|hasprefix"),
+              re.compile(r"(?i)alnum|digit|alpha|numeric|integer|isnan|uuid|enum|allow|white|black|schema|valid|parse(int|float)|\bint\(|number\(|filter_var|ctype"),
+              re.compile(r"(?i)every\(|\ball\(|letter|clean|normal|resolve|real"))
+
+
+def _looks_at(fn: dict, g: dict, cat: str) -> bool:
+    """이름으로 믿으려는 확인 함수의 본문이 이 유형에 필요한 것을 보기는 하는가. isValidUrl 이 주소의 꼴만 보면 어느 서버로 갈지는 확인하지 않은 것이다"""
+    dst = _callee_of(fn, g)[0]
+    if dst is None:
+        return True
+    k = (id(_G), "looks", dst, cat in ("SSRF", "REDIRECT", "GOTO"))
+    if k not in _ENC_CACHE:
+        body = _G._fn_src(_G.funcs[dst]) or ""
+        body = body[body.find("{") + 1:] if "{" in body and fn["lang"] not in ("python", "ruby") else body.partition("\n")[2] or body            # 함수 이름과 인자 이름은 세지 않는다
+        _ENC_CACHE[k] = not body.strip() or bool(any(rx.search(body) for rx in _WORD_TEST) if not k[3] else _HOST_TEST.search(body) or any(
+            _HOST_WORD.search(ln) and _COMPARES.search(_TO_EMPTY.sub("", ln.replace("all([", "").replace("any([", ""))) for ln in body.split("\n")))
+    return _ENC_CACHE[k]
+
+
+def _any_holds(fn: dict, recs, cat: str, deep: int) -> bool:
+    """이 가운데 하나라도 그 유형을 막는가. 남는 글자는 모두 겹쳐서 본다"""
+    left, cut = None, set()
+    for r in recs:
+        if r["kind"] == "left":
+            left = set(r["left"]) if left is None else left & set(r["left"])
+        elif r["kind"] == "lacks" and cat in _PATHS:
+            cut.add(r["s"])
+        elif _holds_up(fn, r, cat, deep):
+            return True
+    return _no_way_up(left, cut, cat) or left is not None and charset.safe("".join(sorted(left)), cat)
+
+
+def _no_way_up(left, cut: set, cat: str) -> bool:
+    """빠져 있는 조각들(cut)과 남는 글자(left)로 보아 위 폴더로 올라갈 수 없는가"""
+    if not cut:
+        return False
+    if ".." in cut or cat == "PATH~":
+        return True
+    slash, back = "../" in cut or left is not None and "/" not in left, "..\\" in cut or left is not None and "\\" not in left
+    return slash and back
+
+
+def _holds_up(fn: dict, g: dict, cat: str, deep: int = 0) -> bool:
+    """확인 하나가 그 유형을 막는가 (analyzer/code/checks.py 의 kind)"""
+    k = g["kind"]
+    if k == "one":
+        return True
+    if k == "left":
+        return charset.safe(g["left"], cat)
+    if k == "mark":
+        return _vouched({g["is"]}, None, cat)
+    if k == "table":
+        return bool(_looks().known(fn, g["table"]))
+    if k == "or":
+        return all(_any_holds(fn, side, cat, deep) for side in g["of"])
+    if k == "by":
+        said = _sworn(fn, g, cat, deep)
+        return bool(said) or said is None and bool(g.get("else")) and _looks_at(fn, g, cat) and any(_holds_up(fn, {**g, **r}, cat, deep) for r in g["else"])
+    if k == "site":
+        return cat in ("SSRF", "REDIRECT", "GOTO")
+    if k == "lacks":
+        return cat in _PATHS and _no_way_up(None, {g["s"]}, cat)
+    if k == "quote":                                         # 어디에 쓰는지까지 봐야 안다 (_among)
+        return False
+    if k == "same":                                          # 우리가 가진 값과 같다: if (q !== session.cmd) return
+        return _ours(fn, g["of"])
+    return (k == "any" and cat[-1:] not in _HOW or k == "path" and cat in _PATHS or k == "redirect" and cat in ("REDIRECT", "GOTO")) and not ("text" in g and _weak_guard(fn, g, cat))
+
+
+def _guarded(fn: dict, var: str, cat: str, use_line=None, whole: str = "", deep: int = 0):
+    """이 줄에서 var 는 그 유형에 안전한 값으로 확인되어 있는가 → 확인한 기록. whole: 점까지 붙인 이름 (dto.cmd)"""
+    rows = [g for g in fn.get("guards") or () if _covers(g, use_line)]
+    return _among(fn, rows, var, cat, whole or var, deep, use_line) if rows else None
+
+
+def _among(fn: dict, rows: list, var: str, cat: str, whole: str, deep: int, at=None):
+    """확인한 기록들 가운데 var 를 그 유형에 안전하게 만드는 것. at: 쓰는 줄"""
+    left, last, site, cut = None, None, cat in _SITES or cat == "REDIRECT", {}
+    for gd in rows:
+        name = gd["var"]
+        if name != var and name != whole:
+            root, _, part = name.rpartition(".")
+            if site and root and root in (var, whole) and part.lower() in _HOST_PARTS and gd["kind"] in ("one", "site", "any", "by") and _holds_up(fn, gd, cat, deep):
+                return gd                                    # u.hostname 을 확인했으면 u 로 보내는 요청은 그 서버로 간다
+            continue
+        if gd["kind"] == "left":
+            left, last = set(gd["left"]) if left is None else left & set(gd["left"]), last or gd
+        elif gd["kind"] == "lacks" and cat in _PATHS:
+            cut[gd["s"]] = gd
+        elif gd["kind"] == "quote":
+            if cat in _FENCED and _fenced(fn, whole or var, gd["s"], at):
+                return gd
+        elif _holds_up(fn, gd, cat, deep):
+            return gd
+    if _no_way_up(left, set(cut), cat):
+        return next(iter(cut.values()))
+    if left is not None and charset.safe("".join(sorted(left)), cat):
+        return last
+    # 파생 변수 검사: u = urlparse(x); if u.netloc not in ALLOWED: return → x 도 검증된 값
+    for gd in rows:
+        root, _, part = gd["var"].rpartition(".")
+        host = root and part.lower() in _HOST_PARTS
+        if host and not site or gd["kind"] == "left":
+            continue
+        if (via := _made_from(fn, root if host else gd["var"], var, whole, site and not host, gd.get("line", 1 << 30))) and _holds_up(fn, gd, cat, deep):
+            return {**gd, "text": f"{gd.get('text', '')} (← {via[:60]})"}
     return None
+
+
+def _made_from(fn: dict, name: str, var: str, whole: str, site: bool, line: int) -> str:
+    """name 이 var 를 읽어 만든 것이면 그 식: p = urlparse(u) · host = urlparse(u).hostname → ip = gethostbyname(host). site: 서버 이름이 아닌 조각이면 안 된다"""
+    asg, todo, seen = fn.get("assigns") or {}, [(name, "")], set()
+    while todo and len(seen) < 8:
+        who, said = todo.pop(0)
+        if who in seen:
+            continue
+        seen.add(who)
+        for a in asg.get(who, [])[:3]:
+            t, ids = a.get("text", ""), a.get("idents") or ()
+            if not _DERIVE_RX.search(t) and not (said and any(t == f"{i}.{p}" for i in ids for p in _HOST_PARTS)) or "basename" in t or a.get("line", 0) > line or site and _NOT_HOST_RX.search(t):
+                continue
+            if var in ids or whole in ids:
+                return said or t
+            todo += [(i.split(".")[0], said or t) for i in ids if i[:2] != "()"]
+    return ""
+
+
+def _opened(a: dict) -> dict:
+    """이 식에서 풀어 쓰는 이름 → 어떻게 푸는가: unquote(q) → {"q": "%"}. 풀기 전에 한 확인은 푼 다음의 글에는 맞지 않는다 (%2e%2e → ..)"""
+    return {x: how for c in a.get("calls") or () if (how := turned.opens(c)) for x in c.get("idents") or () if x[:2] != "()"}
+
+
+def _later(fn: dict, var: str, gd: dict, line) -> list:
+    """확인한 뒤에 새로 넣은 것들"""
+    at = gd.get("scope")
+    if not at:
+        return []
+    lo = at[0] + 1 if gd.get("past") or at[0] <= gd["line"] else at[0]
+    return [a for a in (fn.get("assigns") or {}).get(var, []) if lo <= a.get("line", 0) and (line is None or a["line"] < line) and not a.get("dead")]
+
+
+def _told(fn: dict, a: dict, cat: str, line) -> tuple | None:
+    """이 식에서 바로 읽은 요청 값(req.query.q)이 모두 확인된 것인가 → (확인한 기록, 확인한 것을 지운 글)"""
+    text = a.get("text") or ""
+    rows = [g for g in fn.get("guards") or () if ("." in g["var"] or "(" in g["var"]) and g["var"][:5] != "this." and _covers(g, line)]
+    if not rows or len(text) in (150, 300):
+        return None
+    t, hit = checks.plain(text), None
+    for name in sorted({g["var"] for g in rows}, key=lambda x: (-len(x), x)):
+        if checks.says(t, name) and (gd := _guarded(fn, name, cat, line)):
+            t, hit = checks.without(t, name), gd
+    srcs = [*(a.get("sources") or ()), *(s for c in a.get("calls") or () for s in c.get("src") or ())]
+    return (hit, t) if hit and not any(checks.plain(s).strip("(.") in t for s in srcs) else None
 
 
 def _is_const(fn: dict, name: str) -> bool:
@@ -200,11 +462,16 @@ def _safe_param(fn: dict, name: str, cat: str = "") -> bool:
         return False                      # 숫자여도 크기/반복 횟수를 정할 수 있음
     try:
         i = fn["params"].index(name)
-        if set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else []) & SAFE_PARAM_ANNOS:
+        if _vouched(set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else []), (fn.get("holds") or {}).get(name), cat):
             return True
     except ValueError:
         pass
-    return _safe_type((fn.get("param_types") or {}).get(name, ""))
+    kind, held = (fn.get("param_types") or {}).get(name, ""), (fn.get("holds") or {}).get(name)
+    if held == 0:                                            # []byte · char[]: 아무 글이나 담는다
+        return False
+    if fn["lang"] not in ("javascript", "typescript", "tsx") and _routed(fn, name, cat):
+        return True
+    return _safe_type(kind) or fn["lang"] not in ("javascript", "typescript", "tsx") and _holds(fn["repo"], kind if held is None else held, cat)
 
 
 def _safe_type(t) -> bool:
@@ -215,12 +482,14 @@ def _safe_type(t) -> bool:
 
 
 def _bound(fn: dict, name: str) -> tuple | None:
-    """요청이 채워 주는 필드인가 (Struts 액션의 setter · @QueryParam 필드 · [BindProperty]) → (어디서, 형, 어떻게, 요청에서의 이름)"""
-    return bound_of(_G).of(fn, name.removeprefix("this.").split(".")[0]) if _G is not None and fn.get("cls") and fn["lang"] in ("java", "kotlin", "csharp") else None
+    """요청이 채워 주는 필드인가 (Struts 액션의 setter · @QueryParam 필드 · [BindProperty] · Livewire 의 public 속성) → (어디서, 형, 어떻게, 요청에서의 이름)"""
+    if _G is None or not fn.get("cls") or fn["lang"] not in ("java", "kotlin", "csharp") and not (fn["lang"] == "php" and name.startswith("this.")):
+        return None
+    return bound_of(_G).of(fn, name.removeprefix("this.").split(".")[0].split("->")[0])
 
 
 def _from_bound(res: dict, fn: dict, v: str, bd: tuple, cat: str) -> None:
-    name = v.removeprefix("this.").split(".")[0]
+    name = v.removeprefix("this.").split(".")[0].split("->")[0]
     if name == v.removeprefix("this.") and cat not in ("DOS", "RACE", "MEMORY") and _safe_type(bd[1]):
         res["sanitized"].append({"var": v, "line": fn["line"], "text": f"{name}: {bd[1]}", "names": ["타입 변환"]})
     else:
@@ -253,8 +522,8 @@ def _inner(f: dict) -> list:
     key = (id(_G), f["repo"], f["file"], "inner")
     if key not in _ENC_CACHE:
         idx = _ENC_CACHE[key] = {}
-        for x in _G.funcs.values() if _G is not None else ():
-            if x["repo"] == f["repo"] and x["file"] == f["file"] and (e := _enclosing(x)):
+        for x in _G.funcs_in_file(f["repo"], f["file"]) if _G is not None else ():
+            if (e := _enclosing(x)):
                 idx.setdefault(e["id"], []).append(x)
     out, todo = [], [f["id"]]
     while todo and len(out) < 40:
@@ -284,17 +553,24 @@ def _ret_closure(f: dict, cat: str, depth: int) -> dict | None:
         return None
     own = set(f.get("params") or [])
 
-    def follow(args, line=None):
+    def follow(args, line=None, seat=None):
         ids, srcs, cut = [], [], False
         for a in args:
             i, s_, _ = _carried(f, a, cat)
             cut |= _brings_more(f, a, cat)
             ids += i
             srcs += s_
-        more = closure(f, ids, srcs, cat, _depth=depth, use_line=line)
+        more = closure(f, ids, srcs, cat, _depth=depth, use_line=line, seat=seat)
         more["cut"] |= cut
         return more, {_root(x) for x in (*ids, *(v["var"] for v in more["via"])) if not x.startswith(("this", "()"))} - own
-    cl, new = follow(ret)
+    if f.get("guards") and len(ret) < 40:                    # if (!ALLOWED.includes(x)) return "ls"; return x: 확인한 것은 돌려주는 자리마다 다르다
+        cl, new = follow(ret[:1], seat=ret[0]["line"])
+        for a in ret[1:]:
+            more, objs = follow([a], seat=a["line"])
+            new |= objs
+            _join(cl, more)
+    else:
+        cl, new = follow(ret)
     cl["open"] = any((a.get("text") or "").strip(" ;()") in ("this", "self", "$this", "@") for a in ret)     # 받은 객체를 그대로 돌려준다 (이어 부르기)
     seen: set = set()
     while new - seen and len(seen) < 60:
@@ -306,7 +582,6 @@ def _ret_closure(f: dict, cat: str, depth: int) -> dict | None:
             new = new | objs
             for k in ("params", "sources", "fields", "unknown", "cut"):
                 cl[k] |= more[k]
-    cl["open"] |= cl["cut"]
     if seen and not cl["open"] and f["lang"] in ("javascript", "typescript", "tsx", "python", "php"):
         # 콜백 · 중첩 함수 안에서 바깥 목록에 담는다: names.forEach((n) => out.push(n))
         for x in _inner(f):
@@ -314,17 +589,40 @@ def _ret_closure(f: dict, cat: str, depth: int) -> dict | None:
             if any(k in objs and any(a.get("idents") or a.get("sources") for a in lst) for k, lst in x["assigns"].items()) or any(a.get("idents") or a.get("sources") for _, args in _filled(x, objs) for a in args):
                 cl["open"] = True
                 break
+    cl["mixed"] = cl["open"] or any(k.startswith("this.") for k in f["assigns"])      # 받은 값이 params 에 적히지 않고도 나올 수 있다
+    cl["open"] |= cl["cut"]
     return cl
+
+
+_RET_SRC: dict = {}
+_RET_LEFT: dict = {}            # 같은 열쇠 → 돌려주는 값을 담아 둔 함수와 그 인자 번호
+_NOW = [None]                   # 전역 변수를 따라 다른 파일로 건너갔을 때, 거기까지 함께 도는 화면들 (held.both)
+_HALF = [0]                     # 아직 셈하는 중인 함수를 '모름' 으로 읽은 횟수. 늘었으면 그 결과는 반쪽이라 적어 두지 않는다
 
 
 def _return_sources(fid: str, cat: str, depth: int = 0) -> tuple[set, bool]:
     """함수의 반환값이 외부 입력에서 오는지 (sources, 데이터 있음 여부)"""
-    g = _G
+    k = (fid, cat, depth, _NOW[0])
+    if k in _RET_SRC:                                        # 같은 도우미를 부르는 자리마다 다시 셈하면 갈래마다 곱으로 불어난다
+        return _RET_SRC[k]
+    g, half = _G, _HALF[0]
     f = g.funcs.get(fid) if g else None
     cl = _ret_closure(f, cat, depth + 1) if f and depth <= 2 else None
-    if cl is None:
-        return set(), False
-    return set(cl["sources"]), bool(cl["sources"] or cl["fields"] or cl["unknown"] or cl["params"])
+    out = (set(), False) if cl is None else (set(cl["sources"]), bool(cl["sources"] or cl["fields"] or cl["unknown"] or cl["params"]))
+    if _HALF[0] == half:
+        _RET_SRC[k] = out
+    if cl is not None and cl["left"]:
+        _RET_LEFT[k] = {w: cl["outer"][w] for w in sorted(cl["left"]) if w in cl["outer"]}
+    return out
+
+
+def _got_back(res: dict, fid: str, cat: str, depth: int) -> None:
+    """static function get() { return self::$cmd; }: 돌려준 값을 담은 함수에서부터 이어 간다"""
+    for w, ps in _RET_LEFT.get((fid, cat, depth, _NOW[0]), {}).items():
+        res["outer"].setdefault(w, set()).update(ps)
+        res["left"].add(w)
+        for pi in ps:
+            _take(res, pi, ("",), w)
 
 
 _CONST_RET: dict = {}
@@ -367,8 +665,9 @@ def _const_return(repo: str, name: str, cat: str) -> bool:
         return False
     k = (repo, name, cat)
     if k in _CONST_RET:
-        return _CONST_RET[k]
-    _CONST_RET[k] = False      # 재귀 방지
+        _HALF[0] += _CONST_RET[k] is None
+        return bool(_CONST_RET[k])
+    _CONST_RET[k] = None       # 재귀 방지 (셈하는 중)
     cands = _G.by_name.get((repo, name), [])
     ok = 0 < len(cands) <= 4
     for cf in cands if ok else []:
@@ -381,8 +680,10 @@ def _const_return(repo: str, name: str, cat: str) -> bool:
     return ok
 
 
+_DOING = object()
 _RET_FLOW: dict = {}
 _RET_MORE: dict = {}            # 같은 열쇠 → 돌려주는 값에 외부입력이나 필드가 섞이는가
+_RET_ONLY: dict = {}            # 같은 열쇠 → 받은 값 가운데 돌려주는 값에 들어가는 것은 params 에 적힌 것뿐인가
 _CALLEE_IDX: dict = {}      # fid -> {cid: [(dst, call)]} (_callee_of 색인)
 
 
@@ -390,13 +691,16 @@ def _ret_flow(fid: str, cat: str):
     """반환값 요약: (반환에 흘러드는 파라미터 번호 집합, 외부입력/필드/미확인 포함 여부) / 계산 불가면 None"""
     k = (fid, cat)
     if k in _RET_FLOW:
-        return _RET_FLOW[k]
-    _RET_FLOW[k] = None            # 재귀 방지 (계산 중엔 모름)
+        _HALF[0] += _RET_FLOW[k] is _DOING
+        return None if _RET_FLOW[k] is _DOING else _RET_FLOW[k]
+    _RET_FLOW[k] = _DOING          # 재귀 방지 (계산 중엔 모름)
     f = _G.funcs.get(fid) if _G is not None else None
     cl = _ret_closure(f, cat, 2) if f and f.get("kind") not in ("mybatis", "procedure", "file") else None
     if cl is None:
+        _RET_FLOW[k] = None
         return None
     _RET_MORE[k] = bool(cl["sources"] or cl["fields"] or cl["cut"])
+    _RET_ONLY[k] = not cl["mixed"]
     r = (frozenset(cl["params"]), bool(cl["open"] or cl["sources"] or cl["fields"] or cl["unknown"]))
     _RET_FLOW[k] = r
     return r
@@ -453,20 +757,24 @@ def _brings_more(fn: dict, a: dict, cat: str) -> bool:
 def _const_call_idents(fn: dict, a: dict, ids: list, srcs: list, cat: str) -> tuple[list, list]:
     """식 안의 호출 중 넣은 값을 돌려주지 않는 것(getTheValue() → return "bar", kind(q) → "A" 아니면 "B")과 그 안쪽에만 있는 식별자·외부입력은 제외."""
     calls = a.get("calls") or []
-    if not calls or fn["lang"] not in ("java", "kotlin", "swift", "python", "php", "javascript", "typescript", "tsx"):
+    if not calls or fn["lang"] in ("c", "cpp"):
         return ids, srcs
-    gone, keep, keep_src = set(), set(), set()               # gone: 넣은 값이 결과로 나오지 않는 호출의 번호
+    gone, keep, keep_src, more = set(), set(), set(), []     # gone: 넣은 값이 결과로 나오지 않는 호출의 번호
     for n, c in enumerate(calls):
         if not c.get("name"):
             continue
         gm = re.match(r"^(get|is)([A-Z]\w*)$", c["name"])
         if gm and re.match(r"^[A-Za-z_]\w*$", c.get("recv") or "") and \
-                _safe_field(fn, c["recv"], gm.group(2)[:1].lower() + gm.group(2)[1:]):
+                _safe_field(fn, c["recv"], gm.group(2)[:1].lower() + gm.group(2)[1:], cat):
             gone.add(n)                                      # dto.getAge() 인데 age 에 @Min/@Pattern 등 검증이 있음
             continue
         callee, rec = _callee_of(fn, c)
         rf = _ret_flow(callee, cat) if callee else None
-        if rf is not None and not rf[1]:
+        # 이동(GOTO)은 값을 받는 함수일 때만: 객체에서 꺼내는 것($returnUrl->escapeXSS())은 그 객체에 담긴 값이다
+        if rf is not None and (not rf[1] or _RET_ONLY.get((callee, cat)) and (cat == "SSRF" or cat == "GOTO" and rec.get("args") and (c.get("recv") or "").split(".")[0].split("->")[0] not in ids)):
+            # 주소를 만드는 함수는 서버 이름을 설정에서 가져와도 넣은 값(번호 · 경로)은 뒤에 붙을 뿐이다: apiUrl(id) → `${base()}/items/${id}`
+            if rf[1]:
+                more.append("()" + c["name"])
             # 반환값이 특정 파라미터에서만 온다 → 그 인자만 남기고 나머지(수신자, 다른 인자)는 버림.
             # 넣은 값이 아니라 부르는 것 자체가 외부입력이면($this->request->getWrap("q")) 남긴다
             keep_src.update(set(c.get("src") or ()).difference(*(x.get("sources") or () for x in rec.get("args") or [])))
@@ -483,13 +791,196 @@ def _const_call_idents(fn: dict, a: dict, ids: list, srcs: list, cat: str) -> tu
     if srcs and len(calls) < 24:                             # 호출이 너무 많아 잘린 식은 외부입력이 어느 호출의 것인지 다 알 수 없다
         got = keep_src.union(a.get("free_src") or (), *(c.get("src") or () for c in rest))
         srcs = [x for x in srcs if x in got]
-    return [i for i in ids if i in left], srcs
+    return [i for i in ids if i in left] + [x for x in dict.fromkeys(more) if x not in ids], srcs
 
 
-def _carried(fn: dict, a: dict, cat: str) -> tuple[list, list, list]:
-    """식의 값에 실려 나오는 (식별자, 외부입력, 거친 sanitizer)"""
-    ids, srcs, san = S.effective(a, fn["lang"], cat)
-    return (*_const_call_idents(fn, a, ids, srcs, cat), san)
+# 글을 다듬거나 잇기만 하는 부르기. 이것 말고 다른 것을 부르는 함수는 그 안에서 거를 수 있으니 판단하지 않는다
+_SHAPERS = frozenset(("strip", "trim", "lstrip", "rstrip", "join", "format", "append", "push", "sprintf", "concat", "lower", "upper", "tolowercase", "touppercase", "str", "string", "tostring", "len", "implode"))
+
+
+def _only_builds(fn: dict, call: dict, cat: str) -> bool:
+    """이름은 라이브러리의 안전한 함수와 같지만 저장소가 만든 것이고, 받은 값을 거르지 않고 글에 이어 붙여 돌려주기만 하는가: def where(name): return f"name = '{name}'" """
+    fid, _ = _callee_of(fn, call)
+    if not fid or fid == fn["id"]:
+        return False
+    k = (fid, cat, "builds")
+    if k not in _ENC_CACHE:
+        f, flow = _G.funcs[fid], _ret_flow(fid, cat)
+        ok = bool(flow and flow[0]) and all(c["name"].split(".")[-1].split("->")[-1].lower() in _SHAPERS for c in _G._calls_by_caller.get(fid, ()))
+        if ok and _joined_at(f, flow[0]):
+            b = _ENC_CACHE.setdefault((id(_G), "reader"), Reader(_G, 8)).of(f)
+            ok = b is not None and not b.cmps              # 견주는 곳이 있으면 허용 목록일 수 있다
+        else:
+            ok = False
+        if flow is None:
+            return False                                       # 아직 셈하는 중이다
+        _ENC_CACHE[k] = ok
+    return _ENC_CACHE[k]
+
+
+def _undone(fn: dict, c: dict, kind: str, cat: str) -> bool:
+    """base64 · 16진수 · 주소용으로 적은 것을 이 함수가 도로 푸는가: 푸는 자리가 적은 자리를 감싸거나 그 뒤에 있다"""
+    if _G is None:
+        return False
+    k = (id(_G), "undone", fn["id"])
+    if k not in _ENC_CACHE:                                  # 셸이 푸는 것: echo <base64> | base64 -d | sh
+        _ENC_CACHE[k] = turned.undone(_G._fn_src(fn))
+    if cat in ("CMDI", "CODE") and _ENC_CACHE[k]:
+        return True
+    at = int(c["cid"].split(":")[0]) if (c.get("cid") or "").split(":")[0].isdigit() else 0
+    ends = [(x.get("cid") or "").rstrip("'").rpartition(":")[2] for x in _G._calls_by_caller.get(fn["id"], ()) if turned.undoes(x, kind)] if _ENC_CACHE[k] or fn["lang"] in ("java", "kotlin", "csharp", "go", "ruby") else ()
+    return any(not e.isdigit() or int(e) >= at for e in ends)
+
+
+def _routed(fn: dict, name: str, cat: str) -> bool:
+    """이 함수로 오는 주소 모두에서 name 자리의 꼴이 값을 정하는가"""
+    if _G is None or fn["id"] not in _G.entries or cat in ("DOS", "RACE", "MEMORY"):
+        return False
+    held = _looks().forms.of(fn, name)
+    return held is not None and all(_holds(fn["repo"], x, cat) for x in held)
+
+
+_ASKERS = frozenset(("req", "request", "_req", "ctx", "context", "c", "r", "params", "vars", "this", "self", "mux", "chi"))
+_PATH_BOX = ("mux.vars(r)", "mux.vars(req)", "req.params", "request.params", "ctx.params", "context.params", "self.kwargs", "request.path_params")
+
+
+def _by_route(fn: dict, text: str, part: str, cat: str) -> bool:
+    """주소에서 이름으로 꺼낸 값이고 그 꼴이 값을 정하는가: mux.Vars(r)["id"] · req.params.id · const { id } = req.params"""
+    if _G is None or fn["id"] not in _G.entries:
+        return False
+    if part and text.lower() in _PATH_BOX:
+        return _routed(fn, part, cat)
+    got = reqread.named(text, fn["lang"]) if len(text) < 300 else []
+    return bool(got) and all((w == "path" or fn["lang"] == "ruby" and _G.entries[fn["id"]]["framework"] == "rails") and _routed(fn, n, cat) for n, w in got)
+
+
+def _gives_plain(fn: dict, c: dict, cat: str) -> dict | None:
+    """돌려주는 형이 값을 정하는 부르기인가: Color.valueOf(q) · Color(q) · int parsePage(q)"""
+    if _G is None or cat in ("DOS", "RACE", "MEMORY") or fn["lang"] in ("javascript", "typescript", "tsx"):
+        return None
+    name, own = c.get("name") or "", (c.get("recv") or "").replace("::", ".").rpartition(".")[2]
+    if _holds(fn["repo"], c.get("holds"), cat):              # q.Value<int>("x")
+        ok = True
+    elif name in _TO_ENUM and own and _looks().enums.has(fn["repo"], own) or not own and fn["lang"] == "python" and _looks().enums.has(fn["repo"], name):
+        ok = True
+    else:
+        fid, _ = _callee_of(fn, c) if c.get("cid") else (None, None)
+        f = _G.funcs.get(fid) if fid else None
+        ok = f is not None and _holds(f["repo"], (f.get("holds") or {}).get("()", f.get("ret")), cat)
+    return {"id": "typed", "names": {name}, "cats": {cat}, "why": "돌려주는 형이 값을 정함"} if ok else None
+
+
+_TO_ENUM = frozenset(("valueOf", "from", "tryFrom", "fromString", "fromOptionalString", "fromValue"))
+
+
+def _looks() -> Lookups:
+    if _LOOKS.get("g") is not _G:
+        _LOOKS.update(g=_G, at=Lookups(_G), handed=Handed(_G, _enclosing))
+    return _LOOKS["at"]
+
+
+def _handed() -> Handed:
+    _looks()
+    return _LOOKS["handed"]
+
+
+def _effective(fn: dict, a: dict, cat: str, line=None) -> tuple[list, list, list]:
+    ids, srcs, san = S.effective(a, fn["lang"], cat, lambda c, s: _only_builds(fn, c, cat) or s["id"] == "coded" and _undone(fn, c, s["of"], cat), lambda c: _gives_plain(fn, c, cat))
+    if (srcs or ids) and _by_route(fn, a.get("text") or "", a.get("part") or "", cat):
+        ids, srcs, san = [i for i in ids if i[:2] != "()" and i.split(".")[0] not in _ASKERS], [], san + [{"name": "주소의 꼴이 값을 정함", "rule": "route", "text": a.get("text") or "", "idents": []}]
+    if srcs and (hit := _told(fn, a, cat, line or a.get("line"))):
+        ids, srcs = [i for i in ids if i[:2] != "()" and checks.says(hit[1], i.split(".")[0].lstrip("$"))], []
+        san = san + [{"name": "조건 검사", "rule": "check", "text": hit[0]["text"], "idents": []}]
+    if (p := a.get("picks")) and (ids or srcs) and _G is not None:
+        # COLS[입력]: 나오는 값은 입력이 아니라 표에 적힌 것이다. 표가 고정됐을 때만 키를 뺀다
+        got = [(x, _looks().known(fn, x[0])) for x in p["of"]]          # [표, 키의 이름들, 키의 외부입력, 표의 이름들, 표의 외부입력]
+        if any(k for _x, k in got):
+            left, left_src = (set(p["rest"][i]).union(*(x[i + 1] for x, k in got if not k), *(x[i + 3] for x, k in got if k < 2)) for i in (0, 1))
+            ids2, srcs2 = [i for i in ids if i in left], [s for s in srcs if s in left_src]
+            if (ids2, srcs2) != (ids, srcs):
+                san = san + [{"name": "고정된 표에서 고름", "rule": "table", "text": next(x[0] for x, k in got if k), "idents": [i for i in ids if i not in left]}]
+            ids, srcs = ids2, srcs2
+    return ids, srcs, san
+
+
+def _carried(fn: dict, a: dict, cat: str, whole: bool = False, line=None) -> tuple[list, list, list]:
+    """식의 값에 실려 나오는 (식별자, 외부입력, 거친 sanitizer). whole: 주소의 앞부분만이 아니라 전부 본다"""
+    ids, srcs, san = _effective(fn, a, cat, line)
+    ids, srcs = _const_call_idents(fn, a, ids, srcs, cat)
+    if not whole and (ids or srcs) and cat in _SITES and (got := outgoing.read(a.get("text") or "", fn["lang"], lambda name: _always(fn, name), cat == "GOTO")):
+        hs, end, cut = got                                   # 잘린 뒤쪽에만 나오는 이름은 서버가 정해진 다음에 붙는 것이다
+        ids2, srcs2 = ([x for x in xs if any(outgoing.named(x, h) for h in hs) or not (end and cut or outgoing.named(x, a["text"]))] for xs in (ids, srcs))
+        if (ids2, srcs2) != (ids, srcs):
+            san = san + [{"name": HOST_SET if cat == "SSRF" else SITE_SET, "rule": "", "text": a["text"], "idents": ids}]
+        ids, srcs = ids2, srcs2
+    return ids, srcs, san
+
+
+def _hosts(fn: dict, a: dict, cat: str) -> list | None:
+    """요청의 주소를 적은 식에서 어느 서버로 갈지를 정하는 부분들. 주소가 아니거나 읽지 못하면 None"""
+    return outgoing.heads(a.get("text") or "", fn["lang"], lambda name: _always(fn, name), cat == "GOTO") if cat in _SITES else None
+
+
+# 주소가 아니라 글 전체가 위험한 자리: 그려 줄 HTML · 뒤에 붙인 설정까지 읽는 jdbc 주소. 이동(REDIRECT)은 주소의 앞부분만 본다
+_READ_AS = {"js-headless-setcontent": "XSS", "js-wkhtml": "XSS", "java-jdbc-url": "REQ_PATH", **dict.fromkeys(outgoing.GOES, "GOTO")}
+_SITES = frozenset(("SSRF", "GOTO"))                         # 주소의 앞부분(어느 서버 · 어느 사이트)만 보는 유형
+
+
+def _member(a: dict, key: str) -> dict:
+    """req := &Req{URL: base + p, Body: b} 뒤의 req.URL: 그 자리에 넣은 식만"""
+    x = outgoing.member(a.get("text") or "", key)
+    if x is None:
+        return a
+    whole, calls = "".join(x.split()), a.get("calls") or []
+    at = [n for n, c in enumerate(calls) if "".join(c["text"].split())[:80] in whole]
+    some = [{**{k: v for k, v in calls[n].items() if k != "up"}, **({"up": at.index(calls[n]["up"])} if calls[n].get("up") in at else {})} for n in at]
+    return {**a, "text": x, "calls": some, **{k: [i for i in a.get(k) or () if outgoing.named(i, x)] for k in ("idents", "sources", "free", "free_src") if k in a}}
+
+
+def _hosting(fn: dict, v: str, asg: list, go: bool = False) -> list:
+    """이 변수에 넣은 것들 가운데 서버를 바꿀 수 있는 것. 주소가 이미 정해졌으면 뒤에 덧붙인 것(url += "&q=" + q · url.searchParams.set("q", q))은 뺀다"""
+    if "." in v and not v.startswith("this."):
+        asg = [_member(a, v.split(".")[1].split("(")[0].split("[")[0]) for a in asg]
+    first = [a for a in asg if not a.get("acc")]
+    if len(first) < len(asg) and _settled(fn, first, go):
+        asg = [a for a in asg if not a.get("acc") or _to_host(a)]
+    more = [a for k in (".host", ".hostname", ".href", ".Host", "[1]") for a in fn["assigns"].get(v + k) or ()]          # u.hostname = req.query.h · parts[1] = h
+    return asg + more if more else asg
+
+
+_NOTHING = frozenset(("", "''", '""', "``", "null", "undefined", "None", "nil"))
+
+
+def _settled(fn: dict, first: list, go: bool = False) -> bool:
+    """주소가 이미 정해졌는가: new URL(BASE + "/items") · BASE + "?a=" """
+    first = [a for a in first if (a.get("text") or "").strip().rstrip(";") not in _NOTHING]          # let url: URL; — 이름만 먼저 적은 것
+    return bool(first) and all(outgoing.built(a.get("text") or "") or outgoing.shut(a.get("text") or "", fn["lang"], lambda name: _always(fn, name), go) for a in first)
+
+
+def _to_host(a: dict) -> bool:
+    """덧붙인 것이 어느 서버로 갈지를 바꾸는가: b.setHost(h)"""
+    return str(a.get("key") or "").lower() in ("host", "hostname", "href", "url", "uri", "authority", "netloc", "baseurl", "baseuri")
+
+
+SITE_SET = "이동할 곳이 이 사이트 안으로 정해져 있음"
+HOST_SET, HOST_NOTE = "호스트 고정", outgoing.HOST_NOTE
+PATH_NOTE = " · 호스트는 고정이지만 그 안의 경로를 보낸 쪽이 통째로 고른다 (같은 서버의 다른 기능이나 내부용 주소로 보낼 수 있다)"
+_PATH_NAMES = frozenset(("path", "url", "uri", "endpoint", "route", "href", "pathname", "urlpath", "uripath", "apipath", "requestpath", "subpath", "fullpath", "relativepath", "apiendpoint", "proxypath", "targetpath"))
+
+
+def _always(fn: dict, name: str, depth: int = 0) -> str | None:
+    """이 이름에 늘 같은 글자가 들어 있으면 그 글자: const API = "https://api.x.com/v1"."""
+    if not name.replace("_", "a").replace(".", "a").isalnum() or depth > 2:
+        return None
+    asg = (fn.get("assigns") or {}).get(name)
+    if not asg and _G is not None and fn.get("kind") != "file" and "." not in name:
+        top = _G.funcs.get(_G.file_scope.get((fn["repo"], fn["file"]), "")) or {}
+        asg = (top.get("assigns") or {}).get(name)
+    if not asg or name in (fn.get("params") or ()):
+        return None
+    got = {(a.get("text") or "").strip().rstrip(";") for a in asg}
+    t = got.pop() if len(got) == 1 else ""
+    return t[1:-1] if len(t) > 2 and t[0] in "'\"`" and t[-1] == t[0] and t[0] not in t[1:-1] and "${" not in t and not asg[0].get("idents") else None
 
 
 _GET_RX = re.compile(r"^\s*\(?\s*(?:\([\w.<>\[\]]+\)\s*)?([A-Za-z_$][\w$]*)\.(get|elementAt|getOrDefault)\(\s*([^,()]+?)\s*(?:,[^()]*)?\)\s*\)?\s*;?\s*$")
@@ -601,8 +1092,25 @@ def _collection_get(fn: dict, a: dict):
 
 def _empty():
     # outer: 화살표/중첩 함수 안에서 쓴 값이 바깥 함수의 인자였을 때 {바깥 함수 id: 인자 번호들}. 그 함수의 호출자로 이어 간다
+    # shown: 값을 담는 곳이 클래스 안에 없는 C# 속성(설정 객체일 때가 많다)이나 처음 값이 적혀 있는 필드. 밖에서 보낸 값을 담는 곳이 있을 때만 따라간다
+    # half: 윈도우가 아닌 서버에서만 막히는 확인 (빗금만 막고 역빗금은 막지 않는다)
     # cut: 도우미 함수를 너무 깊이 따라가지 않으려고 멈춘 곳이 있다 (여기 적힌 것이 전부가 아니다)
-    return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": [], "outer": {}, "cut": False}
+    # left: outer 가운데 객체 없이 담아 둔 값을 담은 함수들 (_left_there)
+    return {"params": set(), "sources": set(), "fields": set(), "unknown": set(), "via": [], "sanitized": [], "outer": {}, "cut": False, "spots": {}, "shown": set(), "half": [], "left": set()}
+
+
+def _join(cl: dict, more: dict) -> None:
+    """같은 함수의 다른 자리에서 알아낸 것을 더한다"""
+    for k in ("params", "sources", "fields", "unknown", "shown"):
+        cl[k] |= more[k]
+    for k in ("via", "sanitized", "half"):
+        cl[k] += more[k]
+    cl["cut"] |= more["cut"]
+    cl["left"] |= more["left"]
+    for k, ps in more["outer"].items():
+        cl["outer"].setdefault(k, set()).update(ps)
+    for (k, pi), s in more["spots"].items():
+        _take(cl, pi, s, k)
 
 
 def _has(cl) -> bool:
@@ -618,7 +1126,7 @@ def _dominating(asg: list, use_line, use_ctl=None):
     if not asg:
         return asg
     # 사용 위치의 값은 그 줄 '이전' 대입에서 온다 (x = f(x) 의 오른쪽 x 는 이전 값)
-    cand = [a for a in asg if use_line is None or a.get("line", 0) < use_line] or asg
+    cand = [a for a in asg if use_line is None or a.get("line", 0) < use_line or a.get("here") and a["line"] == use_line] or asg          # here: 반복문·콜백이 담아 준 이름은 같은 줄에서 쓴다
     real = [a for a in cand if not a.get("acc") and not a.get("dead")]
     # e 는 뒤에 오는 L 이 (1) e 와 같은(또는 바깥) 영역에서 실행되거나 (2) 사용 위치로 가는 모든 경로에 있으면 덮어써진다.
     # 어느 쪽이든 '그런 L 중 가장 늦은 줄'이 e 보다 뒤인지만 보면 된다 — 대입이 수백 번인 변수에서 모든 쌍을 비교하지 않는다.
@@ -629,7 +1137,7 @@ def _dominating(asg: list, use_line, use_ctl=None):
         ln, lc = L.get("line", 0), _ctl_key(L.get("ctl"))
         if ln > last.get(lc, -1):
             last[lc] = ln
-        if use is not None and ln < use_line and use[:len(lc)] == lc and (on_path is None or ln > on_path):
+        if use is not None and (ln < use_line or L.get("here") and ln == use_line) and use[:len(lc)] == lc and (on_path is None or ln > on_path):
             on_path = ln
     out = []
     for e in cand:
@@ -640,6 +1148,16 @@ def _dominating(asg: list, use_line, use_ctl=None):
             continue
         out.append(e)
     return out or cand
+
+
+def _alive(fn: dict, asg: list, line, ctl, slot: str = "") -> list:
+    """그 줄에 이르렀을 때 살아 있는 대입만. 갈래를 읽지 못한 함수와, 다 읽은 뒤에 보탠 대입은 적힌 차례로 가린다"""
+    if line is None or "stay" not in fn:
+        return _dominating(asg, line, ctl)
+    out = [a for a in asg if not a.get("late") and reach.alive(a, line, slot)]
+    if any(a.get("late") for a in asg):
+        out += [a for a in _dominating(asg, line, ctl) if a.get("late")]
+    return out
 
 
 _PATH_SRC = re.compile(r"(request|req)\.(path|url_rule|script_root|route)\b|getServletPath|getContextPath|request\.matchdict")
@@ -666,8 +1184,8 @@ def _field_writes(fn: dict, fname: str) -> list:
     key = (id(_G), fn["repo"], fn["file"], fn["cls"])
     if key not in _FW_CACHE:
         idx = defaultdict(list)
-        for f in _G.funcs.values():
-            if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("cls") == fn["cls"]:
+        for f in _G.funcs_in_file(fn["repo"], fn["file"]):
+            if f.get("cls") == fn["cls"]:
                 for k, lst in (f.get("assigns") or {}).items():
                     k2 = k[5:] if k.startswith("this.") else k
                     if "." in k2 or "[" in k2:
@@ -691,7 +1209,7 @@ def _module_literal(fn: dict, name: str) -> bool:
         return False
     key = (id(_G), fn["repo"], fn["file"], "file")
     if key not in _ENC_CACHE:
-        _ENC_CACHE[key] = [f for f in _G.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("kind") == "file"]
+        _ENC_CACHE[key] = [f for f in _G.funcs_in_file(fn["repo"], fn["file"]) if f.get("kind") == "file"]
     for f in _ENC_CACHE[key]:
         asg = (f.get("assigns") or {}).get(name)
         if asg:
@@ -702,7 +1220,7 @@ def _module_literal(fn: dict, name: str) -> bool:
 
 def _enclosing(fn: dict):
     """같은 파일에서 이 함수(콜백/중첩 함수)를 감싸는 가장 가까운 함수"""
-    if _G is None or fn.get("kind") == "file" or fn["lang"] not in ("javascript", "typescript", "tsx", "python", "php", "kotlin", "swift"):
+    if _G is None or fn.get("kind") == "file" or fn["lang"] not in ("javascript", "typescript", "tsx", "python", "php", "kotlin", "swift") and (fn.get("kind") != "anon" or fn["lang"] not in ("ruby", "csharp", "go")):
         return None
     done = (id(_G), "enclosing", fn["id"])
     if done in _ENC_CACHE:
@@ -714,7 +1232,7 @@ def _enclosing(fn: dict):
             return _ENC_CACHE[done]
     key = (id(_G), fn["repo"], fn["file"])
     if key not in _ENC_CACHE:
-        _ENC_CACHE[key] = [f for f in _G.funcs.values() if f["repo"] == fn["repo"] and f["file"] == fn["file"] and f.get("end_line")]
+        _ENC_CACHE[key] = [f for f in _G.funcs_in_file(fn["repo"], fn["file"]) if f.get("end_line")]
     best = None
     for f in _ENC_CACHE[key]:
         if f["id"] == fn["id"] or f.get("kind") == "file":
@@ -726,68 +1244,372 @@ def _enclosing(fn: dict):
     return best
 
 
+_GIVEN_BOXES = frozenset(("this", "self", "req", "request", "res", "response", "ctx", "context", "window", "document", "process", "module", "exports", "location", "app", "server"))
+
+
+_COOKIE_SIDE = frozenset(("path", "domain", "maxage", "secure", "httponly", "version", "comment", "samesite", "expires"))       # cookie.setPath(…): 쿠키의 값이 아니다
+
+
+def _slots(at: dict | None, name: str) -> list:
+    """이 이름에서 꺼내는 칸들: o.a + o.b 이면 [a, b], 통째로 쓰면 [""]"""
+    return ((at or {}).get(name) or "").split("|")
+
+
+def _take(res: dict, pi: int, slots, of: str = "") -> None:
+    """이 파라미터에서 쓰는 칸들을 적어 둔다. "" 는 통째로 쓴다는 뜻. of: 안쪽 함수가 잡아 쓰는 바깥 함수"""
+    res["spots"].setdefault((of, pi), set()).update(slots)
+
+
+def _param_slot(p: str, v: str, base: str, key: str, lang: str) -> str:
+    """파라미터의 어느 칸인가: o.cmd → cmd · ({ cmd: line }) 의 line → cmd · ({ opts }) 의 opts.cmd, ({ opts: { cmd } }) 의 cmd → opts. 모르면 빈 글(통째로)"""
+    if p[:1] == "[":
+        return ""
+    if p[:1] != "{":
+        return key if v == base else each.slot(v[len(base) + 1:].split(".")[0].split("(")[0].split("[")[0], lang)
+    for one in split(p[1:close(p, 0)]):
+        name, colon, rest = one.partition(":")
+        name, rest = name.partition("=")[0].strip(), rest.strip()
+        if (rest.partition("=")[0].strip() if colon else name) == base or rest[:1] in ("{", "[") and re.search(rf"\b{re.escape(base)}\b", rest):
+            return name if name.replace("$", "a").isidentifier() else ""
+    return ""
+
+
+def _pins(cl: dict, of: str = "") -> tuple:
+    """칸을 골라 쓰는 파라미터 ((번호, "cmd|note"), …). 통째로 쓰는 것은 적지 않는다"""
+    return tuple(sorted((pi, "|".join(sorted(s))) for (o, pi), s in cl["spots"].items() if o == of and s and "" not in s))
+
+
+def _narrow(a: dict, ks: str | None) -> list:
+    """받는 쪽이 이 인자에서 쓰는 칸만 남긴다: run({ cmd: 'ls', note: q }) 에서 o.cmd 만 쓰면 'ls' 만 넘긴 것이다. 고정된 값만 남으면 빈 목록"""
+    if not ks:
+        return [a]
+    box, want = a.get("fields"), ks.split("|")
+    if box is not None:
+        if any(each.bare(k) not in box and (k[-1:] == "?" or "" in box) for k in want):
+            return [a]                                       # 적지 않은 칸도 값을 가질 수 있다 (객체)
+        return [{"text": "", "idents": [], "sources": [], "calls": [], "free": [], **box[k], "literal": not (box[k].get("idents") or box[k].get("sources") or box[k].get("calls"))}
+                for k in dict.fromkeys(each.bare(x) for x in want) if box.get(k)]
+    name = (a.get("text") or "").strip().lstrip("$&*")
+    return [{**a, "at": {name: ks}}] if a.get("idents") == [name] and not (a.get("at") or {}).get(name) else [a]
+
+
+def _computed(fn: dict, base: str, k: str) -> bool:
+    """다른 칸들로 만들어 돌려주는 칸인가: getFull() { return cmd + " " + note; } · @property def full(self)"""
+    t = str((fn.get("local_types") or {}).get(base) or (fn.get("param_types") or {}).get(base) or
+            next((s[4:].split("(")[0].split("{")[0] for a in fn["assigns"].get(base) or () if (s := (a.get("text") or "").strip()).startswith("new ")), "")).split("<")[0].split(".")[-1].strip("*&? ")
+    if not t or _G is None:
+        return False
+    if any(k in (c.get("computed") or ()) for c in _G.classes.get((fn["repo"], t)) or ()):
+        return True
+    for name in (k, "get" + k[:1].upper() + k[1:]):
+        for fid in _G.methods.get((fn["repo"], t, name)) or ():
+            for a in (_G.funcs[fid].get("assigns") or {}).get("<return>") or ():
+                if (a.get("text") or "").strip().removeprefix("$").removeprefix("this").removeprefix("self").lstrip(".->_").lower() != k.lower():
+                    return True
+    return False
+
+
+def _stored(fn: dict, v: str, base: str, key: str, cat: str) -> list | None:
+    """이 이름에 담은 것들. 칸(o["cmd"] · o.cmd · o.getCmd())을 골라 꺼내면 다른 칸에 담은 것은 뺀다. 이 함수에서 담은 적이 없으면 None"""
+    own = fn["assigns"]
+    if got := own.get(v) if v != base else own.get(f"{base}.{each.bare(key)}") if key else None:
+        up = _stored({**fn, "assigns": {base: own[base]}}, v, base, key, cat) if "stay" in fn and base != v[:len(base) + 1] and own.get(base) and base[:5] != "this." else None
+        return [*got, *up] if up else got                    # const o = req.body; if (!o.cmd) o.cmd = "ls": 처음부터 들어 있던 것도
+    asg = own.get(base)
+    if v != base and v.startswith(base + "."):
+        key = each.slot(v[len(base) + 1:].split(".")[0].split("(")[0].split("[")[0], fn["lang"])
+    k = each.bare(key)
+    if k and k != each.KEYS and asg and _computed(fn, base, k):
+        key = k = ""
+    if asg and k == each.KEYS:                                    # 이름표만 꺼낸다. 적어 둔 이름은 보낸 값이 아니다
+        return [{**{x: y for x, y in a.items() if x not in ("fields", "free_src", "picks", "at", "from_cid", "named", "dull")}, **a["named"], "calls": [], "free": a["named"]["idents"]} if a.get("named") else a
+                for a in asg if a.get("named") or not a.get("key") and (not a.get("fields") or "" in a["fields"])]
+    if asg and k and any(a.get("key") or a.get("fields") for a in asg) and (key[-1:] != "?" or any(a.get("key") == k or k in (a.get("fields") or ()) for a in asg)):
+        out = []
+        for a in asg:
+            if a.get("key", k) != k:
+                continue
+            box = a.get("fields") if not a.get("key") else None
+            if box is None or k not in box and "" in box:
+                out.append(a)
+            elif k in box:
+                out.append({**{x: y for x, y in a.items() if x not in ("fields", "free_src", "picks", "at", "from_cid", "dull")}, **box[k]})
+        return out
+    if key and not (cat in _SITES and key.lower() in ("href", "origin", "host")) or base in _GIVEN_BOXES:          # u.hostname = h 뒤의 u.href 에는 h 가 들어 있다
+        return asg
+    done = (id(_G), "members", fn["id"])                     # 통째로 쓴다: o.cmd = req.body.cmd; run(JSON.stringify(o))
+    if done not in _ENC_CACHE:
+        box = _ENC_CACHE[done] = {}
+        for name, lst in own.items():
+            to, dot, one = name.partition(".")
+            if dot and to not in _GIVEN_BOXES and one.replace("_", "a").replace("$", "a").isalnum():
+                box.setdefault(to, []).extend({**a, "acc": True, "key": one} for a in lst)
+    more = _ENC_CACHE[done].get(base) or []
+    if more and cat in _SITES:                               # 요청의 설정 묶음에서는 어디로 보낼지를 정하는 칸만 본다
+        more = [a for a in more if a["key"].lower() in ("url", "uri", "baseurl", "host", "hostname", "href")]
+    return [*(asg or ()), *more] if more else asg
+
+
+def _bare_escape(text: str, name: str) -> bool:
+    """따옴표를 두르지 않은 자리에 거른 값을 이었는가: '… id = ' . pSQL($id). "… = '" . pSQL($id) . "'" 는 두른 것이다"""
+    i = text.find(name + "(")
+    while i > 0:
+        left = text[:i].rstrip("\\$>-:_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").rstrip()
+        if left.endswith("."):
+            left = left[:-1].rstrip()
+            said = left[:-1].rstrip().lower() if left[-1:] in ("'", '"') else ""
+            if said.endswith(("=", "<", ">", "(", ",", " limit", " offset", " by")):
+                return True
+        i = text.find(name + "(", i + 1)
+    return False
+
+
+def _of_outer(fn: dict, name: str) -> bool:
+    """콜백이 쓰는 이름이 바깥 함수의 변수인가"""
+    up = _enclosing(fn)
+    while up is not None:
+        if name in (up.get("assigns") or {}) or name in (up.get("params") or ()):
+            return True
+        up = _enclosing(up) if up.get("kind") == "anon" else None
+    return False
+
+
+def _written_inside(fn: dict, name: str) -> list:
+    """이 함수의 변수에 안쪽 콜백이 담는 값 [(콜백, 대입)]: items.forEach((x) => { parts.push(x) }) · let cmd; q.then((v) => { cmd = v })"""
+    key = (id(_G), fn["repo"], fn["file"], "inside")
+    if key not in _ENC_CACHE:
+        idx = _ENC_CACHE[key] = {}
+        for f in _G.funcs_in_file(fn["repo"], fn["file"]):
+            if f.get("kind") != "anon":
+                continue
+            mine = {str(p).lstrip("$&*. ").split("=")[0].split(":")[0].strip() for p in f.get("params") or ()} | set(f.get("own") or ())
+            for k, lst in (f.get("assigns") or {}).items():
+                if k in mine or not k.isidentifier() or any(a.get("handed") for a in lst):
+                    continue
+                if not all(a.get("acc") for a in lst) and f["lang"] not in ("javascript", "typescript", "tsx", "ruby"):       # 콜백이 스스로 만든 이름인지 모른다
+                    continue
+                up, hops = _enclosing(f), 0
+                while up is not None and hops < 6 and k not in (up.get("assigns") or {}) and k not in (up.get("own") or ()):
+                    up, hops = _enclosing(up) if up.get("kind") == "anon" else None, hops + 1
+                if up is not None and hops < 6:
+                    idx.setdefault((up["id"], k), []).extend((f, a) for a in lst if not a.get("dead"))
+    return _ENC_CACHE[key].get((fn["id"], name), [])
+
+
+def _put_in(wf: dict, a: dict, cat: str, depth: int = 0, ctl=None) -> dict:
+    """다른 함수가 필드나 바깥 변수에 담은 값의 출처. 담을 때 수로 바꾸거나 거른 것은 따라가지 않는다"""
+    ids, srcs, san = _effective(wf, a, cat)
+    c2 = closure(wf, ids, srcs, cat, _depth=depth, use_line=a.get("line", 0) + (0.5 if "stay" in wf else 1), use_ctl=ctl, at=a.get("at"))
+    if san:
+        c2["sanitized"].append({"var": "(담은 값)", "line": a.get("line", 0), "text": a.get("text", ""), "names": [x["name"] for x in san]})
+    return c2
+
+
+def _from_inside(res: dict, fn: dict, name: str, cat: str, depth: int, uline: int | None) -> None:
+    inside = _written_inside(fn, name)[:8]
+    if inside and cat in _SITES and _settled(fn, [a for a in fn["assigns"].get(name) or () if not a.get("acc") and not a.get("dead")], cat == "GOTO"):
+        inside = [x for x in inside if not x[1].get("acc") or _to_host(x[1])]           # forEach(([k, v]) => url.searchParams.append(k, v))
+    for wf, a in inside:
+        if uline is not None and (a["line"] > uline or reach.lost(fn, name, wf["id"], uline)):
+            continue
+        c2 = _put_in(wf, a, cat, depth + 1, a.get("ctl"))
+        mine = c2["outer"].get(fn["id"]) or set()
+        if c2["sources"] or mine:
+            res["sources"].update(c2["sources"])
+            res["params"].update(mine)
+            for pi in mine:
+                _take(res, pi, c2["spots"].get((fn["id"], pi)) or ("",))
+            res["via"].append({"var": name, "line": a["line"], "text": a["text"], "calls": a.get("calls")})
+            res["via"].extend(c2["via"][:4])
+        for k, ps in c2["outer"].items():
+            if k != fn["id"]:
+                res["outer"].setdefault(k, set()).update(ps)
+                for pi in ps:
+                    _take(res, pi, c2["spots"].get((k, pi)) or ("",), k)
+
+
+def _left_there(res: dict, fn: dict, name: str, key: str, cat: str, depth: int) -> bool:
+    """객체 없이 담아 둔 값(PHP 의 정적 속성 · 전역 변수): 담은 함수에서 출처를 본다. 여기서 다 알아냈으면 True"""
+    if fn["lang"] != "php" or _G is None or depth >= 3 or (rows := _looks().held.puts(fn, name, key, _NOW[0])) is None:
+        return False
+    was = _NOW[0]
+    for wf, a in rows:
+        _NOW[0] = was if "::" in name else _looks().held.both(fn, wf, was)
+        try:
+            c2 = _put_in(wf, a, cat, depth + 1, a.get("ctl"))
+        finally:
+            _NOW[0] = was
+        if not (_has(c2) or c2["outer"]):
+            continue
+        for k in ("sources", "sanitized", "half"):
+            res[k] = res[k] | c2[k] if k == "sources" else res[k] + c2[k]
+        res["via"].append({"var": name, "line": a["line"], "text": f"({wf['file'].rpartition('/')[2]} 의 {wf['name']} 에서 담은 값: {a['text'][:60]})", "calls": a.get("calls")})
+        res["left"] |= c2["left"]
+        if c2["params"]:
+            res["left"].add(wf["id"])
+            res["outer"].setdefault(wf["id"], set()).update(c2["params"])
+            for pi in c2["params"]:
+                _take(res, pi, c2["spots"].get(("", pi)) or ("",), wf["id"])
+        for k, ps in c2["outer"].items():
+            res["outer"].setdefault(k, set()).update(ps)
+            for pi in ps:
+                _take(res, pi, c2["spots"].get((k, pi)) or ("",), k)
+        if c2["params"] or c2["unknown"] or c2["fields"]:
+            res["unknown"].add(name)
+    return "::" in name and bool(rows or (fn["repo"], name.partition("::")[0]) in _G.classes)
+
+
+def _this_of(fn: dict) -> dict | None:
+    """콜백 안의 this 가 가리키는 객체의 메서드. () => exec(this.cmd) · function ($x) { system($this->cmd); } · 안쪽 def 의 self"""
+    if fn.get("own_this") or fn.get("kind") != "anon" and (fn.get("cls") or fn["lang"] != "python"):
+        return None
+    return _enclosing(fn)
+
+
+def _from_outer(res: dict, fn: dict, enc: dict, v: str, key: str, cat: str, depth: int) -> None:
+    """콜백이 바깥 함수의 변수나 this 를 그대로 쓴다: 바깥 함수의 그 줄에서 이어 본다"""
+    c2 = closure(enc, [v], [], cat, _depth=depth + 1, use_line=fn["line"], at={v: key})
+    res["sources"].update(c2["sources"])
+    res["sanitized"].extend(c2["sanitized"])
+    res["half"].extend(c2["half"])
+    res["via"].append({"var": v, "line": fn["line"], "text": f"(바깥 함수 {enc['name']} 의 {'객체' if v.startswith('this.') else '변수'})"})
+    res["via"].extend(c2["via"][:4])
+    if c2["fields"] and not c2["params"] and not c2["unknown"]:
+        res["fields"].update(c2["fields"])
+        res["home"] = c2.get("home") or enc["id"]            # 이 필드들은 바깥 메서드가 속한 객체의 것이다
+    elif c2["params"] or c2["unknown"]:
+        res["unknown"].add(v)
+    if c2["params"]:
+        res["outer"].setdefault(enc["id"], set()).update(c2["params"])
+    for k, ps in c2["outer"].items():
+        res["outer"].setdefault(k, set()).update(ps)
+    for (k, pi), s in c2["spots"].items():
+        _take(res, pi, s, k or enc["id"])
+
+
+def _from_callback(res: dict, fn: dict, name: str, uline, cat: str, depth: int) -> bool:
+    """람다가 받는 이름. with(cmd, x -> run(x)) 의 x 는 with 안에서 f.accept(c) 에 적은 c 이고, 그 c 는 이 줄에서 넘긴 cmd 다"""
+    rows = _handed().into(fn, name, uline) if depth < 3 and _G is not None and fn["lang"] in ("java", "kotlin", "python", "swift") else ()
+    for k, skip, at, only in rows[:8]:
+        call = _G.calls[k]
+        got = _args_closure(_G.funcs[call["caller"]], call["args"][skip:][at:at + 1], cat, call["line"], depth + 1)
+        res["via"].append({"var": name, "line": call["line"], "text": f"({_G.funcs[call['caller']]['name']} 이(가) 콜백에 넘긴 값)"})
+        for i in only:
+            outer, call = _G.calls[i], _G.calls[i]
+            home = next((e["dst"] for e in _G.fwd.get(outer["caller"], ()) if e.get("call_idx") == i), "")
+            for x in ("sources", "sanitized", "half"):
+                res[x] = res[x] | got[x] if x == "sources" else res[x] + got[x]
+            ps = got["outer"].get(home) or got["params"]
+            if not ps:
+                break
+            args = [a for p in sorted(ps) if (a := _handed()._arg(call, _G.funcs[home], p)) is not None]
+            got = _args_closure(_G.funcs[outer["caller"]], args, cat, outer["line"], depth + 1)
+        else:
+            for x in ("sources", "params", "fields", "unknown"):
+                res[x] |= got[x]
+            for x in ("sanitized", "half", "via"):
+                res[x] += got[x][:4]
+            for o, ps in got["outer"].items():
+                res["outer"].setdefault(o, set()).update(ps)
+            for (o, pi), s in got["spots"].items():
+                _take(res, pi, s, o)
+    return bool(rows)
+
+
 def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _depth: int = 0, use_line: int | None = None,
-            use_ctl=None) -> dict:
-    """함수 안에서 식별자들이 어디서 왔는지 (파라미터/외부입력/필드/미확인) 대입식을 따라 계산.
+            use_ctl=None, at: dict | None = None, seat: int | None = None, raw: dict | None = None) -> dict:
+    """함수 안에서 식별자들이 어디서 왔는지 (파라미터/외부입력/필드/미확인) 대입식을 따라 계산. at: 이름 → 그 이름에서 꺼내는 칸.
+    seat: 앞에 넣은 것을 가리지 않으면서(use_line 없이) 값을 확인했는지만 볼 때의 줄. raw: 풀어서 쓰는 이름 (_opened)
     sanitizer 를 거친 대입은 따라가지 않고 sanitized 에 근거를 남긴다."""
     res = _empty()
     res["sources"].update(sources)
-    seen, work = set(), [(i, use_line, tuple(use_ctl) if use_ctl else None) for i in idents]
+    loose = {(i, use_line): how for i, how in (raw or {}).items()}
+    chopped: set = set()                                     # 앞을 잘라 낸 글을 이루는 이름들: 앞에 적어 둔 서버 이름이 남아 있지 않다
+    seen, work = set(), [(i, use_line, tuple(use_ctl) if use_ctl else None, k) for i in idents for k in _slots(at, i)]
     while work:
-        v, uline, uctl = work.pop()
-        if (v, uline) in seen:
+        v, uline, uctl, key = work.pop()
+        if (v, uline, key) in seen:
             continue
         if len(seen) > 1500:
             res["unknown"].add("(추적 한도 초과)")
             break
-        seen.add((v, uline))
+        seen.add((v, uline, key))
         if v.startswith("()"):
             # 도우미 함수 호출 결과: 같은 레포의 그 함수가 외부 입력을 돌려주면 외부 입력으로 본다
             name = v[2:].lstrip("$")
             if name in fn["assigns"]:                        # const r = make(q); r() — 변수에 든 함수를 부른다
-                work.append((name, uline, uctl))
+                work.append((name, uline, uctl, ""))
             elif _depth >= 2:
                 res["cut"] |= _G is not None and bool(_G.by_name.get((fn["repo"], name))) and not _from_library(fn, name)
             elif _G is not None and not _from_library(fn, name):
-                cands = _G.by_name.get((fn["repo"], name), [])[:4]
-                for cf in cands:
+                cands = _G.by_name.get((fn["repo"], name), [])
+                if fn.get("cls") and fn["lang"] in ("ruby", "java", "kotlin", "csharp"):               # 받는 쪽 없이 부르면 자기 클래스의 것이 먼저다
+                    cands = [c for c in cands if _G.funcs[c].get("cls") == fn["cls"] and _G.funcs[c]["file"] == fn["file"]] or cands
+                for cf in cands[:4]:
                     srcs, has = _return_sources(cf, cat, _depth)
+                    _got_back(res, cf, cat, _depth)
                     if srcs:
                         res["sources"].update(f"{name}() 반환값 ← {x}" for x in sorted(srcs)[:2])   # set 순서 고정
                     elif has:
                         res["unknown"].add(f"{name}() 반환값")
             continue
         base = v.split(".")[0].split("[")[0] if not v.startswith("this.") else v
-        gd = _guarded(fn, base, cat, uline)
+        if v[:5] != "this." and (key or "." in v) and any(x["text"].lstrip("$") == "this" for x in (fn.get("assigns") or {}).get(base) or ()):          # const self = this; … self.cmd
+            work.extend([("this." + v.partition(".")[2], uline, uctl, key)] if "." in v else [("this." + k, uline, uctl, "") for k in key.split("|")])
+            continue
+        whole = f"{v}.{key}" if key and "." not in v and "|" not in key else v
+        gd, held = _guarded(fn, base, cat + (how := loose.get((v, uline), "")), seat if uline is None else uline, whole), None
+        if gd is None and not how and cat in ("PATH", "LFI") and (soft := _guarded(fn, base, "PATH~", seat if uline is None else uline, whole)):
+            res["half"].append({"line": soft["line"], "text": soft.get("text", "")[:120]})
         if gd:
             res["sanitized"].append({"var": v, "line": gd["line"], "text": gd["text"], "names": ["조건 검사"]})
-            continue
-        if "." in v and not v.startswith("this.") and _safe_field(fn, base, v.split(".")[1].split("(")[0]):
+            if not (held := _later(fn, base, gd, uline)):
+                continue                                     # 확인한 뒤에 새로 넣은 것이 있으면 그것만 본다
+        if "." in v and not v.startswith("this.") and _safe_field(fn, base, v.split(".")[1].split("(")[0], cat) or key and "." not in v and all(_safe_field(fn, v, k, cat) for k in key.split("|")):
             res["sanitized"].append({"var": v, "line": fn["line"], "text": v, "names": ["필드 검증"]})
             continue
-        asg0 = fn["assigns"].get(v) or fn["assigns"].get(base)
+        asg0 = _stored(fn, v, base, key, cat)
+        if asg0 and cat == "HEADER":
+            asg0 = [a for a in asg0 if (a.get("key") or "").lower() not in _COOKIE_SIDE]
+        if asg0 is not None and not asg0 and fn["assigns"].get(base):
+            continue                                         # 이 칸에는 담은 것이 없다
+        if held:
+            asg0 = [a for a in asg0 or () if any(a["line"] == x["line"] and a["text"] == x["text"] for x in held)]
+            if not asg0:
+                continue
+        elif _depth < 3 and _G is not None and fn.get("kind") != "file" and not v.startswith("this."):
+            _from_inside(res, fn, base, cat, _depth, uline)
         asg = [a for a in asg0 if not a.get("dead")] if asg0 else asg0
+        spot = v[len(base) + 1:].split(".")[0].split("(")[0].split("[")[0] if v != base else each.bare(key)
+        cell = f"{base}.{spot}" if spot and (f"{base}.{spot}" in fn["assigns"] or any(a.get("key") == spot for a in fn["assigns"].get(base) or ())) else base
+        read = uline is not None and "stay" in fn            # 갈래를 읽은 함수: 어느 대입이 여기까지 닿는지 적혀 있다
+        came = not read or reach.given(fn, cell, uline)      # 담기 전부터 있던 값이 남아 있는가
         if asg and not v.startswith("this."):
-            dk = (id(_G), fn["id"], v if fn["assigns"].get(v) else base, uline, None if uctl is None else _ctl_key(uctl))
+            dk = (id(_G), fn["id"], v, key, cat in _SITES, uline, None if uctl is None else _ctl_key(uctl))
             hit = _DOM_CACHE.get(dk)
             if hit is None:
-                hit = _DOM_CACHE[dk] = _dominating(asg, uline, uctl)
+                hit = _alive(fn, asg, uline, uctl, spot)
+                if not hit and not (came and _param_index(fn, base) is not None):          # 앞서 담은 것이 하나도 없다: 받은 인자 그대로다
+                    hit = _dominating(asg, uline, uctl)
+                _DOM_CACHE[dk] = hit
             asg = hit
-        if asg0 and not asg:
+        if asg0 and not asg and all(a.get("dead") for a in asg0):
             res["sanitized"].append({"var": v, "line": asg0[0]["line"], "text": asg0[0]["text"], "names": ["실행되지 않는 분기 (상수 조건)"]})
             continue
         if asg and all(a.get("guarded") for a in asg):
             res["sanitized"].append({"var": v, "line": asg[0]["line"], "text": asg[0]["text"], "names": ["허용 목록"]})
             continue
+        if asg and cat in _SITES and v not in chopped:
+            asg = _hosting(fn, v, asg, cat == "GOTO")
         if asg:
             # 마지막 대입이 sanitizer 를 거친 재대입이면 (p = basename(p)) 그 이전 값은 덮어쓴 것으로 본다
             last = max(asg, key=lambda a: a["line"])
-            ids_l, srcs_l, san_l = S.effective(last, fn["lang"], cat)
+            ids_l, srcs_l, san_l = _effective(fn, last, cat)
             lc = list(last.get("ctl") or [])
             # 그 재대입이 사용 위치로 가는 모든 경로에 있음. 사용 위치의 ctl 이 없다는 것은 '함수 최상위'라는 뜻이다 (조건 안이 아님) —
             # 전에는 None 을 '모름 → 지배한다' 로 읽어, if 안에서만 basename 을 거친 값도 살균된 것으로 처리했다 (Kubeshark CVE-2026-129235)
             dominates = list(uctl or [])[:len(lc)] == lc
-            only_last = bool(san_l) and len(asg) > 1 and dominates
+            only_last = bool(san_l) and len(asg) > 1 and dominates and not read
             for a in ([last] if only_last else asg):
                 cg = _collection_get(fn, a)
                 if cg is not None:
@@ -798,35 +1620,50 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                         continue
                     pa = {"idents": cg.get("idents") or [], "sources": cg.get("sources") or [], "text": cg.get("text") or "",
                           "calls": cg.get("calls") or [], "free": cg.get("free") or [], "free_src": cg.get("free_src"), "line": a["line"]}
-                    ids, srcs, san = S.effective(pa, fn["lang"], cat)
+                    ids, srcs, san = _effective(fn, pa, cat)
                     if san:
                         res["sanitized"].append({"var": v, "line": a["line"], "text": pa["text"], "names": [x["name"] for x in san]})
                     res["sources"].update(srcs)
-                    work.extend((i, a["line"], tuple(a.get("ctl") or ())) for i in ids)
+                    work.extend((i, a["line"], tuple(a.get("ctl") or ()), "") for i in ids)
                     continue
-                ids, srcs, san = _carried(fn, a, cat)
+                ids, srcs, san = _carried(fn, a, cat, v in chopped)
+                if cat in _SITES:
+                    chopped |= {i for i in ids if v in chopped or outgoing.chopped(i, a.get("text") or "")}
                 res["cut"] |= _depth > 0 and _brings_more(fn, a, cat)
-                if _depth < 2 and not san:
+                if _depth < 2 and all(x["name"] in (HOST_SET, SITE_SET) for x in san):
                     # 연결된 프로젝트 함수/메서드가 외부 입력을 돌려주면 그 값도 출처 (wrapped.get_form_parameter(..) 같은 래퍼)
+                    hs = _hosts(fn, a, cat)
                     for c in (a.get("calls") or [])[:6]:
-                        callee, _rec = _callee_of(fn, c)
+                        callee, _rec = _callee_of(fn, c) if hs is None or any(c["name"] in h for h in hs) else (None, None)
                         if callee:
                             rs, _h = _return_sources(callee, cat, _depth)
+                            _got_back(res, callee, cat, _depth)
                             if rs:
                                 srcs = list(srcs) + [f"{c['name']}() 반환값 ← {x}" for x in sorted(rs)[:2]]
                 if san:
                     res["sanitized"].append({"var": v, "line": a["line"], "text": a["text"],
                                              "names": [s["name"] for s in san]})
-                res["via"].append({"var": v, "line": a["line"], "text": a["text"]})
+                res["via"].append({"var": v, "line": a["line"], "text": a["text"], "calls": a.get("calls")})
                 res["sources"].update(srcs)
-                work.extend((i, a["line"], tuple(a.get("ctl") or ())) for i in ids)
+                loose.update({(i, a["line"]): h for i, h in _opened(a).items()})
+                spot = a.get("at") or ({a["text"]: a["part"].split(".")[0]} if a.get("part") and a["part"][:1] != "?" else {})          # const { cmd } = o 는 o.cmd 다
+                work.extend((i, a["line"], tuple(a.get("ctl") or ()), k) for i in ids for k in _slots(spot, i))
+            if held:
+                continue
             pi = _param_index(fn, base)
-            all_san = all(S.effective(a, fn["lang"], cat)[2] for a in asg)
-            if pi is not None and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi], cat):
+            all_san = all(_effective(fn, a, cat)[2] for a in asg)
+            if pi is not None and any(a.get("handed") for a in asg):
+                pass                                         # 콜백의 인자: 무엇을 받는지 위에서 따라갔다
+            elif pi is not None and came and not (only_last or all_san) and not _safe_param(fn, fn["params"][pi], cat):
                 res["params"].add(pi)
-            elif pi is None and (bd := _bound(fn, v if v.startswith("this.") else base)) and not any(          # if (sort == null) sort = "id": 보낸 값이 있으면 그 값이 그대로 남는다
-                    not a.get("acc") and (uline is None or a["line"] < uline) and list(uctl or ())[:len(a.get("ctl") or ())] == list(a.get("ctl") or ()) for a in asg0):
+                _take(res, pi, (_param_slot(fn["params"][pi], v, base, key, fn["lang"]),))
+            elif pi is None and (bd := _bound(fn, v if v.startswith("this.") else base)) and not (not came if read and not v.startswith("this.") else any(          # if (sort == null) sort = "id": 보낸 값이 있으면 그 값이 그대로 남는다
+                    not a.get("acc") and (uline is None or a["line"] < uline) and list(uctl or ())[:len(a.get("ctl") or ())] == list(a.get("ctl") or ()) for a in asg0)):
                 _from_bound(res, fn, v, bd, cat)
+            elif pi is None and came:
+                _left_there(res, fn, base, key, cat, _depth)
+            continue
+        if _left_there(res, fn, base, key, cat, _depth):
             continue
         pi = _param_index(fn, base)
         if pi is not None and v == base and _is_response(fn, pi):
@@ -837,8 +1674,12 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                                          f"{(fn.get('param_types') or {}).get(fn['params'][pi])}", "names": ["타입 변환"]})
             else:
                 res["params"].add(pi)
+                _take(res, pi, (_param_slot(fn["params"][pi], v, base, key, fn["lang"]),))
         elif bd := _bound(fn, v if v.startswith("this.") else base):
             _from_bound(res, fn, v, bd, cat)
+        elif _depth < 3 and (v.startswith("this.") or fn["lang"] == "csharp" and fn.get("kind") == "anon") and (enc := _this_of(fn)) is not None and (
+                v.startswith("this.") or base in (enc.get("assigns") or {}) or base in (enc.get("params") or [])):
+            _from_outer(res, fn, enc, v, key, cat, _depth)
         elif (v.startswith("this.") or (fn["lang"] in ("java", "kotlin", "csharp") and fn.get("cls") and (re.match(r"^[a-z_]\w*$", base) or fn["lang"] == "csharp")
                                           and base not in (fn.get("params") or []))) and _depth < 3 and _field_writes(fn, base if not v.startswith("this.") else v[5:].split(".")[0]):
             fname = base if not v.startswith("this.") else v[5:].split(".")[0]
@@ -849,34 +1690,35 @@ def closure(fn: dict, idents: list[str], sources: list[str], cat: str = "", _dep
                                          "names": ["상수만 대입되는 필드"]})
             else:
                 for wf, a in writes[:6]:
-                    c2 = closure(wf, list(a.get("idents") or []), list(a.get("sources") or []), cat, _depth=_depth + 1, use_line=a.get("line", 0) + 1)
+                    c2 = _put_in(wf, a, cat, _depth + 1)
                     res["sources"].update(c2["sources"])
                     res["sanitized"].extend(c2["sanitized"])
+                    res["half"].extend(c2["half"])
                     if c2["params"] or c2["unknown"] or c2["fields"]:
                         res["fields"].add(v)
                 res["via"].append({"var": v, "line": writes[0][1].get("line", 0), "text": f"(필드 {fname} 에 대입된 값)"})
         elif v.startswith("this."):
             res["fields"].add(v)
+        elif v == base and _is_const(fn, base):
+            res["shown"].add("this." + base)                 # var cmd = "ls": 밖에서 j.cmd = q 로 바꿀 수 있다
         elif base in NON_DATA or base.startswith("__") or _is_const(fn, base) or _is_module(fn, base) or                 (fn["lang"] in ("java", "kotlin") and (base in _JAVA_PKG_ROOTS or _java_pkg_token(fn, base))):
             continue
+        elif v == base and fn["lang"] in ("java", "kotlin", "csharp") and _G is not None and fn.get("cls") and base in ((_G._class(fn["repo"], fn["cls"]) or {}).get("fields") or ()) and not _config_field(fn, base):
+            res["shown" if fn["lang"] == "csharp" and base[:1].isupper() else "fields"].add("this." + base)
+        elif fn["lang"] == "ruby" and v == base and _G is not None and fn.get("cls") and base in ((_G._class(fn["repo"], fn["cls"]) or {}).get("fields") or ()):
+            work.append(("this." + base, uline, uctl, key))  # attr_reader :cmd → cmd 는 @cmd 다
+        elif fn["lang"] == "ruby" and v == base and _G is not None and _G.by_name.get((fn["repo"], base)) and (fn.get("kind") != "anon" or not _of_outer(fn, base)):
+            work.append(("()" + base, uline, uctl, ""))      # 루비는 괄호 없이 부른다: system(order_params[:cmd])
         elif not (base[:1].isupper()):
             enc = _enclosing(fn) if _depth < 3 else None
             if enc is not None and (base in (enc.get("assigns") or {}) or base in (enc.get("params") or [])):
-                c2 = closure(enc, [v], [], cat, _depth=_depth + 1, use_line=fn["line"])     # 바깥 함수의 변수 (클로저)
-                res["sources"].update(c2["sources"])
-                res["sanitized"].extend(c2["sanitized"])
-                res["via"].append({"var": v, "line": fn["line"], "text": f"(바깥 함수 {enc['name']} 의 변수)"})
-                res["via"].extend(c2["via"][:4])
-                if c2["params"] or c2["unknown"]:
-                    res["unknown"].add(v)
-                if c2["params"]:
-                    res["outer"].setdefault(enc["id"], set()).update(c2["params"])
-                for k, ps in c2["outer"].items():
-                    res["outer"].setdefault(k, set()).update(ps)
+                _from_outer(res, fn, enc, v, key, cat, _depth)
             elif _module_literal(fn, base):
                 continue        # 파일 수준에서 리터럴로만 정해지는 이름 (const grepBin = '/usr/bin/grep'): 외부 값이 아니다
             elif _config_field(fn, base):
                 continue        # @Value("${...}") / @ConfigurationProperties 로 주입된 설정값: 요청 입력이 아님
+            elif _from_callback(res, fn, base, uline, cat, _depth):
+                continue
             elif fn["lang"] in ("c", "cpp"):
                 continue        # C/C++: 파라미터도 지역 대입도 아닌 이름(전역·매크로·정적 설정)은 근거가 없다 → 따라가지 않음
             else:
@@ -904,16 +1746,115 @@ def _flow_text(fn: dict, cl: dict) -> str:
     return " / ".join(parts)
 
 
-def _args_closure(fn: dict, args: list[dict], cat: str, line: int) -> dict:
+def _picks_path(res: dict, funcs: dict) -> bool:
+    """이름이 경로인 값을 보낸 쪽이 정하는가: 도구의 인자 path · req.query.endpoint. 받은 요청의 주소(req.path)를 그대로 넘기는 중계는 세지 않는다"""
+    st = next((st for st in reversed(res["paths"][0]["steps"]) if st.get("flow")), None) if res.get("paths") and res["verdict"] not in ("NO_CALLER", "LIMIT", "CLIENT_SIDE", "SANITIZED") else None
+    if st is None:
+        return False
+    said, asg, names = st["flow"].split(" / "), (funcs.get(st.get("fid")) or {}).get("assigns") or {}, []
+    srcs = [x for p in said if p.startswith("외부입력 ") for x in p[5:].split(", ") if not outgoing._asked_path(x)]
+    for p in said:
+        if p.startswith("파라미터 "):
+            names += [x.split("(#")[0] for x in p[5:].split(", ")]
+        elif p.startswith("경유: ") and srcs:                # const { path } = req.query · p = request.args.get("path")
+            for v in (x.split("(L")[0] for x in p[4:].split(" ← ")):
+                for t in (a.get("text") or "" for a in asg.get(v) or () if a.get("sources")):
+                    if not any(c in t for c in "+`%{") and any(t.startswith(s) for s in srcs):
+                        names += [v, *(w for s in srcs for w in _next_word(t, s))]
+    names += srcs + [w for s in srcs for w in _next_word(st.get("code") or "", s)]
+    return any(x.strip("$*& ").rsplit(".", 1)[-1].lower().replace("_", "") in _PATH_NAMES for x in names)
+
+
+def _next_word(text: str, src: str) -> list:
+    """글에서 이 입력 바로 뒤에 적은 이름: req.query.path · request.args.get("path") · $_GET['path'] → ["path"]"""
+    out, i = [], text.find(src)
+    while i >= 0:
+        words, buf = [], ""
+        for c in text[i + len(src):i + len(src) + 60] + " ":
+            if c.isalnum() or c == "_":
+                buf += c
+            else:
+                words += [buf] if buf else []
+                buf = ""
+                if c not in ".[]()'\"?!" or words and words[-1].lower() not in ("get", "getfirst", "getlist", "fetch", "value"):
+                    break
+        out += words[-1:]
+        i = text.find(src, i + 1)
+    return out
+
+
+def _glued(text: str) -> bool:
+    """글과 값을 이어 붙이는 식인가: ` -u${user}` · "SELECT " + x · fmt.Sprintf("…%s", x) · path.join(dir, name). 값을 담기만 하는 것({"user": u} · o["user"])은 아니다"""
+    t = (text or "").strip()
+    low = t.lower()
+    if any(w in low for w in ("join(", "resolve(", "paths.get(", "new file(")):
+        return True
+    if t[:1] in "{[" or not any(q in t for q in "\"'`"):
+        return False
+    for a, b in (('["', '"]'), ("['", "']"), ('("', '")'), ("('", "')")):      # o["user"] · o.get("user") 는 꺼내는 것이다
+        while a in t and b in t[t.index(a):]:
+            i = t.index(a)
+            t = t[:i] + t[t.index(b, i) + 2:]
+    return any(q in t for q in "\"'`") and any(w in t for w in ("+", "{", "%", "$", " . ", "format(", "rintf(", "oncat("))
+
+
+def _joined_at(f: dict, idx) -> dict | None:
+    """받은 값(idx 번째 파라미터)이 이 함수 안에서 글과 처음 이어 붙는 대입"""
+    asg, names = f.get("assigns") or {}, set()
+
+    def has(a):
+        return any(r and (r in names or _param_index(f, r) in idx) for r in map(_root, a.get("idents") or ()))
+    for _ in range(4):
+        new = {k for k, lst in asg.items() if k not in names and any(has(a) for a in lst)}
+        if not new:
+            break
+        names |= new
+    rows = [a for lst in asg.values() for a in lst if not a.get("dead") and a.get("line") and has(a) and _glued(a.get("text"))]
+    return min(rows, key=lambda a: a["line"]) if rows else None
+
+
+def _composers(fn: dict, calls, cat: str) -> list[dict]:
+    """넘긴 값을 글로 엮어 돌려준 도우미 함수들: exec(buildDump(options)). 잘못 이어 붙이는 자리는 부른 곳이 아니라 그 함수 안에 있다"""
+    out, seen = [], set()
+    for c in calls:
+        fid, rec = _callee_of(fn, c)
+        f = _G.funcs.get(fid) if fid and fid not in seen else None
+        if f is None or fid == fn["id"]:
+            continue
+        seen.add(fid)
+        flow = _ret_flow(fid, cat)
+        idx = {i for i in (flow[0] if flow else ()) if any(not a.get("literal") for a in _flowing_args(f, [i], rec["args"]))}      # 고정된 글을 넘긴 자리는 뺀다
+        at = _joined_at(f, idx) if idx else None
+        if at:
+            ls = _G._file_lines(f["repo"], f["file"])
+            out.append({"kind": "made", "fid": fid, "repo": f["repo"], "file": f["file"], "line": at["line"], "confidence": "high",
+                        "code": ls[at["line"] - 1].strip()[:200] if at["line"] <= len(ls) else at["text"], "label": f["name"],
+                        "flow": "받은 값 " + ", ".join(f["params"][i][:60] for i in sorted(idx) if i < len(f["params"])) + " 을(를) 여기서 이어 붙여 돌려준다"})
+            if len(out) == 4:                                 # 갈래마다 다른 도우미 (MySQL · PostgreSQL · MongoDB …)
+                break
+    return out
+
+
+def _spots(args: list) -> dict:
+    """여러 식을 함께 볼 때 이름마다 꺼내는 칸들. 통째로 쓰는 식이 하나라도 있으면 통째로 본다"""
+    out: dict = {}
+    for a in args:
+        for i in a.get("idents") or ():
+            out.setdefault(i, []).extend(_slots(a.get("at"), i))
+    return {i: "" if "" in ks else "|".join(dict.fromkeys(ks)) for i, ks in out.items()}
+
+
+def _args_closure(fn: dict, args: list[dict], cat: str, line: int, depth: int = 0) -> dict:
     ids, srcs, sans = [], [], []
     for a in args:
-        i, s, san = _carried(fn, a, cat)
+        i, s, san = _carried(fn, a, cat, line=line)
         ids += i
         srcs += s
         sans += san
-    cl = closure(fn, ids, srcs, cat, use_line=line)
+    cl = closure(fn, ids, srcs, cat, _depth=depth, use_line=line, at=_spots(args), raw={k: h for a in args for k, h in _opened(a).items()})
     for s in sans:
         cl["sanitized"].append({"var": "(인자)", "line": line, "text": s["text"], "names": [s["name"]]})
+    cl["calls"] = [c for a in args for c in a.get("calls") or ()]
     return cl
 
 
@@ -923,13 +1864,18 @@ class Tracer:
         _CONST_RET.clear()
         _RET_FLOW.clear()
         _RET_MORE.clear()
+        _RET_ONLY.clear()
+        _RET_SRC.clear()
+        _RET_LEFT.clear()
+        _NOW[0] = None
         _ENC_CACHE.clear()
         _DOM_CACHE.clear()
         _CALLEE_IDX.clear()
         _PKG_CACHE.clear()
-        self.g = g
+        self.g, self.made, self.carried = g, Made(g), Carried(g)
+        self.bodies, self._page_kind, self._flat = Bodies(g), None, False
+        self.idle_callers = []
         _G = g
-        S.CONST_MAP_NAMES = self._const_map_names(g)
         S.QUOTE_FNS = self._quote_fns(g)
         if S.QUOTE_FNS:                      # 그 함수 자신의 `…->prepare($p)` 는 SQL 실행이 아니라 따옴표 처리다
             own = {f["id"] for f in g.funcs.values() if f["lang"] == "php" and not f.get("cls") and f["name"] in S.QUOTE_FNS}
@@ -971,22 +1917,6 @@ class Tracer:
                 cand.setdefault(fn["name"], []).append(fid)
         return {n for n, ids in cand.items() if all(quotes(i, 0) for i in ids)}
 
-    @staticmethod
-    def _const_map_names(g) -> set:
-        """모듈 수준에서 사전 리터럴로만 정의되고 어떤 함수에서도 다시 대입되지 않는 Python 대문자 이름 (허용 목록 매핑용 상수)."""
-        ok, bad = set(), set()
-        for fn in g.funcs.values():
-            if fn.get("lang") != "python":
-                continue
-            for name, asg in (fn.get("assigns") or {}).items():
-                if not (name[:1].isupper() and name.upper() == name and len(name) >= 2):
-                    continue
-                if fn.get("kind") == "file" and asg and all((x.get("text") or "").lstrip().startswith("{") for x in asg):
-                    ok.add(name)
-                else:
-                    bad.add(name)
-        return ok - bad
-
     def _fn_label(self, fid: str) -> str:
         fn = self.g.funcs.get(fid)
         if not fn:
@@ -996,10 +1926,20 @@ class Tracer:
     def _auth(self, fid: str) -> dict:
         return self.g.auth.get(fid) or {"status": "UNKNOWN", "decisive": None, "evidence": []}
 
-    def _entry_terminal(self, fid: str) -> tuple[str, list[dict]]:
+    def _by_hook(self, fid: str, path: list) -> int:
+        """perform_create 는 만드는 요청에서만 돈다: 기본 동작 하나에 걸린 여러 주소 가운데 그 메서드의 것 (없으면 대표 주소)"""
+        code = (path[-1].get("code") or "") if path and path[-1].get("kind") == "call" else ""
+        want = _HOOK_VERBS.get(code) or (("POST", "PUT", "PATCH") if code.startswith("validate") and code.endswith("(...)") else ())
+        e = self.g.entries[fid]
+        return next((i for i, a in enumerate(e.get("alts") or ()) if a["method"] in want), -1) if want and e["method"] not in want else -1
+
+    def _entry_terminal(self, fid: str, alt: int = -1) -> tuple[str, list[dict]]:
+        """alt: 대표 주소가 아니라 이 함수를 등록한 다른 주소"""
         e = self.g.entries[fid]
         ex = self.g.exposure.get(fid, {"status": "INTERNAL", "matches": []})
         au = self._auth(fid)
+        if alt >= 0:
+            e, au = e["alts"][alt], e["alts"][alt].get("judged") or au
         ad = au.get("decisive") or {}
         steps = [{"kind": "entry", "fid": fid, "repo": e["repo"], "file": e["file"], "line": e["line"],
                   "code": e["code"], "confidence": e["confidence"],
@@ -1040,7 +1980,9 @@ class Tracer:
         return status, steps
 
     def trace(self, start_fid: str, first_step: dict, idents: list[str], sources: list[str],
-              cat: str = "", params: set | None = None, pre_sanitized: list | None = None) -> dict | None:
+              cat: str = "", params: set | None = None, pre_sanitized: list | None = None, given: list | None = None, at: dict | None = None,
+              raw: dict | None = None) -> dict | None:
+        """given = sink 인자에 적힌 호출들: run(buildDump(o)). raw = 인자 안에서 풀어 쓰는 이름 (_opened)"""
         g = self.g
         fn = g.funcs[start_fid]
         if params is not None:
@@ -1048,8 +1990,10 @@ class Tracer:
             cl["params"] = set(params)
             cl["sources"] = set(sources)
         else:
-            cl = closure(fn, idents, sources, cat, use_line=first_step.get("line"), use_ctl=first_step.get("ctl"))
+            cl = closure(fn, idents, sources, cat, use_line=first_step.get("line"), use_ctl=first_step.get("ctl"), at=at, raw=raw)
         cl["sanitized"] = (pre_sanitized or []) + cl["sanitized"]
+        if not _has(cl) and cl["shown"] and self._put_outside(fn, cl["shown"], cat):
+            cl["fields"] = cl["shown"]
         terminals, pruned = [], []
         if not _has(cl):
             if cl["sanitized"]:
@@ -1060,55 +2004,89 @@ class Tracer:
                      "code": s0["text"], "label": "sanitizer " + "/".join(s0["names"]), "confidence": "high",
                      "detail": f"'{s0['var']}' 값이 {'/'.join(s0['names'])} 를 거침 ({cat} 기준 안전 처리)"}]}], [], 1)
             return None
-        first_step = {**first_step, "flow": _flow_text(fn, cl)}
+        first_step = {**first_step, "flow": _flow_text(fn, cl), "by": self._calls_in(cl, given), **({"half": cl["half"][0]} if cl["half"] else {})}
         q = deque()
 
-        def push(fid, ncl, path, conf, src_hit):
-            # PROTO 는 잇지 않는다: 도구 분배 함수 하나로 `out[k] = v` 같은 한 겹 대입이 모두 걸려 검토만 늘었다
-            if not (ncl["sources"] or src_hit) and cat != "PROTO":
+        def push(fid, ncl, path, conf, src_hit, only=()):
+            # 한 겹 대입(out[k] = v)은 잇지 않는다: 도구 분배 함수 하나로 모두 걸려 검토만 늘었다
+            if not (ncl["sources"] or src_hit) and not self._flat:
                 for oid in sorted(ncl["outer"]):          # 화살표 함수가 잡아 쓴 바깥 함수의 인자: 그 함수에서부터 이어 간다
                     ofn = g.funcs[oid]
                     names = ", ".join(ofn["params"][i] for i in sorted(ncl["outer"][oid]) if i < len(ofn["params"]))
+                    inner = g.funcs[fid]
+                    wraps = ofn["file"] == inner["file"] and ofn["line"] <= inner["line"] <= inner.get("end_line", inner["line"]) <= ofn.get("end_line", 0)
                     q.append((oid, "taint", frozenset(ncl["outer"][oid]), path + [{
-                        "kind": "closure", "fid": oid, "repo": ofn["repo"], "file": ofn["file"], "line": ofn["line"], "code": "",
-                        "confidence": "high", "label": self._fn_label(oid), "flow": f"안쪽 함수가 바깥 함수의 인자를 그대로 씀: {names}"}],
-                        conf, False))
+                        "kind": "closure" if wraps else "held", "fid": oid, "repo": ofn["repo"], "file": ofn["file"], "line": ofn["line"], "code": "",
+                        "confidence": "high", "label": self._fn_label(oid), "flow": f"안쪽 함수가 바깥 함수의 인자를 그대로 씀: {names}" if wraps else f"이 함수가 받은 값을 담아 두고 앞의 함수가 꺼내 씀: {names}"}],
+                        conf, False, _pins(ncl, oid), only))
             if ncl["sources"] or src_hit:
-                q.append((fid, "reach", frozenset(), path, conf, True))
+                q.append((fid, "reach", frozenset(), path, conf, True, (), only))
             elif ncl["params"]:
-                q.append((fid, "taint", frozenset(ncl["params"]), path, conf, False))
+                q.append((fid, "taint", frozenset(ncl["params"]), path, conf, False, _pins(ncl), only))
             elif ncl["fields"] or ncl["unknown"]:
-                q.append((fid, "reach", frozenset(), path, _min_conf(conf, "low"), False))
+                home = ncl.get("home") or fid
+                while ncl["fields"] and g.funcs[home].get("kind") == "anon" and (up := _this_of(g.funcs[home])) is not None:
+                    home = up["id"]                          # 콜백 안의 필드는 바깥 메서드가 속한 객체의 것이다
+                made = self._makers(home, ncl["fields"], cat) if ncl["fields"] and not ncl["unknown"] else frozenset()
+                if made and home != fid:
+                    f, fid = g.funcs[home], home
+                    path = path + [{"kind": "closure", "fid": home, "repo": f["repo"], "file": f["file"], "line": f["line"], "code": "", "confidence": "high", "label": self._fn_label(home),
+                                    "flow": f"안쪽 함수가 이 객체에 담긴 값을 씀: {', '.join(sorted(ncl['fields']))[:80]}"}]
+                q.append((fid, "made" if made else "reach", made, path, _min_conf(conf, "low"), False, (), only))
             else:
-                q.append((fid, "reach", frozenset(), path, conf, False))
+                q.append((fid, "reach", frozenset(), path, conf, False, (), only))
 
         push(start_fid, cl, [first_step], "high", False)
         seen = set()
         states = 0
         while q and len(terminals) < MAX_TERMINALS:
-            fid, mode, idx, path, conf, src_hit = q.popleft()
-            key = (fid, mode, idx)
-            if key in seen:
+            fid, mode, idx, path, conf, src_hit, pins, only = q.popleft()          # only: 콜백을 넘긴 바로 그 호출로만 거슬러 올라간다 (callbacks.py)
+            # 출처를 모르는 채 지나간 함수라도, 보낸 값이 확인된 길은 다시 본다: run(name); run(req.query.cmd)
+            if any((fid, mode, idx, p, s, o) in seen for p in {pins, ()} for s in {src_hit, True} for o in {only, ()}):
                 continue
-            seen.add(key)
+            seen.add((fid, mode, idx, pins, src_hit, only))
             states += 1
             if states > MAX_STATES or len(path) > MAX_DEPTH:
                 terminals.append({"verdict": "LIMIT", "steps": path, "confidence": conf, "source": src_hit})
                 continue
             cur = g.funcs[fid]
+            ours = self.carried.told(fid, idx, pins, path, "" if fid in g.entries else (g.before.get(fid) or {}).get("eid", "")) if mode == "taint" and not src_hit and (fid in g.entries or fid in g.before) else ""
             if fid in g.entries:
-                verdict, tsteps = self._entry_terminal(fid)
+                verdict, tsteps = self._entry_terminal(fid, self._by_hook(fid, path))
+                if ours:
+                    tsteps[0] = {**tsteps[0], "ours": ours}
                 terminals.append({"verdict": verdict, "steps": path + tsteps,
                                   "confidence": min([conf] + [s.get("confidence", "high") for s in tsteps],
                                                     key=lambda c: CONF_RANK.get(c, 3)),
-                                  "source": src_hit or bool(idx) or mode == "taint",
+                                  "source": not ours and (src_hit or mode == "taint" or bool(idx) and mode != "made"),
                                   "auth": tsteps[0].get("auth", "UNKNOWN"), "auth_sub": tsteps[0].get("auth_sub")})
                 if verdict in ("EXTERNAL", "FRONTEND_CALLED", "DIRECT_FILE"):
                     continue
                 callers = [e for e in g.rev.get(fid, []) if e["type"] in ("http", "event")]
                 path = path + [tsteps[0]]
             else:
-                callers = g.rev.get(fid, [])
+                callers = g.rev.get(fid, []) + self.made.callers(fid)
+                if only and (via := [e for e in callers if e.get("call_idx") == only[0]]):
+                    callers, only = via, only[1:]
+                elif (told := _handed().callers(fid)) and (mode == "taint" or cur.get("kind") != "anon"):
+                    callers = [e for e in callers if e.get("how") != "inline"] + told
+                elif mode == "taint" and cur.get("kind") == "anon" and any(e.get("how") != "inline" for e in callers):          # 변수에 담아 부르기만 하는 함수: 적은 줄에서 부르는 것이 아니다
+                    callers = [e for e in callers if e.get("how") != "inline" or not g.calls[e["call_idx"]].get("idle")]
+                if (ahead := g.before.get(fid)) and ahead["eid"] in g.entries and not (mode == "taint" and idx and idx <= ahead["own"]):          # next 는 틀이 넣어 준다
+                    verdict, tsteps = self._entry_terminal(ahead["eid"], ahead["alt"])
+                    if ahead["pre"] and tsteps[0]["auth"] in ("REQUIRED", "LIKELY"):
+                        tsteps[0] = {**tsteps[0], "auth": "PUBLIC", "auth_sub": None, "auth_detail": "로그인을 확인하는 함수 안이라 로그인하지 않은 요청도 여기까지 온다"}
+                    if ours:
+                        tsteps[0] = {**tsteps[0], "ours": ours}
+                    if ahead["path"]:
+                        tsteps[0] = {**tsteps[0], "label": f"ANY {ahead['path']}", "file": ahead["file"], "line": ahead["line"], "code": ahead["code"], "auth": "UNKNOWN", "auth_sub": None, "auth_detail": ""}
+                    many = f" — 이 주소를 비롯해 {ahead['n']}곳" if ahead["n"] > 1 else "" if ahead["sure"] or ahead["path"] else " — 걸리는 주소를 다 알 수 없어 보기로 든 주소입니다"
+                    terminals.append({"verdict": verdict, "confidence": _min_conf(conf, "high" if ahead["sure"] else "medium"), "source": not ours and (src_hit or mode == "taint" or bool(idx) and mode != "made"),
+                                      "auth": tsteps[0].get("auth", "UNKNOWN"), "auth_sub": tsteps[0].get("auth_sub"), "steps": path + [{
+                                          "kind": "before", "hook": fid, "eid": ahead["eid"], "repo": ahead["repo"], "file": ahead["file"], "line": ahead["line"], "code": ahead["code"], "confidence": "high" if ahead["sure"] else "medium",
+                                          "label": ahead["why"], "detail": f"부르는 줄은 저장소에 없고 틀이 부른다{many}"}] + tsteps})
+                    if all(e["type"] == "call" and g.funcs[e["src"]]["kind"] == "file" for e in callers if e["src"] in g.funcs):
+                        continue                         # 걸어 둔 파일이 부르는 쪽으로 적혀 있을 뿐이다
             if mode == "taint" and cur.get("kind") == "anon" and (self._LOCAL_LIST.search(cur.get("name", "")) or
                                                                  self._local_list_callback(cur)):
                 continue                         # fs.readdirSync(__dirname).forEach(f => ...) : 로컬 파일 목록 (외부 값 아님)
@@ -1125,7 +2103,7 @@ class Tracer:
                 def _prio(e):
                     if e["src"] in g.entries or e["type"] in ("http", "event"):
                         return 0
-                    c = g.calls[e["call_idx"]] if "call_idx" in e else None
+                    c = g.calls[e["call_idx"]] if e.get("call_idx") is not None else None
                     if c is None or any(not a["literal"] for a in c["args"]):
                         return 1
                     return 2
@@ -1141,18 +2119,41 @@ class Tracer:
                 if caller is None:
                     continue
                 new_conf = _min_conf(conf, e.get("confidence", "medium"))
-                if mode == "reach":
+                if self._page_kind and fid == self._page_kind[0] and self.bodies.handed(cur, self._page_kind[1], e) is True:
+                    pruned.append({"fid": e["src"], "file": e["file"], "line": e["line"], "code": e["code"], "why": "HTML 이 아닌 형식으로 보내는 호출"})
+                    continue
+                if mode == "made" and (got := self._made_with(cur, caller, e, idx, cat)) is not None:
+                    if not _has(got):
+                        pruned.append({"fid": e["src"], "file": e["file"], "line": e["line"], "code": e["code"], "why": "객체를 만들 때 상수만 넣음"})
+                        continue
+                    push(e["src"], got, path + [{"kind": e["type"], "fid": e["src"], "repo": caller["repo"], "file": e["file"], "line": e["line"], "code": e["code"], "confidence": e.get("confidence", "medium"),
+                                                 "label": self._fn_label(e["src"]), "reason": e.get("reason", ""), "flow": _flow_text(caller, got) + f" — {cur['cls']} 객체를 만들 때 넣은 값"}],
+                         e.get("confidence", "medium"), False)
+                    continue
+                if mode in ("reach", "made"):
                     ncl = _empty()
                     flow = "도달성만 추적 (값 흐름은 이미 확인됨)" if src_hit else "도달성만 추적"
+                    if mode == "made" and (given := self._given_object(cur, caller, e, cat)):
+                        q.append((e["src"], "reach", frozenset(), path + [{
+                            "kind": e["type"], "fid": e["src"], "repo": caller["repo"], "file": e["file"], "line": e["line"], "code": e["code"],
+                            "confidence": e.get("confidence", "medium"), "label": self._fn_label(e["src"]), "reason": e.get("reason", ""), "flow": given}],
+                            e.get("confidence", "medium"), True, (), only))
+                        continue
                 else:
-                    call = g.calls[e["call_idx"]] if "call_idx" in e else None
-                    if e.get("all_params") or call is None:
+                    call = g.calls[e["call_idx"]] if e.get("call_idx") is not None else None
+                    if e.get("skip"):                        # cb.call(this, x)
+                        call = {**call, "args": call["args"][e["skip"]:]}
+                    if call is None and e.get("how") == "framework":          # 틀이 부르며 넣어 준다: perform_create(serializer) · validate_name(value) 은 보낸 값, get_queryset 의 것은 아니다
+                        ncl = _empty()
+                        if given := [p for i in sorted(idx) if (p := str(cur["params"][i]) if i < len(cur["params"]) else "") and p.lower() not in _OWN_ARGS]:
+                            ncl["sources"] = {f"{given[0]} (요청의 값을 틀이 넣어 준다)"}
+                    elif e.get("all_params") or call is None:
                         ncl = _empty()
                         ncl["params"] = set(range(len(caller["params"])))
                         if not ncl["params"]:
                             ncl["unknown"] = {"?"}
                     else:
-                        args = []
+                        args, spots, fixed = [], dict(pins), False
                         if e["type"] in ("http", "event") or e.get("args_all"):
                             args = call["args"]
                         elif e.get("mybatis_args_from"):
@@ -1161,10 +2162,20 @@ class Tracer:
                             for i in idx:
                                 pname = cur["params"][i] if i < len(cur["params"]) else None
                                 named = [a for a in call["args"] if a.get("name") and a.get("name") == pname]
-                                if named:
+                                if not named and (cur.get("param_types") or {}).get(pname) == "**":          # def run(**opts): run(cmd=q, note="x")
+                                    rest = [a for a in call["args"] if a.get("name") and a["name"] not in cur["params"]]
+                                    named = [a for a in rest if a["name"] in spots.get(i, "").split("|")] if spots.get(i) and rest else rest
+                                    fixed |= bool(rest) and not named
                                     args += named
-                                elif i < len(call["args"]) and not call["args"][i].get("name"):
-                                    args.append(call["args"][i])
+                                    continue
+                                if not named and i < len(call["args"]) and not call["args"][i].get("name"):
+                                    named = [call["args"][i]]
+                                kept = [x for a in named for x in _narrow(a, spots.get(i))]
+                                fixed |= bool(named) and not kept
+                                args += kept
+                        if not args and fixed:
+                            pruned.append({"fid": e["src"], "file": e["file"], "line": e["line"], "code": e["code"], "why": "쓰는 칸에는 고정값만 넘긴다"})
+                            continue
                         if not args:
                             ncl = _empty()
                             ncl["unknown"] = {"?"}
@@ -1196,17 +2207,109 @@ class Tracer:
                 step = {"kind": e["type"], "fid": e["src"], "repo": caller["repo"], "file": e["file"],
                         "line": e["line"], "code": e["code"], "confidence": e.get("confidence", "medium"),
                         "label": self._fn_label(e["src"]), "reason": e.get("reason", ""), "flow": flow}
-                if mode == "reach":
-                    q.append((e["src"], "reach", frozenset(), path + [step], new_conf, src_hit))
+                if mode in ("taint", "made") and ncl["half"]:
+                    step["half"] = ncl["half"][0]
+                if mode in ("taint", "made"):
+                    step["by"] = self._calls_in(ncl, ncl.get("calls"))
+                if mode in ("reach", "made"):
+                    q.append((e["src"], "reach", frozenset(), path + [step], new_conf, src_hit, (), (*e.get("only", ()), *only)))
                 else:
-                    push(e["src"], ncl, path + [step], new_conf, False)
-        return self._finalize(terminals, pruned, states)
+                    push(e["src"], ncl, path + [step], new_conf, False, (*e.get("only", ()), *only))
+        return self._finalize(terminals, pruned, states, cat)
 
     @staticmethod
-    def _finalize(terminals, pruned, states):
-        if not terminals:
+    def _calls_in(cl: dict, more) -> list:
+        """값이 지나온 식에 들어 있는 호출들. 어떤 함수가 값을 엮었는지는 경로를 고른 뒤에 본다"""
+        return [*(more or ()), *(c for v in cl["via"] for c in v.get("calls") or ())][:24]
+
+    def _with_composers(self, steps: list, cat: str) -> list:
+        out, seen = [], {st.get("fid") for st in steps}
+        for st in steps:
+            by = st.get("by")
+            out.append({k: v for k, v in st.items() if k != "by"} if "by" in st else st)
+            for x in _composers(self.g.funcs[st["fid"]], by, cat) if by else ():
+                if x["fid"] not in seen:
+                    seen.add(x["fid"])
+                    out.append(x)
+        return out
+
+    def _makers(self, fid: str, fields: set, cat: str) -> frozenset:
+        """이 필드들에 값을 담는 자리들: (함수, 받는 자리) — def __init__(self, base): self.base = base · setBase(base), 그리고 밖에서 바로 담을 수 있는 필드의 이름"""
+        fn, got = self.g.funcs[fid], set()
+        for x in fields:
+            name = x.removeprefix("this.").split(".")[0]
+            got.add(name)
+            for wf, a in _field_writes(fn, name):
+                c2 = _put_in(wf, a, cat)
+                if wf.get("cls") != fn.get("cls") or c2["sources"] or c2["fields"] or c2["unknown"]:
+                    return frozenset()
+                got |= {(wf["id"], pi) for pi in c2["params"]}
+        return frozenset(got)
+
+    def _put_outside(self, fn: dict, fields: set, cat: str) -> bool:
+        """new Job { Cmd = q }.Run(): 부르는 쪽이 보낸 값을 이 속성에 담는 곳이 있는가"""
+        made = self._makers(fn["id"], fields, cat)
+        for e in self.g.rev.get(fn["id"], [])[:200] if made else ():
+            who = self.g.funcs.get(e["src"])
+            if who is not None and (got := self._made_with(fn, who, e, made, cat)) is not None and _has(got):
+                return True
+        return False
+
+    def _made_with(self, cur: dict, caller: dict, e: dict, idx, cat: str) -> dict | None:
+        """메서드를 부른 객체에 넣어 둔 값의 출처: Client(request.args["base"]).item(3) · j.setCmd(q); j.run() · j.cmd = q. 무엇을 넣었는지 모르면 None"""
+        g, call = self.g, self.g.calls[e["call_idx"]] if e.get("call_idx") is not None else {}
+
+        def born(fn: dict, cid) -> dict | None:
+            i = g.resolver.cid_index.get((fn["repo"], fn["file"], cid)) if cid else None
+            c = g.calls[i] if i is not None else {}
+            return c if c.get("name", "").split(".")[-1].split("\\")[-1] == cur.get("cls") else None
+
+        name, where = (call.get("recv") or "").lstrip("$&*"), []
+        if call.get("recv_cid"):
+            where = [(caller, born(caller, call["recv_cid"]))]
+        elif name.isidentifier() and name not in ("this", "self"):
+            where = [(caller, born(caller, a.get("from_cid"))) for a in (caller.get("assigns") or {}).get(name) or ()]
+        put, args, made = [], [], [x for x in idx if isinstance(x, tuple)]
+        if name.isidentifier() and name not in ("this", "self"):
+            asg = caller.get("assigns") or {}
+            for f in (x for x in idx if isinstance(x, str)):
+                put += [a for k in (f"{name}.{f}", f"{name}->{f}") for a in asg.get(k) or () if a["line"] <= e["line"]]                          # j.cmd = q
+                put += [a["fields"][f] for a in asg.get(name) or () if f in (a.get("fields") or ())]        # new Job { Cmd = q }
+            for w, pi in (x for x in made if not is_born(g.funcs[x[0]])):
+                for x in g.rev.get(w, []):                   # j.setCmd(q)
+                    c = g.calls[x["call_idx"]] if x["src"] == caller["id"] and x.get("call_idx") is not None else None
+                    if c and (c.get("recv") or "").lstrip("$&*") == name and c["line"] <= e["line"]:
+                        put += _flowing_args(g.funcs[w], (pi,), c["args"])
+        makers = sorted({w for w, _pi in made if is_born(g.funcs[w])}) if where and all(c is not None for _, c in where) else []
+        for w in makers:
+            for _, c in where:
+                if len(makers) < 2 or len(c["args"]) == len(g.funcs[w]["params"]):
+                    args += _flowing_args(g.funcs[w], sorted(pi for x, pi in made if x == w), c["args"])
+        if not args + put:
             return None
-        terminals.sort(key=lambda t: (VERDICT_RANK[t["verdict"]], t["source"], CONF_RANK.get(t["confidence"], 0),
+        got = _args_closure(caller, args + put, cat, e["line"])
+        return got if _has(got) or args and all(is_born(g.funcs[w]) for w, _pi in made) else None           # 다른 메서드도 채우는 필드라면 여기서 고정값만 보였다고 뺄 수 없다
+
+    def _given_object(self, cur: dict, caller: dict, e: dict, cat: str) -> str:
+        """받은 값을 담은 객체의 메서드를 부르는가: func(input Download) { input.Run() } — Run 안의 d.Path 는 보낸 값이다. 그렇다면 흐름 설명"""
+        call = self.g.calls[e["call_idx"]] if e.get("call_idx") is not None else {}
+        name = (call.get("recv") or "").lstrip("$&*")
+        if not name.isidentifier() or name in ("this", "self") or not cur.get("cls"):
+            return ""
+        t = str((caller.get("param_types") or {}).get(name) or (caller.get("local_types") or {}).get(name) or "")
+        if t.lstrip("*&").split("<")[0].split(".")[-1].strip() != cur["cls"]:
+            return ""
+        pi = _param_index(caller, name)
+        if pi is not None and caller["id"] in self.g.entries and not (caller.get("assigns") or {}).get(name):
+            return f"파라미터 {name}(#{pi}) — 받은 값이 담긴 객체의 메서드를 부른다"
+        cl = closure(caller, [name], [], cat, use_line=e["line"]) if (caller.get("assigns") or {}).get(name) else _empty()
+        return _flow_text(caller, cl) if cl["sources"] else ""
+
+    def _finalize(self, terminals, pruned, states, cat=""):
+        if not terminals:
+            self.idle_callers = self.idle_callers or pruned
+            return None
+        terminals.sort(key=lambda t: (VERDICT_RANK[t["verdict"]], t["source"], not any(st.get("half") for st in t["steps"]), CONF_RANK.get(t["confidence"], 0),
                                       -AUTH_WEIGHT.get(t.get("auth", "UNKNOWN"), 1) * -1, -len(t["steps"])),
                        reverse=True)
         best = terminals[0]
@@ -1215,11 +2318,14 @@ class Tracer:
                 "auth": best.get("auth", "UNKNOWN"), "auth_sub": best.get("auth_sub"),
                 "auth_label": AUTH_LABEL.get(best.get("auth_sub") or best.get("auth", "UNKNOWN")),
                 "sanitized_paths": sum(1 for t in terminals if t["verdict"] == "SANITIZED"),
-                "paths": terminals[:12], "path_count": len(terminals), "pruned": pruned[:20],
+                "paths": [{**t, "steps": self._with_composers(t["steps"], cat)} for t in terminals[:12]], "path_count": len(terminals), "pruned": pruned[:20],
                 "pruned_count": len(pruned), "states": states}
 
     def trace_sink(self, sink: dict) -> dict | None:
         fn = self.g.funcs[sink["fid"]]
+        self._page_kind = (sink["fid"], sink["ctype"]) if sink.get("ctype") is not None else None
+        self._flat = bool(sink.get("one_level"))
+        self.idle_callers = []                 # 길이 하나도 없을 때: 고정값만 넘겨서 뺀 호출자들
         if sink.get("rule") in ("stored-xss", "log-view-xss", "stored-sqli", "stored-cmdi"):
             lv = sink["rule"] == "log-view-xss"
             kind = {"stored-sqli": "2차 SQL 인젝션", "stored-cmdi": "2차 명령 인젝션"}.get(sink["rule"])
@@ -1260,22 +2366,37 @@ class Tracer:
         first = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
                  "code": sink["code"], "confidence": "high", "label": f"[{sink['cat']}] {self._fn_label(sink['fid'])}",
                  "detail": sink["detail"], "ctl": sink.get("ctl")}
-        cat = sink["cat"]
+        cat = _READ_AS.get(sink.get("rule"), sink["cat"])
         if sink.get("taint_params") is not None:
             tp = set(sink["taint_params"]) or set(range(len(fn["params"])))
             res = self.trace(sink["fid"], first, [], [], cat, params=tp)
         else:
             ids, srcs, sans = [], [], []
             for a in sink["args"]:
-                i, s, san = _carried(fn, a, cat)
+                i, s, san = _carried(fn, a, cat, line=sink["line"])
                 ids, srcs, sans = ids + i, srcs + s, sans + san
             pre = [{"var": "(sink 인자)", "line": sink["line"], "text": x["text"], "names": [x["name"]]} for x in sans]
-            res = self.trace(sink["fid"], first, ids, srcs, cat, pre_sanitized=pre)
+            res = self.trace(sink["fid"], first, ids, srcs, cat, pre_sanitized=pre, given=[c for a in sink["args"] for c in a.get("calls") or ()], at=_spots(sink["args"]),
+                             raw={k: h for a in sink["args"] for k, h in _opened(a).items()})
+        if cat == "SSRF" and (res is None or res["verdict"] == "SANITIZED" or not res["source_confirmed"] and self._own_host(fn, sink["args"])):
+            # 서버 이름 자리에 외부 값이 닿는 것을 확인하지 못했다: 경로에만 닿는지 다시 본다
+            low = self.trace_sink({**sink, "cat": "REQ_PATH", "sev": "low", "detail": sink["detail"] + HOST_NOTE})
+            if low is not None and low["verdict"] != "SANITIZED":
+                return low
+        if HOST_NOTE in sink["detail"] and res is not None and _picks_path(res, self.g.funcs):
+            # 번호 하나를 끼우는 것(/users/${id})과 달리 어느 주소든 부르게 할 수 있다
+            res = self.trace_sink({**sink, "sev": "medium", "detail": sink["detail"].replace(HOST_NOTE, PATH_NOTE), "path_only": True})
+            res["sink"]["cat"], res["category"] = "SSRF", S.CATEGORIES["SSRF"]
+            top = res["paths"][0]["steps"][0]
+            top["label"] = top["label"].replace("[REQ_PATH]", "[SSRF]")
+            return res
+        if cat == "GOTO" and res is not None and not res["source_confirmed"] and self._own_host(fn, sink["args"], True):
+            return None                                      # 설정에 적어 둔 우리 주소로 보낸다
         if res is not None and res["verdict"] == "SANITIZED" and cat == "SQLI" and sink.get("taint_params") is None:
             res = self._unquoted_escape_retry(sink, fn, first, res) or res
         if res is None:
             return None
-        if res["verdict"] in ("NO_CALLER", "LIMIT") and self.g.role(sink["repo"]) == "frontend" and \
+        if res["verdict"] in ("NO_CALLER", "LIMIT") and self.g.role(sink["repo"], sink["file"]) == "frontend" and \
                 not self.g._SERVER_FILE.search(sink["file"]) and sink["cat"] in ("XSS", "REDIRECT", "CODE", "PROTO"):
             res["verdict"], res["verdict_label"] = "CLIENT_SIDE", VERDICT_LABEL["CLIENT_SIDE"]
         score = S.SEV_WEIGHT.get(sink["sev"], 2) * VERDICT_WEIGHT[res["verdict"]] * \
@@ -1284,6 +2405,26 @@ class Tracer:
         return {"id": f"{sink['repo']}:{sink['file']}:{sink['line']}:{sink['rule']}", "sink": sink,
                 "category": S.CATEGORIES.get(sink["cat"], sink["cat"]), "score": round(score, 2), **res,
                 "fn_label": self._fn_label(sink["fid"]), "lang": fn["lang"]}
+
+    def _own_host(self, fn: dict, args: list, go: bool = False) -> bool:
+        """서버 이름 자리에 있는 것이 우리가 정해 둔 주소인가: this.baseUrl · settings.PARTNER_URL · config("x.url")"""
+        todo, seen, own = [a.get("text") or "" for a in args], set(), 0
+        while todo:
+            t = todo.pop()
+            if t in seen or len(seen) > 20:
+                continue
+            seen.add(t)
+            hs = outgoing.heads(t, fn["lang"], lambda name: _always(fn, name), go)
+            if hs is None:
+                return False
+            own += t not in hs
+            for h in hs:
+                asg = (fn.get("assigns") or {}).get(h.lstrip("$")) or ()
+                if h != t or asg:
+                    todo += [a.get("text") or "" for a in asg] or ([] if outgoing.ours(h) else ["?"])
+                elif not outgoing.ours(h):
+                    return False
+        return "?" not in seen and own > 0
 
     def _unquoted_escape_retry(self, sink, fn, first, res):
         """escape 계열(따옴표 안에서만 안전)로만 막혔는데 쿼리에서 따옴표 없이 쓰였으면(= $id, IN ($ids)) escape 무효로 다시 추적"""
@@ -1298,14 +2439,14 @@ class Tracer:
             if re.match(r"^\$?[A-Za-z_]\w*$", t):
                 texts += [x.get("text", "") for x in (fn.get("assigns") or {}).get(t.lstrip("$"), []) + (fn.get("assigns") or {}).get(t, [])]
         unq = any(re.search(r"(=|<|>|\bIN\s*\(|\bLIMIT|\bOFFSET|\bBY)\s*[\"']?\s*\.?\s*\{?\$\w+(?![\w'\"])", t, re.I) and
-                  not re.search(r"(=|\bIN\s*\()\s*'\s*\{?\$\w+", t, re.I) for t in texts)
+                  not re.search(r"(=|\bIN\s*\()\s*'\s*\{?\$\w+", t, re.I) or any(_bare_escape(t, n) for n in esc) for t in texts)
         if not unq:
             return None
         S.DISABLED_SANITIZERS.update(esc)
         try:
             ids, srcs, sans = [], [], []
             for a in sink["args"]:
-                i, s_, san = S.effective(a, fn["lang"], "SQLI")
+                i, s_, san = _effective(fn, a, "SQLI")
                 ids, srcs, sans = ids + i, srcs + s_, sans + san
             r2 = self.trace(sink["fid"], first, ids, srcs, "SQLI")
         finally:
@@ -1455,6 +2596,19 @@ def _declared_taint_param(r: dict) -> bool:
     return False
 
 
+def _followed(t, s: dict) -> tuple:
+    """위험한 호출 하나를 따라간다 → (결과, 실패했는가). 예상 못 한 코드를 만나 실패하면 그 자리만 '끝까지 보지 못함' 으로 남기고 나머지를 계속한다"""
+    try:
+        return t.trace_sink(s), False
+    except Exception as e:  # noqa: BLE001
+        fault("추적", e, s)
+        r = _no_caller_result(t, s)
+        r["verdict"] = r["paths"][0]["verdict"] = "LIMIT"
+        r["verdict_label"] = "분석기가 여기로 오는 값을 따라가다 실패함 — 직접 확인"
+        r["paths"][0]["steps"][0]["detail"] = s["detail"]
+        return r, True
+
+
 def _no_caller_result(t, sink: dict) -> dict:
     fn = t.g.funcs[sink["fid"]]
     step = {"kind": "sink", "fid": sink["fid"], "repo": sink["repo"], "file": sink["file"], "line": sink["line"],
@@ -1466,6 +2620,18 @@ def _no_caller_result(t, sink: dict) -> dict:
             "auth": "UNKNOWN", "auth_label": AUTH_LABEL["UNKNOWN"], "sanitized_paths": 0,
             "paths": [{"verdict": "NO_CALLER", "confidence": "medium", "source": False, "steps": [step]}], "path_count": 1,
             "pruned": [], "pruned_count": 0, "states": 0, "fn_label": t._fn_label(sink["fid"]), "lang": fn["lang"]}
+
+
+_ONCE = frozenset(("seed", "seeds", "seeder", "seeders", "seeding", "fixture", "fixtures", "migration", "migrations", "migrate", "populate", "initdb", "dbinit", "dbseed", "dbsetup", "setupdb", "createdb"))
+_DB_STEP = frozenset(("init", "initialize", "initializer", "initialise", "setup", "create", "reset", "bootstrap", "load"))
+
+
+def runs_once(file: str) -> bool:
+    """서비스가 도는 동안의 요청과 무관하게 한 번 돌리는 파일: 시험 · 초기 데이터 · 표 만들기 (DatabaseSeeder.php · db_init.py · migrations/0002_users.py)"""
+    if is_test_code(file):
+        return True
+    where, name = ([w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+", s)] for s in (file, file.rsplit("/", 1)[-1]))
+    return any(w in _ONCE for w in where) or any({"db", "database"} & {a, b} and _DB_STEP & {a, b} for a, b in zip(name, name[1:]))
 
 
 _CFG_IDENT_WORDS = ("table", "schema", "keyspace", "collection", "db_name", "database", "index_name", "namespace")
@@ -1521,9 +2687,13 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
         else:
             if ck is not None:
                 ck.start(keys[i])
-            r = t.trace_sink(s)
+            r, failed = _followed(t, s)
             if r is None and s.get("lib_fallback"):
                 r = _no_caller_result(t, s)          # 라이브러리 내부 함수: 호출자가 없어도 위치를 남김 (공개 함수가 곧 입력 지점)
+            if r is None and t.idle_callers and all(runs_once(x["file"]) for x in t.idle_callers):
+                # 부르는 곳이 시험이나 초기 데이터를 넣는 파일뿐이면 거기서 넘긴 고정값은 이 함수가 안전하다는 근거가 못 된다: 호출자가 없는 함수와 같다
+                r = _no_caller_result(t, s)
+                r["only_from"] = list(dict.fromkeys(x["file"] for x in t.idle_callers))[:3]
             if r is None and _lib_parser_param(g, s):
                 # 라이브러리 공개 메서드가 자기 매개변수(스트림·리더)를 보호 설정 없는 XML 파서로 파싱: 그 매개변수가 곧 입력이다.
                 # (XDocReport CVE-2025-65482 — 문서 서식 안의 XML. 호출자 쪽은 내부 값뿐이라 경로가 없어 버려졌다)
@@ -1535,11 +2705,12 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
             if r and s.get("require_source") and not r.get("source_confirmed") and \
                     not (s.get("lib_fallback") and r.get("verdict") == "NO_CALLER") and \
                     not (r.get("verdict") == "NO_CALLER" and _declared_taint_param(r)) and \
-                    not (r.get("verdict") == "SANITIZED" and r.get("sanitized_paths")):
+                    not (r.get("verdict") == "SANITIZED" and r.get("sanitized_paths")) and \
+                    not (s["cat"] == "XSS" and any(st.get("ours") for st in r["paths"][0]["steps"]) and t.carried.written(r["paths"][0]["steps"])):
                 # SANITIZED = 외부 입력이 살균을 거쳐 도달 → 소스가 있었던 경우라 감사 기록으로 남긴다
                 # XSS 출력/echo 류: 외부 입력이 확인될 때만 보고 (DB 값/상수 출력 노이즈 방지) — 판정 요약은 보관
                 p0 = (r.get("paths") or [{}])[0]
-                drop = {"reason": "출력류 sink 인데 외부 입력이 확인되지 않음 (외부 입력 확인 시에만 보고)",
+                drop = {"reason": "분석기가 값을 따라가다 실패함 (직접 확인)" if failed else "출력류 sink 인데 외부 입력이 확인되지 않음 (외부 입력 확인 시에만 보고)",
                         "verdict": r.get("verdict"), "confidence": r.get("confidence"), "fn": r.get("fn_label"),
                         "path": [st.get("label", "")[:80] for st in (p0.get("steps") or [])[:6]]}
                 r = None
@@ -1548,7 +2719,7 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
                 # 호출자가 있거나 외부 입력이 확인되면 여기 오지 않는다 (테이블 이름을 요청에서 받는 경우는 그대로 보고).
                 drop = {"reason": "SQL 에 끼워진 값이 설정 식별자(테이블·스키마 이름)뿐이고 호출자가 없음", "verdict": r.get("verdict")}
                 r = None
-            if ck is not None:
+            if ck is not None and not failed:                # 실패한 자리는 다음에 다시 따라간다
                 ck.add(keys[i], r if r is not None else {"_drop": drop})
         if r:
             out.append(r)

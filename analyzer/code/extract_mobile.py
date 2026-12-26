@@ -9,6 +9,7 @@ import re
 
 from tree_sitter import Node
 
+from . import each
 from .extract import FileExtractor, _strip_quotes, _t
 
 KOTLIN_CLASS = {"class_declaration", "object_declaration", "companion_object", "interface_declaration"}
@@ -188,6 +189,30 @@ def _var_and_value(self, node: Node):
     return name, vtype, value
 
 
+def _kt_up(self, n: Node, name: str) -> None:
+    """부모 생성자나 다른 생성자를 부르는 것: : Base(q) · : this(q, 1)"""
+    al = _first(n, ("value_arguments",))
+    args = [a for a in al.named_children if a.type == "value_argument"] if al is not None else []
+    if args:
+        self.add_call(n, name, "", [a.named_children[-1] for a in args if a.named_children], kind="new")
+
+
+def _kt_born(self, node: Node, pc: Node | None, body: Node | None, cls: dict) -> None:
+    """class Job(private val cmd: String, note: String) : Base(cmd) { init { … } } 의 생성자. 필드의 값과 init 안의 코드도 여기에 속한다"""
+    ps = [p for p in _walk(pc) if p.type == "class_parameter"] if pc is not None else []
+    first = next((c for c in body.named_children if c.type == "anonymous_initializer"), None) if body is not None else None
+    if not ps and first is None:
+        return
+    held = [(_t(idn, self.src), idn, any(c.type in ("val", "var") for c in p.children)) for p in ps if (idn := _first(p, IDENT)) is not None]
+    types = {_t(_first(p, IDENT), self.src): _type_name(self, _first(p, ("user_type", "nullable_type"))) for p in ps if _first(p, IDENT) is not None}
+    fn = self._born(pc if pc is not None else first, held, types, pc if pc is not None else first)
+    self.__dict__.setdefault("_kt_made", {})[id(cls)] = fn
+    self._fn_stack.append(fn)
+    for x in (y for d in node.children if d.type in ("delegation_specifiers", "delegation_specifier") for y in _walk(d) if y.type == "constructor_invocation"):
+        _kt_up(self, x, "super")
+    self._fn_stack.pop()
+
+
 def _norm_target(self, t: str) -> str:
     t = t.strip()
     for p in ("this.", "self."):
@@ -240,25 +265,36 @@ def visit_mobile(self: FileExtractor, node: Node):
             "annotation" if kot and nm is not None and b"annotation class" in self.src[node.start_byte:nm.start_byte] else "class"
         cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1, "kind": kind,
                "bases": [b for b in bases if b], "fields": {}, "field_annos": {},
-               "annotations": getattr(self, "_pending_annos", []) + _annotations(self, node), "methods": []}
+               "annotations": getattr(self, "_pending_annos", []) + _annotations(self, node), "methods": [], "end_line": node.end_point[0] + 1}
         self._pending_annos = []
+        if kot and nm is not None and b"enum" in self.src[node.start_byte:nm.start_byte].split():
+            cls["kind"] = "enum"
         self.classes.append(cls)
         self._cls_stack.append(cls)
         # 주 생성자 프로퍼티 (class A(private val repo: Repo))
         pc = _first(node, ("primary_constructor",))
+        body = _first(node, ("class_body", "enum_class_body", "protocol_body"))
+        if kot and cls["kind"] == "class":
+            _kt_born(self, node, pc, body, cls)
         if pc is not None:
             for p in _walk(pc):
                 if p.type == "class_parameter":
                     idn = _first(p, IDENT)
                     if idn is not None:
                         cls["fields"][_t(idn, self.src)] = _type_name(self, _first(p, ("user_type", "nullable_type")))
+                        self._field_holds(cls, _t(idn, self.src), _first(p, ("user_type", "nullable_type")), p)
                         pa = _annotations(self, p)          # @Value("${app.x}") private val dir: String
                         if pa:
                             cls["field_annos"][_t(idn, self.src)] = pa
-        body = _first(node, ("class_body", "enum_class_body", "protocol_body"))
         if body is not None:
             self.visit_children(body, self.visit_mobile)
         self._cls_stack.pop()
+        self.__dict__.setdefault("_kt_made", {}).pop(id(cls), None)
+        return
+    if ty == "anonymous_initializer" and self._cls_stack and (born := self.__dict__.get("_kt_made", {}).get(id(self._cls_stack[-1]))):         # init { … }
+        self._fn_stack.append(born)
+        self.visit_children(node, self.visit_mobile)
+        self._fn_stack.pop()
         return
     if ty in ("function_declaration", "secondary_constructor", "init_declaration", "protocol_function_declaration"):
         idn = _first(node, IDENT)
@@ -278,8 +314,12 @@ def visit_mobile(self: FileExtractor, node: Node):
                 break
         if rt is not None:
             fn["ret"] = _type_name(self, rt)
-        body = _first(node, ("function_body",))
+        body = _first(node, ("function_body", "block") if ty == "secondary_constructor" else ("function_body",))
         fn["has_body"] = body is not None
+        if ty == "secondary_constructor" and (up := _first(node, ("constructor_delegation_call",))) is not None:
+            self._fn_stack.append(fn)
+            _kt_up(self, up, "this" if _t(up, self.src).startswith("this") else "super")
+            self._fn_stack.pop()
         if body is not None:
             self._fn_stack.append(fn)
             # kotlin 식 본문: fun f(x) = expr
@@ -292,6 +332,12 @@ def visit_mobile(self: FileExtractor, node: Node):
         return
     if ty == "property_declaration":
         name, vtype, value = _var_and_value(self, node)
+        many = next((c for c in node.named_children if c.type == "multi_variable_declaration"), None)
+        if many is not None and value is None:               # val (a, b) = Pair(cmd, 1)
+            value = next((c for c in reversed(node.named_children) if c is not many), None)
+        if many is not None and value is not None:
+            for nm in each.names_in(many, self.src):
+                self._turn(nm, value, node.start_point[0] + 1)
         if name:
             if self._cls_stack and (not self._fn_stack or self._fn_stack[-1].get("kind") == "file"):
                 cls = self._cls_stack[-1]
@@ -301,6 +347,12 @@ def visit_mobile(self: FileExtractor, node: Node):
                     cls["field_annos"][name] = annos
                 if value is not None and value.type in ("string_literal", "line_string_literal") and "$" not in _t(value, self.src):
                     cls.setdefault("consts", {})[name] = _t(value, self.src)[:300]
+                if value is not None and (born := self.__dict__.get("_kt_made", {}).get(id(cls))):           # class Job(q: String) { val cmd = q.trim() }
+                    self._fn_stack.append(born)
+                    self.add_assign("this." + name, value, node.start_point[0] + 1)
+                    self.visit_children(node, self.visit_mobile)
+                    self._fn_stack.pop()
+                    return
             else:
                 self.add_assign(name, value, node.start_point[0] + 1, vtype)
         self.visit_children(node, self.visit_mobile)
@@ -308,7 +360,7 @@ def visit_mobile(self: FileExtractor, node: Node):
     if ty == "assignment":
         named = node.named_children
         if len(named) >= 2:
-            tgt = _t(named[0], self.src)
+            tgt = self._bare(named[0])
             self.add_assign(_norm_target(self, tgt), named[-1], node.start_point[0] + 1)
             m = re.match(r"^(.*)\.(\w+)$", tgt.strip())
             if m and m.group(2) in ("arguments", "launchPath", "executableURL", "innerHTML", "currentDirectoryPath", "environment"):
@@ -324,17 +376,26 @@ def visit_mobile(self: FileExtractor, node: Node):
         return
     if ty == "for_statement":
         named = [c for c in node.children if c.is_named]
-        var = next((c for c in named if c.type in ("variable_declaration", "pattern")), None)
+        var = next((c for c in named if c.type in ("variable_declaration", "multi_variable_declaration", "pattern")), None)
         coll = next((c for c in named if c is not var and c.type not in ("control_structure_body", "statements",
                                                                             "type_annotation", "where_clause")), None)
         if var is not None and coll is not None:
-            vn = _first(var, ("identifier", "simple_identifier")) or var
-            self.add_assign(_t(vn, self.src), coll, node.start_point[0] + 1)
+            own, nums = each.keyed(node, var, coll, "kotlin", self.src), each.numbered(var, coll, "kotlin", self.src)
+            for nm in each.names_in(var, self.src) or [_t(var, self.src)]:
+                self._turn(nm, coll, node.start_point[0] + 1, keys=nm in own, num=nm in nums)
     if ty == "call_expression":
         name, recv, args, names, ctor = _call_parts(self, node)
-        if name:
+        inner = node.children[0] if kot and node.children and node.children[0].type == "call_expression" and args and all(a.type in ("annotated_lambda", "lambda_literal") for a in args) else None
+        if inner is not None:                                # run(x) { y -> … }: 해석기는 run(x) 와 { … } 를 두 번의 부르기로 나눠 놓는다
+            _n, recv, more, said, _c = _call_parts(self, inner)
+            args, names = [*more, *args], [*said, *names]
+            self.__dict__.setdefault("_kt_joined", set()).add(self.cid(inner))
+        if name and self.cid(node) not in self.__dict__.get("_kt_joined", ()):
             self.add_call(node, name, "new" if ctor else _t(recv, self.src) if recv is not None else "", args,
                           kind="new" if ctor else "call", arg_names=names)
+            if kot and args and (args[-1].type in ("annotated_lambda", "lambda_literal", "callable_reference") or "::" in _t(args[-1], self.src)[:40]) and \
+                    (at := recv if recv is not None else _whole_parts(self, node)[1]) is not None:
+                self._hand(name, at, args[-1:])
             # Vapor: app.get("a", ":id") { req in ... } / routes.post("x", use: handler)
             rt = _t(recv, self.src) if recv is not None else ""
             if kot and name in ("get", "post", "put", "patch", "delete", "head", "options", "webSocket", "sse") and \
@@ -413,10 +474,20 @@ def _ktor_route(self: FileExtractor, node: Node, name: str, args: list) -> bool:
 FileExtractor._ktor_route = _ktor_route
 
 
+def _whole_parts(self: FileExtractor, n: Node):
+    """_call_parts 와 같되, 괄호 뒤에 붙인 람다까지 한 부르기로 읽는다: ids.joinToString(",") { it.trim() }"""
+    got = _call_parts(self, n)
+    kids = n.children
+    if len(kids) > 1 and kids[0].type == "call_expression" and kids[1].type == "annotated_lambda":
+        name, recv, args, names, ctor = _call_parts(self, kids[0])
+        return name, recv, args + got[2], names + got[3], ctor
+    return got
+
+
 def _call_name_mobile(self: FileExtractor, n: Node):
     if n.type != "call_expression":
         return None
-    name, recv, args, names, ctor = _call_parts(self, n)
+    name, recv, args, names, ctor = _whole_parts(self, n)
     if not name:
         return "", []
     parts = [] if ctor else [(recv, "recv")]

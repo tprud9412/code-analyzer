@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 import sys
@@ -40,10 +41,23 @@ _BUILT_IN = {"String", "System", "Math", "Integer", "Long", "Short", "Byte", "Bo
              "RuntimeException", "Error", "Enum", "Void", "Package", "ThreadLocal", "Int", "List", "Map", "Set", "Collection", "MutableList", "MutableMap",
              "MutableSet", "Array", "ByteArray", "IntArray", "LongArray", "Regex", "Pair", "Triple", "Sequence"}
 _LIBS = ("java.", "javax.", "jakarta.", "kotlin.", "kotlinx.", "android.", "androidx.", "org.springframework.", "org.apache.", "org.junit.", "com.google.", "io.netty.")
+_LOCALS = (*FOLLOW, "go")                                    # 함수를 변수에 담아 부르는 언어
 _WEB = ("req", "request", "res", "response", "resp", "reply")          # 서버나 라이브러리가 넘겨주는 요청·응답 객체의 이름
 _SAME_RESPONSE = frozenset(("status", "type", "set", "header", "headers", "cookie", "clearCookie", "append", "attachment", "links", "location", "vary", "format", "code", "setHeader"))          # 응답 객체를 그대로 돌려준다
 # 서로 부를 수 있는 언어끼리 한 묶음
 _FAMILY = {"typescript": "js", "tsx": "js", "javascript": "js", "kotlin": "java", "scala": "java", "groovy": "java", "cpp": "c", "objc": "c", "swift": "c"}
+
+
+# 운영 코드가 이름만 보고 부르는 함수가 있을 리 없는 폴더 (저장소나 패키지 바로 밑에 있을 때만: 깊은 곳의 test/ 는 시험을 치는 기능일 수 있다)
+_ASIDE = frozenset(("test", "spec", "specs", "example", "examples", "fixtures", "testdata", "benchmark", "benchmarks"))
+_PACKS = frozenset(("packages", "apps", "libs", "modules", "services", "crates", "plugins"))
+
+
+@functools.lru_cache(maxsize=65536)
+def _aside(f: str) -> bool:
+    """시험이나 예제만 모아 둔 곳인가: test/clients/a.ts · packages/server/examples/b.ts"""
+    ps = f.split("/")
+    return len(ps) > 1 and ps[0] in _ASIDE or len(ps) > 3 and ps[0] in _PACKS and ps[2] in _ASIDE
 
 
 class Resolver:
@@ -265,7 +279,7 @@ class Resolver:
         out = [cls]
         if depth > 6:
             return out
-        for b in cls["bases"]:
+        for b in [*(x.rsplit("\\", 1)[-1] for x in cls.get("uses") or ()), *cls["bases"]]:
             for bc in self.resolve_type(b, {"repo": cls["repo"], "file": cls["file"], "lang": self._lang_of(cls)})[:1]:
                 if bc is not cls:
                     out += self._chain(bc, depth + 1)
@@ -406,12 +420,18 @@ class Resolver:
         caller = g.funcs.get(call["caller"])
         if caller is None:
             return [], ""
+        if call.get("as"):                                   # ((Calm) o).inner.work(x): 적힌 형이 곧 타입이다
+            _pkg, t, *rest = call["as"]
+            cur = self.resolve_type(t, caller)
+            for s in rest:
+                cur = self.field_type(cur, s) if cur else []
+            return (cur, "field_chain" if rest else "typed") if cur else ([], "")
         if call.get("recv_cid"):
             ci = self.cid_index.get((caller["repo"], caller["file"], call["recv_cid"]))
             if ci is not None and ci != idx:
                 rc = self.ret_classes(ci)
                 return (rc, "chain_return") if rc else ([], "")
-        recv = call["recv"].strip()
+        recv = (call.get("on") or call["recv"]).strip()
         r0 = recv
         for pfx in ("this.", "self.", "$this->", "$this?->"):
             if r0.startswith(pfx):
@@ -490,7 +510,7 @@ class Resolver:
         if caller is None:
             return None
         if caller["lang"] in FOLLOW:                         # axios.post(…) · requests.get(…) · req.isAuthenticated()
-            recv = call["recv"].strip()
+            recv = (call.get("on") or call["recv"]).strip()
             imp = (self.file_scope(caller).get("imports") or {}).get(recv)
             if imp and imp.get("mod") and self._foreign(imp["mod"]) or recv in _WEB and (imp or self._handed(caller, recv)):
                 return ""
@@ -498,6 +518,8 @@ class Resolver:
             return "" if ci is not None and ci != idx and self.g.calls[ci]["name"] in _SAME_RESPONSE and self.outer_recv(ci) == "" else None
         if caller["lang"] not in ("java", "kotlin", "php"):
             return None
+        if call.get("as"):                                   # ((HttpServletRequest) request).getHeader("X")
+            return ("" if len(call["as"]) > 2 else call["as"][1]) if self._outside(call["as"][1], caller) else None
         if call.get("recv_cid"):
             ci = self.cid_index.get((caller["repo"], caller["file"], call["recv_cid"]))
             if ci is None or ci == idx:
@@ -506,7 +528,7 @@ class Resolver:
             if inner["kind"] == "new":
                 return inner["name"] if self._outside(inner["name"], caller) else None
             return "" if not inner["args"] and self.outer_recv(ci) == "" else None          # 인자를 받으면 저장소의 타입을 돌려줄 수 있다 (getBean(X.class))
-        recv = call["recv"].strip()
+        recv = (call.get("on") or call["recv"]).strip()
         if caller["lang"] == "php" and not recv.startswith("$"):          # Mail::send(…) · \Foo\Bar::run(…)
             return "" if self._outside(recv.rsplit("\\", 1)[-1], caller) else None
         recv = recv.replace("?->", ".").replace("->", ".").replace("?.", ".").lstrip("$")
@@ -598,16 +620,25 @@ class Resolver:
         self.memo[idx] = r
         return r
 
+    def _held(self, fn: dict, name: str) -> bool:
+        """인자나 지역 변수에 담긴 값을 부르는가: const handler = HANDLERS[name]; handler(x). 다른 파일에 있는 이름만 같은 함수가 아니다"""
+        if any(name == str(p).lstrip("*&. ").split("=")[0].split(":")[0].strip() for p in fn.get("params") or ()):
+            return True
+        got = [a.get("text") or "" for a in (fn.get("assigns") or {}).get(name, ()) or (self.file_scope(fn).get("assigns") or {}).get(name, ())]
+        return bool(got) and not any(w in t for t in got for w in ("require(", "import(", "import_module("))
+
     def _resolve(self, idx: int) -> tuple[list[str], str, str, str]:
         g = self.g
         call = g.calls[idx]
         caller = g.funcs.get(call["caller"])
         if caller is None:
             return [], "", "", ""
-        repo, cls, name, recv = caller["repo"], caller["cls"], call["name"], call["recv"].strip()
+        repo, cls, name, recv = caller["repo"], caller["cls"], call["name"], (call.get("on") or call["recv"]).strip()
         kind = call["kind"]
         if kind == "inline":
             return [call["target"]], "high", "콜백/익명 함수 정의 위치", "inline"
+        if call.get("to"):
+            return list(call["to"]), "high", "변수에 담아 둔 함수를 부름", "typed"
         if kind in ("shell", "output", "new"):
             return [], "", "", ""
         if kind == "include":
@@ -639,7 +670,7 @@ class Resolver:
         # 2. this/self/super. 부모를 부르는 말(super().x() · super.x() · parent::x() · base.X())은 자기 클래스를 건너뛰고 위에서만 찾는다
         up = recv in ("super", "parent") or recv.startswith("super(") and caller["lang"] == "python" or recv == "base" and caller["lang"] == "csharp"
         if up or recv in ("this", "self", "$this", "static", "self::class") or \
-                (recv == "" and caller["lang"] in ("java", "kotlin", "swift")):
+                (recv == "" and caller["lang"] in ("java", "kotlin", "swift", "csharp", "ruby")):
             if cls:
                 own = self.own_class(caller)
                 cands = []
@@ -740,6 +771,9 @@ class Resolver:
                 if not imp["mod"].startswith(".") and not self.resolve_module(caller, imp["mod"]):
                     return [], "", "", "import_external"
 
+            if caller["lang"] in _LOCALS and self._held(caller, name):
+                return [], "", "", "local_value"
+
         # 5. 이름 기반
         from .graph import COMMON_NAMES
         if len(name) <= 2:
@@ -755,14 +789,15 @@ class Resolver:
         lib = False
         recv = call.get("recv") or ""
         by_kind = caller["lang"] in ("php", "python", "go") and not recv or caller["lang"] == "php"
-        testing = is_test_code(caller["file"])
+        testing = is_test_code(caller["file"]) or _aside(caller["file"])
 
         def fits(f):
             """수신자 없이 부르면 최상위 함수이지 어느 클래스의 메서드가 아니다. PHP 의 $x->f() 는 반대로 메서드다. 운영 코드가 테스트 코드의 함수를 부르지도 않는다"""
             d = g.funcs[f]
-            return f != caller["id"] and _FAMILY.get(d["lang"], d["lang"]) == fam and (not by_kind or bool(d["cls"]) == bool(recv)) and (testing or not is_test_code(d["file"]))
+            return f != caller["id"] and _FAMILY.get(d["lang"], d["lang"]) == fam and (not by_kind or bool(d["cls"]) == bool(recv)) and (testing or not is_test_code(d["file"]) and not _aside(d["file"]))
         cands = [f for f in g.by_name.get((repo, name), []) if fits(f)]
-        if not cands and not (recv[:1].isupper() or "objects" in recv or "::" in recv):
+        near = str(((self.file_scope(caller).get("imports") or {}).get(name) or {}).get("mod") or "").startswith(".")           # ./auth 에서 가져온 것은 파일이 빠졌어도 이 저장소 것이다
+        if not cands and not near and not (recv[:1].isupper() or "objects" in recv or "::" in recv):
             for r, rr in g.inventory.items():
                 if rr.get("role") == "library":
                     cands += [f for f in g.by_name.get((r, name), []) if fits(f)]

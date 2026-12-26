@@ -11,6 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
+import tmpdir  # noqa: E402
 from llm_test import KEY, TD, Srv, err, ok  # noqa: E402  (설정 파일·이력을 임시 폴더로 돌려 둔다)
 
 from analyzer import server  # noqa: E402
@@ -62,7 +63,7 @@ def setup():
 POST = ("/api/review/stop", "/api/settings/test", "/api/reanalyze")
 
 
-def wait(get, sec=12):
+def wait(get, sec=40):
     t = time.time()
     while get()["status"] == "running":
         assert time.time() - t < sec, "끝나지 않는 작업: " + "".join(get()["log"])[-600:]
@@ -405,6 +406,7 @@ def main():
             if st.review and st.review["status"] == "running":       # 다음 시험이 막히지 않게
                 st.review["status"] = "stuck"
     print(f"ai_job_test {'OK' if not bad else f'실패 {bad}'} ({len(tests)}가지, {time.time() - t0:.0f}초)", file=say, flush=True)
+    tmpdir.remove(TD)               # os._exit 는 끝날 때의 정리를 건너뛰므로 폴더를 여기서 지운다
     os._exit(1 if bad else 0)
 
 

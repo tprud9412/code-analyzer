@@ -85,9 +85,12 @@ def ac_items(out_dir: Path) -> list[dict]:
                           "lines": sorted(x for x in lines if x > 0), "fn": c.get("fn") or "", "priority": c.get("priority"),
                           "baseline": baseline, "route": f"{ent.get('method', '')} {ent.get('path', '')}".strip(),
                           "flags": flags[:4]})
+            for a in c.get("also") or ():                   # 다른 파일의 같은 것을 한 후보에 모아 적은 자리
+                if a.get("file"):
+                    items.append({**items[-1], "file": strip_repo_prefix(c.get("repo", ""), a["file"]), "lines": [int(a["line"])], "fn": a.get("fn") or ""})
     for f in load_json(out_dir / "findings.json", []):
         s = f.get("sink") or {}
-        if s.get("cat") not in AC_INJ_CATS:
+        if s.get("cat") not in AC_INJ_CATS or f.get("verdict") == "SANITIZED":          # 도구가 안전하다고 판정한 것은 찾은 것이 아니다
             continue
         cve = cve_of(s.get("repo", ""), s.get("file", ""))
         if not cve:
@@ -149,7 +152,7 @@ def score(truth: list[dict], pre_items: list[dict], post_items: list[dict] | Non
         tfiles = t["files"]
         pre = by_cve_pre.get(cve, [])
         r = {"cve": cve, "lang": t["lang_group"], "cwe": t["cwe"], "pattern": t["fix_pattern"], "n_ac_pre": len(pre),
-             "tp_loose": False, "tp_strict": False, "tp_strict_primary": False, "how": "", "types": [],
+             "tp_loose": False, "tp_strict": False, "tp_strict_primary": False, "tp_shown": False, "how": "", "types": [],
              "post_loose": None, "post_strict": None, "n_ac_post": len(by_cve_post.get(cve, [])) if post_items is not None else None}
         for it in pre:
             prec["ac_total"] += 1
@@ -166,6 +169,7 @@ def score(truth: list[dict], pre_items: list[dict], post_items: list[dict] | Non
                 r["tp_loose"] = True
                 if nb:
                     r["tp_strict"] = True
+                    r["tp_shown"] |= it["src"] != "finding"          # 참고 목록이 아니라 검토 후보로 나왔는가
                     r["types"].append(it["sub"])
                     r["how"] = r["how"] or hs[0][1]
                     if any(tf["primary"] for tf, _ in hs):
@@ -208,6 +212,7 @@ def report(res: dict) -> str:
             fs = f"{a['fixed_still']}/{a['post_known']}" if a["post_known"] else "-"
             out.append(f"{k:22} {a['n']:>3} {pct(a['loose'], a['n']):>12} {pct(a['strict'], a['n']):>12} "
                        f"{pct(a['strict_primary'], a['n']):>16} {fs:>14}")
+    out.append(f"\n검토 후보 목록(candidates.json)에 나온 것만 세면 {pct(sum(r['tp_shown'] for r in rows), len(rows))}")
     out.append("\n## precision proxy (pre 의 접근통제 후보 기준)")
     out.append(f"  전체 후보 {P['ac_total']} 중 정답 파일 {pct(P['in_truth_file'], P['ac_total'])}, 정답 함수/hunk {pct(P['in_truth_loc'], P['ac_total'])}")
     out.append(f"  baseline 제외 {P['ac_nonbaseline']} 중 정답 파일 {pct(P['nb_in_truth_file'], P['ac_nonbaseline'])}, "

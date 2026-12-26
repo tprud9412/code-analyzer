@@ -268,6 +268,7 @@ class Workspace:
 
 
 def packet_text(c: dict, snippets: list[dict]) -> str:
+    from . import gates
     keep = {k: c.get(k) for k in ("key", "type", "cat", "priority", "title", "repo", "file", "line", "fid", "fn",
                                   "entry", "access", "flags", "facts", "questions", "request_template")}
     ev = [f"- [{e.get('kind')}] {e.get('detail')} @ {e.get('repo')}/{e.get('file')}:{e.get('line')}  {e.get('code', '')[:160]}"
@@ -276,7 +277,7 @@ def packet_text(c: dict, snippets: list[dict]) -> str:
     off = [f"- {e.get('detail')} @ {e.get('repo')}/{e.get('file')}:{e.get('line')}" for e in c.get("evidence", []) if str(e.get("kind") or "").startswith("gate-off:")]
     return (("## 적혀 있지만 이 요청에는 돌지 않는 검사 (분석기가 확인한 것이다. 없는 것으로 친다. 틀렸다고 보면 어느 줄 때문인지 적는다)\n" + "\n".join(off) + "\n\n" if off else "") +
             "## 후보\n```json\n" + json.dumps(keep, ensure_ascii=False, indent=1, default=str)[:14000] + "\n```\n"
-            "## 코드가 모은 근거\n" + "\n".join(ev) + "\n\n## 관련 코드\n" + "\n\n".join(sn))
+            "## 코드가 모은 근거\n" + "\n".join(ev) + "\n\n## 관련 코드\n" + "\n\n".join(sn) + (gates.guide(c) if snippets else ""))
 
 
 

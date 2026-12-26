@@ -18,7 +18,8 @@ SET="${SET:-cve2}"; PFX="${PFX:-c2}"; TRUTH="${TRUTH:-$BENCH/cve2/truth.json}"; 
 cd "$CA"
 # JOBS: 동시에 돌릴 저장소 수 (기본 3, 16GB 기기에서 5는 과했다). 하나를 띄울 때마다 메모리가 MINFREE_KB 이상인지 보고, 자리를 잡도록 STAGGER 초 뒤에 다음 것을 띄운다.
 # LIST: 이 파일에 적힌 저장소만 돌린다 (한 줄에 하나) — 바꾼 규칙이 닿는 저장소만 먼저 볼 때
-JOBS="${JOBS:-3}"; STAGGER="${STAGGER:-8}"
+# SIDES: "pre" 만 주면 취약한 판만 돌린다 — 고친 판(post)은 맞힌 저장소만 LIST 로 따로 돌리면 시간이 절반이다
+JOBS="${JOBS:-3}"; STAGGER="${STAGGER:-8}"; SIDES="${SIDES:-pre post}"
 free_kb() { awk '/MemFree/{print $2}' /proc/meminfo; }
 LOCK="$S/bench_out/.memkill_$$"; rmdir "$LOCK" 2>/dev/null
 run_one() { # side repo
@@ -63,7 +64,7 @@ run_one() { # side repo
   rm -rf "$o/cache" "$o/ai" "$o/report_data" "$o/report.html" "$o/trace_ckpt.sqlite" "$o/logic_ckpt.sqlite" "$o/analyzer.db" "$o/analyzer.db-wal" "$o/analyzer.db-shm" "$o/results.sarif" "$o/dast_targets_all.json" "$o/dashboard_state.pkl"
   echo "done $side $c"
 }
-for side in pre post; do
+for side in $SIDES; do
   mkdir -p "$S/bench_out/${PFX}_parts/$T/$side"
   for d in "$S/$SET/$side/grp"/*/; do
     c=$(basename "$d")
@@ -78,6 +79,9 @@ for side in pre post; do
   "$V" "$BENCH/az_merge.py" "$S/bench_out/${PFX}_parts/$T/$side" "$S/bench_out/${PFX}_${T}_$side"
 done
 [ -n "$LIST" ] && { echo "=== $SET $T 일부만 끝"; exit 0; }
-"$V" -I "$BENCH/$EVAL" --truth "$TRUTH" --pre "$S/bench_out/${PFX}_${T}_pre" --post "$S/bench_out/${PFX}_${T}_post" \
+post=""; [ "$SIDES" = pre ] || post="--post $S/bench_out/${PFX}_${T}_post"
+"$V" -I "$BENCH/$EVAL" --truth "$TRUTH" --pre "$S/bench_out/${PFX}_${T}_pre" $post \
   --json "$S/${PFX}_$T.json" > "$S/${PFX}_$T.txt" 2>&1
+# 합친 결과로 채점까지 끝났으면 저장소별 폴더는 쓸 데가 없다 (기록 *.log 는 남긴다). 더 볼 것이 있으면 KEEP_PARTS=1
+[ -s "$S/${PFX}_$T.json" ] && [ -z "$KEEP_SNAP$KEEP_PARTS" ] && rm -rf "$S/bench_out/${PFX}_parts/$T"/pre/*/ "$S/bench_out/${PFX}_parts/$T"/post/*/
 echo "=== $SET $T 끝"

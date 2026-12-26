@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from .. import inventory as inv_mod
+from ..common import FAULTS
 from . import sinks as S
 from .. import repos as R
 from .graph import Graph, extract_all
@@ -40,6 +41,7 @@ def pick_repos(root: Path, only: str | None) -> list[Path]:
 
 def _build(root: Path, out: Path, workers: int, only: str | None,
            cache_dir: Path | None = None) -> tuple[Graph, dict]:
+    FAULTS.clear()
     S.load_custom_rules(RULES_DIR)
     from ..review import store as RV
     RV.set_dir(out / "review")   # 승인된 호출 관계 보정을 그래프에 반영
@@ -57,6 +59,7 @@ def _build(root: Path, out: Path, workers: int, only: str | None,
         g.load(caches)
         g.build()
         gsnap.save(out, sig, g)
+    g.source_sig = sig              # 이어서 하기(ckpt)가 소스가 그대로인지 확인할 때 쓴다
     return g, inventory
 
 

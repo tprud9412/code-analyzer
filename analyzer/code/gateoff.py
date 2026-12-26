@@ -17,7 +17,8 @@ from . import flows as FL
 from . import pathrules as PR
 from . import sinks as S
 from .abuse import words_of
-from .anon import GO, STOP, THROW
+from .address import Lit
+from .anon import FULL, GO, NO, STOP, THROW, YES, Worn
 from .passes import HOOKS, STOPS, Passes
 
 # 스프링 메서드 보안 표시 → 그것을 켜는 옵션
@@ -65,6 +66,16 @@ def _have(text: str) -> bool:
         if any(w in t[:n] for w in ("token", "auth", "header", "session", "cookie", "user")) and t[n:].lstrip().startswith((")", ":", "&&", "and ")):
             return True
     return False
+
+
+def _worth(said: str, args: list):
+    """표시에 넣은 글 → 값: true · 'admin' · [Role.Admin]. 모르면 있다는 것만"""
+    s = "".join(said.split())
+    if s in ("true", "false"):
+        return YES if s == "true" else NO
+    if s[:1] == "[":
+        return Worn(Lit(x.strip("'\"`")) for x in PR.split(s[1:-1]))
+    return Lit(s.strip("'\"`")) if s[:1] in "'\"`" and s else FULL
 
 
 def _args(a: dict) -> str:
@@ -391,9 +402,9 @@ class GateOff:
 
     # ------------------------------------------------------------------ NestJS: 표시(@Roles)는 그것을 읽는 가드가 있어야 뜻이 있다
     def _nest_marks(self, repo: str) -> dict:
-        """레포 → {decos: {표시 이름: 열쇠}, readers: [(가드 이름, 파일, 줄, 글, 메서드만 읽는가)]}"""
+        """레포 → {decos: {표시 이름: 열쇠}, made: {표시 이름: (받는 것, 넣는 값)}, readers: [(가드 이름, 파일, 줄, 글, 메서드만 읽는가)]}"""
         if repo not in self._nest:
-            g, decos, readers = self.g, {}, []
+            g, decos, readers, made = self.g, {}, [], {}
             for f in sorted({x["file"] for x in g.funcs_in_repo(repo) if x["kind"] == "file" and x["file"].endswith(".ts")}):
                 ls = g._file_lines(repo, f) or []
                 t = "\n".join(ls)
@@ -403,11 +414,29 @@ class GateOff:
                         if m and "applyDecorators" not in t and ("SetMetadata(" in l or "createDecorator" in l or "=>" in l and "SetMetadata(" in t):
                             km = re.search(r"SetMetadata\(\s*([\w.'\"-]+)", l) or re.search(r"SetMetadata\(\s*([\w.'\"-]+)", t[t.find(l):t.find(l) + 300])
                             decos[m.group(1)] = (km.group(1) if km else m.group(1)).strip("'\"")
+                            at = t.find(l)
+                            head, call = t[at:at + 400].partition("=>")[0], t.find("SetMetadata(", at)
+                            put = PR.split(t[call + 12:PR.close(t, call + 11)])[1:] if 0 <= call < at + 400 else []
+                            made[m.group(1)] = (head[head.find("(") + 1:head.rfind(")")] if put else "", put[0] if put else "")
                 if "getHandler()" in t and ("eflector" in t or "getMetadata" in t):
                     cm = re.search(r"class\s+(\w+)", t)
                     readers.append((cm.group(1) if cm else "", f, t.count("\n", 0, cm.start()) + 1 if cm else 1, t, "getClass()" not in t))
-            self._nest[repo] = {"decos": decos, "readers": readers}
+            self._nest[repo] = {"decos": decos, "made": made, "readers": readers}
         return self._nest[repo]
+
+    def worn(self, repo: str, a: dict) -> tuple | None:
+        """붙은 표시 하나 → (열쇠, 값). @Public() 은 참 · @Allow(Permission.ReadOrder) 는 적힌 것들"""
+        info, args = self._nest_marks(repo), [str(x) for x in a.get("args") or []]
+        if a["name"] == "SetMetadata" and len(args) > 1:
+            return args[0].strip("'\""), _worth(args[1], args[1:])
+        key = info["decos"].get(a["name"])
+        if key is None:
+            return None
+        got, put = info["made"].get(a["name"]) or ("", "")
+        name = got.split(":")[0].split("=")[0].strip()
+        if name.startswith("...") and put == name[3:]:
+            return key, Worn(Lit("".join(x.split()).strip("'\"`")) for x in args)
+        return key, _worth(args[0] if args else "true", args) if not put or put == name else _worth(put, args)
 
     def nest_mark(self, fn: dict, a: dict, at: dict, guards: str) -> dict | None:
         """이 표시가 뜻이 없으면 그 까닭. at: 표시가 붙은 것(메서드나 클래스), guards: 이 요청에 붙은 가드 이름들(전역 + @UseGuards)"""

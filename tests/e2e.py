@@ -17,7 +17,7 @@ ROOT = HERE.parent
 EXPECTED = {
     # (레포, 파일 끝부분, 카테고리) -> 판정
     ("grp/user-service", "UserMapper.xml", "SQLI"): "EXTERNAL",        # 게이트웨이 → 컨트롤러 → 서비스 → MyBatis ${}
-    ("grp/user-service", "UserController.java", "SSRF"): "EXTERNAL",   # @Value URL + 파라미터
+    ("grp/user-service", "UserController.java", "REQ_PATH"): "EXTERNAL",   # @Value URL + 파라미터: 서버는 설정으로 정해져 있어 쿼리만 바꿀 수 있다 (SSRF 아님)
     ("grp/report-service", "main.py", "CMDI"): "EXTERNAL",             # 내부 API지만 user-service가 HTTP로 중계
     ("grp/file-svc", "routes.ts", "PATH"): "EXTERNAL",
     ("grp/file-svc", "routes.ts", "CMDI"): "EXTERNAL",
@@ -176,8 +176,8 @@ def main() -> int:
             f"필드 추가: PUT /members/me → 프론트가 안 보내는 role, point / @JsonIgnore·READ_ONLY 제외 / copyProperties 까지 추적"
             f" ({ma[0]['facts'] if ma else None})" if not ma or ma[0]["priority"] != "P1" else
             "필드 추가: PUT /members/me → 프론트(.ts/.vue)가 안 보내는 role, point / @JsonIgnore·READ_ONLY 제외 / copyProperties 까지 추적")
-        mp = cand("MASS_ASSIGN", "/members/me/profile")
-        chk(mp and not mp[0]["facts"]["flows_to"] and mp[0]["priority"] == "P3", "필드 추가: getter 로 필요한 값만 꺼내 쓰면 P3 (흐름 없음)")
+        mp = [c for c in low if c["type"] == "MASS_ASSIGN" and (c.get("entry") or {}).get("path") == "/members/me/profile"]
+        chk(mp and not mp[0]["facts"]["flows_to"] and mp[0]["priority"] == "P3" and not cand("MASS_ASSIGN", "/members/me/profile"), "필드 추가: getter 로 필요한 값만 꺼내 쓰면 뒤로 미룸 (흐름 없음)")
         chk(bool(cand("MASS_ASSIGN", "/products/:id")), "필드 추가: Express req.body 를 그대로 update 에 전달")
         ido = cand("AUTHZ", "/members/{id}/orders")
         chk(ido and any("IDOR" in f for f in ido[0]["flags"]), "인가: /members/{id}/orders 식별자 → 조회, 사용자 비교 없음 (IDOR 후보)")

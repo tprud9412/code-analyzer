@@ -1,0 +1,206 @@
+"""같은 소스를 두 번 분석하면 결과 파일이 글자까지 같은가.
+
+1. 파이썬의 set 은 실행할 때마다 순서가 다르다. set 을 그대로 훑어 목록을 만들면 요청 예시의 칸 순서나 근거 줄이 실행마다 바뀌고,
+   목록을 앞에서 몇 개만 남기는 곳에서는 내용까지 달라진다. 순서를 정하는 씨앗을 달리해 돌린 결과를 서로 비교한다.
+2. 같은 결과 폴더에 다시 돌리면 중간 저장을 쓴다. 메모리에만 두고 저장하지 않은 것은 이때 사라진다. 절반쯤 하다가 멈춘 것처럼 만든 뒤에도 이어서 돌려 본다.
+
+표본은 이 시험을 위해 지어낸 것이다.
+
+  python tests/same_twice_test.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+
+import tmpdir
+
+ROOT = tmpdir.Path(__file__).resolve().parent.parent
+sys.stdout.reconfigure(encoding="utf-8")
+
+FIELDS = ("email", "phone", "timezone", "nickname", "address", "memo", "locale", "gender", "birth", "company")
+SRC = {
+    "py/requirements.txt": "flask\nmcp\n",
+    "py/app.py": """import os, subprocess
+from flask import Flask, request, session, abort, jsonify
+from db import db, User
+app = Flask(__name__)
+
+
+@app.before_request
+def gate():
+    if request.path in OPEN_PATHS or request.path.startswith("/static"):
+        return None
+    if not session.get("uid"):
+        abort(401)
+
+
+@app.route("/enrol", methods=["POST"])
+def enrol():
+    f = request.get_json()
+""" + "".join(f"    {n} = f.get('{n}')\n" for n in FIELDS) + """    db.execute("INSERT INTO people VALUES ('%s','%s')" % (email, phone))
+    return jsonify(ok=True)
+
+
+@app.route("/user/<int:uid>/<int:order_id>/<int:team_id>")
+def show(uid, order_id, team_id):
+    return jsonify(User.query.get(uid).to_dict())
+
+
+@app.route("/run")
+def run_it():
+    subprocess.run(request.args["cmd"], shell=True)
+    return open(os.path.join("/data", request.args["name"])).read()
+""",
+    # 근거 하나를 '처음 찾은 것' 으로 적는 곳: 모든 주소에 여는 파일이 여섯 개
+    "near/requirements.txt": "flask\n",
+    "near/app.py": """from flask import Flask, request, abort
+app = Flask(__name__)
+
+
+@app.before_request
+def only_here():
+    if request.headers.get("Host", "").split(":")[0] not in ("localhost", "127.0.0.1"):
+        abort(403)
+
+
+@app.post("/wipe")
+def wipe():
+    store.clear()
+    return "ok"
+""",
+    **{f"near/{n}/run.py": 'from app import app\napp.run(host="0.0.0.0", port=8000)\n' for n in ("one", "two", "three", "four", "five", "six")},
+    "js/package.json": '{"name": "shop", "dependencies": {"express": "4", "mongoose": "8", "openai": "4"}}\n',
+    "js/app.js": """const express = require("express"); const cp = require("child_process");
+const app = express(); app.use(express.json());
+const { Order } = require("./models");
+function login(req, res, next) { if (!req.session.user) return res.sendStatus(401); next(); }
+app.post("/orders", login, async (req, res) => {
+  const { """ + ", ".join(FIELDS) + """ } = req.body;
+  const o = await Order.create({ """ + ", ".join(FIELDS) + """ });
+  res.json(o);
+});
+app.get("/orders/:id", login, async (req, res) => res.json(await Order.findById(req.params.id)));
+app.post("/pay", login, async (req, res) => {
+  const user = await User.findById(req.session.user);
+  if (user.balance >= req.body.amount) { user.balance -= req.body.amount; await user.save(); }
+  res.redirect(req.query.next);
+});
+app.get("/ping", (req, res) => cp.exec("ping " + req.query.host, (e, out) => res.send("<b>" + req.query.host + "</b>" + out)));
+app.listen(3000);
+""",
+    "java/pom.xml": "<project><artifactId>shop</artifactId><dependencies><dependency><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>\n",
+    "java/src/main/java/a/OrderController.java": """package a;
+@RestController
+public class OrderController {
+    @Autowired JdbcTemplate jdbc;
+    @PostMapping("/coupon/use")
+    public String use(@RequestBody Map<String, String> body, HttpServletRequest req) {
+""" + "".join(f'        String {n} = body.get("{n}");\n' for n in FIELDS) + """        jdbc.update("update coupon set used = 1 where code = '" + memo + "' and owner = '" + email + "'");
+        return jdbc.queryForObject("select name from t where id = " + req.getParameter("id"), String.class);
+    }
+    @GetMapping("/file")
+    public byte[] file(@RequestParam String name) throws Exception { return Files.readAllBytes(Paths.get("/data/" + name)); }
+}
+""",
+    "php/composer.json": '{"name": "a/b"}\n',
+    "php/view.php": """<?php
+""" + "".join(f"$x_{n} = $_POST['{n}'];\n" for n in FIELDS) + """$db->query("SELECT * FROM t WHERE a = '$x_email' AND b = '$x_phone'");
+echo "<p>" . $x_nickname . "</p>"; include $_GET['page'];
+""",
+    "go/go.mod": "module shop\n\ngo 1.22\n",
+    "go/main.go": """package main
+
+import (
+	"database/sql"
+	"net/http"
+	"os/exec"
+)
+
+var db *sql.DB
+
+func show(w http.ResponseWriter, r *http.Request) {
+	id, kind, sort := r.FormValue("id"), r.FormValue("kind"), r.FormValue("sort")
+	db.Query("SELECT * FROM t WHERE id = " + id + " AND kind = '" + kind + "' ORDER BY " + sort)
+	exec.Command("sh", "-c", "convert "+r.FormValue("file")).Run()
+	http.Redirect(w, r, r.FormValue("next"), 302)
+}
+
+func main() {
+	http.HandleFunc("/show", show)
+	http.ListenAndServe(":8080", nil)
+}
+""",
+}
+SEEDS = (1, 2, 3)
+FILES = ("candidates.json", "candidates_low.json", "findings.json", "authz_inventory.json", "entry_facts.json", "entries.csv", "dropped.jsonl")
+
+
+def start(td, s: int):
+    return subprocess.Popen([sys.executable, str(ROOT / "cli.py"), "analyze", str(td / "src"), "--out", str(td / f"o{s}"), "--workers", "1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            env={**os.environ, "PYTHONHASHSEED": str(s), "PYTHONIOENCODING": "utf-8"})
+
+
+def done(td, s: int, run) -> tuple[dict, str]:
+    text = run.communicate()[0].decode("utf-8", "replace")
+    if run.returncode or "Traceback" in text or "판정을 돕는 함수가" in text:
+        raise SystemExit(f"분석이 실패했다 (씨앗 {s}): {text[-1500:]}")
+    return {f: (td / f"o{s}" / f).read_text(encoding="utf-8") for f in FILES}, text
+
+
+def differ(what: str, a: dict, b: dict) -> list:
+    out = []
+    for f in FILES:
+        if a[f] != b[f]:
+            x, y = a[f].splitlines(), b[f].splitlines()
+            u, v = next(((p, q) for p, q in zip(x, y) if p != q), (f"{len(x)}줄", f"{len(y)}줄"))
+            out.append(f"{what}: {f} 가 다르다\n    {u.strip()[:200]}\n    {v.strip()[:200]}")
+    return out
+
+
+def stop_halfway(out) -> None:
+    """절반쯤 하다가 꺼진 분석처럼 만든다"""
+    for f in ("trace_ckpt.sqlite", "logic_ckpt.sqlite"):
+        con = sqlite3.connect(out / f)
+        con.execute("DELETE FROM results WHERE rowid % 2 = 0")
+        con.execute("DELETE FROM meta WHERE k <> 'sig'")
+        con.commit()
+        con.close()
+
+
+def main() -> int:
+    td, bad, n = tmpdir.make("ca_twice_"), [], 0
+    for rel, text in SRC.items():
+        p = td / "src" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    runs = {s: start(td, s) for s in SEEDS}
+    got = {s: done(td, s, r)[0] for s, r in runs.items()}
+    first = got[SEEDS[0]]
+    for s in SEEDS[1:]:
+        bad += differ(f"씨앗 {SEEDS[0]} 과 {s}", first, got[s])
+    again, text = done(td, 1, start(td, 1))
+    bad += differ("같은 폴더에 다시", first, again)
+    if "저장된 최종 후보" not in text:
+        bad.append("같은 폴더에 다시 돌렸는데 저장해 둔 것을 쓰지 않았다")
+    stop_halfway(td / "o1")
+    again, text = done(td, 1, start(td, 1))
+    bad += differ("멈췄다가 이어서", first, again)
+    if "이어서 진행" not in text:
+        bad.append("멈춘 분석을 이어서 하지 않았다")
+    rows = json.loads((td / "o1" / "candidates.json").read_text(encoding="utf-8"))
+    n = len(rows)
+    if not any("모든 네트워크 주소에 여는 줄" in f for c in rows for f in c["flags"]):
+        bad.append("처음 찾은 근거를 적는 후보가 표본에서 나오지 않는다")
+    if n < 12:                                               # 표본이 비면 같아도 뜻이 없다
+        bad.append(f"표본의 후보가 {n}개뿐이다")
+    print("\n".join(bad))
+    print(f"같은 소스를 {len(SEEDS)}번, 같은 폴더에 다시, 멈췄다가 이어서: 후보 {n}개, 파일 {len(FILES)}가지, 다른 것 {len(bad)}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

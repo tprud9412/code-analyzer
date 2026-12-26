@@ -50,6 +50,7 @@ def _chain(t: str) -> list:
 class Filled:
     def __init__(self, g, sv):
         self.g, self.sv, self.memo, self.flats, self._heads, self._beans = g, sv, {}, {}, None, None
+        self.puts = None
 
     # ------------------------------------------------------------ 설정 파일
     def setting(self, repo: str, file: str, key: str, depth: int = 0, only: str = ""):
@@ -205,9 +206,18 @@ class Filled:
             return self._made(c, fields.index(name), len(fields))
         return None
 
+    def _puts(self, repo: str, kind: str, name: str) -> list:
+        """이 저장소의 new 이름(…) 또는 addInitParameter(…) 와 그것을 적은 함수. 전체 호출은 한 번만 훑는다"""
+        if self.puts is None:
+            self.puts = {}
+            for x in self.g.calls:
+                if (x["kind"] == "new" or x["name"] == "addInitParameter") and (f := self.g.funcs.get(x["caller"])):
+                    self.puts.setdefault((f["repo"], "new" if x["kind"] == "new" else "", x["name"]), []).append((x, f))
+        return self.puts.get((repo, kind, name), [])
+
     def _made(self, c: dict, i: int, n: int):
         """이 클래스를 만드는 곳이 넘긴 i 번째 값"""
-        got = [(f, x["args"][i]["text"]) for x in self.g.calls if x["name"] == c["name"] and x["kind"] == "new" and len(x["args"]) == n and (f := self.g.funcs.get(x["caller"])) and f["repo"] == c["repo"]]
+        got = [(f, x["args"][i]["text"]) for x, f in self._puts(c["repo"], "new", c["name"]) if len(x["args"]) == n]
         vals = {tuple(v) if (v := self.strings(f, t)) else None for f, t in got}
         return tuple(map(Lit, vals.pop())) if len(vals) == 1 and None not in vals else None
 
@@ -246,8 +256,8 @@ class Filled:
                     q = PR.quoted(p)
                     if len(q) > 1 and q[0] == key:
                         got.add(q[1])
-        for x in self.g.calls:
-            if x["name"] == "addInitParameter" and len(x["args"]) == 2 and x["args"][0]["text"].strip("\"'") == key and (f := self.g.funcs.get(x["caller"])) and f["repo"] == repo and cls in (self.g._fn_src(f) or ""):
+        for x, f in self._puts(repo, "", "addInitParameter"):
+            if len(x["args"]) == 2 and x["args"][0]["text"].strip("\"'") == key and cls in (self.g._fn_src(f) or ""):
                 got.add(x["args"][1]["text"].strip("\"'"))
         return Lit(got.pop()) if len(got) == 1 else None
 

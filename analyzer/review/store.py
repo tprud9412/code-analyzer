@@ -258,7 +258,7 @@ def apply_pending_entries(g) -> None:
 
 
 # ----------------------------------------------------------------------------- AI 가 추가로 찾은 후보
-AI_TYPES = {"INJECTION", "TEMPLATE", "AUTHZ", "MASS_ASSIGN", "CLIENT_STATE", "STATE_SKIP", "STATE_FLOW", "OTHER"}
+AI_TYPES = {"INJECTION", "TEMPLATE", "AUTHZ", "MASS_ASSIGN", "CLIENT_STATE", "STATE_SKIP", "STATE_FLOW", "ABUSE", "RACE", "PAY", "CONTRACT", "LLM", "GUARD", "OTHER"}
 
 
 def add_ai_candidate(c: dict, by: str = "") -> dict:

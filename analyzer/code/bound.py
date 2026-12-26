@@ -1,8 +1,10 @@
 """요청 값이 메서드 인자가 아니라 클래스의 필드로 들어오는 틀.
 
 Struts 2 는 액션 클래스의 setter 로, JAX-RS 는 @QueryParam 을 붙인 필드로, ASP.NET 은 [BindProperty] 를 붙인 속성으로 값을 채운 뒤 메서드를 부른다.
-메서드의 인자만 보면 이런 기능은 아무 값도 받지 않는 것처럼 보인다."""
+Livewire 는 브라우저가 컴포넌트의 public 속성을 고쳐 보낸다. 메서드의 인자만 보면 이런 기능은 아무 값도 받지 않는 것처럼 보인다."""
 from __future__ import annotations
+
+from .livewire import live_of
 
 _JAX = {"QueryParam": "query", "PathParam": "path", "FormParam": "form", "HeaderParam": "header", "CookieParam": "cookie", "MatrixParam": "path", "BeanParam": "form",
         "RestQuery": "query", "RestPath": "path", "RestForm": "form", "RestHeader": "header", "RestCookie": "cookie"}
@@ -30,6 +32,8 @@ class Bound:
         return None if got and got[2] == _POSTED and fn["name"].startswith("OnGet") else got
 
     def fields(self, fn: dict) -> dict:
+        if fn["lang"] == "php":
+            return {n: ("livewire", t, "브라우저가 고쳐 보낼 수 있는 public 속성", n) for n, t in live_of(self.g).open_in(fn).items()}
         key = (fn["repo"], fn["file"], fn.get("cls") or "")
         if key not in self._of:
             c = next(iter(self.g.resolver.own_class(fn)), None) if fn["lang"] in ("java", "kotlin", "csharp") else None
@@ -41,12 +45,12 @@ class Bound:
         got = {n: v for n in self.fields(fn) if (v := self.of(fn, n))}
         if not got:
             return {}
-        g, seen, todo, more = self.g, {fn["id"]}, [fn], []
+        g, seen, todo, more, php = self.g, {fn["id"]}, [fn], [], fn["lang"] == "php"
         while todo and len(seen) < 12:
             f = todo.pop()
             for e in g.fwd.get(f["id"], ()):
                 t = g.funcs.get(e["dst"])
-                if t and t["id"] not in seen and t.get("cls") == fn["cls"] and t["file"] == fn["file"] and not t["name"].startswith(("get", "set", "is")):
+                if t and t["id"] not in seen and (php and live_of(g).open_in(t) or t.get("cls") == fn["cls"] and t["file"] == fn["file"]) and not t["name"].startswith(("get", "set", "is")):
                     seen.add(t["id"])
                     todo.append(t)
                     more.append(t)
@@ -69,7 +73,7 @@ class Bound:
     def _live(self, fn: dict, name: str, puts: list) -> bool:
         """스스로 넣기 전에 읽는가 (order = dao.find(…) 뒤에 읽는 order 는 요청 값이 아니다)"""
         if not puts:
-            return _reads(self.g._fn_src(fn) or "", name)
+            return _reads(self.g._fn_src(fn) or "", "this->" + name if fn["lang"] == "php" else name)
         up, reads = name[:1].upper() + name[1:], []
         said = lambda ids: any(i in (name, "()get" + up, "()is" + up) or i.startswith((name + ".", "this." + name)) for i in ids or ())          # noqa: E731
         for k, lst in fn["assigns"].items():

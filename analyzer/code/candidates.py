@@ -10,13 +10,17 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from ..common import dumps_line, write_json
+from ..common import FAULTS, dumps_line, spared, write_json
+from .before import ON_ERROR
+from .carried import only_ours
 from .claims import logged
+from .extract import is_answer
 from .logic import SourceCache, _ev, _key, analyze_logic
+from .stores import MONEY, SPARE
 
 PRIO_BY_VERDICT = {"STORED": "P1", "CONFIG": "P3", "CLIENT_SIDE": "P2", "EXTERNAL": "P1", "FRONTEND_CALLED": "P1", "DIRECT_FILE": "P1", "EXPOSURE_UNKNOWN": "P1", "INTERNAL_ENTRY": "P2",
                    "NOT_ROUTED": "P2", "LIMIT": "P2", "NO_CALLER": "P3", "SANITIZED": "P3"}
-TYPE_LABEL = {"ABUSE": "남용 (횟수 제한 · 중복 처리)", "RACE": "경쟁 조건 / 트랜잭션", "INJECTION": "주입/위험 함수", "TEMPLATE": "템플릿 출력", "AUTHZ": "인증·인가", "MASS_ASSIGN": "필드 추가 요청",
+TYPE_LABEL = {"ABUSE": "남용 (횟수 제한 · 중복 처리)", "PAY": "결제·지갑 (금액 · 서명 · 중복 처리)", "CONTRACT": "스마트 컨트랙트", "LLM": "AI 챗봇·도구", "GUARD": "지나갈 수 있는 확인", "RACE": "경쟁 조건 / 트랜잭션", "INJECTION": "주입/위험 함수", "TEMPLATE": "템플릿 출력", "AUTHZ": "인증·인가", "MASS_ASSIGN": "필드 추가 요청",
               "CLIENT_STATE": "클라이언트 상태값", "STATE_SKIP": "단계 우회", "STATE_FLOW": "단계 흐름"}
 QUESTIONS = {
     "INJECTION": ["경로의 각 단계가 실제 호출 관계인가? (특히 confidence medium/low 엣지)",
@@ -27,83 +31,114 @@ QUESTIONS = {
 }
 
 
+_ANSWER_RUNS = frozenset(("CODE", "CMDI", "SQLI", "SSTI", "DESER", "SSRF", "PATH", "XSS"))
+
+
+def _outside(flow: str) -> list:
+    """'외부입력 a, b / 지역변수 c' → [a, b]"""
+    return [t.strip() for t in flow[len("외부입력"):].split(" / ")[0].split(",") if t.strip()] if flow.startswith("외부입력") else []
+
+
 def _injection_candidates(g, findings) -> list[dict]:
     out = []
     for fi, f in enumerate(findings):
-        s = f["sink"]
-        prio = PRIO_BY_VERDICT.get(f["verdict"], "P2")
-        if f["verdict"] == "SANITIZED":
-            continue        # 분석기가 안전 처리됨으로 결론 낸 sink — 검토 후보가 아니다 (findings.json 에는 남는다)
-        if f["verdict"] == "NO_CALLER" and s.get("sev") == "low":
-            continue        # 영향이 낮은 유형인데 도달하는 진입점도 없다 — 검토 후보가 아니다 (findings.json 에는 남는다)
-        if s.get("cat") == "LOG":
-            prio = "P3"     # 로그 위조 단독은 영향이 낮음(정보성). Log4Shell 은 JNDI 규칙으로 따로 잡는다
-        if s.get("local_proof"):
-            prio = "P2"     # 함수 안에서 확정된 결함(해제 후 사용·이중 해제): 값 추적은 없지만 설정 점검(P3)보다 위
-        if prio == "P3" and s.get("lib_fallback") and s.get("sev") in ("high", "critical") and f["verdict"] in ("CONFIG", "NO_CALLER"):
-            prio = "P2"     # 값 추적이 아니라 구조(형제 메서드와 다른 권한 검사 누락 등)를 근거로 한 탐지 — 진입점 도달 여부로 깎지 않는다
-        steps = []
-        for st in (f["paths"][0]["steps"] if f.get("paths") else []):
-            steps.append({k: st.get(k) for k in ("kind", "label", "repo", "file", "line", "reason", "flow", "confidence", "code")
-                          if st.get(k) not in (None, "")})
-        ev = [_ev("sink", s.get("detail", ""), s["repo"], s["file"], s["line"], s.get("code", ""))]
-        for st in steps:
-            if st.get("file"):
-                ev.append(_ev("path:" + st["kind"], (st.get("label") or "") + (f" — {st['reason']}" if st.get("reason") else ""),
-                              st.get("repo", ""), st["file"], st.get("line") or 0, st.get("code", "")))
-        out.append({
-            "key": _key("INJECTION", s["repo"], s["file"], f.get("fn_label", ""), s["cat"], (s.get("code") or "").strip()),
-            "type": "INJECTION", "cat": s["cat"], "priority": prio, "score": round(f.get("score", 0), 2),
-            "title": f"{s['cat']} — {f.get('fn_label', '')} ({f.get('verdict_label', f['verdict'])})",
-            "repo": s["repo"], "file": s["file"], "line": s["line"], "fid": s.get("fid") or f.get("fid", ""),
-            "fn": f.get("fn_label", ""), "finding_idx": fi,
-            "entry": None, "flags": [f"판정 {f['verdict']}", f"신뢰도 {f['confidence']}", f"경로 {f.get('path_count', 0)}개"] +
-            ([f"인증 {f['auth']}"] if f.get("auth") else []) + ([f"검증 거친 경로 {f['sanitized_paths']}개"] if f.get("sanitized_paths") else []),
-            "evidence": ev, "facts": {"verdict": f["verdict"], "confidence": f["confidence"], "rule": s.get("rule"),
-                                      "sev": s.get("sev"), "source_confirmed": f.get("source_confirmed"), "auth": f.get("auth"),
-                                      "structural": bool(s.get("lib_fallback")),
-                                      "path_count": f.get("path_count"), "path": steps},
-            "questions": QUESTIONS["INJECTION"], "request_template": "",
-        })
+        with spared("후보 만들기", f["sink"]):
+            s = f["sink"]
+            prio = PRIO_BY_VERDICT.get(f["verdict"], "P2")
+            if f["verdict"] == "SANITIZED":
+                continue        # 분석기가 안전 처리됨으로 결론 낸 sink — 검토 후보가 아니다 (findings.json 에는 남는다)
+            if f["verdict"] == "NO_CALLER" and s.get("sev") == "low":
+                continue        # 영향이 낮은 유형인데 도달하는 진입점도 없다 — 검토 후보가 아니다 (findings.json 에는 남는다)
+            if s.get("cat") == "LOG":
+                prio = "P3"     # 로그 위조 단독은 영향이 낮음(정보성). Log4Shell 은 JNDI 규칙으로 따로 잡는다
+            if s.get("local_proof"):
+                prio = "P2"     # 함수 안에서 확정된 결함(해제 후 사용·이중 해제): 값 추적은 없지만 설정 점검(P3)보다 위
+            if prio == "P3" and s.get("lib_fallback") and s.get("sev") in ("high", "critical") and f["verdict"] in ("CONFIG", "NO_CALLER"):
+                prio = "P2"     # 값 추적이 아니라 구조(형제 메서드와 다른 권한 검사 누락 등)를 근거로 한 탐지 — 진입점 도달 여부로 깎지 않는다
+            if s.get("path_only") and prio == "P1":
+                prio = "P2"     # 서버는 정해져 있고 그 안의 경로만 고른다
+            ahead = next((st for st in (f["paths"][0]["steps"] if f.get("paths") else ()) if st["kind"] == "before"), None)
+            thrown = bool(ahead and ahead["label"] == ON_ERROR and f.get("source_confirmed") and not any("외부입력" in (st.get("flow") or "") for st in f["paths"][0]["steps"]))
+            if ahead and prio == "P1" and (thrown or not f.get("source_confirmed")):
+                prio = "P2" if thrown else "P3"     # 틀이 부르는 함수가 돈다는 것만 알 뿐, 요청의 값이 들어온다고 확인하지 못했다
+            walk = f["paths"][0]["steps"] if f.get("paths") and not f.get("source_confirmed") else ()
+            ours = next((st["ours"] for st in walk if st.get("ours")), "") or only_ours(next((st["flow"] for st in reversed(walk) if st.get("flow")), ""))
+            if ours and prio in ("P1", "P2"):
+                prio = "P3" if s["cat"] == "XSS" else "P2"     # 요청에 실린 값이 아니라 서버가 채운 값이다 (carried.py). 화면에 내보내는 것은 가입할 때 적은 글이 남아 있을 때만 위험하다
+            half = next((st["half"] for st in (f["paths"][0]["steps"] if f.get("paths") else ()) if st.get("half")), None)
+            if half and prio in ("P1", "P2"):
+                prio = "P2" if s["file"].endswith((".cs", ".cshtml", ".vb", ".aspx", ".ashx")) else "P3"      # 닷넷은 윈도우 서버에서 도는 일이 흔하다
+            steps = []
+            for st in (f["paths"][0]["steps"] if f.get("paths") else []):
+                steps.append({k: st.get(k) for k in ("kind", "label", "repo", "file", "line", "reason", "flow", "confidence", "code", *(("detail", "hook", "eid") if st["kind"] == "before" else ()))
+                              if st.get(k) not in (None, "")})
+            answer = f.get("source_confirmed") and any(is_answer(x) for st in steps for x in _outside(st.get("flow") or ""))
+            if answer and prio == "P3" and f["verdict"] == "NO_CALLER" and s["cat"] in _ANSWER_RUNS:
+                prio = "P2"     # 부르는 화면을 못 찾았을 뿐, 바깥 값(모델의 답변)은 이 함수 안에서 들어온다
+            ev = [_ev("sink", s.get("detail", ""), s["repo"], s["file"], s["line"], s.get("code", ""))]
+            for st in steps:
+                if st.get("file"):
+                    ev.append(_ev("path:" + st["kind"], (st.get("label") or "") + (f" — {st['reason']}" if st.get("reason") else ""),
+                                  st.get("repo", ""), st["file"], st.get("line") or 0, st.get("code", "")))
+            out.append({
+                "key": _key("INJECTION", s["repo"], s["file"], f.get("fn_label", ""), s["cat"], (s.get("code") or "").strip()),
+                "type": "INJECTION", "cat": s["cat"], "priority": prio, "score": round(f.get("score", 0), 2),
+                "title": f"{s['cat']} — {f.get('fn_label', '')} ({f.get('verdict_label', f['verdict'])})",
+                "repo": s["repo"], "file": s["file"], "line": s["line"], "fid": s.get("fid") or f.get("fid", ""),
+                "fn": f.get("fn_label", ""), "finding_idx": fi,
+                "entry": None, "flags": [f"판정 {f['verdict']}", f"신뢰도 {f['confidence']}", f"경로 {f.get('path_count', 0)}개"] +
+                ([f"인증 {f['auth']}"] if f.get("auth") else []) + ([f"검증 거친 경로 {f['sanitized_paths']}개"] if f.get("sanitized_paths") else []) +
+                ([f"지금 부르는 곳은 시험 · 초기 데이터 파일뿐이고 고정값만 넘긴다 ({', '.join(f['only_from'])}): 서비스 코드가 부르기 시작하면 위험해진다"] if f.get("only_from") else []) +
+                ([f"빗금(`/`)만 막는다({half['line']}행 `{half['text'][:60]}`): 리눅스 서버라면 위 폴더로 나가지 못하고, 윈도우 서버라면 `..\\` 로 지나간다"] if half else []) +
+                ([f"보낸 값이 아니라 서버가 채운 `{ours[:60]}` 에서 온다: 가입 · 프로필 화면에서 정할 수 있는 글이면 위험하고, 번호나 서버가 만든 값이면 아니다"] if ours else []) +
+                (["값이 오류 객체에서 온다 — 오류 글에 보낸 값이 들어가는 경우(형 변환 실패 · 없는 이름)에만 위험하다"] if thrown else []) +
+                (["입력원이 AI 모델의 답변이다 — 대화 상대의 말이나 모델이 읽은 글(웹 쪽 · 메일 · 문서)이 답변을 조종할 수 있다 (프롬프트 인젝션)"] if answer else []),
+                "evidence": ev, "facts": {"verdict": f["verdict"], "confidence": f["confidence"], "rule": s.get("rule"),
+                                          "sev": s.get("sev"), "source_confirmed": f.get("source_confirmed"), "auth": f.get("auth"),
+                                          "structural": bool(s.get("lib_fallback")), **({"one_level": True} if s.get("one_level") else {}), **({"half": True} if half and prio == "P3" else {}), **({"ours": ours} if ours else {}),
+                                          "path_count": f.get("path_count"), "path": steps},
+                "questions": QUESTIONS["INJECTION"], "request_template": "",
+            })
     return out
 
 
 def _template_candidates(g) -> list[dict]:
     out = []
     for t in g.templates:
-        # Ruby/Go/C# 소스는 값 추적 엔진이 sanitizer·바인딩까지 보고 판정한다 → 줄 단위 Semgrep 템플릿의 같은 유형은 쓰지 않음
-        # (where("x LIKE ?", …) / Shellwords.escape 를 줄 정규식이 오탐하던 문제)
-        if t["file"].endswith((".rb", ".go", ".cs")) and t["rule"].startswith(("sg-", "rb-", "go-", "cs-")) and \
-                t["cat"] in ("SQLI", "CMDI", "PATH", "LFI", "SSRF", "XSS", "DESER", "REDIRECT", "CODE", "SSTI", "XXE", "NOSQLI"):
-            continue
-        prio = "P1" if "request" in t["rule"] or "param" in t["rule"] or t["cat"] == "SSTI" else "P2"
-        if t["rule"] == "jsp-scriptlet":
-            prio = "P3"
-        if t.get("prio"):
-            prio = t["prio"]              # 규칙이 정한 우선순위 (바이너리 요약 등)
-        extra = []
-        if t["cat"] in ("MASS_ASSIGN", "AUTHZ") and prio != "P3":
-            # 역할(관리자) 검사가 있는 진입점 안의 권한 필드 지정은 의도된 관리 기능 (POST /admin/users/:id/role + requireAdmin)
-            la = getattr(g, "_logic", None)
-            enc = [f for f in g.funcs_in_file(t["repo"], t["file"]) if f.get("kind") != "file"
-                   and f["line"] <= t["line"] <= (f.get("end_line") or f["line"])]
-            enc.sort(key=lambda f: (f.get("end_line") or f["line"]) - f["line"])
-            prof = (getattr(la, "_profiles", {}) or {}).get(enc[0]["id"]) if (la and enc) else None
-            # 관리자/스태프 역할 검사만 인정 (소유자 확인 뒤 403 거부는 역할 검사가 아님: crAPI 주문 수정)
-            admin_role = prof and any(r.get("kind") != "deny" and re.search(r"(?i)admin|staff|superuser|manager|operator",
-                                                                           (r.get("detail") or "") + " " + (r.get("code") or ""))
-                                      for r in prof["role"])
-            if admin_role:
+        with spared("후보 만들기", t):
+            # Ruby/Go/C# 소스는 값 추적 엔진이 sanitizer·바인딩까지 보고 판정한다 → 줄 단위 Semgrep 템플릿의 같은 유형은 쓰지 않음
+            # (where("x LIKE ?", …) / Shellwords.escape 를 줄 정규식이 오탐하던 문제)
+            if t["file"].endswith((".rb", ".go", ".cs")) and t["rule"].startswith(("sg-", "rb-", "go-", "cs-")) and \
+                    t["cat"] in ("SQLI", "CMDI", "PATH", "LFI", "SSRF", "XSS", "DESER", "REDIRECT", "CODE", "SSTI", "XXE", "NOSQLI"):
+                continue
+            prio = "P1" if "request" in t["rule"] or "param" in t["rule"] or t["cat"] == "SSTI" else "P2"
+            if t["rule"] == "jsp-scriptlet":
                 prio = "P3"
-                extra = ["역할/권한 검사가 있는 진입점 안 (의도된 관리 기능일 가능성)"]
-        out.append({
-            "key": _key("TEMPLATE", t["repo"], t["file"], t["rule"], t["code"].strip()),
-            "type": "TEMPLATE", "cat": t["cat"], "priority": prio, "score": 5 if prio == "P1" else 3 if prio == "P2" else 1,
-            "title": f"{t['cat']} — {t['desc']}", "repo": t["repo"], "file": t["file"], "line": t["line"], "fid": "",
-            "fn": t["file"].split("/")[-1], "entry": None, "flags": [t["desc"]] + extra,
-            "evidence": [_ev("template", t["desc"], t["repo"], t["file"], t["line"], t["code"])],
-            "facts": {"rule": t["rule"]}, "questions": QUESTIONS["TEMPLATE"], "request_template": "",
-        })
+            if t.get("prio"):
+                prio = t["prio"]              # 규칙이 정한 우선순위 (바이너리 요약 등)
+            extra = []
+            if t["cat"] in ("MASS_ASSIGN", "AUTHZ") and prio != "P3":
+                # 역할(관리자) 검사가 있는 진입점 안의 권한 필드 지정은 의도된 관리 기능 (POST /admin/users/:id/role + requireAdmin)
+                la = getattr(g, "_logic", None)
+                enc = [f for f in g.funcs_in_file(t["repo"], t["file"]) if f.get("kind") != "file"
+                       and f["line"] <= t["line"] <= (f.get("end_line") or f["line"])]
+                enc.sort(key=lambda f: (f.get("end_line") or f["line"]) - f["line"])
+                prof = (getattr(la, "_profiles", {}) or {}).get(enc[0]["id"]) if (la and enc) else None
+                # 관리자/스태프 역할 검사만 인정 (소유자 확인 뒤 403 거부는 역할 검사가 아님: crAPI 주문 수정)
+                admin_role = prof and any(r.get("kind") != "deny" and re.search(r"(?i)admin|staff|superuser|manager|operator",
+                                                                               (r.get("detail") or "") + " " + (r.get("code") or ""))
+                                          for r in prof["role"])
+                if admin_role:
+                    prio = "P3"
+                    extra = ["역할/권한 검사가 있는 진입점 안 (의도된 관리 기능일 가능성)"]
+            out.append({
+                "key": _key("TEMPLATE", t["repo"], t["file"], t["rule"], t["code"].strip()),
+                "type": "TEMPLATE", "cat": t["cat"], "priority": prio, "score": 5 if prio == "P1" else 3 if prio == "P2" else 1,
+                "title": f"{t['cat']} — {t['desc']}", "repo": t["repo"], "file": t["file"], "line": t["line"], "fid": "",
+                "fn": t["file"].split("/")[-1], "entry": None, "flags": [t["desc"]] + extra,
+                "evidence": [_ev("template", t["desc"], t["repo"], t["file"], t["line"], t["code"])],
+                "facts": {"rule": t["rule"]}, "questions": QUESTIONS["TEMPLATE"], "request_template": "",
+            })
     return out
 
 
@@ -114,21 +149,30 @@ def _attach_requests(g, cands):
     if la is None:
         return
     for c in cands:
-        if c["type"] != "INJECTION":
-            continue
-        ent = next((st for st in (c["facts"].get("path") or []) if st.get("kind") == "entry"), None)
-        efid = next((st.get("fid") for st in (c["facts"].get("path") or []) if st.get("kind") in ("entry",) and st.get("fid")), None)
-        if efid is None and ent is not None:
-            efid = next(iter(g.entries_by_label(ent.get("label") or "")), None)
-        p = profiles.get(efid)
-        if not p:
-            continue
-        c["entry"] = la._entry_info(efid, p)
-        c["facts"]["inputs"] = p["inputs"]
-        try:
-            c["request_template"] = la._request(efid, p, mode="plain")
-        except Exception:  # noqa: BLE001
-            pass
+        with spared("요청 원문 붙이기", c):
+            if c["type"] != "INJECTION":
+                continue
+            ent = next((st for st in (c["facts"].get("path") or []) if st.get("kind") == "entry"), None)
+            efid = next((st.get("fid") for st in (c["facts"].get("path") or []) if st.get("kind") in ("entry",) and st.get("fid")), None)
+            if efid is None and ent is not None:
+                efid = next(iter(g.entries_by_label(ent.get("label") or "")), None)
+            ahead = next((st for st in c["facts"].get("path") or [] if st["kind"] == "before" and st.get("hook") in g.funcs), None)          # 미들웨어 · 가드 안: 값은 그 함수가 읽는다
+            efid = ahead["eid"] if ahead else efid
+            p = profiles.get(efid)
+            if not p:
+                continue
+            if ahead:
+                named = {i["name"] for i in p["inputs"]}
+                verb, _, path = (ent or {}).get("label", "").partition(" ")          # 대표 주소가 아니라 그 함수가 도는 주소
+                p = {**p, "inputs": p["inputs"] + [i for i in la.inputs(ahead["hook"]) if i["name"] not in named], "entry": {**p["entry"], **({"method": verb, "path": path} if path else {})}}
+            c["entry"] = la._entry_info(efid, p)
+            if ahead:
+                c["entry"]["auth"], c["entry"]["others"] = c["facts"].get("auth") or c["entry"].get("auth"), []          # 처리 함수의 다른 주소에는 이 함수가 걸려 있지 않을 수 있다
+            c["facts"]["inputs"] = p["inputs"]
+            try:
+                c["request_template"] = la._request(efid, p, mode="plain")
+            except Exception:  # noqa: BLE001
+                pass
 
 
 # 값도 동작도 클라이언트가 고르지 않는 수명주기·DOM 이벤트 (stream.on('data'), process.on('SIGINT'), el.on('click'))
@@ -147,7 +191,7 @@ def _mcp_inventory_noise(c: dict) -> bool:
     if e.get("method") == "EVENT" and c.get("type") in ("AUTHZ", "RACE", "STATE_SKIP"):
         p = e.get("path") or ""
         return p.startswith("emit:") and p[5:] in _LIFECYCLE_EVENTS
-    if e.get("method") != "MCP":
+    if e.get("method") not in ("MCP", "TOOL"):
         return False
     if c.get("type") in ("STATE_SKIP", "MASS_ASSIGN", "RACE"):
         return True
@@ -188,10 +232,7 @@ _NATIVE_EXT = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".sh", 
 
 
 def _flow_sources(c: dict) -> list:
-    s = (((c.get("facts") or {}).get("path") or [{}])[0] or {}).get("flow") or ""
-    if not s.startswith("외부입력"):
-        return []
-    return [t.strip() for t in s[len("외부입력"):].split(" / ")[0].split(",") if t.strip()]
+    return _outside((((c.get("facts") or {}).get("path") or [{}])[0] or {}).get("flow") or "")
 
 
 def _local_source_only(c: dict) -> bool:
@@ -199,7 +240,7 @@ def _local_source_only(c: dict) -> bool:
     s = ((f.get("path") or [{}])[0] or {}).get("flow") or ""
     if not s.startswith("외부입력") or (c.get("file") or "").lower().endswith(_NATIVE_EXT):
         return False
-    srcs = [t.strip() for t in s[len("외부입력"):].split(" / ")[0].split(",") if t.strip()]
+    srcs = _outside(s)
     return bool(srcs) and all(t.startswith(_LOCAL_SRC) for t in srcs)
 
 
@@ -220,8 +261,8 @@ def _secret_statement(c: dict) -> bool:
 
 
 def _relative_update(g, c: dict) -> bool:
-    """쓰기 가운데 SQL 의 상대 갱신 (SET balance = balance - ?) 이 있다: 잔액·재고·횟수를 여러 문장으로 옮기는 코드라
-    트랜잭션 없이 중간에 실패하거나 겹치면 값이 어긋난다. '잠금이 안 보인다'뿐인 후보와 달리 근거가 있다."""
+    """쓰기 가운데 돈·수량의 SQL 상대 갱신 (SET balance = balance - ?) 이 있다: 여러 문장으로 옮기는 코드라
+    트랜잭션 없이 중간에 실패하면 값이 어긋난다. '잠금이 안 보인다'뿐인 후보와 달리 근거가 있다. 시도 횟수나 번호표를 하나씩 올리는 것은 아니다."""
     for e in c.get("evidence") or []:
         if e.get("kind") != "data-write" or not e.get("file"):
             continue
@@ -237,7 +278,7 @@ def _relative_update(g, c: dict) -> bool:
             parts = low.replace("`", "").replace('"', " ").split("=")
             for i in range(len(parts) - 1):
                 l, r = parts[i].split(), parts[i + 1].split()
-                if l and len(r) >= 2 and r[0].isidentifier() and l[-1].split(".")[-1] == r[0] and r[1][:1] in ("+", "-"):
+                if l and len(r) >= 2 and r[0].isidentifier() and l[-1].split(".")[-1] == r[0] and r[1][:1] in ("+", "-") and set(r[0].split("_")) & (MONEY | SPARE | {"amount"}):
                     return True
     return False
 
@@ -263,6 +304,16 @@ def _hashed_bundle(path) -> bool:
     return False
 
 
+# 받은 이름의 파일을 그대로 내려보내는 말. 폴더 밖으로 나가지 못해도 그 폴더의 아무 파일이나 받아 간다
+_SERVES = ("sendfile", "download", "servefile", "fileresponse", "readfile", "passthru", "attachment", "physicalfile", "staticfile", "sendfromdirectory")
+
+
+def _typed_only(f: dict) -> bool:
+    """입력원이 화면의 입력 칸뿐인가"""
+    said = [x.strip() for st in f.get("path") or () for x in (st.get("flow") or "").split(" / ") if x.strip().startswith("외부입력")]
+    return bool(said) and all(all(".getText" in y or y.strip().endswith(".text") for y in x[4:].split(", ")) for x in said)
+
+
 def _low_tier(c: dict, g=None) -> str:
     """검토 대기열에서 빼 candidates_low.json 으로 보낼 이유(없으면 빈 문자열). 지우는 게 아니라 뒤로 미룬다.
     세 검증 세트(163개 저장소)에서 후보만으로 채점했을 때 이 분류를 빼도 잃는 정답이 없었고, 후보는 30~40% 줄었다.
@@ -271,8 +322,10 @@ def _low_tier(c: dict, g=None) -> str:
     t, f = c.get("type"), c.get("facts") or {}
     if _test_code(c.get("file")):
         return "테스트 코드 안의 후보 — 제품에 실려 나가지 않고, 값은 테스트가 직접 넣는다"
+    if t == "MASS_ASSIGN" and not any("전달됨" in x or "엔티티" in x or "프론트는 안 보냄" in x or "whitelist" in x for x in c.get("flags") or ()):
+        return "요청 폼에 그런 필드가 있다는 것뿐 — 폼을 통째로 저장하는 곳이 보이지 않는다"
     if t == "RACE":
-        if g is not None and _relative_update(g, c):
+        if f.get("rule") or g is not None and _relative_update(g, c):          # 확인하는 줄과 바꾸는 줄을 짝지은 것 (races.py)
             return ""
         return "동시성 추정 (잠금이 안 보인다는 것 외에 근거 없음)"
     if t == "INJECTION":
@@ -290,9 +343,17 @@ def _low_tier(c: dict, g=None) -> str:
             if "weak-random" in (f.get("rule") or "") and _secret_statement(c):
                 return ""
             return "영향이 낮은 유형 (존재 확인·반복 횟수 등)"
+        if f.get("rule") == "android-prefs-tainted" and _typed_only(f):
+            return "화면에 직접 적은 값을 자기 앱의 설정에 저장한다 — 다른 앱이나 링크가 넣은 값이 아니다"
+        if f.get("half") and not any(w in "".join(e.get("code") or "" for e in c["evidence"][:1]).lower().replace("_", "") for w in _SERVES):
+            return "빗금(/)이나 ../ 를 막아 두어 리눅스 서버라면 위 폴더로 나가지 못한다 — 윈도우 서버에서만 ..\\ 로 지나간다"
+        if f.get("one_level"):
+            return "한 겹 대입 obj[key] = v — key 가 __proto__ 여도 그 객체 하나의 원형만 바뀌고 다른 객체로 번지지 않는다"
+        if c.get("cat") == "PROTO" and not f.get("source_confirmed") and g is not None and g.role(c["repo"], c.get("file") or "") == "frontend":
+            return "브라우저에서만 도는 화면 코드이고 키가 바깥에서 온다는 근거가 없다 — 바뀌어도 자기 화면의 객체뿐이다"
         if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG") and not mobile:
             return "설정 위생 점검 (약한 해시·쿠키 속성·로그 등, 값 추적 없음)"
-        if c.get("cat") == "NOSQLI" and _flow_sources(c) and all(t.startswith(("req.params", "request.params", "ctx.params"))
+        if c.get("cat") == "NOSQLI" and not (f.get("rule") or "").endswith("-querylang") and _flow_sources(c) and all(t.startswith(("req.params", "request.params", "ctx.params"))
                                                                  for t in _flow_sources(c)):
             return "입력원이 경로 매개변수뿐 — 라우터가 항상 문자열로 주므로 연산자 객체({$ne: …})를 넣을 수 없다"
         if not f.get("structural") and _local_source_only(c):
@@ -327,11 +388,34 @@ def _merge_same_function(cands: list[dict]) -> list[dict]:
             out.append(c)
             continue
         h.setdefault("also", []).extend([_also(c)] + (c.get("also") or []))
-    for h in head.values():
+    for h in out:
         if h.get("also"):
             ln = sorted({a["line"] for a in h["also"]} - {h["line"]})
-            h["flags"] = list(h.get("flags") or []) + [f"같은 함수에 같은 유형 {len(h['also'])}곳 더 ({', '.join(map(str, ln[:8]))}{' …' if len(ln) > 8 else ''}행)"]
+            what = "같은 함수에 같은 유형" if h["type"] == "INJECTION" else "이 파일에 똑같은 코드"
+            h["flags"] = list(h.get("flags") or []) + [f"{what} {len(h['also'])}곳 더 ({', '.join(map(str, ln[:8]))}{' …' if len(ln) > 8 else ''}행)"]
     return out
+
+
+_ONE_CALL = {("LLM", "unsafe"), ("GUARD", "fetch")}          # 한 번 판단하면 되는 것: 같은 설정을 켠 자리들
+
+
+def _merge_same_setting(cands: list[dict]) -> list[dict]:
+    """같은 설정을 여러 파일에서 켰고(모델 종류마다 trust_remote_code=True) 어느 주소에서 오는지 이어지지 않으면 판단은 저장소에 한 번이면 된다.
+    셋이 넘으면 맨 앞 하나만 남기고 나머지 자리는 그 후보에 적는다"""
+    by: dict = {}
+    for c in cands:
+        rule = (c.get("facts") or {}).get("rule")
+        if (c.get("type"), rule) in _ONE_CALL and not (c.get("entry") or {}).get("path"):
+            by.setdefault((c["repo"], rule, c["priority"], c["title"].rpartition(" — ")[2]), []).append(c)
+    gone = set()
+    for (h, *rest) in by.values():
+        if len(rest) < 2:
+            continue
+        gone |= {id(c) for c in rest}
+        h["also"] = [{**_also(c), "file": c["file"], "fn": c.get("fn") or ""} for c in rest]
+        h["flags"] = list(h.get("flags") or []) + [f"같은 것이 {len(rest)}곳 더 있다 — 함께 판단하면 된다: " + ", ".join(f"{c['file'].rpartition('/')[2]}:{c['line']}" for c in rest[:8]) + (" …" if len(rest) > 8 else "")]
+        h["evidence"] = list(h.get("evidence") or []) + [{**(c.get("evidence") or [{}])[0], "kind": "same", "detail": "같은 것이 있는 다른 곳", "repo": c["repo"], "file": c["file"], "line": c["line"]} for c in rest[:12]]
+    return [c for c in cands if id(c) not in gone]
 
 
 def _also(c: dict, same: bool = False) -> dict:
@@ -395,13 +479,17 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     told = getattr(g, "claim_lines", None) or ()              # 쿠키·헤더로 신원을 정하는 줄은 인가 후보가 요청 원문까지 갖춰 적었다
     cands = inj + [c for c in _template_candidates(g) if (c.get("facts") or {}).get("rule") != "trusted-identity-header" or (c["repo"], c["file"], c["line"]) not in told and
                    not logged(c["evidence"][0]["code"])] + logic
+    # 결제 · 웹훅의 '서명 확인을 건너뛴다' 후보가 같은 자리를 더 자세히(어느 주소가 풀리는지까지) 적었으면 일반 규칙의 것은 되풀이다
+    skips = {(c["repo"], c["file"], k) for c in logic if c["type"] == "PAY" and c["facts"].get("rule") == "skip" for k in (c["line"], c["fid"]) if k}
+    again = ("optional-signature-check", "unset-secret-skips-verify")
+    cands = [c for c in cands if (c.get("facts") or {}).get("rule") not in again and c["type"] != "GUARD" or not skips & {(c["repo"], c["file"], c["line"]), (c["repo"], c["file"], c.get("fid"))}]
     rank = {"P1": 0, "P2": 1, "P3": 2}
     seen, out = {}, []
     for c in sorted(cands, key=lambda c: (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])):
         if (h := seen.get(c["key"])) and c["type"] == "INJECTION" and _address(c) != _address(h):          # 코드 줄이 똑같은 다른 주소 (먼저 온 것은 열쇠를 그대로 둔다 — 전에 남긴 판정이 이어진다)
             c["key"] = _key(c["key"], *_address(c))
         if h := seen.get(c["key"]):
-            if c["type"] == "INJECTION" and c["line"] != h["line"]:          # 한 함수에 똑같은 코드가 또 있다: 줄 번호는 남긴다
+            if c["type"] in ("INJECTION", "TEMPLATE") and c["line"] != h["line"]:          # 똑같은 코드가 또 있다: 줄 번호는 남긴다
                 h.setdefault("also", []).append(_also(c, same=True))
             continue
         if _mcp_inventory_noise(c):
@@ -412,10 +500,12 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     # 검토 후보의 약 20% 였고, 세 검증 세트에서 정답에 닿은 것이 하나도 없었다. DAST 전수 점검(dast_targets_all.json)에는 계속 쓴다.
     g.authz_inventory = [c for c in out if _is_inventory(c)]
     out = [c for c in out if not _is_inventory(c)]
-    out = _merge_same_function(out)
+    out = _merge_same_setting(_merge_same_function(out))
     low = []
     for c in out:
-        why = _low_tier(c, g)
+        why = ""
+        with spared("참고 목록 가르기", c):
+            why = _low_tier(c, g)
         if why:
             c["tier"], c["tier_reason"] = "low", why
             low.append(c)
@@ -462,6 +552,10 @@ def blind_spots(g, findings) -> dict:
         if row.get("repo") in per_repo:
             per_repo[row["repo"]]["resolve_rate"] = row.get("rate")
     notes = []
+    faults = list(dict.fromkeys([*getattr(g, "faults", ()), *FAULTS]))
+    if faults:
+        notes.append({"repo": "", "level": "high", "msg": f"분석기가 코드를 읽다가 실패해 건너뛴 자리 {len(faults)}곳. 그 자리에는 후보가 없어도 안전하다는 뜻이 아니다"})
+        notes += [{"repo": x.rpartition(" — ")[2] if " — " in x else "", "level": "mid", "msg": x.rpartition(" — ")[0] or x} for x in faults[:30]]
     for repo, r in per_repo.items():
         if r["unsupported"] and not r["parsed_files"]:
             notes.append({"repo": repo, "level": "high", "msg": f"지원 안 되는 언어만 있음: {r['unsupported']} → 코드 분석 결과 없음"})
@@ -488,8 +582,8 @@ def blind_spots(g, findings) -> dict:
             per_repo[repo]["modules"] = len(mods)
     return {"repos": dict(sorted(per_repo.items())), "notes": notes, "modules": ms["modules"], "openapi": ms["openapi"],
             "http_unlinked": g.http_unlinked[:5000], "unmatched_routes": g.unmatched_routes[:2000],
-            "unresolved_sample": g.unresolved[:2000],
-            "summary": {"repos": len(per_repo), "unsupported_files": sum(sum(r["unsupported"].values()) for r in per_repo.values()),
+            "unresolved_sample": g.unresolved[:2000], "faults": faults[:300],
+            "summary": {"repos": len(per_repo), "faults": len(faults), "unsupported_files": sum(sum(r["unsupported"].values()) for r in per_repo.values()),
                         "skipped_files": sum(sum(r["skipped"].values()) for r in per_repo.values()),
                         "unresolved_calls": len(g.unresolved), "http_unlinked": len(g.http_unlinked),
                         "unmatched_routes": len(g.unmatched_routes),

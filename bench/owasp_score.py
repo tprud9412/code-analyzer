@@ -32,8 +32,12 @@ def expected(p):
 def ours(d):
     flagged = defaultdict(set)
     F = json.loads((Path(d) / "findings.json").read_text(encoding="utf-8"))
+    half = 0
     for f in F:
         if f["verdict"] in ("SANITIZED",):
+            continue
+        if any(st.get("half") for st in (f["paths"][0]["steps"] if f.get("paths") else ())):
+            half += 1                                        # 윈도우 서버에서만 지나가는 것: 도구가 보여 주는 목록에 넣지 않고 참고 목록으로 보낸다
             continue
         s = f["sink"]
         m = TID.search(s["file"])
@@ -44,6 +48,8 @@ def ours(d):
             c = next((v for rx, v in RULE_CAT if re.search(rx, s["rule"])), None)
         if c:
             flagged[m.group(0)].add(c)
+    if half:
+        print(f"(윈도우 서버에서만 되는 것 {half}건은 참고 목록에 있어 세지 않음)")
     return flagged
 
 

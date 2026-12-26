@@ -6,11 +6,14 @@ from __future__ import annotations
 
 # 이름을 문자열로 받아 값을 주는 메서드: param.get("orderNo"), params.fetch(:id), json.GetProperty("id")
 _BY_NAME = {"get", "getOrDefault", "getString", "getLong", "getInt", "getInteger", "getFirst", "getAsString", "getAsLong", "getAsInt", "getParameter", "getParameterValues", "getHeader", "getProperty", "opt", "optString",
+            "RequireString", "RequireInt", "RequireFloat", "RequireBool",                   # MCP 도구 (mcp-go)
             "optLong", "optInt", "path", "at", "fetch", "require", "dig", "input", "post", "query", "json", "string", "integer", "header", "cookie", "param", "queryParam", "queryParams", "formParam", "pathParam",
             "pathVariable", "getlist", "pop", "GetValue", "TryGetValue", "GetString", "GetInt32", "GetProperty", "Query", "DefaultQuery", "Param", "Params", "PostForm", "DefaultPostForm", "FormValue", "PostFormValue",
-            "PathValue", "GetHeader", "QueryParam", "Cookie", "Cookies", "Get", "GetInt", "GetInt64", "GetUint", "MustGet", "safeGet", "containsKey", "has", "valid", "getPost", "getGet", "getVar", "getPostGet", "getGetPost",
+            "PathValue", "ByName", "GetHeader", "QueryParam", "Cookie", "Cookies", "Get", "GetInt", "GetInt64", "GetUint", "MustGet", "safeGet", "containsKey", "has", "valid", "getPost", "getGet", "getVar", "getPostGet", "getGetPost",
             "getCookie", "getParam", "getHeaderLine", "get_header", "get_request_header", "get_post", "post_get", "server",
-            "getAttribute", "GetString", "Locals", "get_cookie", "get_argument", "get_query_argument", "get_body_argument"}
+            "getAttribute", "GetString", "Locals", "get_cookie", "get_argument", "get_query_argument", "get_body_argument",
+            "getData", "getQuery", "getPostValue", "getQueryValue", "getBodyParam", "getQueryParam", "getRequiredBodyParam", "getRequiredParam", "getRequiredQueryParam", "fromPost", "fromQuery", "fromRoute", "fromHeader", "_getParam", "params", "getFormAttribute",
+            "get_param", "get_param_as_int", "get_param_as_float", "get_param_as_bool", "get_param_as_list"}
 # 값을 바꾸지 않고 모양만 바꾸는 것
 _SAME = {"toString", "ToString", "trim", "strip", "Trim", "toLong", "toInt", "toLongOrNull", "toIntOrNull", "to_i", "to_s", "to_str", "longValue", "intValue", "orElseThrow", "orElse", "get", "dict",
          "model_dump", "copy", "toUpperCase", "toLowerCase", "lower", "upper", "first", "asText", "asLong", "asInt", "presence", "replace", "replaceAll", "replaceFirst", "Replace", "gsub", "Value", "value", "to_h", "to_unsafe_h", "permit", "squish", "valueOf", "int", "toObject"}
@@ -84,6 +87,71 @@ def _moved(got: list, by: int) -> list:
     return [(r, m, at + by) for r, m, at in got]
 
 
+# 부르기 자체가 요청을 읽는 것 → 요청의 무엇인가 (Nuxt/h3 · express-validator)
+_ASKS = {"readbody": "body", "readvalidatedbody": "body", "readrawbody": "body", "readformdata": "form", "readmultipartformdata": "form", "getquery": "query", "getvalidatedquery": "query", "getrouterparams": "params",
+         "matcheddata": "body"}
+
+
+def _spoken(name: str, text: str, j: int) -> tuple | None:
+    """request('id') (Laravel) · filter_input(INPUT_POST, 'id') · readBody(event) → (변수, [(속성, 읽은 방법)], 다음 자리)"""
+    low = name.lower()
+    if low in ("request", "input") or name == "I":           # Laravel 의 request('id') · ThinkPHP 의 input('post.id/d') 와 I('post.id')
+        lit, e = _literal(text, j + 1)
+        if not lit or text[e:].lstrip()[:1] not in (",", ")"):
+            return None
+        lit = lit if low == "request" else lit.split("/")[0].rpartition(".")[2]
+        return "request()", [(lit, "input") if lit else ("all", "()")], closing(text, j) + 1
+    if low in ("filter_input", "filter_input_array"):
+        end = closing(text, j)
+        box, _comma, rest = text[j + 1:end].partition(",")
+        lit = _literal(rest, 0)[0] if low == "filter_input" else ""
+        return ("_" + box.strip()[6:], [(lit, "[")] if lit else [], end + 1) if box.strip().startswith("INPUT_") else None
+    if low in _ASKS:
+        end = closing(text, j)
+        if text[j + 1:end].split(",")[0].strip().split(".")[0] in ("event", "e", "req", "request", "ctx", "context"):
+            return "request", [(_ASKS[low], ".")], end + 1
+    if low.startswith(("read", "get", "parse", "collect", "receive", "load")) and any(w in low for w in ("body", "json", "payload")):              # node:http 서버가 스스로 만든 readJsonBody(req)
+        end = closing(text, j)
+        if text[j + 1:end].split(",")[0].strip() in ("req", "request", "ctx.req", "context.req"):
+            return "request", [("body", ".")], end + 1
+    return None
+
+
+# 클래스 이름으로 읽는 것: Tools::getValue('id_order') (PrestaShop) · Request::input('id') (Laravel) · JRequest::getVar('id') (Joomla)
+_STATIC = {"Tools": ("getValue", "getAllValues"), "Request": ("input", "get", "query", "post", "json", "all", "only"), "Input": ("get", "input", "all", "only", "post", "query", "json"),
+           "JRequest": ("getVar", "getString", "getCmd", "getWord", "getInt")}
+
+
+def _static(name: str, text: str, j: int) -> tuple | None:
+    """→ _spoken 과 같다"""
+    k = _word(text, j + 2)
+    m = text[j + 2:k]
+    if text[k:k + 1] != "(":
+        return None
+    end = closing(text, k)
+    if name in ("Factory", "JFactory", "Mage", "Drupal") and m in ("getApplication", "app", "request") and end == k + 1:            # Factory::getApplication()->input->getInt('id') · \Drupal::request()->query->get('id')
+        return "request" if m == "request" else "this", [], end + 1
+    if m not in _STATIC.get(name, ()):
+        return None
+    lit, e = _literal(text, k + 1)
+    return "request()", [(lit, "input") if lit and text[e:].lstrip()[:1] in (",", ")") else ("all", "()")], end + 1
+
+
+# Go 의 라우터가 주소에서 꺼내 준 값: chi.URLParam(r, "id") · mux.Vars(r)["id"] · httprouter.ParamsFromContext(ctx).ByName("id")
+_PACKAGE = {"chi": ("URLParam", "URLParamFromCtx"), "mux": ("Vars",), "pat": ("Param",), "way": ("Param",), "flow": ("Param",), "bunrouter": ("ParamsFromContext",), "httprouter": ("ParamsFromContext",)}
+
+
+def _package(name: str, text: str, j: int) -> tuple | None:
+    """→ _spoken 과 같다"""
+    k = _word(text, j + 1)
+    if text[j + 1:k] not in _PACKAGE[name] or text[k:k + 1] != "(":
+        return None
+    end = closing(text, k)
+    head, comma, rest = text[k + 1:end].partition(",")
+    lit = _literal(rest.lstrip(), 0)[0] if comma else ""
+    return ("request", [(lit, "param") if lit else ("params", ".")], end + 1) if lit or not comma and head.strip() else None
+
+
 def chains(text: str, deep: int = 0) -> list:
     """→ [(변수, [(속성, 읽은 방법), …], 시작 자리)]. 읽은 방법: "." · "[" · 메서드 이름. 뒤에 다른 메서드가 붙어 값이 달라지면 마지막에 (이름, "()") 가 붙는다"""
     out, i, n = [], 0, len(text)
@@ -109,6 +177,8 @@ def chains(text: str, deep: int = 0) -> list:
         mem, k = [], j
         if text[j:j + 2] == "()":                            # cookies().get("role")
             name, k = name + "()", j + 2
+        elif text[j:j + 1] == "(" and (got := _spoken(name, text, j)) or text[j:j + 2] == "::" and (got := _static(name, text, j)) or text[j:j + 1] == "." and name in _PACKAGE and (got := _package(name, text, j)):
+            name, mem, k = got[0], list(got[1]), got[2]
         while k < n:
             while text[k:k + 2] == "!!" or text[k:k + 2] in ("?.", "?[", "!.", "![") or text.startswith("?->", k):
                 k += 2 if text[k:k + 2] == "!!" else 1
@@ -137,7 +207,7 @@ def chains(text: str, deep: int = 0) -> list:
                 mem.append((lit, m))
                 if deep < 3 and text[_p:end].strip(", "):    # app.post("/x", (req, res) => { … }), param.getOrDefault("a", req.getB())
                     out += _moved(chains(text[_p:end], deep + 1), _p)
-            elif m[:3] == "get" and m[3:4].isupper() and not text[e + 1:end].strip():
+            elif m[:3] == "get" and m[3:4].isupper() and not text[e + 1:end].strip() and m not in ("getContent", "getPayload"):
                 mem.append((m[3].lower() + m[4:], "."))
             elif not text[e + 1:end].strip():
                 if m not in _SAME:
@@ -183,19 +253,27 @@ _WHERE = {"_get": "get", "_post": "post", "_request": "request", "_cookie": "coo
           "form": "form", "formdata": "form", "formvalue": "form", "postformvalue": "form", "postform": "form", "defaultpostform": "form", "formparam": "form", "formparameters": "form", "receiveparameters": "form",
           "headers": "header", "header": "header", "getheader": "header", "cookies": "cookie", "cookie": "cookie", "body": "body", "getparameter": "query/form", "parameters": "query/form",
           "all": "body", "validate": "body", "validated": "body", "only": "body", "except": "body", "safe": "body", "readfromjsonasync": "body", "receive": "body", "inputstream": "body", "reader": "body",
-          "param": "path", "params": "path", "pathvalue": "path", "pathparam": "path", "pathvariable": "path", "routevalues": "path", "pathparameters": "path",
+          "query_params": "query", "path_params": "path", "param": "path", "params": "path", "pathvalue": "path", "pathparam": "path", "pathvariable": "path", "routevalues": "path", "pathparameters": "path",
           "querystringparameters": "query", "multivaluequerystringparameters": "query", "multivalueheaders": "header", "httpheaders": "header", "requestheaders": "header", "getallheaders": "header",
           "apache_request_headers": "header", "getheaderline": "header", "get_header": "header", "get_request_header": "header", "getcookie": "cookie", "getparam": "query/form", "getpost": "form", "getget": "query",
-          "getvar": "query/form", "getpostget": "query/form", "getgetpost": "query/form", "get_post": "query/form", "post_get": "query/form", "parsedbody": "body", "cookieparams": "cookie",
+          "getvar": "query/form", "getpostget": "query/form", "getgetpost": "query/form", "get_post": "query/form", "post_get": "query/form", "parsedbody": "body", "getcontent": "body", "getpayload": "body", "toarray": "body", "payload": "body", "text": "body", "receivetext": "body", "readformasync": "form", "parsebody": "body", "json_body": "body", "media": "body", "get_media": "body", "forms": "form", "bodyasclass": "body", "bodyasbytes": "body", "cookieparams": "cookie",
+          "getdata": "body", "getquery": "query", "getpostvalue": "form", "getqueryvalue": "query", "frompost": "form", "fromquery": "query", "fromroute": "path", "fromheader": "header", "getbodyparam": "body",
+          "getqueryparam": "query", "getrequiredbodyparam": "body", "getrequiredparam": "query/form", "getrequiredqueryparam": "query", "bodyparams": "body", "_getparam": "query/form", "get_param": "query/form", "get_param_as_int": "query", "get_param_as_float": "query", "get_param_as_bool": "query",
+          "get_param_as_list": "query", "get_params": "query/form", "get_json_params": "body", "get_body_params": "body", "get_query_params": "query", "get_url_params": "path", "get_body": "body", "getjson": "body",
+          "getrawinput": "body", "json_body": "body", "raw_body": "body", "uri_params": "path", "media": "body", "get_media": "body", "bodyasjson": "body", "bodyasstring": "body", "requestbody": "body",
+          "getformattribute": "form", "getarray": "body", "bodytomono": "body", "bodytoflux": "body", "awaitbody": "body", "awaitbodyornull": "body",
           "get_cookie": "cookie", "get_argument": "query/form", "get_query_argument": "query", "get_body_argument": "form", "meta": "meta", "environ": "meta", "env": "meta", "_server": "meta", "server": "meta"}
-_ROOTS = {"java": ("request", "req", "httpServletRequest", "httpRequest", "ctx", "headers", "httpHeaders", "requestHeaders"), "python": ("request", "event"),
+_ROOTS = {"java": ("request", "req", "httpServletRequest", "httpRequest", "ctx", "routingContext", "rc", "headers", "httpHeaders", "requestHeaders"), "python": ("request", "event"),
           "php": ("_GET", "_POST", "_REQUEST", "_COOKIE", "_SERVER", "request", "req", "request()", "getallheaders()", "apache_request_headers()"),
           "go": ("c", "ctx", "context", "r", "req", "request", "gc", "ec"), "csharp": ("Request", "HttpContext", "context", "httpContext", "req", "request"), "ruby": ("params", "cookies", "request", "env"),
           "kotlin": ("request", "req", "call", "ctx", "context", "httpServletRequest", "httpRequest", "serverRequest", "headers", "httpHeaders", "requestHeaders"),
           "js": ("req", "request", "ctx", "c", "context", "cookies()", "headers()", "searchParams", "url", "event")}
-_HINT = {k: (*{w.lower().rstrip("()") for w in v}, *{"python": ("self.kwargs", "self.get_"), "php": ("$this->input",)}.get(k, ())) for k, v in _ROOTS.items()}
+_HINT = {k: (*{w.lower().rstrip("()") for w in v}, *{"python": ("self.kwargs", "self.get_", "form.", "req."), "php": ("$this->input", "tools::", "->params", "getparam", "input", " i(", "(i("), "js": ("call.request",)}.get(k, ())) for k, v in _ROOTS.items()}
 # 요청을 들고 있는 것: self.request, exchange.getRequest(), filterContext.HttpContext.Request, Yii::$app->request
-_HELD = ("request", "req", "httprequest", "httpservletrequest", "serverrequest")
+_HELD = ("request", "req", "httprequest", "httpservletrequest", "serverrequest", "current_request", "_request")
+_FALCON = ("media", "params", "get_media", "bounded_stream", "cookies")
+_PHP_BOX = {"post": "form", "get": "query", "request": "query/form", "cookie": "cookie", "files": "form", "query": "query", "data": "body"}          # OpenCart 의 $this->request->post['x'] · CakePHP 2 의 ->data['x']
+_PHP_GET = {"getint": "query/form", "getstring": "query/form", "getcmd": "query/form", "getword": "query/form", "getfloat": "query/form", "getuint": "query/form", "getraw": "query/form", "gethtml": "query/form"}
 _EVENT = ("headers", "body", "querystringparameters", "pathparameters", "multivalueheaders", "multivaluequerystringparameters")
 
 
@@ -206,6 +284,18 @@ def family(lang: str) -> str:
 def asked(root: str, mem: list, lang: str, header_get: bool = False) -> tuple:
     """요청에서 이름으로 읽은 값인가 → ([이름, 안쪽 이름 …], 어디에서). 요청을 통째로 가리키면 ([], 어디에서), 요청이 아니면 ([], "")"""
     held = False
+    if lang == "python" and mem and (root == "req" and (mem[0][1].startswith("get_param") or mem[0][0] in _FALCON)):                  # Falcon. 이름이 req 인 것은 밖으로 보내는 요청일 때가 많아 그 틀의 메서드만 본다
+        root = "request"
+    if lang == "python" and root.lower().endswith("form") and len(mem) == 2 and mem[1] == ("data", ".") and mem[0][1] == ".":           # Flask-WTF 의 form.amount.data
+        return [mem[0][0]], "form"
+    if lang == "js" and root == "call" and mem and mem[0] == ("request", "."):                       # gRPC 처리 함수의 call.request.amount
+        return [m for m, v in mem[1:] if v != "()"], "body"
+    if lang == "go" and len(mem) > 2 and mem[0] == ("Ctx", ".") and mem[1] == ("Input", "."):              # beego 의 this.Ctx.Input.Query("id")
+        root, mem = "request", mem[2:]
+    if lang == "php" and root == "this" and mem and (mem[0][1] in ("params", "_getParam") or mem[0] == ("params", "()") and len(mem) > 1):     # Laminas 의 $this->params()->fromPost('id') · $this->params('id')
+        root, mem = "request", mem[mem[0] == ("params", "()"):]
+    if lang == "go" and mem and mem[0][1] == "ByName":       # func(w, r, ps httprouter.Params): ps.ByName("id")
+        return [mem[0][0]], "path"
     if root not in (_ROOTS.get(lang) or ()):
         at = next((i for i, (m, via) in enumerate(mem[:3]) if via in (".", "[") and m.lower() in _HELD and (lang != "js" or root in ("this", "self") or i) or
                    i == 0 and root == "this" and (lang == "js" and m == "ctx" or lang == "php" and m == "input")), None)
@@ -226,9 +316,11 @@ def asked(root: str, mem: list, lang: str, header_get: bool = False) -> tuple:
         return names[len(names) == 1 and mem[0][1] == "require":], "query/form"
     where = _WHERE.get(root.lower().rstrip("()"), "")
     for i, (m, via) in enumerate(mem):
+        if m.lower() == "payload" and lang == "js" and root != "request":              # hapi 는 request.payload. req.payload 는 로그인 토큰을 푼 것일 때가 많다
+            return [], ""
         rest = [x for x, v in mem[i + 1:] if v != "()"]
         w = "" if via in (".", "[", "()") or where else {"get": "query/form", "post": "form"}.get(via) if lang == "php" else _WHERE.get(via.lower())
-        w = w or not where and lang == "php" and _WHERE.get(via.lower())
+        w = w or not where and lang == "php" and (_WHERE.get(via.lower()) or _PHP_GET.get(via.lower()))
         if "meta" in (w, where) and via not in (".", "()"):  # request.META["HTTP_X_ROLE"], $_SERVER["HTTP_X_ROLE"]: 나머지는 서버가 채운다
             return ([m], "header") if m.startswith("HTTP_") else ([], "")
         if w:                                                # c.Query("no"): 읽는 메서드가 곧 자리다
@@ -241,11 +333,17 @@ def asked(root: str, mem: list, lang: str, header_get: bool = False) -> tuple:
         if via in (".", "()") and not where:
             if m.lower() in ("signedcookies", "session", "user", "state", "auth"):
                 return [], ""
+            if m == "post" and via == "()" and lang in ("python", "php"):                          # aiohttp 의 await request.post() · Yii 의 $app->request->post(). 자바스크립트의 request.post(url) 은 밖으로 보내는 요청이다
+                where = "form"
+                continue
+            if lang == "php" and via == "." and m in _PHP_BOX and mem[i + 1:i + 2] and mem[i + 1][1] in ("[", ".", *_PHP_GET, "get", "getArray"):
+                where = _PHP_BOX[m]
+                continue
             where = {"GET": "query", "POST": "form"}.get(m) or _WHERE.get(m.lower()) or where
             if not where and lang == "php" and root in ("request", "req") and via == ".":          # $request->order_id
                 return [m] + rest, "query/form"
             continue
-        if via == "()":
+        if via == "()" or where == "body" and lang in ("ruby", "python") and via == "." and m in ("read", "string", "rewind", "decode", "stream"):          # request.body.read
             continue
         if via == "valid" and not where:                     # Hono: c.req.valid("json").id
             where = _WHERE.get(m) or "body"

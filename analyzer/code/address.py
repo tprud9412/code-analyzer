@@ -251,7 +251,7 @@ def read(here: Here, text: str, fam: str, reply: bool = False) -> Route | None:
         return Route((MANY if text.endswith(".href") else "") + here.path)
     if fam == "python" and text.endswith((".url_name", ".view_name")) and ("resolver_match" in text or "resolve(" in text):         # resolve(request.path_info).url_name
         return Route((MANY if text.endswith(".view_name") else "") + here.end)
-    if fam == "php" and here.end and (text.endswith("currentRouteName") or text.endswith("getName") and "route" in text.lower()):              # Route::currentRouteName() · $request->route()->getName()
+    if fam == "php" and (text.endswith("currentRouteName") or text.endswith("getName") and "route" in text.lower()) and here.end:              # Route::currentRouteName() · $request->route()->getName()
         return Route(here.end)
     if "[" in text or "(" in text:                           # open[req.path] 은 주소로 찾은 것이지 주소가 아니다
         return None
@@ -289,13 +289,17 @@ def _seen(here: Here, path: str, fam: str, last: str, up: str, segs: list, reply
 
 
 def named(here: Here, last: str, up: str, segs: list, fam: str) -> Route | None:
-    """처리 함수 · 클래스의 이름을 읽는 자리"""
-    name, cls = here.name, here.cls
+    """처리 함수 · 클래스의 이름을 읽는 자리. here 는 꼭 볼 때만 읽는다: 읽지 않고 나온 답은 다른 주소에서도 쓴다 (passes._once)"""
     if last == "endpoint":
-        return Route(here.end) if here.end and segs[0] == "request" else None
+        return Route(here.end) if segs[0] == "request" and here.end else None
     if last == "__name__":
-        return Route(name) if up in ("view_func", "view", "func", "endpoint") and name else None
-    if fam not in ("ruby", "php") or not name:
+        return Route(here.name) if up in ("view_func", "view", "func", "endpoint") and here.name else None
+    act = last in ("action", "action_name", "actionname", "actionmethodname", "fetch_method") or last == "method" and up == "router" or last == "id" and up == "action"
+    if fam not in ("ruby", "php") or not (act or last in ("controller", "controller_name", "controllername", "fetch_class") or last == "class" and up == "router" or last == "id" and up == "controller") or \
+            not (len(segs) == 1 and fam == "ruby" or up in ("params", "request", "router", "action", "param", "controller", "dispatcher")):
+        return None
+    name, cls = here.name, here.cls
+    if not name:
         return None
     for w in ("action_", "action"):                          # actionLogin · action_login → login
         if name.startswith(w) and len(name) > len(w) and (w[-1] == "_" or name[len(w)].isupper()):
@@ -304,11 +308,7 @@ def named(here: Here, last: str, up: str, segs: list, fam: str) -> Route | None:
     cls = cls.split("\\")[-1].removesuffix("Controller").removeprefix("Controller_") or cls
     if fam == "ruby":
         cls = "".join("_" + c.lower() if c.isupper() and i and not cls[i - 1].isupper() else c.lower() for i, c in enumerate(cls.split("::")[-1]))
-    if last in ("action", "action_name", "actionname", "actionmethodname", "fetch_method") or last == "method" and up == "router" or last == "id" and up == "action":
-        return Route(name) if len(segs) == 1 and fam == "ruby" or up in ("params", "request", "router", "action", "param", "controller", "dispatcher") else None
-    if last in ("controller", "controller_name", "controllername", "fetch_class") or last == "class" and up == "router" or last == "id" and up == "controller":
-        return Route(cls) if cls and (len(segs) == 1 and fam == "ruby" or up in ("params", "request", "router", "controller", "param", "dispatcher")) else None
-    return None
+    return Route(name) if act else Route(cls) if cls and up != "action" else None
 
 
 # ------------------------------------------------------------ 부르기

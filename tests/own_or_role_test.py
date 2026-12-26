@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.stdout.reconfigure(encoding="utf-8")
 from analyzer.code.abuse import answer_line
-from analyzer.code.logic import only_role
+from analyzer.code.keys import attached
+from analyzer.code.logic import _doc_lines, _error_page, only_role, pre_login, principal_at
 
 POM = "<project><dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>\n"
 SRC = {
@@ -95,6 +96,39 @@ class OkView(APIView):
         return Response({})
 """},
 }
+# 도구 설명글과 오류 글에 적힌 'authentication' 은 로그인한 사람을 쓰는 것이 아니다. 앞의 검사가 요청에 실어 둔 사람은 맞다
+SRC["words"] = {"package.json": '{"name":"w","dependencies":{"express":"4","jsonwebtoken":"9","mongoose":"8"}}', "src/app.js": """const express = require('express');
+const jwt = require('jsonwebtoken');
+const Note = require('./note');
+const app = express();
+function login(req, res, next) {
+  try { req.decoded = jwt.verify(req.headers.authorization, process.env.SECRET); next(); }
+  catch (e) { res.status(401).json({ error: 'Authentication failed' }); }
+}
+app.delete('/bad/notes/:id', login, async (req, res) => {
+  try {
+    await Note.findByIdAndDelete(req.params.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Authentication failed for principal' }); }
+});
+app.delete('/ok/notes/:id', login, async (req, res) => {
+  const note = await Note.findById(req.params.id);
+  if (note.owner !== req.decoded.user) return res.status(403).end();
+  await note.deleteOne();
+  res.json({ ok: true });
+});
+app.listen(3000);
+""", "src/note.js": """const mongoose = require('mongoose');
+module.exports = mongoose.model('Note', new mongoose.Schema({ owner: String, text: String }));
+"""}
+WHO = [("raise ValueError('Authentication failed')", False), ('log.info("no principal given")', False), ("x = 1  # principal of the caller", False), ("String n = principal.getName();", True),
+       ("const u = `${principal.id}`;", True), ("name = authentication.getName()", True), ("owner = request.user.id", True)]
+HELD = [("req.decoded.user", "js", True), ("req.auth.userId", "js", True), ("req.session.username", "js", True), ("req.jwtPayload.sub", "js", True), ("req.body.user", "js", False),
+        ("req.headers.authorization", "js", False), ("req.query.userId", "js", False)]
+BEFORE = [("/graphql#Mutation.login", True), ("/graphql#Mutation.deleteNote", False), ("/api/auth/login", True), ("/kakaoLogin", True), ("/login-history", False), ("/member/find-id", True), ("/orders/check", False)]
+ERRORS = [("/error/401.php", True), ("/_internal/error/404-not-found.html", True), ("/orders/42", False), ("/orders/{id}", False), ("/v1/500won", False), ("/coupon/1234", False), ("/coupon/4000", False), ("/500", True)]
+DOCS = [(["def f(a,", "      b):", '    """authentication', "    principal", '    """', "    return a"], (2, 5)), (["@tool", "def f(a): ", "    'one line'", "    return a"], (2, 3)), (["def f(a):", "    return 'x'"], (0, 0)),
+        (["async def f():", "    # note", '    r"""one"""', "    pass"], (2, 3))]
 ROLE_ONLY = [("if user.role != User.ROLE_CHOICES.MECH:", {"user"}, True), ("if request.user.is_staff:", (), True), ("if (currentUser.getAuthorities().contains(ADMIN)) {", (), True), ("if ($request->user()->role !== 'doctor') abort(403);", (), True),
              ("if (order.getUserId() != user.getId()) {", {"user"}, False), ("if (user.role !== 'admin' && order.userId !== user.id) {", {"user"}, False), ("if (!user.isAdmin() && !order.isOwnedBy(user)) {", {"user"}, False),
              ("if order.user != user:", {"user"}, False), ("if (user.getEmail().equals(order.getEmail())) {", {"user"}, False), ("if (total > 3) {", {"user"}, False)]
@@ -107,6 +141,11 @@ ANSWER = [("if (smsCode.equals(saved)) {", "java", True), ("if (authcode != save
 def main() -> int:
     bad = [f"역할만 보는 줄 {'이다' if want else '이 아니다'}: {s}" for s, mine, want in ROLE_ONLY if only_role(s, set(mine)) != want]
     bad += [f"인증값을 견주는 줄 {'이다' if want else '이 아니다'}: {s}" for s, lang, want in ANSWER if answer_line(s, lang) != want]
+    bad += [f"로그인한 사람을 {'가리킨다' if want else '가리키지 않는다'}: {s}" for s, want in WHO if bool(principal_at(s)) != want]
+    bad += [f"앞의 검사가 실어 둔 사람 {'이다' if want else '이 아니다'}: {s}" for s, fam, want in HELD if attached(s, fam) != want]
+    bad += [f"로그인 전에 쓰는 주소 {'다' if want else '가 아니다'}: {s}" for s, want in BEFORE if pre_login(s) != want]
+    bad += [f"오류 화면 {'이다' if want else '이 아니다'}: {s}" for s, want in ERRORS if bool(_error_page(s)) != want]
+    bad += [f"설명글 자리 {want}: {_doc_lines(ls)} {ls}" for ls, want in DOCS if _doc_lines(ls) != want]
     td = tmpdir.make("ca_role_")
     for name, files in SRC.items():
         for rel, text in files.items():
@@ -118,7 +157,7 @@ def main() -> int:
         print(r.stdout[-1500:], r.stderr[-1500:])
         return 1
     rows = {c["entry"]["path"].strip("/"): c for f in ("candidates.json", "authz_inventory.json") for c in json.loads((td / "o" / f).read_text(encoding="utf-8")) if c.get("type") == "AUTHZ"}
-    want = {"bad/mail.jsp", "bad/reports/{id}", "ok/reports/{id}", "bad/reports/<int:report_id>", "ok/reports/<int:report_id>"}
+    want = {"bad/mail.jsp", "bad/reports/{id}", "ok/reports/{id}", "bad/reports/<int:report_id>", "ok/reports/<int:report_id>", "bad/notes/:id", "ok/notes/:id"}
     if set(rows) != want:
         bad.append(f"주소가 다르다: {sorted(rows)}")
     for path, c in rows.items():
@@ -126,7 +165,7 @@ def main() -> int:
         if path.startswith("bad/") != ("소유자 비교는 보이지 않음" in said or "IDOR 후보" in said):
             bad.append(f"{c['repo']} {path} {c['priority']} {c['score']}: {said[:200]}")
     print("\n".join(bad))
-    print(f"역할·로그인만 보는 것과 본인 확인: {len(rows) + len(ROLE_ONLY) + len(ANSWER)}개 가운데 틀린 것 {len(bad)}")
+    print(f"역할·로그인만 보는 것과 본인 확인: {len(rows) + sum(map(len, (ROLE_ONLY, ANSWER, WHO, HELD, BEFORE, ERRORS, DOCS)))}개 가운데 틀린 것 {len(bad)}")
     return bool(bad)
 
 

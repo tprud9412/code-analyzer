@@ -104,7 +104,7 @@ public class BoatController : ControllerBase {
     },
 }
 # IN 진입점까지 이어진다 · OUT 부르는 곳이 없다
-WANT = {"arrow": {"Program.cs:2": "IN", "Program.cs:3": "IN", "Program.cs:8": "OUT", "a.js:3": "IN", "a.js:4": "IN", "J.java:1": "OUT", "K.kt:1": "OUT", "K.kt:2": "OUT", "K.kt:3": "OUT", "p.php:2": "IN"}, "fld": {"BookController.java:6": "IN", "BookController.java:8": "IN"}, "csx": {"Ext.cs:4": "IN"}}
+WANT = {"arrow": {"Program.cs:2": "IN", "Program.cs:3": "IN", "Program.cs:8": "OUT", "a.js:3": "IN", "a.js:4": "IN", "J.java:1": "OUT", "K.kt:1": "OUT", "K.kt:2": "OUT", "K.kt:3": "OUT", "p.php:2": "IN", "p.php:3": "IN"}, "fld": {"BookController.java:6": "IN", "BookController.java:8": "IN"}, "csx": {"Ext.cs:4": "IN"}}
 
 
 def main() -> int:
@@ -116,7 +116,8 @@ def main() -> int:
         r = subprocess.run([sys.executable, "-W", "ignore", str(HERE.parent / "cli.py"), "analyze", str(td / name / "src"), "--out", str(td / name / "out"), "--workers", "1"], cwd=str(HERE.parent),
                            capture_output=True, text=True, encoding="utf-8", errors="replace", env={**os.environ, "CA_NO_HISTORY": "1", "PYTHONIOENCODING": "utf-8"})
         try:
-            got = {f"{c['file'].rsplit('/', 1)[-1]}:{c['line']}": c for c in json.loads((td / name / "out" / "candidates.json").read_text(encoding="utf-8")) if c["type"] == "INJECTION"}
+            got = {f"{c['file'].rsplit('/', 1)[-1]}:{at['line']}": c for c in json.loads((td / name / "out" / "candidates.json").read_text(encoding="utf-8")) if c["type"] == "INJECTION"
+                   for at in (c, *(c.get("also") or ()))}            # 한 자리에 묶인 줄(also)도 찾은 것이다
         except OSError:
             print("분석 실패\n" + (r.stdout + r.stderr)[-2000:])
             return 1

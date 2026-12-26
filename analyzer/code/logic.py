@@ -15,7 +15,7 @@ import re
 from collections import defaultdict, deque
 from pathlib import Path
 
-from ..common import CHANGING, main_verb, read_source
+from ..common import CHANGING, FAULTS, main_verb, read_source, spared
 from . import sinks as S
 from .abuse import words_of as _words_of
 from .benign import not_state_change
@@ -24,7 +24,10 @@ from .claims import Claims, told
 from .consts import Names
 from .graph import in_process
 from .passes import _LIGHT, _LIGHT_ON
+from .refs import Refs
 from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike, kind
+from .livewire import FRAME as LIVE, live_of
+from .places import given, OWN
 from .reqread import chains, family, mask, named, pulled, shut, wire_header
 
 # ----------------------------------------------------------------------------- 패턴
@@ -39,10 +42,10 @@ ROLE_RE = re.compile(
     r"->authorize\(|abort_unless|abort_if|permission_required|user_passes_test|staff_member_required|IsAdminUser|"
     r"\bis_staff\b|\bis_superuser\b|ROLE_[A-Z_]+|@Roles\(|RolesGuard|PermissionsGuard|PermissionGuard|"
     r"accessControl|hasAccess|checkAccess|check_access|isOwner|is_owner|checkOwner|verifyOwner|assertOwner|"
-    r"ownerCheck|authorizeRequest|policy\(|Policy::|@Permission\b|@CheckPermission|@AdminOnly|adminOnly|admin_required|"
+    r"ownerCheck|authorizeRequest|\bpolicy\(|(?:check|enforce|verify|assert|require)_?policy\(|Policy::|@Permission\b|@CheckPermission|@AdminOnly|adminOnly|admin_required|"
     r"check\w*Permissions?\b|check\w*Access\b|\w+_permission\.require|\w+Permission\.require|PermissionMixin|"
     r"PermissionRequiredMixin|UserPassesTestMixin|has_\w*perm\w*\(|user_can_\w+\(|\bcan_\w+\(|isPermitted|is_permitted|"
-    r"isAllowed|is_allowed|access_ensure_\w+|access_has_\w+|denyAccessUnlessGranted|@IsGranted|@Security\(|"
+    r"(?<!d)is_?allowed|access_ensure_\w+|access_has_\w+|denyAccessUnlessGranted|@IsGranted|@Security\(|"
     r"authorizeResource|->authorizeForUser|Gate::(allows|denies|authorize)|checkAnyPermission|checkAllPermissions|"
     r"assertCan\w*|ensureCan\w*|ensure_\w*(access|perm|owner)\w*|require_\w*(perm|role|admin|owner)\w*|"
     r"permissionService\.|PermissionUtils\.|permissionValidator|shouldHide\w*ToCurrentUser|checkUserAccess|"
@@ -82,7 +85,7 @@ def _sql_owner_scope(st: str, pvars: set) -> bool:
             break
     if not hit:
         return False
-    if PRINCIPAL_RE.search(st):
+    if principal_at(st):
         return True
     if not pvars:
         return False
@@ -172,6 +175,38 @@ PRINCIPAL_RE = re.compile(
     r"\$this->user\b|@CurrentUser|ctx\.user\b|context\.user\b|info\.context\.user|"
     # C# 컨트롤러 기반 클래스의 로그인 사용자 속성: CurrentEmployeeId / CurrentUserId / CurrentAccount
     r"\bCurrent(Employee|User|Member|Account|Customer|Tenant|Staff|Org\w*)\w*\b|\bcurrent_(employee|member|account|customer|tenant)\w*)")
+
+
+def _written(st: str, at: int) -> bool:
+    """줄의 이 자리가 따옴표 안이나 줄 끝 설명인가. 글 안에 끼운 값 ${user.id} · {user.id} 는 코드다"""
+    q, i = "", 0
+    while i < at:
+        ch = st[i]
+        if q:
+            if ch == "\\":
+                i += 1
+            elif ch == q:
+                q = ""
+            elif ch == "{":
+                end = st.find("}", i)
+                if end < 0 or end > at:
+                    return end < 0
+                i = end
+        elif ch in "\"'`":
+            q = ch
+        elif ch == "/" and st[i + 1:i + 2] == "/" or ch == "#" and st[i - 1:i] in (" ", "\t"):
+            return True
+        i += 1
+    return bool(q)
+
+
+def principal_at(st: str):
+    """로그인한 사용자를 가리키는 자리. 'Authentication failed' 처럼 안내 글에 적힌 낱말은 아니다"""
+    if "authInfo" in st and (st == "authInfo" or any(w in st for w in (".authInfo", "authInfo.", "authInfo?."))):          # MCP 도구: extra.authInfo?.clientId
+        return True
+    return next((m for m in PRINCIPAL_RE.finditer(st) if m.group(0).lower() not in ("principal", "authentication") or not _written(st, m.start())), None)
+
+
 OWNER_CMP_RE = re.compile(r"(?i)(owner|user|member|account|writer|author|creator|tenant|uid|employee|customer|staff|patient|"
                           r"student|org)\w*\s*(==|!=|===|!==|"
                           r"\.equals\(|\.eq\(|\bis\b)|\.equals\([^)]*(owner|user|member|uid)|(owner|user|member)_?id\b")
@@ -215,6 +250,13 @@ def _prio(score: int) -> str:
     return "P1" if score >= 10 else "P2" if score >= 7 else "P3"
 
 
+def _hook_root(path: str) -> str:
+    """/api/v1/webhooks/{id}/edit → /api/v1/webhooks"""
+    segs = path.lower().rstrip("/").split("/")
+    at = next((i for i, s in enumerate(segs) if "hook" in s), len(segs))
+    return "/".join(segs[:at + 1])
+
+
 def same_cause(cands: list, many: int = 5) -> None:
     """검사 하나가 돌지 않아 여러 주소가 한꺼번에 열렸으면(메서드 보안이 통째로 꺼짐 …) 점수가 높은 몇 곳만 앞에 두고, 나머지는 같은 까닭이라고 적어 뒤로 보낸다"""
     by = defaultdict(list)
@@ -254,8 +296,21 @@ _STEP = frozenset(("", "auth", "proc", "process", "check", "action", "submit", "
 _ASKS = frozenset(("check", "verify", "confirm", "validate", "send", "resend", "request", "issue"))
 
 
+_LOGIN_OF = frozenset(("user", "member", "admin", "customer", "account", "staff", "seller", "partner", "app", "web", "mobile", "social", "sns", "oauth", "sso", "kakao", "naver", "google", "apple", "facebook", "github", "easy", "simple", "auto",
+                       "pin", "otp", "qr", "bio", "fido", "do", "try", "process", "handle"))
+
+
+def _error_page(path: str) -> bool:
+    """오류를 보여 주는 화면인가: /error/401.php, /_internal/error/404-not-found.html"""
+    name = path.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+    return len(name) > 2 and name[:3].isdigit() and name[0] in "45" and not name[3:4].isalnum()
+
+
 def pre_login(path: str) -> bool:
     """로그인하기 전에 쓰는 주소인가: 로그인·가입, 아이디·비밀번호 찾기, 중복 확인, 인증번호, 토큰의 공개 키"""
+    for mark in ("#Query.", "#Mutation.", " (mutation ", " (query "):                 # GraphQL 은 주소가 하나라 연산 이름으로 본다
+        if mark in path:
+            path = "/" + path.split(mark, 1)[1].rstrip(")")
     segs = [x for x in path.split("?")[0].split("/") if x]
     if not segs or _name_words(segs[-1])[-1:] and _name_words(segs[-1])[-1] in ("history", "histories", "log", "logs", "list", "record", "records", "stat", "stats", "statistics", "count", "report", "search"):
         return False                                         # /login-history 는 로그인한 사람(관리자)이 보는 것이다
@@ -273,6 +328,8 @@ def pre_login(path: str) -> bool:
     for head in ("join", "login", "signin", "signup", "register"):
         if j.startswith(head) and j[len(head):] in _STEP and (head != "join" or j != "join" or prev in ("", "member", "user", "account", "auth", "customer")):
             return True
+    if w and w[-1] in ("login", "signin", "signup") and all(x in _LOGIN_OF for x in w[:-1]):
+        return True                                          # userLogin, adminLogin, kakaoLogin
     return prev == "auth" and j in ("verify", "token", "check", "validate") or prev in ("login", "signin", "signup", "register") and j in _STEP
 
 
@@ -317,7 +374,7 @@ def _infra_state_action(detail: str, code: str) -> bool:
     name = detail.rsplit(": ", 1)[-1]
     name = name[:-2] if name.endswith("()") else name
     low = name.lower()
-    if low in _INFRA_ACT_NAMES or low.startswith("rejectif"):
+    if low in _INFRA_ACT_NAMES or low.startswith("rejectif") or low.startswith("mark") and low.rstrip("!s").endswith(("read", "unread", "seen", "viewed", "opened")):          # markAsRead(): 알림을 읽은 표시
         return True
     if low.startswith("verify") and any(w in low for w in _INFRA_VERIFY):
         return True
@@ -365,7 +422,8 @@ NOT_INPUT_TYPES = {"HttpServletRequest", "HttpServletResponse", "HttpSession", "
                    "db", "Session", "AsyncSession"}
 INJECTED_ANNOS = {"AuthenticationPrincipal", "CurrentUser", "LoginUser", "AuthUser", "CurrentSecurityContext",
                   "Autowired", "Inject", "Value", "RequestAttribute", "SessionAttribute", "Context", "Suspended", "Auth"}
-INPUT_ANNOS = {"RequestParam": "query/form", "PathVariable": "path", "RequestBody": "body", "RequestHeader": "header",
+_OWN_BEEGO = re.compile(r"\.(?:GetString|GetStrings|GetInt|GetInt64|GetInt32|GetUint64|GetFloat|GetBool|Param|Query)\(\"(:?\w+)\"")
+INPUT_ANNOS = {"MapRequestPayload": "body", "MapQueryString": "query", "MapQueryParameter": "query", "RequestParam": "query/form", "PathVariable": "path", "RequestBody": "body", "RequestHeader": "header",
                "CookieValue": "cookie", "ModelAttribute": "form", "RequestPart": "multipart", "MatrixVariable": "path",
                "Param": "path", "Query": "query", "Body": "body", "Headers": "header", "UploadedFile": "multipart",
                "UploadedFiles": "multipart", "Req": "request",
@@ -375,8 +433,10 @@ INPUT_ANNOS = {"RequestParam": "query/form", "PathVariable": "path", "RequestBod
                "QueryParam": "query", "PathParam": "path", "FormParam": "form", "HeaderParam": "header", "CookieParam": "cookie", "MatrixParam": "path", "BeanParam": "form",
                "RestQuery": "query", "RestPath": "path", "RestForm": "form", "RestHeader": "header", "RestCookie": "cookie", "QueryValue": "query", "Header": "header", "Part": "multipart",
                # ASP.NET Core 바인딩
-               "FromBody": "body", "FromForm": "form", "FromQuery": "query", "FromRoute": "path", "FromHeader": "header"}
-BIND_ANNOS = {"RequestBody", "ModelAttribute", "Body", "RequestPart", "FromBody", "FromForm", "BeanParam"}
+               "FromBody": "body", "FromForm": "form", "FromQuery": "query", "FromRoute": "path", "FromHeader": "header",
+               # NestJS 게이트웨이 · 마이크로서비스, Spring 메시지
+               "MessageBody": "body", "Payload": "body", "DestinationVariable": "path"}
+BIND_ANNOS = {"RequestBody", "ModelAttribute", "Body", "RequestPart", "FromBody", "FromForm", "BeanParam", "MapRequestPayload", "MapQueryString", "MessageBody", "Payload"}
 DTO_IGNORE_ANNOS = {"JsonIgnore", "JsonBackReference", "Transient", "JsonIgnoreProperties"}
 SIMPLE_TYPES = {"String", "Integer", "int", "Long", "long", "Boolean", "boolean", "Double", "double", "Float", "float",
                 "BigDecimal", "BigInteger", "Short", "short", "Byte", "byte", "Character", "char", "UUID", "Date",
@@ -410,6 +470,10 @@ WHOLE_BODY_RE = re.compile(r"^\s*(?:\.\.\.)?\s*(req\.body|request\.body|ctx\.req
                            r"\$request->input\(\)|\$request->post\(\)|\$_POST|\$_REQUEST|request\.json|request\.data|"
                            r"request\.POST|request\.get_json\(\)|\*\*request\.json|\*\*request\.data|"
                            r"\$request->validated\(\)|\$request->except\([^)]*\)|\$this->input->post\(\))\s*$")
+# 요청 본문의 조각 가운데 객체일 만한 이름 · 받은 객체를 그대로 저장하는 부르기
+_LUMP = frozenset(("user", "users", "data", "profile", "payload", "params", "input", "values", "attributes", "attrs", "updates", "update", "changes", "fields", "item", "order", "product", "settings", "account", "member", "customer",
+                   "info", "details", "record", "document", "doc", "entity", "model", "object", "obj", "form", "patch", "options", "props", "properties"))
+_ORM_WRITE = frozenset(("create", "update", "insert", "insertOne", "insertMany", "updateOne", "updateMany", "replaceOne", "findByIdAndUpdate", "findOneAndUpdate", "findOneAndReplace", "bulkCreate", "upsert", "build", "assign", "merge", "save", "set", "patch"))
 SESSION_WRITE_RES = [re.compile(r"setAttribute\(\s*\"([\w.\-]+)\""), re.compile(r"\$_SESSION\[\s*['\"]([\w.\-]+)['\"]\s*\]\s*="),
                      re.compile(r"\bsession\.(\w+)\s*=[^=]"), re.compile(r"\bsession\[\s*['\"]([\w.\-]+)['\"]\s*\]\s*=[^=]"),
                      re.compile(r"session\(\)->put\(\s*['\"]([\w.\-]+)"), re.compile(r"Session::put\(\s*['\"]([\w.\-]+)"),
@@ -437,7 +501,7 @@ _COUNTER_WORDS = {"balance", "stock", "quantity", "qty", "point", "points", "rem
 
 def _counter_hit(line: str) -> bool:
     """한정 자원 단어가 '단어'로 들어 있는지 (camelCase·snake_case 분해: appointment 의 point 는 아님)"""
-    words = {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", line)}
+    words = {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", line.replace("rowCount", "").replace("row_count", ""))}
     return bool(words & _COUNTER_WORDS)
 
 
@@ -471,9 +535,44 @@ def _norm_field(s: str) -> str:
     return re.sub(r"[_\-]", "", s or "").lower()
 
 
+def _doc_lines(ls: list) -> tuple:
+    """파이썬 함수 맨 앞의 설명글이 차지하는 줄 (처음, 끝 다음). 설명글에 적힌 낱말은 코드가 하는 일이 아니다"""
+    at, depth, k = None, 0, 0
+    while k < len(ls) and k < 120:
+        s = ls[k].strip()
+        if at is None:                                       # 꾸미개 다음의 def 줄부터 이름과 인자가 끝나는 줄까지
+            if s.startswith(("def ", "async def ")):
+                at = k
+        if at is not None:
+            code = s.split(" #", 1)[0].rstrip()
+            depth += sum(code.count(x) for x in "([{") - sum(code.count(x) for x in ")]}")
+            if depth <= 0:
+                if not code.endswith(":"):
+                    return 0, 0
+                break
+        k += 1
+    k += 1
+    while k < len(ls) and (not ls[k].strip() or ls[k].lstrip().startswith("#")):
+        k += 1
+    if at is None or k >= len(ls):
+        return 0, 0
+    s = ls[k].strip().lstrip("rRuUbB")
+    q = next((x for x in ('"""', "'''", '"', "'") if s.startswith(x)), "")
+    if not q:
+        return 0, 0
+    if len(q) == 1:
+        return (k, k + 1) if s.endswith(q) and len(s) > 1 else (0, 0)
+    if q in s[3:]:
+        return k, k + 1
+    for n in range(k + 1, len(ls)):
+        if q in ls[n]:
+            return k, n + 1
+    return 0, 0
+
+
 class SourceCache:
     def __init__(self, root: Path):
-        self.root, self.cache = root, {}
+        self.root, self.cache, self.docs = root, {}, {}
 
     def lines(self, repo: str, file: str) -> list[str]:
         k = (repo, file)
@@ -491,6 +590,12 @@ class SourceCache:
         s, e = max(1, fn["line"]), min(len(ls), fn.get("end_line") or fn["line"])
         if fn.get("kind") == "file":
             e = min(e, s + 3000)
+        elif fn.get("lang") == "python":
+            k = (fn["repo"], fn["file"], s, e)
+            if k not in self.docs:
+                self.docs[k] = _doc_lines(ls[s - 1:e])
+            a, b = self.docs[k]
+            return [(i, "" if a <= i - s < b else ls[i - 1]) for i in range(s, e + 1)]
         return [(i, ls[i - 1]) for i in range(s, e + 1)]
 
     def inside(self, fn: dict) -> list[tuple[int, str]]:
@@ -517,11 +622,45 @@ class SourceCache:
         return [(no, l[at:].removeprefix(">") if at > 0 else "")] + got[1:]
 
 
+# 부품으로 넣어 주는 인자(보내는 값이 아니다)와, 저장소의 자료형이 아닌 흔한 값 하나짜리 형
+_PY_GIVEN = frozenset(("Context", "RunContext", "RunContextWrapper", "ToolContext", "ToolRuntime", "BackgroundTasks"))
+_PY_PLAIN = frozenset(("datetime", "date", "time", "timedelta", "Decimal", "EmailStr", "HttpUrl", "AnyUrl", "AnyHttpUrl", "Path", "bytes", "UploadFile", "Any", "Enum", "Literal",
+                       "PositiveInt", "NonNegativeInt", "StrictStr", "StrictInt", "StrictBool", "SecretStr", "None"))
+_PY_ENUM = frozenset(("Enum", "IntEnum", "StrEnum", "str", "int"))
+
+
+def _py_core(t: str) -> tuple:
+    """파이썬 형 표시를 벗긴다: Optional[str] · str | None · Annotated[int, Query()] · list[Item] → (속에 든 형, 여럿인가)"""
+    t, many = t.strip().strip("\"'"), False
+    for _ in range(6):
+        head, _, rest = t.partition("[")
+        name = head.rsplit(".", 1)[-1].strip()
+        if rest and "|" not in head:
+            if name == "Literal":
+                return "str", many
+            if name not in ("Optional", "Annotated", "Union", "Required", "NotRequired", "List", "list", "Set", "set", "FrozenSet", "Sequence", "Iterable", "Tuple", "tuple"):
+                return t, many
+            many = many or name not in ("Optional", "Annotated", "Union", "Required", "NotRequired")
+            d, cut, inner = 0, [], rest[:rest.rfind("]")] if "]" in rest else rest
+            for i, ch in enumerate(inner):
+                d += (ch in "[(") - (ch in "])")
+                if ch == "," and not d:
+                    cut.append(i)
+            parts = [inner[a:b].strip() for a, b in zip([0, *(i + 1 for i in cut)], [*cut, len(inner)])]
+            t = next((x for x in parts if x not in ("None", "")), "") if name == "Union" else parts[0]
+        elif "|" in t:
+            t = next((x.strip() for x in t.split("|") if x.strip() not in ("None", "")), "")
+        else:
+            break
+        t = t.strip("\"' ")
+    return t, many
+
+
 def only_role(st: str, mine: set = frozenset()) -> bool:
     """로그인한 사람의 역할만 보는 줄인가: user.role != MECH, request.user.is_staff. 누구의 것인지는 보지 않는다"""
     seen = False
     for root, mem, _i in chains(st):
-        if not (_bare(root) in mine or PRINCIPAL_RE.search(".".join([root, *(m for m, _v in mem)]))):
+        if not (_bare(root) in mine or principal_at(".".join([root, *(m for m, _v in mem)]))):
             continue
         if next((k for m, _v in reversed(mem) if (k := kind(m))), "") != "role":
             return False
@@ -531,7 +670,7 @@ def only_role(st: str, mine: set = frozenset()) -> bool:
 
 # ----------------------------------------------------------------------------- 본체
 class LogicAnalyzer:
-    def __init__(self, g):
+    def __init__(self, g, learn: bool = True):
         self.g = g
         self.src = SourceCache(g.root)
         self.call_idx = {id(c): i for i, c in enumerate(g.calls)}
@@ -543,12 +682,14 @@ class LogicAnalyzer:
             for c in lst:
                 for m in c["methods"]:
                     self.cls_by_fid[m] = c
+        self.req_notes: dict = {}           # (진입점, 요청 원문) → 요청에 덧붙일 설명
         self._reach_cache = {}
         self._scan_cache = {}
         self._data_cache = {}
         self._work = {}
-        self.names, self.keys, self.claims = Names(g), Keys(self, PRINCIPAL_RE.search), Claims(self)
-        self.learned = self._learn_checks()
+        self.names, self.keys, self.claims, self.refs = Names(g), Keys(self, principal_at), Claims(self), Refs(self)
+        self.literal_cmp = _LiteralCmp.search
+        self.learned = self._learn_checks() if learn else {}          # 저장소를 다 읽는 일이라, 진입점 몇 개만 볼 때는 건너뛴다
 
     def _learn_checks(self) -> dict:
         """프로젝트 고유 인가 검사 함수 학습 (MACE/FixMeUp 계열):
@@ -598,6 +739,17 @@ class LogicAnalyzer:
         fn = self.g.funcs.get(fid) or {}
         return (fn.get("cls") + "." if fn.get("cls") else "") + fn.get("name", fid)
 
+    def who(self, fid: str, eid: str | None = None) -> str:
+        """후보 열쇠에 쓰는 이름. 이름 없는 콜백(app.post('/x', (req, res) => …))은 한 파일 안에서 이름이 모두 같다:
+        주소를 붙이지 않으면 열쇠가 같아져 파일마다 하나만 남고 나머지가 버려진다. 주소도 없으면 함수를 적은 줄의 글을 붙인다"""
+        lab = self.label(fid)
+        if "<" not in lab or lab.endswith("<file>"):
+            return lab
+        if e := self.g.entries.get(fid) or self.g.entries.get(eid):
+            return f"{lab} {e.get('method')} {e.get('path')}"
+        fn = self.g.funcs.get(fid) or {}
+        return f"{lab} {''.join(self.src.lines(fn['repo'], fn['file'])[fn['line'] - 1:fn['line']]).strip()[:120]}" if fn else lab
+
     def reach(self, fid: str) -> list[tuple[str, int, list]]:
         """진입점에서 호출 엣지로 도달하는 함수 (fid, 깊이, 경로 엣지). 서비스 간 HTTP/이벤트는 제외."""
         if fid in self._reach_cache:
@@ -646,9 +798,10 @@ class LogicAnalyzer:
         deps = _dep_text(fn)
         if deps and (ROLE_RE.search(deps) or re.search(r"(?i)(admin|staff|superuser|role|perm\w*|scope)", deps)):
             r["role"].append(_ev("dependency", "의존성 역할 검사: " + deps[:120], fn["repo"], fn["file"], fn["line"], deps[:200]))
+        sock = self.keys.socket_of(fn)
         mine = self.keys.given(fn, bag=False)                # 받기만 하고 본문에서 쓰지 않으면 본인 것인지 보지 않는 것이다
         pvars, prev = set(), ""      # 로그인 사용자에서 꺼낸 지역 변수 / 직전 문장
-        theirs = {n for n in told(fn) if PRINCIPAL_RE.search(n)}                              # 이름만 loginUser 인 요청 값
+        theirs = {n for n in told(fn) if principal_at(n)}                              # 이름만 loginUser 인 요청 값
         fam, sent = family(fn.get("lang") or ""), {_bare(p) for p in fn.get("params") or [] if self.g._class(fn["repo"], str((fn.get("param_types") or {}).get(p) or "").split("<")[0].split(".")[-1])}
         for no, line in self.src.inside(fn):
             st = mask(line.strip(), theirs)
@@ -672,7 +825,7 @@ class LogicAnalyzer:
                     not _ERR_HELPER_RE.search(fn["name"]) and not self._config_deny(fn, no):
                 # sendHttpError / handleError / errorResponse 같은 공통 오류 응답 함수의 403 은 권한 검사가 아님 (uptime-kuma)
                 r["role"].append(_ev("deny", "권한 거부(403/권한 예외) 분기", fn["repo"], fn["file"], no, st))
-            if (PRINCIPAL_RE.search(st) or attached(st, fam, sent) or mine and any(x in mine for x, _m, _i in chains(st))) and not st.lower().startswith(_LOGS):
+            if (principal_at(st) or attached(st, fam, sent) or self.keys.seated(st, sock) or mine and any(x in mine for x, _m, _i in chains(st))) and not st.lower().startswith(_LOGS):
                 r["principal"].append(_ev("code", "로그인 사용자 값 사용", fn["repo"], fn["file"], no, st))
                 # 로그인 사용자 값으로 조회 범위를 제한: filter_by(id=pid, clinic_id=current_user.clinic_id) / where owner_id = ?
                 if re.search(r"\b(filter_by|filter|where|find_by|findOne|findFirst|find|get|objects\.get|get_object_or_404|"
@@ -724,7 +877,7 @@ class LogicAnalyzer:
                 # db.Where("id = ? AND owner_id = ?", c.Param("id"), uid)
                 r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (SQL 조건)", fn["repo"], fn["file"], no, st))
             am = re.match(r"^\$?(\w+)\s*:?=(?!=)", st)                    # Go 의 짧은 선언(uid := …) 포함
-            if am and PRINCIPAL_RE.search(st.split("=", 1)[1]):
+            if am and (principal_at(rest := st.split("=", 1)[1]) or attached(rest, fam, sent) or self.keys.seated(rest, sock) or mine and any(x in mine for x, _m, _i in chains(rest))):
                 pvars.add(am.group(1))
             prev = st
             if STATE_CHECK_RE.search(st) and re.search(r"\b(if|unless|switch|case|when|assert|require|abort|throw|raise)\b|\?", st):
@@ -954,7 +1107,7 @@ class LogicAnalyzer:
             for c in cases:
                 for s in c["lines"]:
                     if self._has_check_call(s):
-                        for v in set(re.findall(r"\$?\b([a-z_]\w*_id|id)\b", s)):
+                        for v in dict.fromkeys(re.findall(r"\$?\b([a-z_]\w*_id|id)\b", s)):
                             cnt[v] += 1
             if not cnt:
                 continue
@@ -1202,11 +1355,14 @@ class LogicAnalyzer:
             out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
                         # 엔티티 타입에 바인딩된 경로 변수({customer} → Customer $customer)도 객체 식별자
                         "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name))) or _pk_use(name) or
-                                    (where == "path" and bool(re.match(r"^[A-Z]\w*$", typ or "")) and typ not in SIMPLE_TYPES))
+                                    (where in ("path", LIVE) and bool(re.match(r"^[A-Z]\w*$", typ or "")) and typ not in SIMPLE_TYPES))
                         and not whole, "whole": whole,
                         "state_like": bool(CLIENT_STATE_NAME_RE.match(name)), **({"under": under} if under and whole else {})})
-        pvars = set(re.findall(r"\{(\w+)(?::[^}]*)?\}|:(\w+)|<(?:\w+:)?(\w+)>", e.get("path", "")))
+        tool = e.get("framework") in ("mcp", "llm-tool")          # 도구의 '주소' mcp:tool:get_by_id 는 이름이지 경로 변수가 아니다
+        pvars = set() if tool else set(re.findall(r"\{(\w+)(?::[^}]*)?\}|:(\w+)|<(?:\w+:)?(\w+)>", e.get("path", "")))
         pvars = {x for t in pvars for x in t if x}
+        for nm, no, typ in self._tool_args(fn) if tool else ():
+            add(nm, "tool", f"도구 인자 {nm}", no, typ=typ)
         for i, p in enumerate(fn.get("params", [])):
             pn = p.lstrip("$*&").split("=")[0].strip()
             annos = set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else [])
@@ -1219,9 +1375,9 @@ class LogicAnalyzer:
                     add(pn, how, f"{ptype} {pn} (특성 없음: {'요청 본문' if how == 'body' else '쿼리'}으로 바인딩)", typ=ptype, whole=how == "body")
                 continue
             if fn["lang"] not in ("java", "kotlin") and not (annos & set(INPUT_ANNOS)) and (
-                    pn in NOT_INPUT_TYPES or pn in ("req", "res", "request", "response", "ctx", "next", "reply")):
+                    pn in NOT_INPUT_TYPES or pn in ("req", "res", "resp", "request", "response", "ctx", "next", "reply")):
                 continue
-            if "Depends(" in dv:
+            if "Depends(" in dv or fn["lang"] == "python" and ("Depends(" in ptype or "Security(" in ptype):          # user: Annotated[User, Depends(get_user)]
                 continue
             hit = [a for a in annos if a in INPUT_ANNOS]
             if hit:
@@ -1231,13 +1387,27 @@ class LogicAnalyzer:
                     typ=ptype, whole=ptype not in SIMPLE_TYPES)
             elif fn["lang"] in ("java", "kotlin") and e.get("framework") == "jax-rs" and ptype and not annos:
                 add(pn, "body", f"{ptype} {pn} (어노테이션 없음: 요청 본문)", typ=ptype, whole=ptype not in SIMPLE_TYPES)
-            elif fn["lang"] == "python" and e:
-                add(pn, "path" if pn in pvars else ("body" if ptype and ptype not in SIMPLE_TYPES else "query"),
-                    f"{pn}: {ptype or '?'}", typ=ptype, whole=bool(ptype) and ptype not in SIMPLE_TYPES)
+            elif fn["lang"] == "python" and e and e.get("framework") not in OWN:
+                core, many = _py_core(ptype)
+                if core.split("[")[0].rsplit(".", 1)[-1] in _PY_GIVEN:
+                    continue
+                own = ptype and core not in SIMPLE_TYPES and core.rsplit(".", 1)[-1] not in _PY_PLAIN and \
+                    not ((c := g._class(fn["repo"], core)) and any(b.rsplit(".", 1)[-1] in _PY_ENUM for b in c["bases"]))
+                add(pn, "path" if pn in pvars else ("body" if own or many else "query"), f"{pn}: {ptype or '?'}", typ=ptype if many else core, whole=bool(own))
             elif pn in pvars:
                 add(pn, "path", f"경로 변수 {pn}", typ=ptype)
             elif fn["lang"] == "kotlin" and e.get("framework") == "spring" and not annos:                    # 숫자·문자열은 형이 비어 있다
                 add(pn, "query/form", f"{pn} (어노테이션 없음: 요청 파라미터로 바인딩)")
+        for n, all_, typ in given(fn, e) if e else ():        # 틀이 요청을 담아 주는 인자: gRPC 의 request, Firebase 의 data, Gradio 처리 함수의 인자
+            if "." in n:                                     # 봇이 받은 글: message.content · event["text"]
+                a, _, b = n.partition(".")
+                if not any(x in (g._fn_src(fn) or "") for x in (n, f'{a}["{b}"]', f"{a}['{b}']")):
+                    continue
+            add(n, "body" if all_ else "query/form", f"{e['framework']} 이(가) 요청을 담아 준다: {typ} {n}".replace("  ", " "), typ=typ, whole=all_)
+        for n, typ, _model in live_of(g).args(fn) if e.get("framework") == LIVE else ():
+            add(n, LIVE, f"브라우저가 넘기는 인자 ${n}", typ=typ)
+        for nm, no, text in self._own_read(fn) if e.get("framework") in ("beego", "webforms") else ():
+            add(nm, "query/form", text, no)
         for n, (where, typ, how, real) in (bound_of(g).used(fn) if e else {}).items():                # 인자가 아니라 클래스의 필드로 들어오는 값
             add(n, where, how, typ=typ, under=real if where == "query/form" and "ModelDriven" not in how else "", whole=where == "body" or bool(typ) and typ.split("<")[0] not in SIMPLE_TYPES and g._class(fn["repo"], typ.split("<")[0].split(".")[-1]) is not None)
         for v in sorted(pvars, key=lambda x: ((e.get('path') or '').find(x), x)):     # 경로에 나온 순서 (set 순서는 실행마다 다름)
@@ -1278,14 +1448,16 @@ class LogicAnalyzer:
                     re.search(r"(req\.body|request\.body|\$request->all\(\)|\$_POST\b|request\.json\b|request\.data\b)(?![.\[\w])", line) or \
                     re.search(r"\$request->(all|except|input|post)\(\s*(\[[^\]]*\])?\s*\)", line):
                 add("(요청 본문 전체)", "body", line.strip(), no, whole=True)
+        if fam == "js":                                      # const { body } = req
+            for lst in (fn.get("assigns") or {}).values():
+                for a in lst:
+                    if a.get("part") == "body" and (a.get("text") or "").split(" as ")[0].strip() in ("req", "request", "ctx.request"):
+                        add("(요청 본문 전체)", "body", f"{{ body }} = {a['text']}", a["line"], whole=True)
         have, body = {o["name"] for o in out}, said
         if fam == "go" and e:                                # var req OrderReq; c.ShouldBindJSON(&req)
-            for v, t in (fn.get("local_types") or {}).items():
-                a = next((a for a in fn["assigns"].get(v) or [] if a.get("sources") and "&" + v in (a.get("text") or "")), None)
-                c = self.g._class(fn["repo"], t) if a else None
-                if c is not None and c.get("fields"):
-                    how = "query" if "Query" in a["text"] else "path" if "Uri" in a["text"] else "header" if "Header" in a["text"] else "body"
-                    add(v, how, f"{t} {v} ({a['text'][:60]})", a["line"], typ=t, whole=True)
+            for v, t, text, no in self._go_bodies(fn):
+                how = "query" if "Query" in text else "path" if "Uri" in text or "Params" in text else "header" if "Header" in text else "body"
+                add(v, how, f"{'struct{…}' if '@' in t else t} {v} ({text[:60]})", no, typ=t, whole=True)
         fiber = any("fiber" in str(t) for t in (fn.get("param_types") or {}).values())
         for no, line in body:
             for nm, where in named(line, fn["lang"], fiber):
@@ -1297,6 +1469,88 @@ class LogicAnalyzer:
                 if nm not in have:
                     no = body[0][0] + text.count("\n", 0, at)
                     add(nm, where, self.src.lines(fn["repo"], fn["file"])[no - 1].strip(), no)
+        return out
+
+    _GO_PIPE = ("ReadAll", "NewDecoder", "LimitReader", "MaxBytesReader", "NewReader", "NewBuffer", "NewBufferString", "TeeReader", "GetRawData", "Body", "PostBody", "[]byte", "string", "BodyRaw")
+
+    def _go_from(self, fn: dict, a: dict, deep: int = 0) -> bool:
+        """채우는 데 쓴 값이 요청에서 왔는가: body, _ := io.ReadAll(r.Body); json.Unmarshal(body, &req). 다른 서버의 응답을 읽은 것은 아니다"""
+        if a.get("sources"):
+            return True
+        for v in a.get("idents") or () if deep < 3 else ():
+            for x in (fn.get("assigns") or {}).get(v) or ():
+                head = (x.get("text") or "").split("(")[0].rpartition(".")[2]
+                if x is not a and not x.get("fills") and head in self._GO_PIPE and self._go_from(fn, x, deep + 1):
+                    return True
+        return False
+
+    def _go_bodies(self, fn: dict, deep: int = 0) -> list:
+        """요청으로 채운 변수 → [(이름, 형, 채운 식, 줄)]. 채워서 돌려주는 함수를 부른 것도 본다: req, err := parseOrder(c)"""
+        out, types, first = [], fn.get("local_types") or {}, {}
+        for v, lst in (fn.get("assigns") or {}).items():
+            for a in lst if v.isidentifier() else ():
+                t = types.get(v) or ""
+                if a.get("fills"):
+                    if self._go_from(fn, a) and (not t or t not in SIMPLE_TYPES and t not in ("error", "Token", "Claims")):
+                        out.append((v, t, a["fills"], a["line"]))
+                        break
+                elif a.get("from_cid") and deep < 2 and first.setdefault(a["from_cid"], v) == v:              # req, err := … 의 err 는 아니다
+                    f = next((self.g.funcs[e["dst"]] for i, es in self.g.fwd_by_call(fn["id"]).items() if i is not None and self.g.calls[i].get("cid") == a["from_cid"] for e in es if e["dst"] in self.g.funcs), None)
+                    b = next((b for b in self._go_bodies(f, deep + 1) if b[1] and b[1] == f.get("ret")), None) if f is not None and f["lang"] == "go" and f["id"] != fn["id"] and f.get("ret") else None
+                    if b:
+                        out.append((v, b[1], b[2], a["line"]))
+                        break
+        return out
+
+    def _own_read(self, fn: dict) -> list:
+        """요청을 자기 메서드나 화면의 칸으로 읽는 틀 → [(이름, 줄, 식)]. beego 의 c.GetString("id") · c.Ctx.Input.Param(":id"), 웹폼의 txtAmount.Text"""
+        out = []
+        for no, line in self.src.body(fn):
+            for m in _OWN_BEEGO.finditer(line) if fn["lang"] == "go" else ():
+                out.append((m.group(1).lstrip(":"), no, line.strip()))
+            i = line.find(".Text") if fn["lang"] == "csharp" else -1
+            i = i if i > 0 or fn["lang"] != "csharp" else line.find(".SelectedValue")
+            if i > 0:
+                nm = line[:i].split("(")[-1].split()[-1:] or [""]
+                if nm[0].isidentifier() and not nm[0].lower().startswith(("lbl", "label", "lit", "btn", "button", "lnk", "this")) and "=" not in line[i:].split(";")[0].replace("==", "").replace("!=", "")[:9]:
+                    out.append((nm[0], no, line.strip()))
+        return out
+
+    _TOOL_BOX = frozenset(("params", "arguments", "args", "input", "inputs"))
+
+    def _tool_args(self, fn: dict) -> list:
+        """AI 도구가 받은 값의 이름 → [(이름, 줄, 형)]. 파이썬의 name: str 은 함수 인자가 곧 도구 인자라 여기서 보지 않는다.
+        async ({ noteId }, extra) · args.noteId · const { noteId } = args · request.GetString("note_id") · in.NoteID · arguments["note_id"]"""
+        lang, ps, types = fn["lang"], fn.get("params") or [], fn.get("param_types") or {}
+        if lang in ("java", "kotlin", "csharp"):
+            return [(p, fn["line"], types.get(p) or "") for p in ps if (types.get(p) or "").split("<")[0].rstrip("?") in SIMPLE_TYPES | _CS_SIMPLE]
+        js = lang in ("typescript", "tsx", "javascript")
+        out, roots = [], set()
+        for p in ps[:1] if js else ps:
+            if js and p.lstrip().startswith("{"):
+                out += [(nm, fn["line"], "") for x in p.strip().strip("{}").split("}")[0].split(",") if (nm := x.split(":")[0].split("=")[0].strip()).isidentifier()]
+            elif js or lang == "go" and types.get(p, "").split(".")[-1] not in ("Context", "Writer", "ResponseWriter") or p in ("arguments", "args", "params", "kwargs", "**kwargs", "input"):
+                roots.add(p.lstrip("*&"))
+
+        def rest(text):
+            """받은 값에서 꺼낸 자리들. 꺼내지 않고 통째로 옮기면 빈 이름"""
+            for k, (root, mem, at) in enumerate(chains(text)):
+                if root in roots:
+                    n = next((i for i, (m, _how) in enumerate(mem) if m.lower().removeprefix("get") not in self._TOOL_BOX), len(mem))
+                    if n < len(mem) and mem[n][1] != "()" and (n or mem[n][1] != "." or not types.get(root, "").endswith("Request") and root not in ("request", "req")):
+                        yield mem[n][0]
+                    elif n == len(mem) and not k and not at:
+                        yield ""
+        for _ in range(2):                                   # args := request.GetArguments() 다음에 args["id"]
+            for v, lst in (fn.get("assigns") or {}).items():
+                for a in lst:
+                    if "" in rest((a.get("text") or "").strip()):
+                        if a.get("part"):
+                            out.append((a["part"], a["line"], ""))
+                        elif not v.startswith("<"):
+                            roots.add(v)
+        for no, line in self.src.body(fn) if roots else ():
+            out += [(nm, no, "") for nm in rest(line) if nm]
         return out
 
     def _cs_param(self, repo: str, typ: str) -> str:
@@ -1404,6 +1658,9 @@ class LogicAnalyzer:
                 if re.match(r"^(static|final)\b", ft or "") or f.isupper():
                     continue
                 fields[f] = ft
+            for f, ft in (cc.get("shape") or {}).items():    # class OrderIn(BaseModel): order_id: int
+                if not f.startswith(("_", "model_")) and not f.isupper() and "ClassVar" not in ft:
+                    fields.setdefault(f, ft)
         return fields, excluded, c
 
     def wire_names(self, c: dict, how: str = "json") -> dict:
@@ -1468,7 +1725,7 @@ class LogicAnalyzer:
         if ckpt_dir:
             from .ckpt import open_named
             ck = open_named(ckpt_dir, g, fids, "logic_ckpt.sqlite", "logic")
-        profiles = {}
+        profiles, failed = {}, len(FAULTS)
         reused = 0
         for i, fid in enumerate(fids):
             hit, p = ck.get(fid) if ck is not None else (False, None)
@@ -1476,7 +1733,11 @@ class LogicAnalyzer:
                 p["entry"], p["auth"] = g.entries[fid], g.auth.get(fid) or {"status": "UNKNOWN", "evidence": []}
                 reused += 1
             else:
-                p = self.profile(fid)
+                p = None
+                with spared("주소 읽기", g.entries[fid]):
+                    p = self.profile(fid)
+                if p is None:                                # 이 주소만 빼고 나머지를 본다
+                    continue
                 if ck is not None:
                     ck.add(fid, {k: v for k, v in p.items() if k not in ("entry", "auth")})
             profiles[fid] = p
@@ -1487,13 +1748,17 @@ class LogicAnalyzer:
             if reused:
                 print(f"[logic] 중간 저장에서 진입점 프로파일 {reused:,}/{len(fids):,}개 재사용")
         self._profiles = profiles
-        self._siblings(profiles)
-        self.claims.spread(profiles)
+        for p in profiles.values():
+            p["signed"] = p["auth"].get("signed")
+        for step in (self._siblings, self.claims.spread):
+            with spared(step.__name__):
+                step(profiles)
         if ck is not None:
             final = ck.get_meta("final")
             if final:
                 try:
                     cands = json.loads(final)
+                    self.req_notes = {(f, raw): said for f, raw, said in json.loads(ck.get_meta("notes") or "[]")}
                     g.entry_profiles = profiles
                     print(f"[logic] 저장된 최종 후보 {len(cands):,}개 재사용 (인가 분석 건너뜀)")
                     ck.con.close()
@@ -1501,29 +1766,47 @@ class LogicAnalyzer:
                 except ValueError:
                     pass
         cands = []
-        from . import abuse as _abuse
+        from . import abuse as _abuse, contracts
+        from .guards import Guards
+        from .llm import Llm
+        from .pay import SAYS, Pay
+        from .races import Races
+        from .rulebase import sweep
+        from .wallet import Wallet
+        flows = sweep(self, profiles, [Pay, Wallet, Llm, Guards, Races])
+        for c in flows:                                      # 결제 규칙이 까닭까지 적은 주소: 같은 까닭의 일반 후보는 내지 않는다
+            if c["type"] == "PAY" and c["facts"]["rule"] in SAYS and (p := profiles.get(c["facts"].get("entry_fid"))):
+                p.setdefault("paid", {})[c["facts"]["rule"]] = c["facts"].get("keys") or []
+        for fid in self.__dict__.pop("_proven", ()):
+            if fid in profiles:
+                profiles[fid].setdefault("paid", {})
+                profiles[fid]["paid"].setdefault("proven", [])
         for fid, p in profiles.items():
             if self._non_http_entry(p["entry"]):
                 continue          # 모바일 진입점(Android INTENT/PROVIDER, iOS DEEPLINK): HTTP 인가·DAST 후보가 아님 (주입 sink 는 그대로)
-            cands.append(self._authz_candidate(fid, p))
-            cands.extend(self._mass_assign(fid, p))
-            cands.extend(self._state(fid, p, profiles))
-            cands.extend(self._race(fid, p))
-            cands.extend(_abuse.abuse_candidates(self, fid, p))
-        cands.extend(self._state_flows(profiles))
-        cands.extend(self._mount_mw_missing(profiles))
-        cands.extend(self._address_tricks(profiles))
-        cands.extend(self.claims.candidates(profiles, _ev, _key, _prio))
-        cands.extend(self._route_acl_gaps(profiles))
-        cands.extend(self._owner_list_gaps())
-        cands.extend(self._pair_check_gaps())
-        cands.extend(self._secret_echo_gaps())
-        cands.extend(_abuse.repo_candidates(self, [c for c in cands if c]))
+            for rule, *more in ((self._authz_candidate, fid, p), (self._mass_assign, fid, p), (self._state, fid, p, profiles), (self._race, fid, p), (_abuse.abuse_candidates, self, fid, p)):
+                with spared(rule.__name__, p["entry"]):
+                    got = rule(*more)
+                    cands.extend(got if isinstance(got, list) else [got])
+        for rule, *more in ((self._state_flows, profiles), (self._mount_mw_missing, profiles), (self._address_tricks, profiles), (self.claims.candidates, profiles, _ev, _key, _prio), (self._route_acl_gaps, profiles),
+                            (self._owner_list_gaps,), (self._pair_check_gaps,), (self._secret_echo_gaps,)):
+            with spared(rule.__name__):
+                cands.extend(rule(*more))
+        with spared("repo_candidates"):
+            cands.extend(_abuse.repo_candidates(self, [c for c in cands if c]))
+        with spared("races.rows"):
+            cands.extend(self.races.rows(self.__dict__.pop("_dup_told", set())))
+        cands.extend(flows)
+        with spared("contracts.candidates"):
+            cands.extend(contracts.candidates(self))
         cands = [c for c in cands if c and not self._TESTPATH.search((c.get("file") or "").replace("\\", "/"))]
         same_cause(cands)
         g.entry_profiles = profiles
-        if ck is not None:
+        if ck is not None and len(FAULTS) > failed:          # 실패한 곳이 있으면 최종본으로 남기지 않는다: 다음에 다시 본다
+            ck.con.close()
+        elif ck is not None:
             try:
+                ck.put_meta("notes", json.dumps([[f, raw, said] for (f, raw), said in self.req_notes.items()], ensure_ascii=False))
                 ck.put_meta("final", json.dumps(cands, ensure_ascii=False))
             except (TypeError, ValueError):
                 pass
@@ -1564,9 +1847,11 @@ class LogicAnalyzer:
                              "args": [], "via": [self.label(x["dst"]) for x in path]})
         # 프레임워크가 경로 값으로 엔티티를 자동 조회: Symfony ParamConverter downloadAction(Entry $entry) + /export/{id},
         # Laravel 라우트 모델 바인딩 show(Ticket $ticket) + /tickets/{ticket} → 데이터 조회로 본다
-        if fn["lang"] == "php" and "{" in (e.get("path") or ""):
+        if fn["lang"] == "php" and ("{" in (e.get("path") or "") or e.get("framework") == LIVE):
             for pn, pt in (fn.get("param_types") or {}).items():
                 pt = str(pt or "").split("\\")[-1]
+                if e.get("framework") == LIVE and not live_of(g).model(fn, pt):
+                    continue
                 if re.match(r"^[A-Z]\w*$", pt) and not re.search(r"(?i)(Request|Response|Interface|Service|Repository|Manager|"
                                                                     r"Factory|Configuration|Config|Logger|Session|Helper|"
                                                                     r"Translator|Router|Container|Kernel|Form|Encoder|Mailer|"
@@ -1608,13 +1893,14 @@ class LogicAnalyzer:
         if e.get("filled_by"):
             inputs = [i for i in inputs if i["name"] not in {p.split(":")[0].split("=")[0].strip() for _f, p in e["filled_by"]}]          # 서버가 채워 주는 인자는 요청 값이 아니다
         picked, scoped, reads = self.keys.of(fid, inputs)
+        uses = self.keys.uses
         have = {i["name"] for i in inputs if i["id_like"]}
         for k in picked:                                     # 요청 객체 안에 들어 있는 번호: req.orderNo
             if k["name"] not in have:
                 have.add(k["name"])
                 inputs.append({"name": k["name"], "where": k["where"], "type": "", "detail": k["code"].strip(), "line": k["line"], "id_like": True, "whole": False, "state_like": False, "inside": k["path"]})
         have = {_norm_field(i["name"]) for i in inputs}
-        for path, where in reads[:40] if not any(i["whole"] and i["type"] for i in inputs) else ():                    # 형을 모르는 본문에서 꺼내 쓰는 다른 값
+        for path, where in reads[:40] if not any(i["whole"] and i["type"] and self.dto_fields(fn["repo"], i["type"]) for i in inputs) else ():          # 필드를 모르는 본문(Map · JsonNode)에서 꺼내 쓰는 다른 값
             nm = path.rpartition(".")[2]
             if _norm_field(nm) not in have and nm.replace("_", "a").replace("-", "a").isalnum():
                 have.add(_norm_field(nm))
@@ -1622,7 +1908,7 @@ class LogicAnalyzer:
         for s in scoped:
             if not any((x["file"], x["line"]) == (s["file"], s["line"]) for x in agg["owner_cmp"]):
                 agg["owner_cmp"].append(_ev("key", "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
-        return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
+        return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
                 "role_failopen": failopen, **agg}
 
@@ -1841,7 +2127,7 @@ class LogicAnalyzer:
         objchk = {}
         for fid, p in profiles.items():
             objchk[fid] = any("객체 단위" in (o.get("detail") or "") for o in p["owner_cmp"])
-            ents = {i.get("type") or "" for i in p["inputs"] if i["where"] == "path"}
+            ents = {i.get("type") or "" for i in p["inputs"] if i["where"] in ("path", LIVE)}
             # ParamConverter/모델 바인딩 자동 조회 기록: {id} → Customer $customer
             ents |= {(d.get("code") or "").split(" ")[0] for d in p["data"] if "자동 조회" in (d.get("detail") or "")}
             for t in ents:
@@ -1881,6 +2167,25 @@ class LogicAnalyzer:
                     profiles[f].setdefault("mw_missing", miss)
 
     # ------------------------------------------------------------ 후보: 인가
+    def _incoming(self, e: dict, fn: dict) -> bool:
+        """밖의 서비스가 알려 오는 주소(웹훅 · 결제 통지)인가. 웹훅을 등록·수정·삭제하는 화면, 로그인 대행사가 돌려보내는 주소(/oauth/callback)는 아니다"""
+        from .abuse import words_of
+        path, own = e.get("path") or "", "" if fn["name"].startswith("<") else fn["name"]
+        said = f"{path} {own} {fn.get('cls') or ''}"
+        if not re.search(r"(?i)webhook|callback|notify|ipn|hook|stripe|paypal|payment_(succeeded|failed)", said):
+            return False
+        w = words_of(said)
+        if not re.search(r"(?i)webhook|callback|notify|ipn|hook|payment_(succeeded|failed)", said) and not w & {"event", "events", "return", "success", "result", "listener"}:
+            return False                                     # createStripePaymentIntent: 결제 대행사의 이름만 있다
+        if w & {"oauth", "oauth2", "oidc", "saml", "sso", "openid", "openidconnect", "login", "signin"} and not re.search(r"(?i)webhook|ipn", said):
+            return False
+        if (e.get("method") or "").upper() in ("PATCH", "DELETE"):
+            return False
+        desks = self.__dict__.get("_desks")
+        if desks is None:                                    # /webhooks/{id} 를 지우는 주소가 있으면 웹훅을 관리하는 화면이다
+            desks = self._desks = {(self.g.funcs[f]["repo"], _hook_root(x.get("path") or "")) for f, x in self.g.entries.items() if f in self.g.funcs and (x.get("method") or "").upper() == "DELETE" and "hook" in (x.get("path") or "").lower()}
+        return (fn["repo"], _hook_root(path)) not in desks
+
     def _authz_candidate(self, fid, p) -> dict:
         g, fn, e = self.g, self.g.funcs[fid], p["entry"]
         auth = p["auth"]["status"]
@@ -1898,7 +2203,8 @@ class LogicAnalyzer:
         writes = [d for d in p["data"] if d["op"] == "write"]
         reads = [d for d in p["data"] if d["op"] == "read"]
         ids = [i for i in p["inputs"] if i["id_like"]]
-        admin_like = bool(ADMIN_PATH_RE.search(e.get("path", "")) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
+        door = e.get("path", "").partition("action=")[2] if "/wp-admin/admin-" in e.get("path", "") else e.get("path", "")          # admin-ajax.php 는 이름과 달리 회원과 손님의 요청을 받는 자리다
+        admin_like = bool(ADMIN_PATH_RE.search(door) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
         if p["role"] and any(re.search(r"(?i)admin|superuser|staff|manager|operator", (r.get("detail") or "") + " " + (r.get("code") or ""))
                              for r in p["role"]):
             admin_like = True       # @PreAuthorize("hasRole('ADMIN')") 가 붙은 기능 = 관리자 기능
@@ -1906,6 +2212,8 @@ class LogicAnalyzer:
         public_flow = pre_login(e.get("path") or "") and not admin_like
         # CORS 사전 요청(OPTIONS)·HEAD 처리기는 인가 판단 대상이 아님 (본 요청 핸들러에서 판단)
         public_flow = public_flow or meth_eff in ("OPTIONS", "HEAD")
+        if p.get("signed") or p.get("paid"):                 # 서명으로 보낸 쪽을 확인한다 · 무엇이 빠졌는지 결제 규칙이 적었다
+            public_flow, auth = True, "SIGNED"
         # 관리자 전용 자격 증명(관리자 API 토큰)으로만 통과하는 경로: 인증 자체가 관리자 권한 → 역할 검사로 본다
         admin_gate = auth == "REQUIRED" and "관리자 자격 증명" in ((p["auth"].get("decisive") or {}).get("detail") or "")
         if public_flow:
@@ -1950,7 +2258,7 @@ class LogicAnalyzer:
             flags.append("로그인 사용자 값은 쓰지만 식별자 입력과의 소유자 비교는 보이지 않음")
         picked = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids)] if not p["owner_cmp"] else []
         if re.search(r"(?i)(^|[/_.\-])(debug|dump|internal|test|dev|backdoor|_?all_?users|actuator|phpinfo)([/_.\-]|$)",
-                     e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN"):
+                     e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN") and not (_error_page(e.get("path") or "") and not writes and not reads):
             score += 3
             flags.append("디버그/내부용으로 보이는 진입점이 인증 없이 노출")
         # 경로 전체에 거는 통과형 미들웨어(CORS·헤더 설정 후 next()): 관리 기능을 스스로 수행하지 않음 — 보호는 뒤 핸들러 몫
@@ -1971,13 +2279,15 @@ class LogicAnalyzer:
                          f"가드는 메타데이터가 없으면 통과시킴 (fail-open), 로그인한 누구나 호출 가능")
         # 외부 콜백(webhook/IPN)은 원래 비로그인 — 대신 서명/공유 비밀 검증이 있어야 한다
         # 익명 함수에 붙인 내부 이름(<callback:app.post>)은 코드의 낱말이 아니다. 화면·감시 이벤트와 MCP·IPC 는 외부 콜백 주소가 아니다
-        own = "" if fn["name"].startswith("<") else fn["name"]
-        if auth in ("PUBLIC", "UNKNOWN") and (e.get("method") or "").upper() not in ("EVENT", "MCP", "IPC") and \
-                re.search(r"(?i)webhook|callback|notify|ipn|hook|stripe|paypal|payment_(succeeded|failed)",
-                          (e.get("path") or "") + " " + own + " " + (fn.get("cls") or "")):
+        if auth in ("PUBLIC", "UNKNOWN") and (e.get("method") or "").upper() not in ("EVENT", "MCP", "TOOL", "IPC") and self._incoming(e, fn):
             body = " ".join(l for _, l in self.src.body(fn))
-            if (writes or reads) and not re.search(r"(?i)signature|hmac|verify\w*|compare_digest|constructEvent|secure_compare|"
-                                                   r"timingSafeEqual|x-hub-signature|stripe-signature|webhook_?secret", body):
+            near = [f for f, d, _ in self.reach(fid)[1:40] if d < 3]                  # (req, res) => provider.handleCallback(req, res): 받아서 넘기기만 하는 함수
+            more = " ".join(l for f in near for _, l in self.src.body(g.funcs[f]))
+            sent = {i["name"].lower() for f in (fid, *near) for i in self.inputs(f)}
+            if (writes or reads) and not sent >= {"code", "state"} and not re.search(          # code 와 state 를 함께 받는 것은 로그인 대행사가 돌려보낸 요청이다
+                    r"(?i)signature|hmac|verify\w*|compare_digest|constructEvent|secure_compare|"
+                    r"timingSafeEqual|x-hub-signature|stripe-signature|webhook_?secret", body) and not re.search(
+                    r"(?i)signature|hmac|compare_digest|constructEvent|secure_compare|timingSafeEqual|hash_equals|webhook_?secret|verify_?(webhook|request|ipn|notif|callback|hash)", more):
                 score += 5
                 flags.append("외부 콜백(webhook) 진입점이 서명/공유 비밀 검증 없이 데이터를 처리 (누구나 위조 요청 가능)")
         dec = (p["auth"].get("decisive") or {}) if isinstance(p.get("auth"), dict) else {}
@@ -2004,6 +2314,10 @@ class LogicAnalyzer:
                 score += 3
                 flags.append(f"요청 본문의 소유자 필드 '{of[0]}' 를 서버 값으로 덮어쓰지 않고 그대로 저장 ({of[1][:70]}) — "
                              f"다른 사용자 소유로 지정·변경 가능 (허용 필드 목록 {of[2]})")
+        loose = self.refs.of(fid, p) if not (admin_like and p["role"]) and not public_flow and (writes or meth_eff in ("POST", "PUT", "PATCH")) else None
+        if loose:
+            score += 3
+            flags.append(loose[0])
         shared = [s for s in p.get("siblings", []) if s["kind"] == "shared-callee"]
         same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class"]
         if shared and not public_flow and not admin_gate and not _scope_dep:
@@ -2085,6 +2399,8 @@ class LogicAnalyzer:
             score += 1
         if meth_eff in ("POST", "PUT", "PATCH", "DELETE", "ANY"):
             score += 1
+        if e.get("framework") in ("mcp", "llm-tool") and not self._tool_users(fn, e, ids if touch else ()):
+            flags = []            # 도구는 서버가 가진 권한 하나로 돈다. 부르는 쪽을 확인하는가는 서버마다 한 번 묻는다 (llm/open)
         prio = _prio(score)
         baseline = not flags
         if baseline and public_flow:
@@ -2101,6 +2417,7 @@ class LogicAnalyzer:
             ev.extend({**x, "kind": lab} for x in p[k][:6])
         ev.extend({k: v for k, v in d.items() if k not in ("op", "fid", "depth")} for d in p["data"][:12])
         ev += [_ev("key", f"요청이 보낸 {k['path']} 만으로 자료를 고른다: {k['how']}", k["repo"], k["file"], k["line"], k["code"]) for k in picked[:3]]
+        ev += [_ev("ref", f"요청이 보낸 {loose[2]} 을 그대로 묶어 저장한다", loose[1]["repo"], loose[1]["file"], loose[1]["line"], loose[1]["code"])] if loose else []
         ev += [x for c in said for x in self.claims.proof(c, fn["repo"], _ev)]
         for s in p.get("siblings", []):
             ev.append({**s["evidence"], "kind": "sibling", "detail": s["detail"] + f" ({s['other_route']})"})
@@ -2109,6 +2426,8 @@ class LogicAnalyzer:
         if ids:
             qs.append(f"{', '.join(i['name'] for i in ids[:4])} 를 다른 사용자의 값으로 바꾸면 남의 데이터에 접근/변경되는가? "
                       "조회/수정 쿼리 조건에 로그인 사용자 식별자가 들어가는가?")
+        if loose:
+            qs.append(f"다른 묶음(회사·팀)의 {loose[2]} 를 적어 보내도 저장되는가? 저장한 뒤 그 자료의 이름이나 내용이 응답에 딸려 나오는가?")
         if p.get("siblings"):
             qs.append("검사가 있는 다른 진입점과 같은 동작을 검사 없이 할 수 있는가?")
         return {
@@ -2118,7 +2437,7 @@ class LogicAnalyzer:
             "repo": fn["repo"], "file": mw_loc[0] if mw_loc else fn["file"], "line": mw_loc[1] if mw_loc else fn["line"],
             "fid": fid, "fn": self.label(fid),
             "entry": self._entry_info(fid, p), "flags": flags, "evidence": ev,
-            "facts": {"baseline": baseline, "inputs": p["inputs"], "id_inputs": [i["name"] for i in ids],
+            "facts": {"baseline": baseline, **({"rule": "ref"} if loose else {}), "inputs": p["inputs"], "id_inputs": [i["name"] for i in ids],
                       "role_checks": len(p["role"]), "principal_uses": len(p["principal"]), "owner_compares": len(p["owner_cmp"]),
                       "data_writes": len(writes), "data_reads": len(reads), "state_actions": [a["detail"] for a in p["state_actions"]],
                       "session_reads": sorted({x["key"] for x in p["sess_r"]}), "session_writes": sorted({x["key"] for x in p["sess_w"]}),
@@ -2126,6 +2445,20 @@ class LogicAnalyzer:
             "questions": qs,
             "request_template": self._request(fid, p, mode="idor" if ids else "plain"),
         }
+
+    _ASKER = ("authinfo", "access_token(", "request_context", "http_request(", "http_headers(", "requestinfo", "ctx.user", "context.user", "req.user", "request.user", "session.user", "g.user")
+    _PERSON = frozenset(("user", "customer", "member", "account", "employee", "patient", "student", "owner", "client", "buyer", "tenant"))
+
+    def _tool_users(self, fn: dict, e: dict, ids) -> bool:
+        """AI 도구마다 권한을 물을 것인가: 같은 저장소의 다른 도구가 부른 사람을 가려 쓰거나, 프로그램 안의 AI 가 누구의 자료인지를 직접 정할 때"""
+        if not hasattr(self, "_tool_who"):
+            self._tool_who = set()
+            for x, q in self._profiles.items():
+                kind = q["entry"].get("framework")
+                if kind == "llm-tool" and q["principal"] or kind == "mcp" and any(w in (v.get("code") or "").lower() for v in q["principal"] for w in self._ASKER):
+                    self._tool_who.add((self.g.funcs[x]["repo"], kind))
+        kind = e["framework"]
+        return (fn["repo"], kind) in self._tool_who or kind == "llm-tool" and any(self._PERSON & set(_name_words(i["name"])) for i in ids)
 
     def _queryset_bypass(self, fid) -> str:
         """DRF/Django: 클래스에 사용자 범위 get_queryset() 이 있는데 이 액션은 Model.objects.get/filter 로 직접 조회
@@ -2410,18 +2743,31 @@ class LogicAnalyzer:
             if var == "(요청 본문 전체)":
                 flows = []
                 # 본문 전체를 담은 별칭: const updates = { ...req.body } / data = request.get_json() / $data = $request->all()
-                aliases = {v for v, lst in (fn.get("assigns") or {}).items() for a in lst
-                           if WHOLE_BODY_RE.search(a.get("text", "")) or
-                           re.match(r"^\{\s*\.\.\.(req|request|ctx\.request)\.body\s*\}?$|^Object\.assign\(\s*\{\}\s*,\s*(req|request)\.body|"
-                                    r"^(req|request|ctx\.request|ctx)\.body\s*(\|\||\?\?)\s*\{\s*\}$|^request\.(get_json|json)\b.*(or\s*\{\})?$",
-                                    (a.get("text") or "").strip())}
+                # const { id, name } = req.body 의 id 는 본문의 한 조각이지 본문 전체가 아니다. const { body } = req 는 전체다
+                def whole(a) -> bool:
+                    t = (a.get("text") or "").split(" as ")[0].strip()
+                    if "part" in a:
+                        return a["part"] == "body" and t in ("req", "request", "ctx.request")
+                    return bool(WHOLE_BODY_RE.search(t) or
+                                re.match(r"^\{\s*\.\.\.(req|request|ctx\.request)\.body\s*\}?$|^Object\.assign\(\s*\{\}\s*,\s*(req|request)\.body|"
+                                         r"^(req|request|ctx\.request|ctx)\.body\s*(\|\||\?\?)\s*\{\s*\}$|^request\.(get_json|json)\b.*(or\s*\{\})?$", t))
+                aliases = {v for v, lst in (fn.get("assigns") or {}).items() for a in lst if whole(a)}
+                # const { user } = req.body → User.update(user): 조각이라도 객체째 저장하면 그 안의 필드는 보내는 쪽이 정한다
+                lumps = {v for v, lst in (fn.get("assigns") or {}).items() for a in lst
+                         if a.get("part") and _words_of(a["part"].rsplit(".", 1)[-1]) & _LUMP and whole({"text": a.get("text")})}
+
+                def passed(at: str, name: str) -> str:
+                    """이 인자로 넘기는 것이 본문 전체이거나 객체째 받은 조각이면 그 이름"""
+                    spread = at.startswith("{") and at[1:].lstrip().startswith("...")             # new User({ ...body, role })
+                    v = at[1:].lstrip()[3:].split(",")[0].strip(" }") if spread else at
+                    if not spread and WHOLE_BODY_RE.search(at) or v in aliases or spread and (v + ".").startswith(tuple(x + "." for x in (*aliases, "req.body", "request.body", "ctx.request.body"))):
+                        return "요청 본문 전체"
+                    return v if v in lumps and name in _ORM_WRITE else ""
                 for c in g._calls_by_caller.get(fid, []):
                     for a in c["args"]:
-                        at = (a.get("text") or "").strip()
-                        if WHOLE_BODY_RE.search(at) or re.match(r"^\{\s*\.\.\.(req|request|ctx\.request)\.body", at) or at in aliases or \
-                                any(re.match(rf"^\{{\s*\.\.\.{re.escape(al)}\b", at) for al in aliases):   # new User({ ...body, role })
-                            nm = c["name"]
-                            flows.append({"steps": [_ev("flow", f"{c['recv'] + '.' if c['recv'] else ''}{nm}(요청 본문 전체)", fn["repo"], fn["file"], c["line"], c["code"])],
+                        nm = c["name"]
+                        if what := passed((a.get("text") or "").split(" as ")[0].strip(), nm):
+                            flows.append({"steps": [_ev("flow", f"{c['recv'] + '.' if c['recv'] else ''}{nm}({what})", fn["repo"], fn["file"], c["line"], c["code"])],
                                           "sink": nm, "write": bool(DATA_WRITE_RE.match(nm) or re.match(r"(?i)^(assign|merge|fill|forceFill|set\w*|update\w*|create\w*)$", nm))})
                 # 저장/병합/복사로 가는 호출만: parseXml(req.body)/JSON 검증/로그 같은 읽기 전용 전달은 대량 할당이 아니다
                 # 클래스 생성자 바인딩(OrderSerializer(data=request.data) / Model(**data) / new Dto(body))은 대량 할당 경로로 유지
@@ -2493,7 +2839,7 @@ class LogicAnalyzer:
             base = {f: _sample_value(f, fields.get(f, "")) for f in (sorted(sent) if fe_known else [])}
             base = {f: v for f, v in base.items() if f in {_norm_field(k): k for k in fields} or True}
             out.append({
-                "key": _key("MASS_ASSIGN", fn["repo"], fn["file"], self.label(fid), var),
+                "key": _key("MASS_ASSIGN", fn["repo"], fn["file"], self.who(fid), var),
                 "type": "MASS_ASSIGN", "cat": "MASS_ASSIGN", "priority": prio, "score": score,
                 "title": f"{e.get('method')} {e.get('path')} — 요청 객체 {inp['type'] or var} 필드 추가 가능성",
                 "repo": fn["repo"], "file": fn["file"], "line": inp["line"], "fid": fid, "fn": self.label(fid),
@@ -2513,9 +2859,13 @@ class LogicAnalyzer:
     def _state(self, fid, p, profiles) -> list[dict]:
         g, fn, e = self.g, self.g.funcs[fid], p["entry"]
         out = []
+        if p.get("signed") == "ok":                          # 서명을 확인한 통지: 상태 값을 적은 것은 결제 대행사다
+            return out
         body, told = self.src.body(fn), {c["name"] for c in p.get("claims") or []}
+        paid = p.get("paid")
+        tool = e["framework"] if e.get("framework") in ("mcp", "llm-tool") else ""
         for inp in p["inputs"]:
-            if not inp["state_like"] or inp["name"] in told and inp["where"] in ("cookie", "cookies", "header", "headers"):
+            if not inp["state_like"] or paid and any(inp["name"] in ks for ks in paid.values()) or inp["name"] in told and inp["where"] in ("cookie", "cookies", "header", "headers"):
                 continue
             nm = re.escape(inp["name"])
             conds = [(no, l.strip()) for no, l in body if re.search(rf"\b(if|unless|elif|when|switch|case|while)\b.*\b{nm}\b|\b{nm}\b\s*\?|"
@@ -2523,22 +2873,25 @@ class LogicAnalyzer:
             if not conds:
                 continue
             word = inp["name"].lower().replace("_", "").removeprefix("is")
-            if inp["where"] == "path" or not p["state_actions"] and str(e.get("method") or "").upper() == "GET" and \
-                    word in ("status", "state", "owner", "level", "grade", "role", "phase", "stage", "self"):
-                continue                      # 경로의 소유자 이름(/{owner}/{repo}) · 목록을 거르는 조회 조건 (?status=active)
+            if inp["where"] == "path" or (tool or not p["state_actions"] and (str(e.get("method") or "").upper() == "GET" or e.get("framework") == "livewire")) and \
+                    word in ("status", "state", "owner", "level", "grade", "role", "phase", "stage", "self") or \
+                    tool and (word in ("success", "succeeded", "done", "completed", "valid") or word.startswith("skip") and not any(w in word for w in ("confirm", "approv", "check", "verif", "auth", "valid"))):
+                continue                      # 경로의 소유자 이름(/{owner}/{repo}) · 목록을 거르는 조회 조건 (?status=active) · 도구에게 무엇을 할지 적은 말(status="PAUSED")
             score = 6 + (2 if p["state_actions"] else 0) + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0)
+            if tool == "mcp":
+                score = min(score, 8)         # 도구를 부르기 전에 사람에게 묻는 것은 MCP 를 쓰는 쪽 프로그램도 한다
             out.append({
-                "key": _key("CLIENT_STATE", fn["repo"], fn["file"], self.label(fid), inp["name"]),
+                "key": _key("CLIENT_STATE", fn["repo"], fn["file"], self.who(fid), inp["name"]),
                 "type": "CLIENT_STATE", "cat": "STATE", "priority": "P1" if score >= 9 else "P2", "score": score,
                 "title": f"{e.get('method')} {e.get('path')} — 클라이언트가 보낸 '{inp['name']}' 값으로 분기",
                 "repo": fn["repo"], "file": fn["file"], "line": conds[0][0], "fid": fid, "fn": self.label(fid),
                 "entry": self._entry_info(fid, p),
-                "flags": [f"요청 값 {inp['name']}({inp['where']}) 이 조건문에 사용됨"] +
+                "flags": [f"요청 값 {inp['name']}({inp['where']}) 이 조건문에 사용됨"] + ([f"도구 인자는 AI 가 채운다: 대화나 읽은 글에 숨은 지시로 {inp['name']} 가 참이 될 수 있다"] if tool else []) +
                          ([f"분기 뒤 상태 변경: {', '.join(a['detail'] for a in p['state_actions'][:3])}"] if p["state_actions"] else []),
                 "evidence": [_ev("input", inp["detail"], fn["repo"], fn["file"], inp["line"], inp["detail"])] +
                             [_ev("condition", "요청 값으로 분기", fn["repo"], fn["file"], no, l) for no, l in conds[:4]] +
                             [{k: v for k, v in a.items() if k != "depth"} for a in p["state_actions"][:4]],
-                "facts": {"input": inp, "conditions": len(conds)},
+                "facts": {"input": inp, "conditions": len(conds), **({"rule": "confirm"} if tool else {})},
                 "questions": [f"{inp['name']} 를 조작하면(true/다음 단계/관리자) 앞 단계 검증 없이 진행되는가?",
                               "서버에 저장된 상태(세션/DB)로 다시 확인하는가?"],
                 "request_template": self._request(fid, p, mode="state", override={inp["name"]: _flip(inp["name"])}),
@@ -2554,7 +2907,7 @@ class LogicAnalyzer:
         biz_acts = [a for a in p["state_actions"]
                     if not _infra_state_action(a.get("detail", ""), a.get("code", ""))
                     and not (a.get("depth", 0) >= 1 and shared[a["detail"]] >= 8)]
-        if biz_acts and not p["sess_r"] and not p["state_check"]:
+        if biz_acts and not p["sess_r"] and not p["state_check"] and not paid:
             score = 4 + (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + (1 if p["auth"]["status"] in ("PUBLIC", "UNKNOWN") else 0)
             same_repo_flow = [o for o, op in profiles.items() if o != fid and op["sess_w"] and g.funcs[o]["repo"] == fn["repo"]]
             if same_repo_flow:
@@ -2562,7 +2915,7 @@ class LogicAnalyzer:
             if p["role"]:
                 score = min(score, 5)       # 역할(관리자) 검사로 보호된 관리 작업: 선행 단계 우회 위험은 낮음
             out.append({
-                "key": _key("STATE_SKIP", fn["repo"], fn["file"], self.label(fid)),
+                "key": _key("STATE_SKIP", fn["repo"], fn["file"], self.who(fid)),
                 "type": "STATE_SKIP", "cat": "STATE", "priority": "P1" if score >= 9 else "P2" if score >= 6 else "P3", "score": score,
                 "title": f"{e.get('method')} {e.get('path')} — 상태 변경 전 선행 단계 확인이 보이지 않음",
                 "repo": fn["repo"], "file": fn["file"], "line": fn["line"], "fid": fid, "fn": self.label(fid),
@@ -2608,6 +2961,7 @@ class LogicAnalyzer:
             st_nostr = _STR_LIT.sub('""', st)
             # 제네릭 타입 표기(Promise<Appointment>, List<Item>)는 비교 연산자가 아니다
             st_nostr = re.sub(r"<\s*[A-Z][\w.]*(?:\s*(?:<|>|,|\[\]|\?)(?:\s*[\w.]+)?)*\s*>+", " ", st_nostr)   # 빈 단어 뒤 \s* 겹침 제거
+            st_nostr = st_nostr.replace("->", ".").replace("=>", ",").replace("$", "")               # $order->amount 의 화살표는 빼기나 크기 비교가 아니다
             if _counter_hit(st_nostr) and ARITH_RE.search(st_nostr):
                 sc["rmw"].append(_ev("read-modify-write", "한정 자원 값 계산/비교", rfn["repo"], rfn["file"], no, st))
             if EXISTS_RE.search(st):
@@ -2662,13 +3016,14 @@ class LogicAnalyzer:
         writes = [d for d in p["data"] if d["op"] == "write"]
         base_score = (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + \
             (1 if main_verb(e.get("method")) in (*CHANGING, "ANY") else 0)
-        if rmw and writes and reads and not prot:
+        paired = any(f in self.races.pairs or f in self.races.calm for f in texts)          # 확인과 바꾸기를 짝지어 이미 판정했다 (races.py)
+        if rmw and writes and reads and not prot and not paired:
             score = 6 + base_score + (1 if not tx_ev else 0)
             flags = ["한정 자원 값을 읽고 계산한 뒤 저장 (read-modify-write)",
                      "잠금/원자적 갱신(FOR UPDATE, @Version, SET x = x - ?, $inc, F(), Redis 락 등)이 보이지 않음"]
             flags.append("트랜잭션은 있음: 기본 격리 수준에서는 동시 요청 시 갱신 손실 가능" if tx_ev else "트랜잭션도 보이지 않음")
             out.append({
-                "key": _key("RACE", fn["repo"], fn["file"], self.label(fid), "rmw"),
+                "key": _key("RACE", fn["repo"], fn["file"], self.who(fid), "rmw"),
                 "type": "RACE", "cat": "RACE", "priority": "P1" if score >= 9 else "P2", "score": score,
                 "title": f"{e.get('method')} {e.get('path')} — 동시 요청 시 경쟁 조건 (잔액/재고/횟수 등)",
                 "repo": fn["repo"], "file": rmw[0]["file"], "line": rmw[0]["line"], "fid": fid, "fn": self.label(fid),
@@ -2684,10 +3039,10 @@ class LogicAnalyzer:
         wnames = {g.funcs[w]["name"] for w in writers if w in g.funcs}
         write_ops = [d for d in write_ops if not any(d.get("detail", "").endswith(("." + nm + "()", " " + nm + "()")) for nm in wnames)]
         writers = {d["fid"] for d in write_ops} | {w for w in writers if w not in {d["fid"] for d in p["data"] if d["op"] == "write"}}
-        if (len(writers) >= 2 or len({(d.get("line"), d.get("file")) for d in write_ops}) >= 2) and not tx_ev:
+        if (len(writers) >= 2 or len({(d.get("line"), d.get("file")) for d in write_ops}) >= 2) and not tx_ev and not paired:
             score = 4 + base_score
             out.append({
-                "key": _key("RACE", fn["repo"], fn["file"], self.label(fid), "tx"),
+                "key": _key("RACE", fn["repo"], fn["file"], self.who(fid), "tx"),
                 "type": "RACE", "cat": "RACE", "priority": "P2" if score >= 6 else "P3", "score": score,
                 "title": f"{e.get('method')} {e.get('path')} — 여러 쓰기가 하나의 트랜잭션으로 묶이지 않음",
                 "repo": fn["repo"], "file": (write_ops[-1].get("file") if write_ops else fn["file"]) or fn["file"],
@@ -2704,7 +3059,7 @@ class LogicAnalyzer:
         cta_prot = [x for x in prot if not re.search(r"\$inc|increment|decrement|Atomic|SET\s+\w+\s*=\s*\w+\s*[-+]",
                                                      str(x.get("code", "")) + str(x.get("detail", "")), re.I)]
         if cta and (writes or any(re.search(r"\.(update|save|insert|create|push|set)\w*\(", l) for b in texts.values() for _n, l in b)) \
-                and not cta_prot:      # 트랜잭션은 확인-후-쓰기 경쟁을 막지 못한다 (기본 격리 수준)
+                and not cta_prot and not paired:      # 트랜잭션은 확인-후-쓰기 경쟁을 막지 못한다 (기본 격리 수준)
             rf, no, line = cta[0]
             rfn = g.funcs[rf]
             out.append({
@@ -3429,8 +3784,6 @@ class LogicAnalyzer:
         """그대로 붙여 넣어 보낼 수 있는 요청 원문. 설명은 req_notes 에 따로 둔다 (reqbuild.py)"""
         from .reqbuild import build
         raw, notes = build(self, fid, p, mode, body, override)
-        if not hasattr(self, "req_notes"):
-            self.req_notes = {}
         self.req_notes[(fid, raw)] = notes
         return raw
 

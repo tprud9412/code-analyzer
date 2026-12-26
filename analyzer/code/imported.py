@@ -197,8 +197,9 @@ class Imported:
 
     def hidden(self, caller: dict, name: str) -> dict | None:
         """name 이 파일 맨 위의 이름이 아니라 함수 안에서 새로 생긴 이름이면 그 대입 (인자면 빈 것). 안쪽 함수부터 바깥으로 본다"""
-        fn = caller
-        while fn and fn["kind"] != "file":
+        fn, seen = caller, set()
+        while fn and fn["kind"] != "file" and fn["id"] not in seen:          # 한 줄로 뭉친 코드에서는 콜백끼리 이름과 줄이 같아 서로를 감싸는 것으로 적힐 수 있다
+            seen.add(fn["id"])
             if name in (fn.get("params") or []):
                 return {}
             a = self._last(fn, name)

@@ -8,12 +8,15 @@ from __future__ import annotations
 import re
 
 from ..common import guarded
+from .outputs import as_json
 from .pathrules import close
 
 _JVM = ("java", "kotlin")
 _JS = ("javascript", "typescript", "tsx")
 _KEY = re.compile(r"(?i)content.?type")
-_SETS = frozenset(("setheader", "addheader", "header", "set", "append", "add", "writehead"))                  # 이름과 값을 받는 것
+_SETS = frozenset(("setheader", "addheader", "header", "set", "append", "add", "sendheader", "putheader", "withheader", "replaceheader"))                  # 이름과 값을 받는 것
+_WHOLE = frozenset(("writehead", "startresponse"))                                                                # 여러 헤더를 한꺼번에 받는 것
+_REPLY = frozenset(("res", "resp", "response", "reply", "rsp", "ctx", "context"))                                # 응답을 담은 이름
 _TYPES = frozenset(("setcontenttype", "contenttype", "type"))                                                     # 값만 받는 것
 # 그대로 글이나 파일로 나가는 타입. 이것 말고 이름이 있는 타입은 객체라서 JSON 이 된다
 _RAW = frozenset(("string", "charsequence", "stringbuilder", "stringbuffer", "stringwriter", "object", "any", "serializable", "comparable", "byte", "bytearray", "char", "character", "bytebuffer", "databuffer", "file", "path", "blob",
@@ -58,33 +61,113 @@ class Bodies:
         """이 응답이 HTML 로 열리지 않는 까닭"""
         if any(_JSONP.search(a.get("text") or "") for a in args):
             return None                                      # callback(…): 형식이 무엇이든 <script src> 로 불러 실행할 수 있다
-        got = self._declared(fn, call)
+        got = self.declared(fn, call)
+        if got is None and fn["lang"] == "python" and call["name"] == "Response" and call.get("recv") == "web" and args and not any(a.get("name") == "headers" for a in call["args"]):
+            got = True                                       # aiohttp: 형식을 적지 않은 web.Response(text=…) 는 text/plain, body= 는 내려받는 파일
+        if got is None and fn["lang"] == "python" and call["name"] == "Response" and as_json(self.g, fn):
+            return "Django REST framework 의 Response 는 글도 JSON 으로 바꾸어 보낸다"
         if got is not None:
             return "응답의 Content-Type 이 HTML 이 아님" if got else None
+        if fn["lang"] == "php" and fn.get("kind") == "anon" and (why := self._streamed(fn)):
+            return why
         if not args:
             return None
         if fn["lang"] in _JVM and (call["name"] == "ResponseEntity" or (call.get("recv") or "").startswith("ResponseEntity")):
             ok = self._object(fn, args[0]) or self._returns_object(fn)
         else:
-            ok = fn["lang"] in _JS and all(self._json(fn, a.get("text") or "", call, call["name"] == "send") for a in args)
+            ok = fn["lang"] in _JS and all(self._json(fn, a.get("text") or "", call, call["name"] in ("send", "=body")) for a in args) or \
+                fn["lang"] == "python" and call["name"] in ("write", "finish") and call.get("recv") == "self" and all(self._dict(fn, a.get("text") or "") for a in args)
         return "객체를 JSON 으로 바꾸어 보내는 응답 (브라우저가 태그로 읽지 않는다)" if ok else None
 
-    # ------------------------------------------------------------------ 적어 둔 형식
-    def _types_of(self, c: dict) -> bool | None:
-        """이 호출이 형식을 정하는 것이면 HTML 이 아닌가. 형식을 정하지 않거나 모르면 None"""
-        n, xs = c["name"].lower(), [x.get("text") or "" for x in c.get("args") or []]
-        if n in _TYPES and len(xs) == 1:
-            return media(xs[0])
-        if n in _SETS and xs and (m := _KEY.search(xs[0] if n != "writehead" else " ".join(xs))):
-            rest = xs[1] if n != "writehead" and len(xs) > 1 else " ".join(xs)[m.end():].split(",")[0]
-            return media(rest)
+    def _streamed(self, fn: dict) -> str | None:
+        """이 함수의 echo 가 화면이 아니라 파일로 나가는가: response()->streamDownload(function () { echo $pdf; }, 'a.pdf')"""
+        src = "".join((self.g._fn_src(fn) or "").split())
+        for c in sorted(self.g.calls_in_file(fn["repo"], fn["file"]), key=lambda c: -c["line"]) if src else ():          # 가장 가까운 것부터
+            if c["name"] not in ("streamDownload", "stream", "StreamedResponse") or not c["args"] or not 0 <= fn["line"] - c["line"] < 40:
+                continue
+            if "".join((c["args"][0].get("text") or "").split())[:80] not in src:
+                continue
+            said = " ".join(a.get("text") or "" for a in c["args"][1:])
+            if c["name"] == "streamDownload":
+                return "내려받는 파일로 보내는 내용 (화면에 그려지지 않는다)"
+            m = _KEY.search(said)
+            return "응답의 Content-Type 이 HTML 이 아님" if m and media(said[m.end():].split(",")[0]) else None
         return None
 
-    def _is_setter(self, c: dict) -> bool:
-        n, xs = c["name"].lower(), [x.get("text") or "" for x in c.get("args") or []]
-        return n in _TYPES and len(xs) == 1 or n in _SETS and bool(xs) and _KEY.search(xs[0] if n != "writehead" else " ".join(xs)) is not None
+    def _dict(self, fn: dict, text: str, depth: int = 0) -> bool:
+        """Tornado 의 self.write 에 넘긴 묶음: JSON 으로 나간다"""
+        t = text.strip()
+        if t[:1] == "{" or t.startswith("dict("):
+            return close(t, t.find("{") if t[0] == "{" else 4) >= len(t) - 1
+        asg = [x for x in (fn.get("assigns") or {}).get(t, []) if not x.get("dead") and not x.get("into")] if t.isidentifier() and depth < 2 else []
+        return bool(asg) and all((x.get("text") or "").strip() != t and self._dict(fn, x.get("text") or "", depth + 1) for x in asg)
 
-    def _declared(self, fn: dict, call: dict) -> bool | None:
+    # ------------------------------------------------------------------ 적어 둔 형식
+    @staticmethod
+    def _said(c: dict) -> str | None:
+        """이 호출이 형식을 정하는 것이면 형식을 적은 글"""
+        n, xs = c["name"].lower().replace("_", ""), [x.get("text") or "" for x in c.get("args") or []]
+        if n in _TYPES and len(xs) == 1:
+            return xs[0]
+        if n in _SETS and xs and (m := _KEY.search(xs[0])):
+            return xs[1] if len(xs) > 1 else xs[0][m.end():].split(",")[0]
+        if n in _WHOLE and (m := _KEY.search(" ".join(xs))):
+            return " ".join(xs)[m.end():].lstrip(" '\"`:,=>\n\t").split(",")[0].strip(" })]\n")
+        return None
+
+    def _types_of(self, fn: dict, c: dict) -> bool | None:
+        """형식을 정하는 호출이면 HTML 이 아닌가. 모르면 None"""
+        return self.kind(fn, self._said(c) or "")
+
+    def _is_setter(self, c: dict) -> bool:
+        return self._said(c) is not None
+
+    def kind(self, fn: dict, text: str, depth: int = 0) -> bool | None:
+        """형식을 적은 식이 HTML 이 아닌가: "application/json" · 그런 글만 담긴 이름 · 부르는 곳마다 그런 글을 넘기는 파라미터"""
+        got, t = media(text), text.strip()
+        if got is not None or depth > 2 or not t.isidentifier():
+            return got
+        asg = [a for a in (fn.get("assigns") or {}).get(t) or () if not a.get("dead") and (a.get("text") or "").strip() != t]
+        if asg:
+            vs = {self.kind(fn, a.get("text") or "", depth + 1) for a in asg}
+        elif t in fn["params"]:
+            vs = {self.handed(fn, fn["params"].index(t), e, depth) for e in self.g.rev.get(fn["id"], [])}
+        else:
+            return None
+        return vs.pop() if len(vs) == 1 else None
+
+    def handed(self, fn: dict, i: int, e: dict, depth: int = 0) -> bool | None:
+        """이 부르는 곳이 넘긴 형식이 HTML 이 아닌가: self._send(200, body, "application/json")"""
+        c, p = self.g.calls[e["call_idx"]] if e.get("call_idx") is not None else None, fn["params"][i]
+        if c is None or e.get("all_params"):
+            return None
+        a = next((x for x in c["args"] if x.get("name") == p), None) or (c["args"][i] if i < len(c["args"]) and not c["args"][i].get("name") else None)
+        text = a.get("text") or "" if a else str((fn.get("param_defaults") or {}).get(p) or "")
+        return self.kind(self.g.funcs.get(e["src"]) or fn, text, depth + 1)
+
+    def by_param(self, fn: dict) -> int | None:
+        """형식을 받아서 정하는 함수면 그 파라미터의 번호: def _send(self, code, body, ctype="text/html")"""
+        for c in self.g._calls_by_caller.get(fn["id"], []):
+            t = (self._said(c) or "").strip()
+            if t in fn["params"] and not (fn.get("assigns") or {}).get(t):
+                return fn["params"].index(t)
+        return None
+
+    def _slots(self, fn: dict) -> list:
+        """칸에 적은 형식 [(줄, 갈래, HTML 이 아닌가)]: ctx.type = 'text/plain' · resp.content_type = … · res['Content-Type'] = … · context.Response.ContentType = … """
+        out = []
+        for name, lst in (fn.get("assigns") or {}).items():
+            parts = [x.strip("'\" ") for x in name.replace("]", "").replace("[", ".").split(".")]
+            if parts[0].lower() not in _REPLY and not parts[0].lower().endswith(("response", "resp")) and not any(x.lower() == "response" for x in parts[1:-1]):
+                continue
+            last = parts[-1].lower().replace("-", "").replace("_", "") if len(parts) > 1 else ""
+            for a in lst:
+                key = str(a.get("key") or "").lower().replace("-", "").replace("_", "")
+                if not a.get("dead") and (last in ("contenttype", "mimetype", "mediatype", "type") or key in ("contenttype", "mimetype")):
+                    out.append((a["line"], list(a.get("ctl") or ()), self.kind(fn, a.get("text") or "")))
+        return out
+
+    def declared(self, fn: dict, call: dict) -> bool | None:
         """이어 부른 것(ResponseEntity.ok().contentType(…).body(x))이나 같은 함수에서 먼저 적은 형식"""
         g, c = self.g, call
         for _ in range(12):
@@ -93,19 +176,17 @@ class Bodies:
                 break
             c = g.calls[i]
             if self._is_setter(c):
-                return self._types_of(c)
+                return self._types_of(fn, c)
         for a in call.get("args") or []:                     # HttpResponse(x, content_type="application/json")
             if a.get("name") in ("content_type", "mimetype", "media_type", "contentType"):
-                return media(a.get("text") or "")
+                return self.kind(fn, a.get("text") or "")
         if fn["id"] not in self._set:
-            self._set[fn["id"]] = [x for x in g._calls_by_caller.get(fn["id"], []) if self._is_setter(x)]
+            self._set[fn["id"]] = [(x["line"], x.get("ctl") or [], self._types_of(fn, x)) for x in g._calls_by_caller.get(fn["id"], []) if self._is_setter(x)] + self._slots(fn)
         got, here = None, call.get("ctl") or []
-        for x in self._set[fn["id"]]:
-            ctl = x.get("ctl") or []
-            v = self._types_of(x)
+        for line, ctl, v in self._set[fn["id"]]:
             if v is not True:                                # 갈래에 따라 HTML 일 수도 있다
                 return False if v is False else None
-            if x["line"] <= call["line"] and here[:len(ctl)] == ctl:
+            if line <= call["line"] and here[:len(ctl)] == ctl:
                 got = True
         if got is None and any(re.search(r"(?i)json|text/plain|TEXT_PLAIN", str((a.get("kv") or {}).get("produces", ""))) for a in fn.get("annotations") or []):
             return True
@@ -192,6 +273,6 @@ class Bodies:
                 i = k + 1
             return i > 1 and "<" not in "".join(plain) + t[i:-1]
         if t.isidentifier() and depth < 2 and t not in (fn.get("params") or []):
-            asg = [x for x in (fn.get("assigns") or {}).get(t, []) if not x.get("dead")]
+            asg = [x for x in (fn.get("assigns") or {}).get(t, []) if not x.get("dead") and not x.get("into")]          # 칸을 채우는 것(o.user = x)은 묶음이라는 사실을 바꾸지 않는다
             return bool(asg) and all((x.get("text") or "").strip() != t and self._json(fn, x.get("text") or "", call, send, depth + 1) for x in asg)
         return False

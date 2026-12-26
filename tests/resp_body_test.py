@@ -139,8 +139,12 @@ app.get('/c11', (req, res) => {
 app.get('/c12', (req, res) => {
   res.status(401).send(res.__('Hello %s', req.query.q));                    // XSS
 });
+app.use('/c13', (req, res, next) => { res.locals.message = req.query.m; res.locals.title = config.title; next(); });
 app.get('/c13', (req, res) => {
   res.send(res.locals.message);                                             // XSS
+});
+app.get('/c13t', (req, res) => {
+  res.send(res.locals.title);                                               // ok
 });
 app.get('/c14', (req, res) => {
   let out = 'none';

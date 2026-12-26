@@ -2,7 +2,7 @@
 
 - 출력 폴더의 trace_ckpt.sqlite 에 sink 결과를 N개(기본 500) 단위로 기록한다.
 - 지금 처리 중인 sink 는 매번 기록해 두고, 다시 시작할 때 "이전 실행이 여기서 멈춤" 으로 알린다 (그 sink 부터 다시 추적).
-- 서명(캐시 버전 · 분석기 코드 · sink 목록 · 그래프 크기)이 바뀌면 저장된 결과는 버리고 처음부터 한다.
+- 서명(캐시 버전 · 분석기 코드 · 소스 · sink 목록 · 그래프 크기)이 바뀌면 저장된 결과는 버리고 처음부터 한다.
 - CA_TRACE_CKPT=0 이면 끈다.
 """
 from __future__ import annotations
@@ -38,11 +38,11 @@ def graph_signature(g, keys: list[str]) -> dict:
     h = hashlib.sha1()
     for k in keys:
         h.update(k.encode("utf-8", "replace"))
-    return {"cache_version": str(CACHE_VERSION), "code": _code_hash(),
+    return {"cache_version": str(CACHE_VERSION), "code": _code_hash(), "source": getattr(g, "source_sig", ""),
             "graph": f"{len(g.funcs)}|{len(g.calls)}|{len(g.entries)}", "sinks": h.hexdigest()}
 
 
-_PART_LABEL = {"cache_version": "캐시 버전", "code": "분석기 코드(git pull 등)", "graph": "그래프 크기(소스·설정 변경)",
+_PART_LABEL = {"cache_version": "캐시 버전", "code": "분석기 코드(git pull 등)", "source": "소스 · 설정 내용", "graph": "그래프 크기(소스·설정 변경)",
                "sinks": "sink 목록(소스·규칙 변경)"}
 
 

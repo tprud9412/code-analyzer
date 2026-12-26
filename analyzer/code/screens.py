@@ -654,10 +654,9 @@ def attach(g, cands: list) -> None:
                 if raw:
                     note.append(f"이 코드까지 이어지는 API 로 보내는 요청입니다 ({e.get('method')} {e.get('path')})")
         if fid and fid in prof:
-            if raw and (fid, raw) not in getattr(la, "req_notes", {}):      # 저장해 둔 후보를 다시 읽은 경우
+            if raw and (fid, raw) not in la.req_notes:
                 la._request(fid, prof[fid])
-            note += next((v for (f, t), v in la.req_notes.items() if f == fid and t == raw), None) or \
-                next((v for (f, _t), v in la.req_notes.items() if f == fid), []) if raw and hasattr(la, "req_notes") else []
+            note += la.req_notes.get((fid, raw)) or next((v for (f, _t), v in la.req_notes.items() if f == fid), []) if raw else []
             m = (e.get("method") or "").upper()
             from .reqbuild import NOT_HTTP
             if m not in NOT_HTTP:

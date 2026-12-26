@@ -220,7 +220,7 @@ input.f,select.f,textarea.f{width:100%;padding:6px 10px;border:1px solid var(--l
 .k-internet{border-left-color:var(--red)} .k-route{border-left-color:var(--orange)} .k-entry{border-left-color:var(--purple)}
 .k-sink{border-left-color:var(--red);background:var(--red-soft)} .k-http{border-left-color:var(--blue)}
 .k-event{border-left-color:var(--teal)} .k-sanitizer{border-left-color:var(--green);background:var(--green-soft)}
-.k-frontend{border-left-color:var(--orange)} .k-stop{border-left-color:var(--gray);border-style:dashed}
+.k-frontend{border-left-color:var(--orange)} .k-made,.k-before{border-left-color:var(--blue);background:var(--blue-soft)} .k-stop{border-left-color:var(--gray);border-style:dashed}
 .arrow{flex:0 0 auto;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:0 4px;color:var(--muted);min-width:44px}
 .arrow .a{font-size:16px;line-height:1}
 .arrow .c{font-size:10px}
@@ -838,8 +838,8 @@ const VL = {STORED:"저장형", CONFIG:"설정 점검", CLIENT_SIDE:"브라우�
   NOT_ROUTED:"라우트 미포함",NO_CALLER:"끊긴 체인",LIMIT:"탐색 한도",INTERNAL:"내부 전용",SANITIZED:"sanitizer 처리",ROUTE:"라우트 설정"};
 const AL = {REQUIRED:"인증 필요",LIKELY:"인증 추정",PUBLIC:"인증 없음",UNKNOWN:"인증 미확인",NONE:"인증 장치 없음",UNPROTECTED:"인증 미적용(공개 추정)","N/A":"해당 없음(비 HTTP·테스트)"};
 const CONF = {high:"높음", medium:"중간", low:"낮음"};
-const KL = {closure:"바깥 함수",internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",
-  frontend:"프론트엔드",stop:"끊김",sanitizer:"Sanitizer"};
+const KL = {before:"틀이 부름",closure:"바깥 함수",held:"값을 담은 함수",internet:"외부",route:"라우트",entry:"진입점",call:"함수",http:"HTTP 호출",event:"메시지/이벤트",sink:"SINK",
+  frontend:"프론트엔드",stop:"끊김",sanitizer:"Sanitizer",made:"값을 만드는 함수"};
 const authBadge = a => a ? `<span class="badge a-${a}" title="인증 판정">${AL[a] || a}</span>` : "";
 
 /* ================================================================ 데이터 소스 */
@@ -1050,6 +1050,7 @@ function graphStyle(){
     {selector:"node[k='internet']", style:{"background-color":css("--red"),"color":"#fff","border-width":0,"shape":"ellipse"}},
     {selector:"node[k='route']", style:{"background-color":css("--orange-soft"),"border-color":css("--orange")}},
     {selector:"node[k='sanitizer']", style:{"background-color":css("--green-soft"),"border-color":css("--green"),"border-width":2.5}},
+    {selector:"node[k='made']", style:{"background-color":css("--blue-soft"),"border-color":css("--blue")}},
     {selector:"node[?entry]", style:{"border-color":css("--purple"),"border-width":2.5,"background-color":css("--purple-soft")}},
     {selector:"node[?sink]", style:{"border-color":css("--red"),"border-width":3,"background-color":css("--red-soft")}},
     {selector:"node[?center]", style:{"border-color":css("--accent"),"border-width":4}},
@@ -1184,11 +1185,14 @@ function stepEvidence(s, f){
   if (s.detail && s.kind !== "sink") h += `<dt>설명</dt><dd>${esc(s.detail)}</dd>`;
   if (s.alternatives && s.alternatives.length) h += `<dt>다른 라우트</dt><dd>${s.alternatives.map(esc).join("<br>")}</dd>`;
   h += `</dl>`;
-  const tt = {call:"호출 지점 코드", http:"HTTP 호출 지점", event:"메시지 발행 지점", route:"라우트 설정", entry:"진입점 정의", sanitizer:"sanitizer 적용 위치"}[s.kind];
+  const tt = {call:"호출 지점 코드", http:"HTTP 호출 지점", event:"메시지 발행 지점", route:"라우트 설정", entry:"진입점 정의", sanitizer:"sanitizer 적용 위치", made:"값을 이어 붙이는 자리", before:"걸어 둔 자리"}[s.kind];
   if (tt) h += `<p class="sec-title">${tt}</p>`;
   if (s.repo) h += codeBox(s.repo, s.file, s.line);
   if (s.kind === "stop") h += `<div class="note warn">${esc(s.detail)}</div>`;
   if (s.kind === "sanitizer") h += `<div class="note ok small">이 경로의 값은 sanitizer 를 거칩니다. 함수가 실제로 안전한지(우회 가능성, 일부 인자만 처리) 확인하세요.</div>`;
+  if (s.kind === "made") h += `<div class="note small">위험한 동작을 부르는 함수가 아니라 이 함수가 글을 만듭니다. 고칠 자리도 대개 여기입니다. 받은 값을 감싸거나 거르는지 확인하세요.</div>`;
+  if (s.kind === "before") h += `<div class="note small">앞의 함수를 직접 부르는 줄은 코드에 없습니다. 여기에 걸어 두면 프레임워크가 요청이 올 때 부릅니다(미들웨어·필터·가드·데코레이터).</div>`;
+  if (s.kind === "held") h += `<div class="note small">앞의 함수를 부르는 곳이 아닙니다. 이 함수가 정적 속성이나 전역 변수에 담아 둔 값을 앞의 함수가 꺼내 씁니다.</div>`;
   if (s.kind === "entry") h += authSection(s);
   if (s.fid && LIVE) h += `<div class="row"><a class="lnk" data-node="${esc(s.fid)}">이 함수의 호출 그래프 보기 →</a></div>`;
   if (f) h += findingSummary(f);
@@ -1336,6 +1340,7 @@ function nodeIdOf(s){
   if (s.kind === "internet") return "internet";
   if (s.kind === "route") return "route:" + s.label;
   if (s.kind === "stop") return "stop:" + s.file + s.line;
+  if (s.kind === "before") return "before:" + s.file + s.line;
   if (s.kind === "sanitizer") return "san:" + s.file + s.line;
   return s.fid || null;
 }
@@ -1354,15 +1359,17 @@ function renderPathGraph(){
       else if (s.kind === "route") addNode(id, {label:s.label + "\n" + short(s.file), k:"route", step:s});
       else if (s.kind === "stop") addNode(id, {label:"⛔ 호출자 없음", k:"stop", step:s});
       else if (s.kind === "sanitizer") addNode(id, {label:"🛡 " + s.label + "\n" + short(s.file) + ":" + s.line, k:"sanitizer", parent:grp, step:s});
+      else if (s.kind === "made") addNode(id, {label:"✎ " + s.label + "\n" + short(s.file) + ":" + s.line, k:"made", parent:grp, step:s});
+      else if (s.kind === "before") addNode(id, {label:"⚙ " + s.label + "\n" + short(s.file) + ":" + s.line, k:"made", parent:grp, step:s});
       else if (s.kind === "entry") addNode(id, {entry:true, parent:grp, step2:s});
       else addNode(id, {label:(s.kind === "sink" ? "⚠ " : "") + fnLabel(s) + "\n" + short(s.file) + ":" + s.line, k:"fn", parent:grp, sink:s.kind === "sink" || undefined, step:s});
       if (prevId && prevId !== id) {
         const eid = id + "->" + prevId;
         const t = ["http", "frontend"].includes(s.kind) ? "http" : s.kind === "event" ? "event" : ["route", "internet"].includes(s.kind) ? "route" : "call";
-        if (!edges.has(eid) && s.kind !== "sanitizer") edges.set(eid, {data:{id:eid, source:id, target:prevId, t, conf:s.confidence || "high", step:s, label:t === "http" ? "HTTP" : t === "event" ? "MQ" : s.kind === "call" ? "L" + s.line : ""}});
+        if (!edges.has(eid) && s.kind !== "sanitizer") edges.set(eid, {data:{id:eid, source:id, target:prevId, t, conf:s.confidence || "high", step:s, label:t === "http" ? "HTTP" : t === "event" ? "MQ" : s.kind === "call" ? "L" + s.line : s.kind === "made" ? "만든 값" : s.kind === "before" ? "틀이 부름" : s.kind === "held" ? "담아 둔 값" : ""}});
         if (s.kind === "sanitizer") edges.set(eid, {data:{id:eid, source:prevId, target:id, t:"call", conf:"high", step:s, label:"sanitize"}});
       }
-      if (s.kind !== "sanitizer") prevId = id;
+      if (!["sanitizer", "made"].includes(s.kind)) prevId = id;
     });
   });
   nodes.forEach(n => { const d = n.data; if (d.entry && d.step2) { const fs = d.step; d.label = "▶ " + d.step2.label + (d.step2.auth ? "  [" + (AL[d.step2.auth] || "") + "]" : "") + "\n" + (fs ? fnLabel(fs) + "\n" + short(fs.file) + ":" + fs.line : short(d.step2.file)); } });
@@ -2010,7 +2017,7 @@ async function renderUnresolved(){
 }
 
 /* ================================================================ 검토 대상 */
-const TL = {ABUSE:"남용 (횟수 · 중복)", RACE:"경쟁 조건 / 트랜잭션", OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
+const TL = {ABUSE:"남용 (횟수 · 중복)", PAY:"결제·지갑", CONTRACT:"스마트 컨트랙트", LLM:"AI 챗봇·도구", GUARD:"지나갈 수 있는 확인", RACE:"경쟁 조건 / 트랜잭션", OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
 const RVL = {CONFIRMED:"취약 확인", LIKELY:"가능성 높음", NEEDS_DYNAMIC:"동적 확인 필요", FALSE_POSITIVE:"취약 아님", UNSURE:"판단 보류"};
 const EVK = {"auth:":"인증 근거", authz:"권한 검사", principal:"로그인 사용자", owner:"소유자 비교", sibling:"다른 진입점 비교", binding:"요청 바인딩", dto:"DTO", flow:"값 전달",
   "frontend-request":"프론트 요청", input:"입력", condition:"조건", "state-action":"상태 변경", "session-write":"세션 저장", "session-read":"세션 읽기", sink:"SINK", template:"템플릿", ai:"AI 근거"};
@@ -2133,7 +2140,7 @@ function factsHtml(c){
   return h;
 }
 /* 기록을 읽는 순서대로: 쉬운 요약 → 들어가는 길 → 보낼 요청 → 코드 위치 → 자세한 설명 */
-const AUTO_SUM = {"SQLI": "보내는 값에 데이터베이스 명령을 끼워 넣어 다른 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "NOSQLI": "보내는 값으로 데이터 조회 조건을 바꿔 허용되지 않은 데이터를 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CMDI": "보내는 값에 서버 명령을 끼워 넣어 서버에서 실행시키는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CODE": "보내는 값이 서버에서 프로그램 코드로 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SSRF": "서버가 공격자가 고른 주소로 대신 접속하게 만들어 내부 시스템에 닿는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "PATH": "파일 이름을 바꿔 허용되지 않은 파일을 읽거나 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XSS": "다른 사용자의 화면에서 공격자의 스크립트가 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "REDIRECT": "정상 주소처럼 보이는 링크로 사용자를 다른 사이트에 보내는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "IDOR": "번호만 바꿔 다른 사용자의 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "AUTHZ": "권한이 없는 사용자가 이 기능을 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "DESER": "조작한 데이터를 보내 서버가 원하지 않는 동작을 하게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XXE": "조작한 XML 을 보내 서버의 파일을 읽는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SEND": "문자나 메일을 제한 없이 계속 보내게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "GUESS": "비밀번호나 인증번호를 제한 없이 계속 넣어 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "ONCE": "한 번만 되어야 하는 처리를 여러 번 되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "STEP": "앞 단계를 거치지 않고 뒷 단계를 바로 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "TRUST": "요청에 적은 값만으로 다른 사용자인 것처럼 처리되는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "MASS_ASSIGN": "화면에 없는 값을 더 보내 권한이나 금액을 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다."};
+const AUTO_SUM = {"PAY": "돈을 내지 않거나 덜 내고 처리되게 하거나, 잔액이나 지갑의 주인을 속이는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CONTRACT": "아무나 컨트랙트의 돈이나 권한을 가져가거나 멈추게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "LLM": "AI 도구나 대화를 이용해 허용되지 않은 일을 시키거나 열쇠를 빼내는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "GUARD": "막는 확인이 있지만 보내는 값을 바꾸거나 빠뜨려 그냥 지나가는 것이 가능합니다.", "SQLI": "보내는 값에 데이터베이스 명령을 끼워 넣어 다른 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "NOSQLI": "보내는 값으로 데이터 조회 조건을 바꿔 허용되지 않은 데이터를 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CMDI": "보내는 값에 서버 명령을 끼워 넣어 서버에서 실행시키는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CODE": "보내는 값이 서버에서 프로그램 코드로 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SSRF": "서버가 공격자가 고른 주소로 대신 접속하게 만들어 내부 시스템에 닿는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "PATH": "파일 이름을 바꿔 허용되지 않은 파일을 읽거나 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XSS": "다른 사용자의 화면에서 공격자의 스크립트가 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "REDIRECT": "정상 주소처럼 보이는 링크로 사용자를 다른 사이트에 보내는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "IDOR": "번호만 바꿔 다른 사용자의 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "AUTHZ": "권한이 없는 사용자가 이 기능을 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "DESER": "조작한 데이터를 보내 서버가 원하지 않는 동작을 하게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XXE": "조작한 XML 을 보내 서버의 파일을 읽는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SEND": "문자나 메일을 제한 없이 계속 보내게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "GUESS": "비밀번호나 인증번호를 제한 없이 계속 넣어 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "ONCE": "한 번만 되어야 하는 처리를 여러 번 되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "STEP": "앞 단계를 거치지 않고 뒷 단계를 바로 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "TRUST": "요청에 적은 값만으로 다른 사용자인 것처럼 처리되는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "MASS_ASSIGN": "화면에 없는 값을 더 보내 권한이나 금액을 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다."};
 const accSay = a => !a ? "" : a.text || [a.menu && (Array.isArray(a.menu) ? a.menu.join(" > ") : a.menu), a.url && `(${a.url})`, a.action].filter(Boolean).join(" ");
 function accessHtml(a, open){
   if (!a) return "";
@@ -2147,15 +2154,18 @@ function accessHtml(a, open){
 }
 function requestHtml(raw, notes, title){
   if (!raw) return "";
-  const need = ["{{HOST}}", "{{SESSION}}", "{{TOKEN}}", "{{CSRF}}"].filter(x => raw.includes(x)), lab = {"{{HOST}}":"대상 주소", "{{SESSION}}":"세션 쿠키 값", "{{TOKEN}}":"로그인 토큰", "{{CSRF}}":"CSRF 토큰"};
-  const vals = reqVals(), done = need.reduce((t, k) => vals[k] ? t.split(k).join(vals[k]) : t, raw);
+  const need = ["{{HOST}}", "{{SESSION}}", "{{TOKEN}}", "{{CSRF}}", "{{SNAPSHOT}}"].filter(x => raw.includes(x)), lab = {"{{HOST}}":"대상 주소", "{{SESSION}}":"세션 쿠키 값", "{{TOKEN}}":"로그인 토큰", "{{CSRF}}":"CSRF 토큰", "{{SNAPSHOT}}":"화면의 wire:snapshot 값"};
+  const vals = reqVals(), done = need.reduce((t, k) => vals[k] ? t.split(k).join(reqPut(k, vals[k])) : t, raw);
   return `<div class="reqbox"><div class="row"><b>${esc(title || "Burp 요청")}</b><button class="btn primary" style="margin-left:auto" data-reqcopy="${esc(raw)}">복사</button></div>
     ${need.length ? `<div class="row rv">${need.map(k => `<label>${lab[k]}<input class="f" data-rv="${k}" value="${esc(vals[k] || "")}" placeholder="${k}" autocomplete="off"></label>`).join("")}</div>` : ""}
     <pre class="snip" data-raw="${esc(raw)}">${esc(done)}</pre>${(notes || []).map(n => `<div class="flag">${esc(n)}</div>`).join("")}</div>`;
 }
 /* 넣은 값은 이 창의 메모리에만 둔다 (세션 값을 저장하지 않는다) */
 const REQV = {}; const reqVals = () => REQV;
-const reqFill = raw => { const t = Object.entries(REQV).reduce((t, [k, v]) => v ? t.split(k).join(v) : t, raw), i = t.indexOf("\n\n");   // 머리글만 CRLF 로. 본문은 그대로 두어야 Content-Length 가 맞는다
+/* wire:snapshot 은 그 자체가 JSON 이라 본문의 따옴표 안에 넣으려면 따옴표를 바꿔 적어야 한다 */
+const reqPut = (k, v) => k === "{{SNAPSHOT}}" && /^\s*\{\s*"/.test(v) ? JSON.stringify(v.trim()).slice(1, -1) : v;
+const reqFill = raw => { let t = Object.entries(REQV).reduce((t, [k, v]) => v ? t.split(k).join(reqPut(k, v)) : t, raw), i = t.indexOf("\n\n");   // 머리글만 CRLF 로. 본문은 그대로 둔다
+  if (i >= 0 && /\{\{\w+\}\}/.test(raw.slice(raw.indexOf("\n\n")))) { const n = new TextEncoder().encode(t.slice(i + 2)).length; t = t.slice(0, i).replace(/^Content-Length: \d+$/m, "Content-Length: " + n) + t.slice(i); i = t.indexOf("\n\n"); }   // 본문의 표시를 바꿨으면 길이도 맞춘다
   return i < 0 ? t.replace(/\r?\n/g, "\r\n") + "\r\n\r\n" : t.slice(0, i).replace(/\r?\n/g, "\r\n") + "\r\n\r\n" + t.slice(i + 2); };
 document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.rv; if (!k) return; REQV[k] = e.target.value.trim();
   document.querySelectorAll("pre[data-raw]").forEach(p => p.textContent = reqFill(p.dataset.raw).replace(/\r/g, ""));
@@ -2515,7 +2525,7 @@ async function renderBlind(){
   let b; try { b = await API.blind(); } catch(e) { $("#bsum").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
   const s = b.summary || {};
   const card = (k, v, sub) => `<div class="card"><div class="small">${k}</div><div class="v">${(v ?? 0).toLocaleString()}</div><div class="small">${sub || ""}</div></div>`;
-  $("#bsum").innerHTML = card("지원 안 되는 소스 파일", s.unsupported_files, "Kotlin/Go/JSP 등") + card("건너뛴 파일", s.skipped_files, "크기/바이너리/파싱 실패") + card("연결 못 한 호출", s.unresolved_calls, "후보가 여러 개")
+  $("#bsum").innerHTML = card("지원 안 되는 소스 파일", s.unsupported_files, "Kotlin/Go/JSP 등") + card("건너뛴 파일", s.skipped_files, "크기/바이너리/파싱 실패") + card("읽다가 실패한 자리", s.faults, "분석기가 못 읽은 코드") + card("연결 못 한 호출", s.unresolved_calls, "후보가 여러 개")
     + card("대상 모르는 HTTP 호출", s.http_unlinked) + card("대상 미확인 라우트", s.unmatched_routes) + card("라우트에 없는 진입점", s.not_routed_entries);
   const lv = {high:"b-low", mid:"b-medium", low:"b-cat"};
   $("#bnotes").innerHTML = `<tr><th>수준</th><th>레포</th><th>내용</th></tr>` + ((b.notes || []).map(n => `<tr><td><span class="badge ${lv[n.level]}">${n.level}</span></td><td class="mono small">${esc(n.repo)}</td><td class="small">${esc(n.msg)}</td></tr>`).join("") || `<tr><td colspan="3" class="small">없음</td></tr>`);

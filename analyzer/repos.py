@@ -25,7 +25,7 @@ MARKERS = {
 }
 # 폴더에 바로 들어 있으면 그 폴더가 곧 소스다. 옛 PHP·JSP·ASP 사이트에는 빌드 파일이 없다
 SOURCE = {".php", ".phtml", ".jsp", ".jspx", ".asp", ".aspx", ".ashx", ".asmx", ".cshtml", ".java", ".kt", ".groovy", ".scala", ".cs", ".vb", ".go", ".rb",
-          ".ts", ".tsx", ".mts", ".cts", ".jsx", ".vue", ".svelte", ".swift", ".dart", ".rs", ".c", ".cc", ".cpp", ".cxx", ".c++", ".m", ".mm"}
+          ".ts", ".tsx", ".mts", ".cts", ".jsx", ".vue", ".svelte", ".swift", ".dart", ".rs", ".c", ".cc", ".cpp", ".cxx", ".c++", ".m", ".mm", ".sol"}
 # 레포들을 받거나 돌리는 스크립트로 상위 폴더에도 흔히 놓인다: 아래에서 레포를 못 찾았을 때만 소스로 친다
 SCRIPT = {".py", ".js", ".mjs", ".cjs"}
 SHELL = {".sh", ".bash", ".ps1", ".bat", ".cmd", ".sql", ".pl"}

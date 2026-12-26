@@ -48,14 +48,22 @@ def by_key(idx: dict, kind: str, key: str) -> list:
     return sorted(inv.get(key.upper() if kind == "cat" else key.replace("CWE-", ""), {}))
 
 
+def for_rule(idx: dict, c: dict) -> list:
+    """그 규칙을 콕 집어 다루는 섹션 하나 (없으면 빈 목록)"""
+    return by_key(idx, "rule", f"{(c.get('cat') or c.get('type') or '').lower()}/{(c.get('facts') or {}).get('rule')}")[:1]
+
+
 def for_candidate(idx: dict, c: dict) -> list:
     """후보 하나에 맞는 섹션: 규칙 id 가 맞는 섹션을 먼저, 그다음 분류(cat)가 맞는 섹션."""
     rule = (c.get("facts") or {}).get("rule") or ""
-    out = by_key(idx, "rule", rule) if rule else []
     cat = c.get("cat") or c.get("type") or ""
+    out = (by_key(idx, "rule", f"{cat.lower()}/{rule}") or by_key(idx, "rule", rule)) if rule else []          # pay/price 와 contract/price 는 다른 규칙이다
     for sid in by_key(idx, "cat", cat) + (by_key(idx, "cat", c.get("type") or "") if c.get("type") != cat else []):
         if sid not in out:
             out.append(sid)
+    if (c.get("entry") or {}).get("framework") in ("mcp", "llm-tool") and "agent.tool-arg-sink" in idx["sections"] and cat not in ("AUTHZ", "LLM"):
+        out = [x for x in out if x != "agent.tool-arg-sink"]
+        out.insert(min(1, len(out)), "agent.tool-arg-sink")          # 도구의 인자는 모델이 채운다: 누가 그 값을 정하는지부터 본다
     return out
 
 

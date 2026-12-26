@@ -1761,3 +1761,269 @@ CVE 7세트(334건, 수정 전·후 전체 재분석, 기준 dev94 → dev101):
 - 레포를 찾는 동안 결과 상자가 뒤늦게 나타나 "분석 시작" 버튼을 58px 밀어내서, 그때 누른 것이 빗나갔다. 자리를 미리 잡아 둔다.
 - GitLab 프로젝트 여러 개를 동시에 받을 때 하나가 "대상 폴더 밖" 으로 잘못 거절됐다(윈도우 `Path.resolve()` 가 다른 스레드가 폴더를 만드는 순간 `\\?\` 가 붙은 경로를 돌려준다). 750번 중 109번 → 0번.
 
+## 50. 로그인 확인을 이름이 아니라 실행으로 가리기 (2026-12-24 ~ 25)
+
+예전에는 `auth`, `login` 같은 글자가 든 이름이 라우트에 걸려 있으면 "로그인 필요"로 봤다. `isAuthorized` 는 놓치고, `@CrossOrigin`(안에 "sso" 가 있다)·`helmet.frameguard()`·`passport.initialize()` 는 로그인 확인으로 셌다.
+
+- **`code/anon.py`(작은 해석기) + `code/passes.py`**: 문 자리에 온 함수를 "로그인하지 않은 요청"과 "지어낸 토큰을 든 요청"으로 실제로 따라가 본다. 처리 함수까지 닿으면(`GO`) 로그인 확인이 아니다. 모르는 값은 `None` 으로 두고, 모르면 확인으로 세지 않되 근거를 남긴다.
+- 주소를 가리는 문: `code/address.py`(`Here`)·`pathrules.py`. `if req.path in OPEN: next()` 처럼 주소를 보고 비키는 문은 주소마다 따로 돈다. 주소를 읽지 않은 결과는 `ANYWHERE` 열쇠로 한 번만 적어 모든 주소가 함께 쓴다(`passes._once`). 이것이 없으면 주소가 많은 저장소(hackazon)에서 `detect_auth` 가 41초 걸린다(지금 11초).
+- 꺼진 문: `code/gateoff.py`. 설정 파일·환경에서 꺼 둔 필터, 테스트용 우회, 목록에서 뺀 주소를 `entries.csv` 의 `gate_off` 에 적는다.
+- 어디에나 거는 문: `everywhere.py`(틀 전체), `jsgates.py`(Express·Koa·Fastify·Hono·Next), `goroutes.py`, `csroutes.py`, `handlers.py`, `routers.py`, `mounts.py`.
+- 데이터의 주인인가: `keys.py`(식별자)·`sqlkeys.py`(MyBatis·SQL)·`claims.py`. **세션 번호는 사용자가 아니다**(`answer_line`), **역할 비교는 주인 확인이 아니다**. 저장소가 아닌 것(메모리 표)을 읽는 것도 데이터 접근으로 세지 않는다(`_not_store`).
+- 시험: `anon_test`, `never_stops_test`, `page_guard_test`, `gate_off_test`, `router_test`, `exempt_test`, `listed_test`, `own_or_role_test` 등. 모두 표본에 정답을 적어 두고 하나씩 맞춰 본다.
+
+## 51. 돈·지갑·AI·스마트 컨트랙트 규칙 (2026-12-25)
+
+규칙 71가지. 모두 `skills/types/` 의 `pay` · `wallet` · `agent` · `guard` · `contract` 카드에 안내가 있고 `rule_cards_test` 가 빠진 것을 잡는다.
+
+| 파일 | 무엇 | 규칙 수 |
+|---|---|---|
+| `code/pay.py` | 결제 알림 서명, 금액·수량·통화를 요청이 정함, 품목 합계, 넘침, 재사용, 실패 처리 | 13 |
+| `code/wallet.py` | 서명 증명 없는 지갑 로그인, 재전송, 입금 확인, 열쇠 노출 | 9 |
+| `code/llm.py` | 열린 도구 서버, 열쇠를 남의 주소로 보냄, 모델 답변 실행·출력 | 7 |
+| `code/guards.py` + `prefixes.py` | 지나갈 수 있는 확인: 값이 없으면 통과, 이름만 비슷한 호스트 비교, 폴더를 앞글자만으로 비교, 손님에게는 묻지 않는 주인 확인 등 | 11 |
+| `code/contracts.py` + `solread.py` | 솔리디티(자체 읽기 — 파서가 없다) | 31 |
+
+- 뼈대: `conds.py`(비교·대입·부르기를 줄로 읽는다) → `rulebase.py`(`Base`: 가드가 어디까지 덮는가, 이 함수를 부르는 쪽의 확인 `callers`) → 규칙 묶음. `logic.run` 이 `sweep(self, profiles, [Pay, Wallet, Llm, Guards])` 로 한 번에 돈다.
+- 서명을 확인한 웹훅·지갑 로그인은 "인증 없음"이 아니라 `SIGNED` 로 본다(`pay.sign_doors`, `p["signed"]`).
+- AI 모델의 답변도 바깥 값이다(`extract.is_answer`). 답변이 명령·SQL·HTML 로 가면 부르는 화면을 못 찾아도 P2.
+- 새 규칙은 **유형별 정답 표본(안전한 짝 포함)** 과 **보지 않던 공개 저장소의 헛후보**를 함께 보고 넣는다.
+
+## 52. 진입점을 놓치던 곳 (2026-12-25)
+
+| 파일 | 메운 것 |
+|---|---|
+| `code/aitools.py`, `tooltables.py` | MCP·에이전트 도구: 직접 등록, 표·클래스·맵·감싼 함수로 등록 |
+| `code/unroll.py` | 표를 돌며 거는 라우트, 돕는 함수, 불러온 배열, 주소 배열 |
+| `code/places.py` | 주소를 코드의 부르기로 적지 않는 틀: 파일이 놓인 자리(PrestaShop · Magento · CakePHP · OpenCart …), 설정 파일(Symfony · Drupal yaml, Play `routes`), 엣지·서버리스 함수, 파이썬 웹 화면(Gradio · Streamlit · Chainlit), 봇, gRPC, 웹소켓 |
+| `code/frameworks.py`, `goroutes.py`, `csroutes.py` | 흔한 틀의 주소. Go 는 `mux` · `chi` · `gin` · `fiber` · `beego` 와 표준 라이브러리 |
+| `code/before.py` | **부르는 줄이 저장소에 없는 함수**: 미들웨어·필터·가드·`before_action`·데코레이터·`Depends`·검증기·오류 처리기. 걸리는 주소를 찾아 그 안의 취약점을 그 주소에 잇는다 |
+
+- `before` 는 경로에 `before` 단계로 나온다("틀이 부름"). 요청의 값이 들어온다고 확인하지 못한 것은 P3, 오류 객체에서만 오는 값은 P2.
+- 틀이 부르는 메서드 표는 `KINDS`·`OWN` 에 있다. 새 틀은 여기에 한 줄 더하면 된다.
+- DRF 의 일반 뷰처럼 **부르는 식이 없는 엣지**가 있다(`how="framework"`, `call_idx=None`). `e["call_idx"]` 를 쓰는 곳은 `None` 인지 먼저 봐야 한다(이것 때문에 분석이 통째로 죽었다).
+
+## 53. 헛후보를 줄인 판정 (2026-12-25)
+
+- **어느 서버로 가는가** (`code/outgoing.py`): `${base}/users/${id}` 의 `id` 는 정해진 서버 안의 경로만 바꾼다 → SSRF 가 아니라 참고 목록의 `REQ_PATH`. 이름이 경로인 값(`path`, `endpoint` …)을 통째로 고르게 하면 SSRF P2 로 남긴다.
+- **어느 사이트로 가는가** (같은 파일, `go=True`): `/login?next=` + 값은 이 사이트 안에 머문다. `'/' + 값`(`//evil.com`)과 주소의 앞부분을 정하는 값만 Open Redirect 로 본다.
+- **정해 둔 표에서 고르기** (`code/lookups.py`): `COLS[입력]` 에서 나오는 것은 표의 값이다. 표가 어디서도 바뀌지 않을 때만 뺀다.
+- **SQL 만 쓰는 저장소의 Mongo 규칙** (`code/libs.py`): 의존성에 Mongo 가 없으면 NoSQL 주입을 묻지 않는다.
+- **이름만 같은 안전한 함수**: 저장소가 만든 `escapeHtml` 이 실제로는 글을 잇기만 하면 안전하다고 보지 않는다(`trace._only_builds`).
+- 외부 값이 여러 함수를 거쳐 글로 만들어지는 자리는 `made` 단계로 보여 준다(최대 4곳).
+
+## 54. 느려지거나 멈추던 것 (2026-12-25)
+
+- 여섯 줄짜리 평범한 JS 에서 끝나지 않던 것, 같은 출력 폴더에 다시 분석하면 옛 결과가 나오던 것(줄 수가 같은 수정), DRF 저장소에서 죽던 것을 고쳤다. 시험: `endless_test`, `again_test`, `before_test`.
+- 추출이 적는 내용을 바꾸면 `graph.CACHE_VERSION` 을 올린다. 올리지 않으면 옛 캐시와 섞여 `IndexError` 가 난다.
+- 분석 기록에서 `Traceback` 뿐 아니라 `판정을 돕는 함수가 N번 실패` 도 찾는다. 돕는 함수의 실패는 분석을 멈추지 않고 이 줄로만 남는다.
+- **같은 소스는 언제나 같은 결과를 내야 한다.** `set` 을 그대로 훑어 목록을 만들면 실행마다 순서가 달라진다(파이썬이 글자 해시 씨앗을 실행마다 바꾼다) → `dict.fromkeys` 나 `sorted` 를 쓴다. 메모리에만 둔 값은 같은 폴더에 다시 분석할 때 사라진다 → 중간 저장에 함께 넣는다. 시험: `same_twice_test`(씨앗 셋 · 같은 폴더에 다시 · 멈췄다가 이어서).
+- 파일마다 저장소 전체를 훑지 않는다. `g.calls_in_file`, `g.funcs_in_file` 색인이 있다. 파이썬 파일마다 전체 호출을 훑던 곳 하나 때문에 함수 5만 8천 개짜리 저장소에서 2분이 더 걸렸다.
+
+
+## 55. 분야별 벤치: Web3·결제, AI 서비스 (2026-12-25)
+
+공개 권고에서 분야만 골라 만든 두 세트. 코드와 결과는 저장소 밖(`D:/ca-bench`)에 둔다.
+
+| 단계 | 도구 | 하는 일 |
+|---|---|---|
+| 1 | `bench/adv_fetch.py` | 검토된 GitHub 권고를 생태계별로 받아 둔다 |
+| 2 | `bench/domain_build.py` | 분야·언어·고친 파일 수로 고르고, **저장소 이름의 해시로** 다듬는 세트(tune)와 마지막에 한 번만 재는 세트(held)를 나눈다 |
+| 3 | `bench/domain_fetch.py` | 취약한 판과 고친 판을 받는다(훅·링크 끔, 실행하지 않음) |
+| 4 | `bench/cve2_truth_build.py` | 고친 커밋에서 정답(파일·함수·줄)을 만든다 |
+| 5 | `bench/run_cve2.sh` | 저장소마다 따로 분석한다. `SIDES=pre` 면 취약한 판만 돌고, `LIST` 에 적은 저장소만 돌릴 수도 있다. 병합·채점이 끝나면 저장소별 폴더는 지운다(`KEEP_PARTS=1` 이면 남긴다) |
+| 6 | `bench/eval_domain.py` | 채점. `--why` 는 무엇 때문에 맞았는지 보여 준다 |
+
+- **채점 기준이 바뀌었다**: 도구가 스스로 "안전하다"고 판정한 행(`SANITIZED`)이 맞은 자리에 있어도 맞힌 것으로 세지 않는다. 이전 기록은 이 기준으로 다시 쟀고, 파일 이름이 `*_s.json` 이다. `reg_guard.py` 의 기준은 반드시 이 파일을 쓴다.
+- 고친 판에서도 같은 자리에 나오면 우연히 맞은 것일 수 있다. 숫자를 말할 때 함께 적는다.
+- held 세트는 규칙을 다 만든 뒤 한 번만 잰다. 그 전에는 소스를 받지도 열어 보지도 않는다.
+- 솔리디티는 SmartBugs(143개 계약)를 반으로 나눠 앞의 반만 보고 규칙을 만들었다.
+- 지난 벤치의 결과 폴더는 `bench/tidy.py` 로 본다. `--do` 를 줘야 지운다.
+
+## 56. 놓치기 쉬운 세부 판정 (2026-12-25)
+
+다시 고칠 때 이유를 모르면 되돌리기 쉬운 것들이다. 괄호 안은 그것을 지키는 시험이다.
+
+**로그인·권한**
+- 로그인 사용자를 가리키는 낱말은 `logic.principal_at` 으로 찾는다. "Authentication failed" 같은 안내 글·설명 글 안의 낱말은 세지 않는다(`own_or_role_test`). MCP 는 `extra.authInfo`, 파이썬은 `mcp` 에서 가져온 `get_access_token()` 이 부른 사람이다. 이름이 같은 다른 `get_access_token` 이 많아 가져온 곳을 본다(`fine_lines_test`).
+- 데코레이터를 만드는 함수가 설정이 틀렸을 때 예외를 던지는 것은 로그인 확인이 아니다(`gate_off_test`).
+- Laravel 의 `['middleware' => ['throttle:api', 'token_auth']]` 는 목록을 모두 읽는다. 첫 이름만 읽어 InvoiceNinja 의 라우트 절반을 "보호 없음"으로 본 적이 있다(`router_test` 의 `larlist`).
+- NestJS 전역 가드가 둘 이상이면 모두 본다. `@Public()` 처럼 메타데이터로 비키는 가드는 그 표시를 읽는다(`nest_mark_test`, `fine_lines_test`).
+- Go 의 `if key == "" { next }` 처럼 설정이 비면 통과하는 열쇠 확인은 "꺼질 수 있는 문"이다. 헤더와 설정값을 견주는 미들웨어 자체는 인증으로 센다(`never_stops_test`).
+
+**AI 도구**
+- 도구의 주소 `mcp:tool:get_by_id` 는 이름이지 경로 변수가 아니다. 도구가 받는 값은 `logic._tool_args` 가 언어마다 읽는다(`fine_lines_test` 의 `names_*`).
+- 도구마다 "주인 확인 없음"을 묻지 않는다. 같은 서버의 다른 도구가 부른 사람을 가려 쓸 때만 묻는다(`_tool_users`). 서버 전체가 열려 있는 것은 `llm/open` 한 건이다.
+- 챗봇 도구의 `customerId` 처럼 **누구의 자료인지를 모델이 정하면** 후보다. 로그인한 사람의 값으로 정하면 아니다.
+- `status` · `success` 는 무엇을 할지 적은 말이라 뺀다. `confirmed` · `approved` 는 "사람이 확인했다"는 말을 모델이 채우는 것이라 후보다(`state/confirm`).
+
+**값의 흐름**
+- 모델의 답변(`extract.is_answer`)도 바깥 값이다. 답변이 명령·SQL·HTML 로 가면 부르는 화면을 못 찾아도 P2 로 남긴다.
+- `const { user } = req.body` 의 `user` 는 본문의 조각이다(`part`). 조각을 객체째 저장하면 대량 할당이고, `amount` 하나를 꺼낸 것은 아니다(`whole_body_test`).
+- 파이썬의 `Optional[str]` · `Annotated[int, …]` · `Enum` 은 값 하나다(`logic._py_core`). 본문 전체로 보면 거의 모든 함수가 대량 할당 후보가 된다(`fine_lines_test` 의 `fa_types`).
+- 변수에 담긴 값을 부르는 것(`handler = HANDLERS[k]; handler(x)`)은 다른 파일의 같은 이름 함수로 잇지 않는다(`resolve._held`).
+- `obj[입력] = v` 한 겹은 그 객체 하나만 바꾼다 → 참고 목록. 두 겹이나 `cur = cur[k]` 로 내려가며 쓰는 것만 본 목록에 낸다(`graph._one_level`).
+
+**결과의 모양**
+- 이름 없는 콜백은 `who()` 가 주소까지 넣어 가린다. 이름만으로 열쇠를 만들면 다른 주소의 후보가 합쳐져 사라진다. 이 때문에 **이전 판의 AI 판정 가운데 이름 없는 콜백의 것은 이어지지 않는다**.
+- `abuse._words_of` 는 `sendSMSCode` 를 send·sms·code 로 나눈다. 예전에는 `send`·`smscode` 로만 나뉘어 이름에 든 `sms` 를 보지 못했다.
+- 편집기용 파일(`_ide_helper*`, `.phpstorm.meta*`)과 한 줄로 줄인 JS 는 읽지 않는다.
+- 분류가 같아도 물을 것이 다른 규칙은 `review_pack.FLOW_STEPS` 에 `분류/규칙` 이름으로 제 절차를 둔다. 카드(`skills/types/*.md`)의 `규칙:` 칸에도 같은 이름을 적는다(`rule_cards_test`).
+
+## 57. 값이 어디까지 닿는가 (2026-12-25 ~ 26)
+
+역추적(`trace.py`)은 "보낸 값이 이 자리에 닿는가"를 묻는다. 예전에는 이름이 이어지면 닿는 것으로 보고, 조건문에 이름이 나오면 확인한 것으로 봤다. 지금은 **무엇이 남는가**를 식마다 읽는다. 아래 모듈은 모두 정규식 대신 글자와 구문 나무로 읽는다. 분석 대상의 코드가 우리 정규식을 느리게 만들 수 있어서다.
+
+**닿지 않는 것** (`sinks.effective` 가 모아서 쓴다. 주입을 따라가는 코드는 식의 `idents` 를 바로 쓰지 말고 반드시 이 함수를 거친다)
+
+| 파일 | 무엇을 가리는가 | 시험 |
+|---|---|---|
+| `counts.py` | 개수 · 자리 · 참거짓: `items.length`, `ids.map(() => "?")` | `plain_values_test` |
+| `charset.py` | 걸러 낸 뒤 남는 글자: `q.replace(/[^a-z0-9]/g, "")`. 남는 글자로 그 자리를 벗어날 수 있는지를 유형마다 따진다(`safe`) | `plain_values_test` |
+| `turned.py` | 숫자 · 날짜 · 해시 · base64 · `%d` 자리. 같은 함수가 도로 풀면 치지 않는다 | `plain_values_test` |
+| `typed.py` | 받는 자리에 적은 형: `limit: int`, `Guid id`, 열거형. TypeScript 의 형은 지켜지지 않으므로 믿지 않는다 | `plain_values_test` |
+| `routeforms.py` | 주소에 적은 꼴: `/users/<int:id>`. 등록한 주소 **모두**에서 정해져 있어야 한다 | `plain_values_test` |
+| `lookups.py` | 고정된 표에서 고른 값: `COLS[입력]` | `lookups_test` |
+
+**확인한 뒤에 쓰는 것** (`checks.py`, `checks_test`)
+
+- "조건이 맞을 때(틀릴 때) 이 값은 무엇일 수 있는가"를 읽어 `fn["guards"]` 에 적는다. 줄 범위(`scope`)가 있어 **확인보다 앞에서 쓴 것**, **다른 갈래에서 쓴 것**은 지켜지지 않는다.
+- 돌려주는 값도 읽는다(`fn["back"]`): `if (!fine(q)) return` 의 `fine` 이 무엇을 확인하는지 추적할 때 안을 본다.
+- 이름만 그럴듯한 확인은 믿지 않는다(`trace._looks_at`): `isValidUrl` 이 `new URL(u)` 만 해 보면 SSRF 를 막지 못한다. 서버 이름을 보는 코드가 안에 있어야 한다.
+- 도우미가 무엇을 돌려주는지 끝까지 읽혔으면 이름은 보지 않는다(`trace._sworn`: 막는다 · 모두 읽었는데 모자라다 · 못 읽었다). 이름을 믿는 것은 못 읽었을 때뿐이다. `isValidServerName` 이 `;` 를 허락하는 정규식을 쓰면 명령 실행을 막지 못한다.
+- **일부만 막는 확인**: `..` 가 없다 · 빗금이 없다 · 따옴표가 없다는 각각 따로 적는다(`lacks` · `left` · `quote`). 경로에서 `/` 만 막거나 `../` 만 막은 것은 리눅스에서는 막히고 윈도우에서는 `..\` 로 지나간다. 이런 줄에는 `half` 단계를 달고 P3 로 낮춘다. 파일을 내려주는 자리가 아니면 참고 목록으로 보낸다. 따옴표만 막은 확인은 그 값이 따옴표 안에 놓일 때만 막는다(`trace._fenced`).
+- **확인한 뒤에 푸는 값**: `if (!/^[\w%]+$/.test(q)) return; open(decodeURIComponent(q))` 는 막지 못한다. 푸는 방식(주소 · base64 · HTML)마다 남은 글자로 다시 따진다(`turned.opens`, `charset.safe` 의 `PATH%` 꼴).
+
+**갈래마다 다른 값** (`reach.py`, `reach_test`)
+
+- 담은 값이 **어느 줄까지 닿는지**를 파일을 읽을 때 한 번 계산해 담은 기록에 적는다: `off`(여기부터는 닿지 않는다) · `on`(반복문이라 앞줄에도 닿는다) · `offs`(칸마다). 함수에는 `stay`(받은 값이 아직 남아 있는 줄)와 `into`(안쪽 콜백이 담은 값)를 적는다.
+- if · switch · select · try · 반복문 · 이름 붙은 break · 먼저 떠나는 갈래 · 블록 안의 같은 이름을 언어마다 읽는다. 한 갈래에서 담은 값도 뒤에 닿고, **모든** 갈래가 덮어야 닿지 않는다.
+- 추적할 때는 `reach.alive(기록, 줄, 칸)` 과 `reach.given(함수, 이름, 줄)` 만 묻는다. `stay` 가 없는 함수(C/C++, `goto`, 한 줄짜리)는 예전 방식(`_dominating`)으로 본다.
+- 나중에 붙인 기록(PHP include, 받은 자리에 써 주는 함수)은 `late` 로 표시한다. 순서를 알 수 없으므로 예전 방식으로 본다.
+- `reach.py` 를 고쳐도 `CACHE_VERSION` 을 올려야 한다. 결과가 추출 캐시에 들어간다.
+- 알면서 둔 빈틈 7곳은 `checks_test.KNOWN` 에 있다(미들웨어 안의 확인, 데코레이터, 넘겨받은 객체에 써 넣기).
+- 읽다가 실패하면 그 파일이 "일부만 읽음"으로 기록에 남는다. 이 줄이 보이면 먼저 고친다.
+
+**이어지는 것**
+
+| 파일 | 무엇을 잇는가 | 시험 |
+|---|---|---|
+| `each.py` | 반복문과 콜백이 하나씩 꺼내 주는 값, 묶음의 자리(`o.cmd` 와 `o.name` 은 다르다) | `flow_forms_test`, `lambda_sink_test` |
+| `made.py` | `new X(값)` → 생성자 → 칸 → 다른 함수. 호출 그래프에는 넣지 않는다(만들기만 해도 "부른다"가 된다) | `flow_forms_test` |
+| `extract._peel` | 형을 단 것은 같은 이름: `(x as T).run()`, `x!`, `(T) x` | `cast_test` |
+| `held.py` | 객체 없이 담아 둔 값 (PHP 의 `Box::$req` · `global` · `$GLOBALS`). 담은 자리와 꺼낸 자리가 **한 요청 안에서 함께 도는지**까지 본다 | `held_test` |
+| `includes.py` | PHP `include` 가 정확히 어느 파일을 가리키는가. `../../header.php` 를 저장소의 모든 `header.php` 로 잇지 않는다 | `held_test` |
+| `fnvars.py` | 변수에 담은 함수: `run := func(c string){…}; run(q)`. 그 변수에 닿는 함수만 부른 것으로 본다 | `callbacks_test` |
+| `callbacks.py` | 우리 함수에 넘긴 콜백: `readBody(req, (body) => …)` 의 `body` 는 `readBody` 안에서 `cb(…)` 에 적은 값이다. 거슬러 올라갈 때는 콜백을 넘긴 **바로 그 줄**로만 간다(간선의 `only`). 그러지 않으면 같은 함수에 넘긴 다른 콜백의 값이 섞인다 | `callbacks_test` |
+| `livewire.py` | Livewire 컴포넌트. 아래를 본다 | `livewire_test` |
+| `outputs.py`, `respbody.py` | 응답을 내보내는 방식 백여 가지와, 브라우저가 그것을 HTML 로 여는지 | `out_forms_test` |
+
+**콜백 안에서 읽는 칸** (`trace._this_of`, `_from_outer`)
+
+- `() => exec(this.cmd)` 의 `this` 는 바깥 메서드의 것이다. JS 의 `function () {}` 는 제 `this` 를 따로 가지므로(`fn["own_this"]`) `.bind(this)` 나 `const self = this` 가 있어야 잇는다.
+- Go 의 안쪽 함수(`go func(){…}()`, `db.Transaction(func(tx){…})`)는 바깥 함수가 부르는 것으로 잇는다. 잇지 않으면 핸들러 안의 코드가 "호출자 없음"이 된다.
+- 추적할 때 같은 함수를 "출처를 모른다"로 먼저 지나갔어도 "보낸 값이 확인됐다"로 다시 오면 다시 본다(`seen` 의 키에 `src_hit` 가 있다).
+
+**Livewire** (PHP, `livewire.py`)
+
+- 요청이 모두 `/livewire/update` 한 주소로 들어가 라우트에는 보이지 않는다. 컴포넌트의 public 메서드가 곧 주소다. 화면에 버튼이 없어도 부를 수 있고, `#[Locked]` 가 없는 public 속성은 브라우저가 고쳐 보낼 수 있다.
+- 주소는 `/livewire/update#<컴포넌트>.<메서드>` 로 적는다. `$속성` 은 그 속성을 고치면 도는 메서드(`updatedX`), `$refresh` 는 요청마다 도는 것(`render`, `hydrate`)이다.
+- 로그인 여부는 그 컴포넌트를 **보여 주는 화면**에서 물려받는다. 라우트에 바로 이은 것, 다른 화면이나 틀 화면(layout) 안에 놓인 것, `@if(auth()->check())` 안에 놓인 것을 따라간다. 여러 화면에 놓였으면 가장 열린 화면이 문이다(`settle`).
+- 물려주기만 하는 바탕 클래스(abstract)는 주소가 아니다.
+
+**어디로 가는가**
+
+- `outgoing.py`: `u = new URL(고정); u.searchParams.set("q", 입력)` 은 서버가 정해져 있다 → 참고 목록. `u.hostname = 입력` 은 SSRF 다(`fixed_host_test`).
+- `protos.py`: 새로 만든 표에 키로 쓰는 것은 그 표 하나만 바꾼다 → 참고 목록. 키로 꺼낸 객체에 쓰는 것만 본 목록에 낸다(`proto_test`).
+- DRF 의 `Response(...)` 는 JSON 이거나 글자를 바꿔 보여 주는 화면이라 XSS 가 아니다(`outputs.as_json`).
+- 찾을 이름의 꼴을 보낸 쪽이 고르는 것(`base.glob(입력)`)은 폴더 밖의 이름을 내주므로 경로 유형이다(`*-glob` 규칙).
+
+**파서의 빈틈**
+
+- Kotlin · Swift 의 문법은 `!a.b(c)` 를 `(!a).b(c)` 로 읽는다. 읽기 전에 `bangs.fixed` 가 괄호를 넣는다(`negation_test`). 새로 파서를 부르는 곳을 만들면 **같은 바이트**를 넣어야 호출 번호(`cid`)가 맞는다.
+- Kotlin 의 `f<T>(x)` 는 `(f < T) > (x)` 라는 비교로 읽힌다. `bangs.fixed` 가 `f<T>(x,)` 로 바꿔 넣는다. 벤치의 Kotlin 파일 96개에서 이렇게 잘못 읽힌 호출이 135곳이었다.
+- Kotlin 에서 `open(x)` 로 시작하는 문장은 `open` 이 수식어라 호출로 읽히지 않는다. `run(x) { y -> … }` 는 `run(x)` 와 `{ … }` 를 **두 번의 부르기**로 읽는다. 앞의 것은 `bangs.py`, 뒤의 것은 `extract_mobile.py` 가 바로잡는다.
+- 안드로이드 입력 칸(`findViewById<EditText>`, `lateinit var user: EditText`)의 `.text` 도 밖에서 온 값이다(`extract._typed_in`). 다만 화면에 적은 값을 자기 앱의 설정에 저장하는 것은 참고 목록으로 보낸다(`candidates._typed_only`).
+- 깨진 파일은 앞부분만이라도 읽는다. 돕는 코드가 예외를 내면 파일을 통째로 잃던 것을 고쳤다(`odd_code_test`). 분석 기록의 "일부만 읽음"과 `blindspots.json` 의 `skipped` 를 본다(Go 파일 87개를 이렇게 잃은 적이 있다).
+
+**잇지 않는 것** (이름만 같은 함수로 잇던 자리)
+
+- 등록만 하는 콜백은 그 자리에서 돌지 않는다: `server.setRequestHandler(X, f)` (`anon._LATER`, `later_test`).
+- 제품 코드의 `transport.connect()` 를 `test/` · `examples/` 의 같은 이름 함수로 잇지 않는다(`resolve._aside`, `later_test`).
+- 웹소켓은 연결할 때의 확인이 메시지에도 미친다(`socket_test`). 연결한 사람은 로그인 사용자로 친다.
+
+**요청 객체에 실려 다니지만 서버가 채운 값** (`carried.py`, `carried_test`)
+
+- `req.user` · `req.session` · `res.locals` · `ctx.state` · `Depends(get_current_user)` · gin 의 `c.MustGet("user")` · `Principal` · `HttpSession`(JSP 의 `session` 포함)은 보낸 값이 아니다. 모르는 이름은 보낸 값으로 둔다.
+- 저장소가 보낸 값을 그 칸에 넣으면(`req.session.dir = req.query.dir`) 그 칸은 보낸 값이다(`_keeps`). 읽거나(업로드한 파일의 내용) 풀거나(base64 · URL) 자르거나 이어 붙인 것, 그런 일만 하는 저장소 함수를 거친 것도 같다(`_keeps_text`, `_hands_back`). 찾아 온 것(`users.find(x)`) · 수로 바꾼 것 · 해시 · 서명을 확인한 토큰은 아니다.
+- 한 함수가 세션에서 여러 값을 꺼내면 그 줄에서 꺼낸 이름만 본다(`_near`).
+- 못 잇는 것: 플라스크의 `session` 과 닷넷의 `HttpContext.Session` 은 인자로 오지 않아, 꺼내 쓰는 쪽에서 출처가 끊긴다(`carried_samples.KNOWN` 15곳).
+- 화면·기록·응답 머리글처럼 "보낸 값이 확인될 때만" 적는 규칙에서는 뺀다. 다만 이름·이메일·소개처럼 사람이 적은 글을 HTML 에 그대로 내보내면 저장형 XSS 일 수 있어 P3 로 남긴다(`written`). SQL · 명령 · 경로 쓰기는 가입·프로필 화면에서 정할 수 있는 글일 수 있으므로 P2 로 남기고 까닭(`facts.ours`)을 적는다.
+- 도구 인자(MCP · TOOL) · 이벤트 · 소켓의 이름으로는 판단하지 않는다.
+
+## 58. 경쟁 조건 (2026-12-26)
+
+예전 규칙은 줄 글에서 "수량을 셈하는데 잠금이라는 말이 없다"를 찾았다. 쿠폰·환불·출금은 참고 목록에 묻히고, 조건을 넣은 갱신처럼 이미 막아 둔 자리가 P1 로 나왔다. 지금은 **확인하는 줄과 바꾸는 줄을 짝지어** 그 사이를 막는 것이 있는지 본다.
+
+| 파일 | 하는 일 |
+|---|---|
+| `stores.py` | 함수 하나에서 일어나는 저장소의 일을 읽는다. 읽어 둔 기록(`Load`), 빼고 더하고 적는 일(`Act`), 잠금, 스키마의 유일 조건과 버전 칸(`Schemas`). ORM 스무 가지와 SQL 글, redis 표시, 메모리의 묶음을 함께 본다 |
+| `races.py` | 짝을 짓고(`checks`), 막는 것을 찾고(`safe`), 누가 쓰는 기능인지 본다(`where`) |
+
+| 규칙 | 뜻 |
+|---|---|
+| `race/limit` | 남은 값을 확인하고 따로 바꾼다 (잔액 · 재고 · 한도) |
+| `race/once` | 이미 있는지 확인하고 새로 적거나 준다 (쿠폰 발급 · 거래 번호 · 논스) |
+| `race/state` | 상태를 확인하고 처리한다 (환불 · 1회용) |
+| `race/lost` | 읽은 값에서 빼서 그대로 적는다. 늘 P2 |
+| `race/torn` | 먼저 주고 나중에 뺀다. 빼기가 막혀도 준 것은 남는다 |
+
+**막는 것으로 치는 것**
+
+- 확인할 값을 읽기 **전에** 건 잠금. 읽는 식 안의 잠금(`lockForUpdate()->first()`)도 된다. 읽은 뒤에 걸면 막지 못한다.
+- 잠금이 **확인하는 값이 든 기록**에 걸려야 한다(`Seen.elsewhere`). 주문만 잠그고 지갑의 잔액을 보면 주문 번호를 바꿔 나란히 보낼 수 있다. 잠근 기록의 번호로 찾은 것이면(`{ orderId: order.id }`) 막는 것으로 친다. 무엇을 잠갔는지 모르면 막는 것으로 친다.
+- 조건을 넣은 갱신은 **바뀐 줄 수를 볼 때만**. 유일 조건은 스키마·마이그레이션·모델에서 찾은 칸이 적는 칸을 덮을 때. 준 뒤에 적으면 한 트랜잭션 안일 때만 친다.
+- 메모리의 표시(`used.add(nonce)`)는 확인과 표시 사이에 기다리는 자리(`await`)가 없을 때만.
+- DB 가 셈하는 증감(`balance = balance - ?`)과 스키마의 `CHECK (balance >= 0)` 이 함께 있을 때(`Schemas.floor`). 앱이 셈한 값을 적으면 막지 못하고, `UNSIGNED` 는 MySQL 에서만 막으므로 P2 로 낮출 뿐이다.
+- redis 표시는 답을 볼 때만(`SADD` · `SET NX` · `INCR` 의 답). `GET` 으로 보고 `SET` 하면 막지 못한다.
+
+**막는 것처럼 보이지만 아닌 것** (`Seen._weak` · `Races._floor` · `Schemas.soft`)
+
+- 요청마다 새로 생기는 잠금: 지역 변수의 `new ReentrantLock()`, 읽어 온 줄이나 상자에 담은 번호(`Long`)로 건 `synchronized`, 이어 붙인 글로 건 `synchronized`, Go 의 값 리시버에 든 `sync.Mutex`, ASP.NET 컨트롤러의 정적이지 않은 필드.
+- 보낸 값으로 고르는 잠금(`locks[body.request_id]`): 값을 바꾸면 서로 기다리지 않는다.
+- 커밋보다 먼저 풀리는 잠금: `@Transactional` 메서드 안에서 `lock()` · `unlock()` 을 하면 틈이 남는다(P2).
+- 트랜잭션을 열지 않고 건 `FOR UPDATE`. 부르는 쪽이 보일 때만 말한다.
+- 바뀐 줄 수를 보지 않는 조건 갱신 뒤에 값진 일이 이어지는 것(`_unheeded`).
+- 모델이 하는 겹침 검사(Rails `validates uniqueness`): 조회 한 번일 뿐 DB 조건이 아니다.
+- 트랜잭션 자체, DB 가 셈하는 증감, TypeORM 의 `@VersionColumn` 은 막는 것이 아니다. TypeORM 의 `save()` 는 버전을 올릴 뿐 견주지 않는다(문서와 이슈 기준: typeorm.io/docs/entity/entities, github.com/typeorm/typeorm/issues/3608).
+
+**적지 않는 것**: 관리자 화면, 뒤에서만 도는 작업, 기다리는 자리가 없는 JS, 블록체인 노드 안의 코드, 얻는 것이 없는 기록.
+
+**어디에 나오나**: 혜택을 주는 주소는 남용(ABUSE `dup`) 하나로, 나머지는 함수마다 RACE 하나로 적는다. 같은 자리를 두 번 적지 않는다(`_dup_told`). 예전 규칙의 줄은 이 규칙이 판정하지 않은 함수에만 남고 참고 목록으로 간다.
+
+**고칠 때**: 직접 만든 표본만 보고 규칙을 넓히지 않는다. 표본이 다 맞던 때에도 큰 실제 저장소에서 헛후보가 스무 건쯤 나왔다. 넓힌 뒤에는 저장된 그래프 백여 개에서 새로 나온 줄을 모두 읽고, 전에 진짜로 판단한 줄이 남아 있는지 견준다. 분석기를 모르는 사람에게 표본을 쓰게 하는 것도 꼭 한다: 내 표본 489곳이 다 맞던 날, 남이 쓴 80곳에서는 취약한 39곳 가운데 20곳을 놓쳤다(이름 읽기 · 상자에 담은 잠금 · 셈해서 내놓는 칸 · 프로시저). 지금 `races_test` 는 그 둘을 합친 106개 저장소를 본다.
+
+## 59. 한 곳이 실패해도 멈추지 않는다 (2026-12-26)
+
+실제 권고 저장소 26개를 돌리니 4개에서 분석이 통째로 멈췄다(다른 1개는 시간 한도 20분). 둘 다 커밋하기 전 코드의 결함이었다: 그 자리에서 부르는 Go 함수에 라우터를 넘기는 꼴, 타입 있는 묶음을 요청 객체에 넣는 꼴. 회귀 벤치와 표본에는 없는 꼴이라 아무 시험도 알려 주지 않았다. 둘을 고치고, 다시는 한 줄 때문에 전체가 멈추지 않게 했다.
+
+- `common.spared(하던 일, 자리)`: 반복문의 한 바퀴를 감싼다. 실패하면 그 자리만 건너뛰고 `FAULTS` 에 적는다. 사용자가 멈춘 것(KeyboardInterrupt)은 삼키지 않는다.
+- 감싼 곳: 부르기 하나 잇기, 진입점 · 라우트 하나, 위험한 호출 하나, 규칙 하나, 값 추적 하나, 주소 하나의 업무 규칙, 후보 하나.
+- 감싸지 않은 곳: `build_call_edges` · `detect_entries` · `compute_exposure` · `detect_auth` · `find_sinks` 의 바깥. 여기가 실패하면 결과가 반쪽이라 멈추는 편이 낫다.
+- 실패한 자리는 사각지대(`blindspots.json` 의 `faults`, 대시보드의 '읽다가 실패한 자리')에 보인다. 값을 따라가다 실패한 위험한 호출은 후보로 남고 까닭이 제목에 적힌다. 실패한 것은 중간 저장에 넣지 않아 다음에 다시 본다.
+- 시험은 `spared_test`: 실제로 멈췄던 꼴 둘과, 단계마다 일부러 실패시킨 아홉 곳. **새 반복문을 넣을 때는 감싸고, 분석 기록에서 `실패해` 를 찾아 고친다** — 삼킨 실패는 놓침이다.
+
+## 60. 1차 마무리 때의 상태 (2026-12-26)
+
+잰 것 — 회귀 벤치 12종(지금 코드): real 24/25 · 39/39 · 안전판 7/7, real2 61/61, real3 64/64, real4 71/71, real5 68/69, real6 65/67, real7 55/59, real8 62/66, r10 100 %/0 %, OWASP Java · Python 100 %/0 %, vnseed 11/12. 지난 푸쉬(`a2bff45c`)보다 낮아진 것은 없고 Juice Shop 이 하나 늘었다. 후보는 7,954 → 7,034, P1 은 2,975 → 2,562.
+
+예전 판(d129)으로만 잰 것 — 다듬는 데 쓴 세트라 부풀려진 숫자다: AI 서비스 36/73(처음 18/73), Web3 12/66(처음 10/66).
+
+**재지 않은 것** (다음 차례)
+
+1. CVE 세트 7종(기준 124/334)과 cve9(19/63): `ca_dev135` 로 얼려 `bench/run_all_sets.sh` 뒤 `bench/reg_guard.py`.
+2. AI · Web3 다듬는 세트를 지금 코드로. 그 다음 held 세트를 받아 한 번만.
+3. 경쟁 조건 실제 권고 32건: 26건을 돌리다 멈췄고 채점하지 않았다. 큰 그래프 34개도 새 규칙으로 다시 보지 않았다.
+4. 화면(GUI) 시험, 리눅스 시험, 같은 조건의 분석 시간 비교.
+
+경쟁 조건 규칙은 표본을 본 뒤 고친 것이라 표본의 0 은 성능이 아니다. 분석기를 읽지 않은 사람이 쓴 80곳에서 처음에 22곳이 틀렸다(놓침 20/39, 헛후보 2/41). 이쪽이 처음 보는 저장소에서 기대할 값에 가깝다.

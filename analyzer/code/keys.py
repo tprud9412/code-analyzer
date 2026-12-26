@@ -119,6 +119,12 @@ _ASK = ("[", "get", "Get", "getAttribute", "GetString", "MustGet", "GetInt", "Ge
 _KEEPER = ("Context", "Holder", "Session", "Auth", "Login", "Security", "Current", "Principal")
 
 
+def _held(name: str) -> bool:
+    """앞의 검사가 풀어서 요청에 실어 둔 신원 묶음의 이름인가: req.decoded, req.auth, req.session, req.jwtPayload (hapi 의 request.payload 는 손님이 보낸 본문이라 아니다)"""
+    w = set(_words(name))
+    return bool(w & {"decoded", "auth", "jwt", "claim", "claims", "identity", "session", "principal", "passport", "credentials"} or "token" in w and len(w) > 1) and "header" not in w
+
+
 def attached(text: str, fam: str, sent=()) -> bool:
     """앞의 코드가 요청이나 보관함에 실어 둔 로그인한 사람인가: req.userId, request.getAttribute("memberNo"), SecurityUtil.getCurrentMemberId().
     sent: 이름은 request 지만 손님이 보낸 값을 담는 객체 (OrderRequest request)"""
@@ -130,6 +136,8 @@ def attached(text: str, fam: str, sent=()) -> bool:
         if root in _ON.get(fam, ()):
             k = next((k for k, (m, _v) in enumerate(mem) if m not in _BOX), len(mem))
             if k < len(mem) and kind(mem[k][0]) == "who" and (mem[k][1] in _ASK if fam in ("java", "kotlin", "csharp", "go", "php") or root in ("c", "context", "res") and not k else mem[k][1] in (".", *_ASK)):
+                return True
+            if k + 1 < len(mem) and mem[k][1] in (".", *_ASK) and _held(mem[k][0]) and mem[k + 1][1] in (".", *_ASK) and (mem[k + 1][0] in ("sub", "email") or mem[k + 1][0] in ("id", "_id") and mem[k][0] != "session" or kind(mem[k + 1][0]) == "who"):
                 return True
         elif root[:1].isupper() and any(w in root for w in _KEEPER) and mem[-1][1] in (".", "()") and any(kind(m) == "who" for m, _v in mem[:2]):
             return True
@@ -149,12 +157,13 @@ class Keys:
         self.la, self.g, self.principal = la, la.g, principal
         self._chains: dict = {}
         self.also, self.told, self.fam, self.now, self.at = frozenset(), set(), "", {}, None         # at: 지금 읽는 함수
+        self.sock = frozenset()                              # 웹소켓: 연결 하나를 가리키는 이름
 
     # ------------------------------------------------------------------ 바깥에서 부르는 것
     def of(self, fid: str, inputs: list, also: frozenset = frozenset()) -> tuple:
         """→ ([{name, path, where, line, how}] 자료를 고르는 데 쓰인 번호, [근거] 로그인 값과 함께 쓰인 자리, [(전체 이름, 어디에서)] 요청 객체에서 꺼내 쓴 값)"""
         fn, self.also = self.g.funcs[fid], also                # also: 번호 모양이 아니어도 볼 이름 (쿠키의 loggedInUser)
-        self.fam = family(fn.get("lang") or "")
+        self.fam, self.sock = family(fn.get("lang") or ""), self.socket_of(fn)
         self.told = {i["name"] for i in inputs if not i["whole"] and not i.get("who") and self.principal(i["name"])}      # 요청이 보낸 loginUser 는 로그인한 사람이 아니다
         objs, ids, mine = {}, {}, set()
         for i in inputs:
@@ -165,11 +174,15 @@ class Keys:
                 objs[nm] = _Obj(i["where"])
             elif i["id_like"]:
                 ids[nm] = (nm, i["where"])
+        from .conds import picks_of                          # conds → abuse → keys 로 되돌아오는 고리가 있어 여기서 부른다
+        for nm, where in picks_of(self.la).of(fid).objs.items():                       # 풀거나 검사해서 담은 묶음: const dto = schema.parse(await req.json())
+            if nm.isidentifier() and nm not in ids:
+                objs.setdefault(nm, _Obj(where or "body"))
         self.now, self.at = objs, fn
         for p in self.given(fn):
             mine.add(p)
             objs.pop(p, None)
-        self.found, self.scoped, self.seen, self.steps, self.reads = {}, [], set(), 0, {}
+        self.found, self.scoped, self.seen, self.steps, self.reads, self.uses = {}, [], set(), 0, {}, {}
         self._walk(fn, objs, ids, mine, 0)
         return [v for v in self.found.values() if v], self.scoped, list(self.reads.items())
 
@@ -184,7 +197,43 @@ class Keys:
                 continue
             if self.principal(annos + " " + d) or self._login_type(t, annos) or fn["lang"] == "python" and any(who_dep(x) for x in _depends(d) + _depends(t)):
                 out.add(_name(p))
+        out |= self._joined(fn)
+        # MCP 도구를 부른 사람의 토큰. 다른 서비스의 토큰을 받아 오는 같은 이름의 함수가 많아 mcp · fastmcp 에서 가져온 것만 본다
+        if fn["lang"] == "python" and "mcp" in ((self.g.resolver.file_scope(fn).get("imports") or {}).get("get_access_token") or {}).get("mod", ""):
+            out |= {"get_access_token()", *(_name(v) for v, lst in (fn.get("assigns") or {}).items() if any(c["name"] == "get_access_token" for a in lst for c in a.get("calls") or ()))}
         return out
+
+    def _around(self, fn: dict) -> dict | None:
+        """웹소켓: 이 메시지를 받는 함수를 둘러싼, 연결을 맺는 함수"""
+        for f in (self.g.entries.get(fn["id"]) or {}).get("opened") or ():
+            up = self.g.funcs.get(f)
+            if up is not None and up is not fn and up["file"] == fn["file"] and up["line"] <= fn["line"] <= (up.get("end_line") or 0):
+                return up
+        return None
+
+    def _joined(self, fn: dict) -> set:
+        """웹소켓: 연결을 맺을 때 확인해 둔 사람. wss.on("connection", (ws, req, user) => ws.on("message", …)) 의 user. 주소에 적어 보낸 이름은 아니다"""
+        up, out, sock = self._around(fn), set(), self.socket_of(fn)
+        if up is None:
+            return out
+        for v, lst in (up.get("assigns") or {}).items():
+            for a in lst if "." not in v and "[" not in v and _name(v).lower() not in _SECRET else ():
+                t = a.get("text") or ""
+                if not _by_url(t) and (self.principal(t) or self.seated(t, sock) or any(w in c["name"].lower() for c in a.get("calls") or () for w in ("verif", "auth", "token", "session", "login", "getuser", "finduser"))):
+                    out.add(_name(v))
+        given = [c["args"] for c in self.g.calls_in_file(fn["repo"], fn["file"]) if c["name"] == "emit" and c["args"] and "connect" in (c["args"][0].get("text") or "")]
+        return out | {_name(p) for i, p in enumerate(up.get("params") or []) if i > 1 and any(
+            len(a) > i + 1 and not _by_url(t := a[i + 1].get("text") or "") and any(kind(x) == "who" for r, m, _i in chains(t) for x in (r, *(y for y, _v in m))) for a in given)}
+
+    def socket_of(self, fn: dict) -> frozenset:
+        """웹소켓: 연결 하나를 가리키는 이름 (socket · ws · client)"""
+        up, types = self._around(fn), fn.get("param_types") or {}
+        return frozenset([_name(p) for p in (up.get("params") or [])[:1]] if up else [_name(p) for p in fn.get("params") or [] if str(types.get(p) or "").rsplit(".", 1)[-1] in ("Socket", "WebSocket")])
+
+    @staticmethod
+    def seated(text: str, sock) -> bool:
+        """연결에 달아 둔 사람인가: socket.user.id · socket.data.userId · ws.uid. 연결할 때 보내는 쪽이 적은 것(socket.handshake.query.userId)은 아니다"""
+        return any(r in sock and "handshake" not in (ns := [x for x, _v in m]) and any(kind(x) == "who" or x in ("decoded", "decoded_token", "claims") for x in ns) for r, m, _i in chains(text)) if sock else False
 
     @staticmethod
     def _login_type(t: str, annos: str) -> bool:
@@ -217,7 +266,7 @@ class Keys:
             return True
         if not self.also and ("eader" in text or "ookie" in text or "COOKIE" in text or "HTTP_" in text) and self._whom(text):
             return True
-        if attached(text, self.fam, self.now):
+        if attached(text, self.fam, self.now) or self.sock and self.seated(text, self.sock):
             return True
         return bool(mine) and any(r in mine for r, _m, _i in self._read(text))
 
@@ -328,11 +377,12 @@ class Keys:
         objs, ids, mine = {k: _Obj(o.where, o.mine) for k, o in objs.items()}, dict(ids), set(mine)
         self.now, self.at = objs, fn
         self._locals(fn, fam, objs, ids, mine)
-        for t in {a.get("text") or "" for lst in (fn.get("assigns") or {}).values() for a in lst} | {a.get("text") or "" for c in g._calls_by_caller.get(fn["id"], []) for a in c["args"]}:
+        for t in dict.fromkeys([a.get("text") or "" for lst in (fn.get("assigns") or {}).values() for a in lst] + [a.get("text") or "" for c in g._calls_by_caller.get(fn["id"], []) for a in c["args"]]):
             for _nm, path, where, _at in self._parts(t, fam, objs, ids)[0]:
                 if path and where != "나":
                     self.reads.setdefault(path, where)
         by_call, data = g.fwd_by_call(fn["id"]), {id(d["call"]): d["op"] for d in self.la.data_calls(fn["id"])}
+        self._used(fn, fam, objs, ids, data)
         for c in g._calls_by_caller.get(fn["id"], []):
             idx = self.la.call_idx.get(id(c))
             edges = [e for e in by_call.get(idx, ()) if e["type"] == "call" and e.get("confidence") != "low" and e["dst"] in g.funcs]
@@ -357,6 +407,20 @@ class Keys:
             for t in inner[:4]:
                 self._enter(fn, c, t, fam, objs, ids, mine, depth)
                 self.now, self.at = objs, fn
+
+    def _used(self, fn: dict, fam: str, objs: dict, ids: dict, data: dict) -> None:
+        """번호마다 어느 부르기에 넘겼고 어디에서 견주었나 (refs 가 본다)"""
+        def put(text: str, **k) -> None:
+            for nm, path, where, _at in self._parts(text, fam, objs, ids)[0]:
+                if path and where != "나" and self._key(nm):
+                    self.uses.setdefault(path, []).append({"where": where, "repo": fn["repo"], "file": fn["file"], **k})
+        for c in self.g._calls_by_caller.get(fn["id"], []):
+            for a in c["args"]:
+                if a.get("text"):
+                    put(a["text"], call=c["name"], op=data.get(id(c), ""), line=c["line"], code=(c.get("code") or "")[:200])
+        for no, l in self.la.src.body(fn):
+            if any(x in l for x in ("==", "!=", ".equals(", " in ", "in_array(", ".includes(", ".contains(", ".Contains(")) and not self.la.literal_cmp(l):
+                put(l, call="", op="compare", line=no, code=l.strip()[:200])
 
     def _enter(self, fn: dict, c: dict, t: dict, fam: str, objs: dict, ids: dict, mine: set, depth: int) -> None:
         """부르는 함수의 인자를 받는 함수의 이름으로 바꿔 들어간다"""
@@ -483,14 +547,15 @@ class Keys:
         if inner or nm.startswith(_NEW) and not nm.startswith(("getset", "setwhere")) or not nm.startswith(_PICK):
             return
         picks, me = [], self._me(c["recv"] or "", mine)      # current_user.orders.find(…)
-        for a in c["args"]:
+        for a in c["args"][:1] if nm in ("updateone", "updatemany", "replaceone", "findoneandupdate", "findoneandreplace", "findbyidandupdate") else c["args"]:
             t = a.get("text") or ""
             if t.lstrip().startswith("{") and (k := t.find("where")) >= 0:
                 t = t[k:t.find("}", k) + 1]                  # { where: { id: dto.id }, data: {…} } 는 where 안만
-            elif t.lstrip().startswith(("{", "[")) and nm.startswith(("update", "patch", "modify")):
-                continue
-            me = me or self._me(t, mine)
+            elif t.lstrip().startswith(("{", "[")) and nm.startswith(("update", "patch", "modify")) and not (
+                    len(c["args"]) > 1 and a is c["args"][0 if fam != "php" else -1] and not any("where:" in (x.get("text") or "") for x in c["args"])):
+                continue                                     # 몽고의 updateOne({ _id: id }, { … }) 는 앞이 조건이고, PHP 의 update("orders", […], ["id" => $id]) 는 뒤가 조건이다
             labels, _whole = self._parts(t, fam, objs, ids)
+            me = me or self._me(t, mine) or any(x[2] == "나" for x in labels)            # userId: args.userId — 부르는 쪽이 로그인한 사람의 번호를 담아 넘겼다
             picks += [x[:3] for x in labels if self._key(x[0])]
         # 같은 줄에 이어 적은 다른 조건: .eq("id", id).eq("member_id", user.id)
         self._hit(fn, c, picks, me or bool(picks) and self._me(self._chain_text(fn, c), mine), f"{c['name']}() 의 조건")
@@ -527,6 +592,11 @@ def _built(t: str) -> list | None:
         out.append((s[i:e].strip(". \r\n\t"), s[e + 1:z]))
         i = z + 1
     return out
+
+
+def _by_url(t: str) -> bool:
+    """연결할 때 주소나 헤더에 적어 보낸 것을 그대로 꺼냈는가"""
+    return any(w in t for w in ("searchParams.get(", ".query", "handshake.auth.", "handshake.headers", ".url")) and not any(w in t.lower() for w in ("verif", "authenticate", "decode"))
 
 
 def _depends(text: str) -> list:

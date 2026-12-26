@@ -14,7 +14,7 @@ EXT_LANG = {
     ".java": "Java", ".kt": "Kotlin", ".groovy": "Groovy", ".scala": "Scala",
     ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript",
     ".vue": "Vue", ".py": "Python", ".go": "Go", ".rb": "Ruby", ".php": "PHP", ".cs": "C#",
-    ".rs": "Rust", ".c": "C", ".cpp": "C++", ".swift": "Swift", ".dart": "Dart",
+    ".rs": "Rust", ".c": "C", ".cpp": "C++", ".swift": "Swift", ".dart": "Dart", ".sol": "Solidity",
 }
 
 # 프로그래밍 언어가 아닌 내용 유형 (인프라/설정/문서/정적 리소스/SQL/스크립트만 있는 레포도 무엇인지 보이게)
@@ -93,11 +93,14 @@ FRAMEWORK_SIGNS = [
     ("rails", ["'rails'", '"rails"', "railties"]),
     ("sinatra", ["sinatra"]),
 ]
-FRONTEND_FW = {"react", "vue", "angular", "next", "nuxt"}
+FRONTEND_FW = {"react", "vue", "angular", "next", "nuxt", "svelte"}
+SERVER_LANG = ("Java", "Kotlin", "Groovy", "Scala", "Python", "Go", "Ruby", "PHP", "C#", "Rust")
+WEB_LANG = ("JavaScript", "TypeScript", "Vue")
 SERVER_FW = {"spring-boot", "express", "nestjs", "koa", "fastify", "fastapi", "flask", "django",
              "gin", "echo", "fiber", "laravel", "symfony", "codeigniter", "slim", "yii", "servlet", "struts",
              "tornado", "aiohttp", "sanic", "hapi", "chi", "gorilla", "aspnet", "rails", "sinatra",
              "remix", "sveltekit", "solid-start"}     # 풀스택(loader/action/+server) 프레임워크는 서버 코드가 있다
+_KIT_SERVER = ("+server.", "+page.server.", "+layout.server.", "hooks.server.")          # SvelteKit 에서 서버에서만 도는 파일. 하나도 없으면 화면뿐이다
 # 서버 렌더링 프론트(Next/Nuxt)는 API 라우트/SSR 이 있어 서버 역할도 한다
 SSR_FW = {"next", "nuxt"}
 GATEWAY_FW = {"spring-cloud-gateway", "zuul"}
@@ -154,16 +157,21 @@ def scan_repo(repo: Path, root: Path, commit: bool = True) -> dict:
     k8s_kinds: Counter = Counter()
     config_files: list[str] = []
     contents: Counter = Counter()
-    has_main = False
+    has_main = kit = False
+    sol: list[list] = []                 # 스마트 컨트랙트 [경로, 크기, 고친 시각]: 구문 분석기가 읽지 않는 파일이라 바뀌었는지를 여기 적어 둔다
     helm_chart = (repo / "Chart.yaml").exists() or any(repo.glob("*/Chart.yaml")) or any(repo.glob("charts/*/Chart.yaml"))
 
     for f in walk_files(repo):
         name = f.name
         low = name.lower()
+        kit = kit or low.startswith(_KIT_SERVER)
         rel = f.relative_to(repo).as_posix()
         lang = EXT_LANG.get(f.suffix.lower())
         if lang:
             langs[lang] += 1
+            if lang == "Solidity":
+                st = f.stat()
+                sol.append([rel, st.st_size, st.st_mtime_ns])
         ct = _content_type(f, low, rel)
         if ct:
             contents[ct] += 1
@@ -220,7 +228,7 @@ def scan_repo(repo: Path, root: Path, commit: bool = True) -> dict:
         n = contents.pop("Kubernetes YAML", 0) + contents.pop("YAML", 0)
         if n:
             contents["Helm"] += n
-    role = guess_role(frameworks, deploy, k8s_kinds, has_main, repo)
+    role = guess_role(frameworks if kit or "sveltekit" not in frameworks else frameworks - {"sveltekit"} | {"svelte"}, deploy, k8s_kinds, has_main, repo, sum(langs[x] for x in SERVER_LANG) > sum(langs[x] for x in WEB_LANG))
     code_n = sum(langs.values())
     top_content = next((c for c in CONTENT_PRIORITY if contents.get(c)), "")
     # 코드가 없거나(또는 보조 스크립트 몇 개뿐이고) 인프라/설정/문서/SQL 위주면 그 내용 유형으로 표시
@@ -248,16 +256,18 @@ def scan_repo(repo: Path, root: Path, commit: bool = True) -> dict:
                                or k8s_kinds.get("HTTPRoute") or k8s_kinds.get("Gateway")),
         "config_files": config_files[:50],
         "has_app_entry": has_main,
+        **({"solidity": sol} if sol else {}),
     }
 
 
-def guess_role(frameworks: set, deploy: set, k8s_kinds: Counter, has_main: bool, repo: Path) -> str:
+def guess_role(frameworks: set, deploy: set, k8s_kinds: Counter, has_main: bool, repo: Path, mostly_server: bool = False) -> str:
+    """mostly_server: 서버 언어로 적은 파일이 더 많다. 이름을 모르는 프레임워크로 만든 서버에 React 화면이 딸려 있어도 화면 저장소가 아니다"""
     name = repo.name.lower()
     if frameworks & GATEWAY_FW or "kong" in deploy or "gateway" in name:
         return "gateway"
     if "nginx" in deploy and not frameworks & SERVER_FW:
         return "proxy"
-    if frameworks & FRONTEND_FW and not frameworks & (SERVER_FW - {"express"}) and             not ("express" in frameworks and (has_main or any((repo / d).exists() for d in ("server.ts", "server.js", "app.js",
+    if frameworks & FRONTEND_FW and not mostly_server and not frameworks & (SERVER_FW - {"express"}) and             not ("express" in frameworks and (has_main or any((repo / d).exists() for d in ("server.ts", "server.js", "app.js",
                                                                                            "routes", "src/routes", "api", "src/server")))):
         # Next/Nuxt 에 API 라우트(pages/api, app/**/route.ts, server/api)가 있으면 서버 역할
         if frameworks & SSR_FW and any((repo / d).exists() for d in ("pages/api", "src/pages/api", "server/api", "app/api", "src/app/api")):

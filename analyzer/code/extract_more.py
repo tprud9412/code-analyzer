@@ -9,11 +9,12 @@ import re
 
 from tree_sitter import Node
 
+from . import checks, each, typed
 from .extract import FileExtractor, _strip_quotes, _t
 from .csroutes import CsRouters
 from .golang import type_name
 from .goroutes import GoRouters
-from .routers import lit as _lit, named as _named
+from .routers import Quiet, lit as _lit, named as _named
 
 _HTTP_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 
@@ -53,6 +54,104 @@ def _go_params(self, plist: Node | None):
     return params, ptypes
 
 
+_GO_FILL = re.compile(r"^(ShouldBind\w*|Bind\w*|MustBind\w*|BodyParser|QueryParser|ParamsParser|Decode|Unmarshal|UnmarshalJSON|Scan|Parse\w*Into)$")
+_GO_TAKES = frozenset(("bind", "decode", "unmarshal", "deserialize"))
+_GO_READS = frozenset(("read", "parse", "get", "extract", "load", "receive", "populate", "fill"))
+_GO_WHAT = frozenset(("body", "request", "req", "form", "payload", "params", "input", "args", "json", "xml", "query"))
+_GO_OTHER = frozenset(("token", "claims", "session", "jwt", "cookie", "auth", "response", "resp", "config", "write", "send", "encode", "marshal"))
+
+
+def _go_words(name: str) -> list:
+    """readJSON → ["read", "json"]"""
+    out, at = [], 0
+    for i in range(1, len(name) + 1):
+        if i == len(name) or name[i] == "_" or name[i].isupper() and (not name[i - 1].isupper() or i + 1 < len(name) and name[i + 1].islower()):
+            out.append(name[at:i].strip("_").lower())
+            at = i
+    return [w for w in out if w]
+
+
+def _go_takes(name: str) -> bool:
+    """요청을 읽어 채우는 도우미의 이름인가: readJSON · decodeBody · UnmarshalBodyReusable · Parse"""
+    w = _go_words(name)
+    return not _GO_OTHER & set(w) and bool(_GO_TAKES & set(w) or w in (["parse"], ["read"]) or _GO_READS & set(w[:1]) and _GO_WHAT & set(w[1:]) and w != ["get", "json"])
+
+
+def _go_asked(self, n: Node | None) -> bool:
+    """이 식이 요청 자체인가: r · c · r.Body · c.Request · ctx.Request().Body (net/http · gin · echo · fiber · iris 의 인자)"""
+    t = _t(n, self.src).lstrip("&").strip() if n is not None else ""
+    root, *rest = t.split(".")
+    if not root.isidentifier() or any(x.split("(")[0] not in ("Body", "Request", "Req", "Bind") for x in rest):
+        return False
+    for fn in reversed(self._fn_stack):
+        if root in (fn.get("params") or ()):
+            kind, pkg = (fn.get("param_types") or {}).get(root) or "", (fn.get("quals") or {}).get(root) or ""
+            return kind == "Request" and pkg in ("http", "ghttp") or kind in ("Context", "Ctx", "RequestCtx", "RequestContext") and pkg not in ("", "context")
+    return False
+
+
+def _go_filled(self, name: str, recv: Node | None, args: list) -> tuple[str, Node | None]:
+    """요청을 읽어 채우는 호출이면 (채워지는 변수, 요청이 적힌 자리). c.ShouldBindJSON(&req) · json.Unmarshal(body, &req) · dec.Decode(&req).
+    포인터로 만든 변수는 & 없이 준다: req := new(T); c.BodyParser(req). 프로젝트가 만든 도우미도 본다: app.readJSON(w, r, &input)"""
+    sure = bool(_GO_FILL.match(name)) or recv is not None and _t(recv, self.src).endswith(".Bind()")            # fiber v3: c.Bind().Body(&req)
+    if not args or not sure and not _go_takes(name):
+        return "", None
+    at = next((i for i in range(len(args) - 1, -1, -1) if args[i].type == "unary_expression" and _t(args[i], self.src).startswith("&") or
+               args[i].type == "identifier" and any(_t(args[i], self.src) in f.get("ptrs", ()) for f in self._fn_stack)), None)
+    var = _t(args[at], self.src).lstrip("&").strip() if at is not None else ""
+    if not var or not all(x.isidentifier() for x in var.split(".")):
+        return "", None
+    asked = next((a for i, a in enumerate(args) if i != at and _go_asked(self, a)), recv if recv is not None and _go_asked(self, recv) else None)
+    return (var, asked) if sure or asked is not None else ("", None)
+
+
+def _go_generic(self, v: Node | None) -> tuple:
+    """decode[OrderReq](r) → (이름, 앞의 패키지, 인자들, 형 마디). 인자가 하나면 문법 나무에서는 형 변환과 모양이 같다"""
+    if v is None:
+        return "", "", [], None
+    if v.type == "type_conversion_expression":
+        g = v.child_by_field_name("type")
+        if g is None or g.type != "generic_type":
+            return "", "", [], None
+        n, q = type_name(_t(g, self.src))
+        return n, q, [v.child_by_field_name("operand")], next(iter(_named(g.child_by_field_name("type_arguments"))), None)
+    ta = v.child_by_field_name("type_arguments") if v.type == "call_expression" else None
+    if ta is None:
+        return "", "", [], None
+    name, recv, args = _go_call_parts(self, v)
+    return name, _t(recv, self.src) if recv is not None else "", args, next(iter(_named(ta)), None)
+
+
+def _go_shape(self, var: str, st: Node | None) -> str:
+    """이름 없이 바로 적은 구조체 var input struct {…} → 필드를 적어 둔 기록의 이름"""
+    fn = self._fn_stack[-1] if self._fn_stack else None
+    if st is None or st.type != "struct_type" or not fn or fn.get("kind") == "file":
+        return ""
+    c = _go_class(self, f"{var}@{fn['name'].strip('<>')}{st.start_point[0] + 1}")
+    c["line"], c["end_line"], c["kind"] = st.start_point[0] + 1, st.end_point[0] + 1, "class"
+    _go_fields(self, c, st)
+    return c["name"]
+
+
+def _go_given(self, var: str, v: Node | None) -> None:
+    """이름에 담기는 값이 포인터인가, 이름 없는 구조체인가, 요청을 읽어 돌려주는 도우미인가"""
+    fn = self._fn_stack[-1] if self._fn_stack else None
+    if v is None or not fn or fn.get("kind") == "file":
+        return
+    if v.type == "unary_expression" and _t(v, self.src).startswith("&") or v.type == "call_expression" and _t(v.child_by_field_name("function"), self.src) == "new":
+        fn.setdefault("ptrs", []).append(var)
+    lit = v.child_by_field_name("operand") if v.type == "unary_expression" else v
+    if lit is not None and lit.type == "composite_literal" and (shape := _go_shape(self, var, lit.child_by_field_name("type"))):
+        fn["local_types"][var] = shape
+    name, _pkg, args, typ = _go_generic(self, v)
+    if name and typ is not None:
+        got = (fn["assigns"].get(var) or [{}])[-1]
+        got["from_cid"] = self.cid(v)
+        if _go_takes(name) and any(_go_asked(self, a) for a in args):
+            got["fills"], got["sources"] = _t(v, self.src)[:80], got.get("sources") or [_t(v, self.src)[:80]]
+            _go_local(self, var, type_name(_t(typ, self.src)))
+
+
 def _go_result(self, node: Node) -> tuple[str, str]:
     """첫 번째 반환 타입 → (이름, 패키지 별칭)"""
     r = node.child_by_field_name("result")
@@ -66,6 +165,8 @@ def _go_made(self, v: Node | None) -> tuple[str, str]:
     """만드는 식의 타입: &open.Boat{…} · Boat{} · new(Boat)"""
     if v is not None and v.type == "unary_expression":
         v = v.child_by_field_name("operand")
+    if v is not None and v.type == "type_assertion_expression" and (ty := v.child_by_field_name("type")) is not None:                  # d := x.(*store.Boat)
+        return type_name(_t(ty, self.src))
     if v is not None and v.type == "call_expression" and _t(v.child_by_field_name("function"), self.src) == "new":
         v = next(iter(_named(v.child_by_field_name("arguments"))), None)
         return type_name(_t(v, self.src)) if v is not None else ("", "")
@@ -108,15 +209,26 @@ def _go_func(self, node: Node, name: str, params, ptypes, kind: str, recv_var: s
         fn["ret"] = ret
     if self._go_quals or q:
         fn["quals"] = {**self._go_quals, **({"": q} if q else {})}
-    if recv_var:
+    if kind == "anon" and not recv_var:
+        recv_var = next((f["recv_var"] for f in reversed(self._fn_stack) if f.get("recv_var")), "")                  # go func() { r.run() }(): 안쪽 함수도 같은 r 을 본다
+    if recv_var and recv_var not in params:
         fn["recv_var"] = recv_var                    # 메서드 리시버: h.db → this.db
     body = node.child_by_field_name("body")
     fn["has_body"] = body is not None
     if body is not None:
         self._fn_stack.append(fn)
         self._go_web.enter(node, fn)
+        res = node.child_by_field_name("result")
+        outs = [x for p in _named(res) if p.type == "parameter_declaration" for x in p.children_by_field_name("name")] if res is not None and res.type == "parameter_list" else []
+        if outs:
+            fn["outs"] = outs                        # (out string, err error): 값 없이 return 해도 out 이 나간다
         self.visit_children(body, self.visit_go)
+        if outs and any(d.type == "defer_statement" and any(checks.used(_t(d, self.src), _t(x, self.src)) for x in outs) for b in _named(body) for d in (b, *_named(b))):
+            for x in outs:                           # defer func() { out = x }(): 돌려준 뒤에 바뀐다
+                self.add_assign("<return>", x, fn["end_line"])
         self._fn_stack.pop()
+        fn.pop("ptrs", None)
+        fn.pop("outs", None)
     return fn
 
 
@@ -126,6 +238,7 @@ def go_closure(self, node: Node, name: str = "<anon>") -> dict:
     if self.cid(node) not in done:
         params, ptypes = _go_params(self, node.child_by_field_name("parameters"))
         done[self.cid(node)] = _go_func(self, node, name, params, ptypes, "anon")
+        _inside(self, done[self.cid(node)])
     return done[self.cid(node)]
 
 
@@ -195,11 +308,32 @@ def _go_literalish(self, v: Node) -> bool:
     return True
 
 
+def _go_fields(self, c: dict, st: Node) -> None:
+    for fd in _walk(st):
+        if fd.type == "field_declaration":
+            ft = fd.child_by_field_name("type")
+            tname = re.sub(r"^[*\[\]]+", "", _t(ft, self.src)).split(".")[-1] if ft is not None else ""
+            names = [c2 for c2 in fd.children if c2.type == "field_identifier"]
+            q = type_name(_t(ft, self.src))[1] if ft is not None else ""
+            tag = _t(fd.child_by_field_name("tag"), self.src).strip("`") if fd.child_by_field_name("tag") is not None else ""
+            for f in names:
+                c["fields"][_t(f, self.src)] = tname
+                self._field_holds(c, _t(f, self.src), ft, None)
+                if tag and (marks := _go_tags(tag)):
+                    c["field_annos"][_t(f, self.src)] = marks
+                if tag and (left := typed.tagged(tag)) is not None and (c.get("holds") or {}).get(_t(f, self.src)) != 1:
+                    c.setdefault("holds", {})[_t(f, self.src)] = left
+            if not names and tname:           # 임베딩 → 상속처럼
+                c["bases"].append(tname)
+            if q:
+                c.setdefault("quals", {}).update({_t(f, self.src): q for f in names} if names else {tname: q})
+
+
 def visit_go(self: FileExtractor, node: Node):
     ty = node.type
-    if ty == "source_file":
+    if node.parent is None:                                  # 심하게 깨진 파일은 맨 위 마디가 source_file 이 아니라 ERROR 다
         _go_prepass(self, node)
-        self._go_web = GoRouters(self)
+        self._go_web = Quiet() if self.plain else GoRouters(self)
         self.visit_children(node, self.visit_go)
         self._go_web.finish()
         return
@@ -212,24 +346,10 @@ def visit_go(self: FileExtractor, node: Node):
             if nm is None:
                 continue
             c = _go_class(self, _t(nm, self.src))
-            c["line"] = spec.start_point[0] + 1
+            c["line"], c["end_line"] = spec.start_point[0] + 1, spec.end_point[0] + 1
             c["kind"] = "interface" if st is not None and st.type == "interface_type" else "class"
             if st is not None and st.type == "struct_type":
-                for fd in _walk(st):
-                    if fd.type == "field_declaration":
-                        ft = fd.child_by_field_name("type")
-                        tname = re.sub(r"^[*\[\]]+", "", _t(ft, self.src)).split(".")[-1] if ft is not None else ""
-                        names = [c2 for c2 in fd.children if c2.type == "field_identifier"]
-                        q = type_name(_t(ft, self.src))[1] if ft is not None else ""
-                        tag = _t(fd.child_by_field_name("tag"), self.src).strip("`") if fd.child_by_field_name("tag") is not None else ""
-                        for f in names:
-                            c["fields"][_t(f, self.src)] = tname
-                            if tag and (marks := _go_tags(tag)):
-                                c["field_annos"][_t(f, self.src)] = marks
-                        if not names and tname:           # 임베딩 → 상속처럼
-                            c["bases"].append(tname)
-                        if q:
-                            c.setdefault("quals", {}).update({_t(f, self.src): q for f in names} if names else {tname: q})
+                _go_fields(self, c, st)
             elif c["kind"] == "interface":
                 for m in _named(st):
                     if m.type in ("method_elem", "method_spec"):
@@ -264,6 +384,13 @@ def visit_go(self: FileExtractor, node: Node):
     if ty == "func_literal":
         go_closure(self, node)
         return
+    if ty == "for_statement" and (got := each.turn(node, "go")) is not None and got[1] is not None:
+        names = [_t(c, self.src) for c in _named(got[0])]
+        own = self._fn_stack[-1] if self._fn_stack else {}
+        kind = str((own.get("local_types") or {}).get(_t(got[1], self.src)) or (own.get("param_types") or {}).get(_t(got[1], self.src)) or "")
+        for i, nm in enumerate(names):                       # 배열의 몇째(i)는 보낸 쪽이 고른 값이 아니다. 헤더·쿼리 같은 표의 이름은 고른 값이다
+            if nm != "_" and (i == 1 or kind.startswith("map[") or _t(got[1], self.src).endswith(("Query()", ".Header", ".Form", ".PostForm"))):
+                self._turn(nm, got[1], node.start_point[0] + 1, keys=i == 0)
     if ty == "short_var_declaration" or ty == "assignment_statement":
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         ls, rs = _named(left), _named(right)
@@ -272,6 +399,7 @@ def visit_go(self: FileExtractor, node: Node):
             self.add_assign(_go_target(self, lv), val, node.start_point[0] + 1)
             if lv.type == "identifier" and i < len(rs):
                 _go_local(self, _t(lv, self.src), _go_made(self, val))
+                _go_given(self, _t(lv, self.src), val)
             if i < len(rs):
                 self._go_web.assign(_t(lv, self.src), val)
         self.visit_children(node, self.visit_go)
@@ -286,32 +414,51 @@ def visit_go(self: FileExtractor, node: Node):
             typed = type_name(_t(vt, self.src)) if vt is not None else _go_made(self, v)
             if i < len(vs):
                 self._go_web.assign(_t(nmn, self.src), v)
+            if self._fn_stack and self._fn_stack[-1].get("kind") == "file":
+                self._vars.put(self._fn_stack[-1]["id"], _t(nmn, self.src), v)
             if self._fn_stack and self._fn_stack[-1].get("kind") != "file":
                 self.add_assign(_t(nmn, self.src), v, node.start_point[0] + 1,
                                 self.clean_type(_t(vt, self.src)) if vt is not None else "")
                 _go_local(self, _t(nmn, self.src), typed)
+                _go_given(self, _t(nmn, self.src), v)
+                if vt is not None and (shape := _go_shape(self, _t(nmn, self.src), vt)):
+                    self._fn_stack[-1]["local_types"][_t(nmn, self.src)] = shape
             elif self._fn_stack and (typed[0] or v is not None and v.type == "call_expression"):         # 패키지 맨 위의 변수: var DB = store.New()
                 self._fn_stack[0].setdefault("pkg_vars", {})[_t(nmn, self.src)] = [*typed, self.cid(v) if v is not None else ""]
             elif v is not None and v.type in ("interpreted_string_literal", "raw_string_literal") and self.classes is not None:
                 self.__dict__.setdefault("_go_consts", {})[_t(nmn, self.src)] = _lit(self, v)
         self.visit_children(node, self.visit_go)
         return
+    if ty == "send_statement" and node.child_by_field_name("channel") is not None and node.child_by_field_name("value") is not None:          # ch <- x
+        self._acc_assign = True
+        try:
+            self.add_assign(_go_target(self, node.child_by_field_name("channel")), node.child_by_field_name("value"), node.start_point[0] + 1)
+        finally:
+            self._acc_assign = False
     if ty == "call_expression":
+        if (lit := node.child_by_field_name("function")) is not None and lit.type == "func_literal":
+            args, fn = _named(node.child_by_field_name("arguments")), go_closure(self, lit)
+            self._called_here(fn, lit, args)
+            if (own := next((c for c in reversed(self.calls) if c.get("target") == fn["id"]), None)) is not None:
+                own["cid"] = self.cid(node)
+                self._go_web.pass_on(node, args)             # func(g *gin.RouterGroup) { … }(r.Group("/api"))
         name, recv, args = _go_call_parts(self, node)
         if name:
             ctor = False
             self.add_call(node, name, _t(recv, self.src) if recv is not None else "", args,
                           kind="new" if ctor else "call")
             self._go_web.call(node, name, recv, args)
-            # 포인터로 채우는 바인딩: c.ShouldBindJSON(&req) / json.Unmarshal(body, &req) / dec.Decode(&req) → req 에 그 값을 대입
-            if re.match(r"^(ShouldBind\w*|Bind\w*|MustBind\w*|BodyParser|QueryParser|ParamsParser|Decode|Unmarshal|"
-                        r"UnmarshalJSON|Scan|Parse\w*Into)$", name) and args:
-                tgt = next((a for a in reversed(args) if a.type == "unary_expression" and _t(a, self.src).startswith("&")), None)
-                if tgt is not None:
-                    var = _t(tgt, self.src).lstrip("&").strip()
-                    if re.match(r"^[A-Za-z_]\w*(\.\w+)*$", var):
-                        src_node = node if name not in ("Unmarshal",) else args[0]
-                        self.add_assign(var, src_node, node.start_point[0] + 1)
+            var, asked = _go_filled(self, name, recv, args)
+            if var:                                          # 채워지는 변수에 그 값을 대입한 것으로 적는다
+                self.add_assign(var, args[0] if name == "Unmarshal" else node, node.start_point[0] + 1)
+                got = self._fn_stack[-1]["assigns"][var][-1]
+                got["fills"] = _t(node, self.src)[:80]
+                if asked is not None and not got["sources"]:
+                    got["sources"] = [_t(node, self.src)[:80]]
+    if ty == "type_conversion_expression":                   # decode[OrderReq](r): 인자가 하나인 제네릭 호출
+        name, pkg, args, _typ = _go_generic(self, node)
+        if name:
+            self.add_call(node, name, pkg, args, kind="call")
     if ty == "composite_literal":
         self._go_web.literal(node)
     if ty == "return_statement" and self._fn_stack[-1]["kind"] != "anon":
@@ -322,7 +469,7 @@ def visit_go(self: FileExtractor, node: Node):
 
 
 def _go_target(self, n: Node) -> str:
-    t = _t(n, self.src).strip()
+    t = self._bare(n).strip()
     fn = self._fn_stack[-1] if self._fn_stack else {}
     rv = fn.get("recv_var")
     if rv and t.startswith(rv + "."):
@@ -393,15 +540,31 @@ def _cs_params(self, plist: Node | None):
 _CS_FN = {"method_declaration", "constructor_declaration", "local_function_statement", "operator_declaration"}
 
 
+def _cs_gives(self: FileExtractor, prop: Node) -> list:
+    """속성이 돌려주는 식들. 칸을 그대로 내주는 것(get; · get => cmd; · return this.cmd;)은 이름만 남는다"""
+    out, todo = [], [c for c in _named(prop) if c.type == "arrow_expression_clause"]
+    for acc in (a for c in _named(prop) if c.type == "accessor_list" for a in _named(c) if _t(a, self.src).lstrip().startswith("get")):
+        todo += [c for c in _named(acc) if c.type in ("arrow_expression_clause", "block")]
+    while todo:
+        n = todo.pop()
+        if n.type in ("return_statement", "arrow_expression_clause"):
+            out += _named(n)[:1]
+        elif n.type not in ("lambda_expression", "local_function_statement"):
+            todo += _named(n)
+    return [_named(x)[-1] if x.type == "member_access_expression" and _t(x, self.src).startswith("this.") else x for x in out]
+
+
 def visit_csharp(self: FileExtractor, node: Node):
     ty = node.type
     if ty == "return_statement" and self._fn_stack[-1]["kind"] != "anon" and (got := self._cs_web.value(next(iter(_named(node)), None))) is not None:
         self._cs_web.give(got)
-    if ty == "compilation_unit":
-        self._cs_web = CsRouters(self, _cs_call_parts, _cs_attrs)
+    if node.parent is None:
+        self._cs_web = Quiet() if self.plain else CsRouters(self, _cs_call_parts, _cs_attrs)
         self.visit_children(node, self.visit_csharp)
         self._cs_web.finish()
         return
+    if ty == "enum_declaration":
+        self._enum(node)
     if ty in ("class_declaration", "interface_declaration", "record_declaration", "struct_declaration"):
         nm = node.child_by_field_name("name")
         bases = []
@@ -410,15 +573,26 @@ def visit_csharp(self: FileExtractor, node: Node):
             bases.append(_t(b, self.src).split("<")[0].split(".")[-1])
         cls = {"name": _t(nm, self.src), "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
                "kind": "interface" if ty == "interface_declaration" else "class", "bases": bases, "fields": {},
-               "field_annos": {}, "annotations": _cs_attrs(self, node), "methods": []}
+               "field_annos": {}, "annotations": _cs_attrs(self, node), "methods": [], "end_line": node.end_point[0] + 1}
         self.classes.append(cls)
         self._cls_stack.append(cls)
         body = node.child_by_field_name("body")
         # 이 클래스의 속성 이름. 형과 이름이 같은 것(public Color Color)은 Color.Red 처럼 형으로 쓰인 것과 가릴 수 없어 뺀다
         self._cs_own.append({_t(p.child_by_field_name("name"), self.src) for p in _named(body) if p.type == "property_declaration" and p.child_by_field_name("name") is not None and
                              _t(p.child_by_field_name("name"), self.src) != self.clean_type(_t(p.child_by_field_name("type"), self.src))})
+        born, pl = None, _first(node, ("parameter_list",))
+        if held := [(p.child_by_field_name("name"), p.child_by_field_name("type")) for p in _named(pl) if p.type == "parameter" and p.child_by_field_name("name") is not None]:                   # record Job(string Cmd)
+            born = self._born(node, [(_t(n, self.src), n, True) for n, _ in held], {_t(n, self.src): self.clean_type(_t(t, self.src)) for n, t in held}, pl)
+            for n, t in held if ty == "record_declaration" else ():
+                cls["fields"].setdefault(_t(n, self.src), self.clean_type(_t(t, self.src)))
+            if (al := _first(bl, ("argument_list",)) if bl is not None else None) is not None:
+                self._fn_stack.append(born)
+                self.add_call(bl, "super", "", [a.named_children[-1] for a in _named(al) if a.named_children], kind="new")
+                self._fn_stack.pop()
+        self.__dict__.setdefault("_cs_made", []).append(born)
         if body is not None:
             self.visit_children(body, self.visit_csharp)
+        self._cs_made.pop()
         self._cs_own.pop()
         self._cls_stack.pop()
         _cs_controller_routes(self, cls)
@@ -432,6 +606,9 @@ def visit_csharp(self: FileExtractor, node: Node):
             tyn = node.child_by_field_name("type")
             if nm is not None:
                 cls["fields"][_t(nm, self.src)] = self.clean_type(_t(tyn, self.src)) if tyn is not None else ""
+                self._field_holds(cls, _t(nm, self.src), tyn, node)
+                if any(x.type not in ("identifier", "this_expression") for x in _cs_gives(self, node)):              # public string Full => Cmd + " " + Note;
+                    cls.setdefault("computed", []).append(_t(nm, self.src))
                 if annos:
                     cls["field_annos"][_t(nm, self.src)] = annos
         else:
@@ -442,11 +619,18 @@ def visit_csharp(self: FileExtractor, node: Node):
                     nm = d.child_by_field_name("name")
                     if nm is not None:
                         cls["fields"][_t(nm, self.src)] = self.clean_type(_t(tyn, self.src)) if tyn is not None else ""
+                        self._field_holds(cls, _t(nm, self.src), tyn, None)
                         if annos:
                             cls["field_annos"][_t(nm, self.src)] = annos
                         val = next((c for c in _named(d) if nm is None or c.start_byte != nm.start_byte), None)
                         if val is not None and val.type in ("string_literal", "verbatim_string_literal"):
                             cls.setdefault("consts", {})[_t(nm, self.src)] = _t(val, self.src)[:300]
+                            if any(_t(c, self.src) in ("const", "readonly") for c in node.children if c.type == "modifier"):
+                                cls.setdefault("firm", []).append(_t(nm, self.src))              # string cmd = ""; 은 나중에 바뀔 수 있다
+                        elif val is not None and nm is not None and self._cs_made[-1] is not None:               # class Job(string q) { string cmd = q.Trim(); }
+                            self._fn_stack.append(self._cs_made[-1])
+                            self.add_assign("this." + _t(nm, self.src), val, d.start_point[0] + 1)
+                            self._fn_stack.pop()
         return
     if ty in _CS_FN:
         nm = node.child_by_field_name("name")
@@ -456,6 +640,9 @@ def visit_csharp(self: FileExtractor, node: Node):
         params, ptypes, pannos = _cs_params(self, node.child_by_field_name("parameters"))
         fn = self.new_function(name, node, params, kind="method" if self._cls_stack else "function",
                                annotations=_cs_attrs(self, node), param_types=ptypes, param_annos=pannos)
+        mods = {_t(c, self.src) for c in node.children if c.type == "modifier"}
+        if ty == "method_declaration" and "public" not in mods and not (self._cls_stack and self._cls_stack[-1].get("kind") == "interface"):              # 아무것도 안 적으면 private 이다
+            fn["visibility"] = "protected" if "protected" in mods else "internal" if "internal" in mods else "private"
         if params and any(_t(p, self.src).startswith("this ") for p in _named(node.child_by_field_name("parameters"))[:1]):
             fn["ext"] = True                                 # 확장 메서드: static R F(this T x, …) 를 x.F(…) 로 부른다
         rt = node.child_by_field_name("returns") or node.child_by_field_name("type")
@@ -463,6 +650,10 @@ def visit_csharp(self: FileExtractor, node: Node):
             fn["ret"] = self.clean_type(_t(rt, self.src))
         body = node.child_by_field_name("body")
         fn["has_body"] = body is not None
+        if ty == "constructor_declaration" and (up := _first(node, ("constructor_initializer",))) is not None and (al := _first(up, ("argument_list",))) is not None and _named(al):              # : base(q) · : this(q, 1)
+            self._fn_stack.append(fn)
+            self.add_call(up, "this" if _t(up, self.src).lstrip(": ").startswith("this") else "super", "", [a.named_children[-1] for a in _named(al) if a.named_children], kind="new")
+            self._fn_stack.pop()
         if body is not None:
             self._fn_stack.append(fn)
             if body.type == "arrow_expression_clause":
@@ -475,24 +666,33 @@ def visit_csharp(self: FileExtractor, node: Node):
     if ty in ("lambda_expression", "anonymous_method_expression"):
         cs_closure(self, node)
         return
+    if ty == "foreach_statement" and (got := each.turn(node, "csharp")) is not None:
+        for nm in each.names_in(got[0], self.src):
+            self._turn(nm, got[1], node.start_point[0] + 1)
     if ty == "variable_declarator":
         nm = node.child_by_field_name("name")
         val = next((c for c in _named(node) if (nm is None or c.start_byte != nm.start_byte) and c.type not in ("bracketed_argument_list",)), None)
+        if nm is None and (many := _first(node, ("tuple_pattern",))) is not None:                    # var (a, b) = (cmd, 1)
+            val = _named(node)[-1]
+            parts = [_named(c)[-1] for c in _named(val) if c.type == "argument" and _named(c)] if val.type == "tuple_expression" else []
+            names = each.names_in(many, self.src)
+            for i, x in enumerate(names):
+                self._turn(x, parts[i] if len(parts) == len(names) else val, node.start_point[0] + 1)
         if nm is not None:
             vd = node.parent
             tyn = vd.child_by_field_name("type") if vd is not None and vd.type == "variable_declaration" else None
             self.add_assign(_t(nm, self.src), val, node.start_point[0] + 1,
                             self.clean_type(_t(tyn, self.src)) if tyn is not None and tyn.type != "implicit_type" else "")
-            self._cs_web.assign(_t(nm, self.src), val)
+            if val is not None:
+                self._cs_web.assign(_t(nm, self.src), val)
         self.visit_children(node, self.visit_csharp)
         return
     if ty == "assignment_expression":
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         if left is not None:
-            tgt = _t(left, self.src).strip()
-            if tgt.startswith("this."):
-                tgt = "this." + tgt[5:]
-            self.add_assign(tgt, right, node.start_point[0] + 1)
+            tgt = self._bare(left).strip()
+            if node.parent is None or node.parent.type != "initializer_expression":              # new Job { Cmd = cmd }: Cmd 는 이 함수의 변수가 아니다
+                self.add_assign(tgt, right, node.start_point[0] + 1)
             self._cs_web.assign(tgt, right)
             m = re.match(r"^(.*)\.(\w+)$", tgt)
             if m and m.group(2) in ("CommandText", "FileName", "Arguments", "InnerHtml", "XmlResolver", "DtdProcessing",
@@ -505,6 +705,13 @@ def visit_csharp(self: FileExtractor, node: Node):
         if name:
             self.add_call(node, name, _t(recv, self.src) if recv is not None else "", args, arg_names=names)
             self._cs_web.call(node, name, recv, args)
+            if args:
+                self._hand(name, recv, args, {a.id: cs_closure(self, a)["id"] for a in args if a.type in ("lambda_expression", "anonymous_method_expression")})
+                self._later(name, _t(recv, self.src) if recv is not None else "", args)
+            if name in ("TryUpdateModelAsync", "TryUpdateModel", "UpdateModel") and args and args[0].type in ("identifier", "argument") and _t(args[0], self.src).isidentifier() and self._fn_stack:
+                var = _t(args[0], self.src)                  # await TryUpdateModelAsync(order): 요청의 값으로 order 를 채운다
+                self.add_assign(var, node, node.start_point[0] + 1)
+                self._fn_stack[-1]["assigns"][var][-1]["sources"] = [_t(node, self.src)[:80]]
     elif ty == "object_creation_expression":
         tyn = node.child_by_field_name("type")
         args, names = _cs_args(self, node.child_by_field_name("arguments"))
@@ -591,7 +798,7 @@ def _cs_controller_routes(self, cls: dict):
         verbs = [a for a in f["annotations"] if a["name"] in _CS_VERB_ATTR]
         if not verbs and not croutes:
             continue
-        if any(a["name"] == "NonAction" for a in f["annotations"]):
+        if any(a["name"] == "NonAction" for a in f["annotations"]) or f.get("visibility"):               # 공개하지 않은 메서드는 주소를 갖지 않는다
             continue
         # 메서드에 Authorize/AllowAnonymous 가 없으면 클래스 것을 물려받는다 (AllowAnonymous 가 우선)
         own = {a["name"] for a in f["annotations"]}
@@ -606,6 +813,12 @@ def _cs_controller_routes(self, cls: dict):
                                 "repo": self.repo, "middlewares": []})
 
 
+def _inside(self, fn: dict) -> None:
+    """이 익명 함수를 적은 함수가 그것을 부른다고 본다 (맨 위에 적은 것은 적은 함수가 없다)"""
+    if self._fn_stack and self._fn_stack[-1].get("kind") != "file":
+        self.calls.append({"caller": self._fn_stack[-1]["id"], "name": fn["name"], "recv": "<inline>", "args": [], "line": fn["line"], "code": self.code_line(fn["line"]), "kind": "inline", "target": fn["id"]})
+
+
 def cs_closure(self, node: Node) -> dict:
     """람다. 라우트에 바로 적은 처리 함수는 라우트를 만들면서 먼저 읽는다"""
     done = self.__dict__.setdefault("_cs_done", {})
@@ -615,6 +828,7 @@ def cs_closure(self, node: Node) -> dict:
     params, ptypes, pannos = _cs_params(self, plist) if plist is not None and plist.type == "parameter_list" else \
         ([_t(plist, self.src)] if plist is not None else [], {}, [])
     fn = done[self.cid(node)] = self.new_function("<anon>", node, params, kind="anon", annotations=_cs_attrs(self, node), param_types=ptypes, param_annos=pannos)
+    _inside(self, fn)
     body = node.child_by_field_name("body")
     if body is not None:
         self._fn_stack.append(fn)
@@ -648,6 +862,35 @@ _RB_FILTERS = {"before_action", "before_filter", "prepend_before_action", "appen
                "skip_before_action", "skip_before_filter", "around_action"}
 
 
+def _rb_tails(node: Node, depth: int = 0) -> list:
+    """이 묶음이 돌려주는 식들: 마지막 식. if · case 로 끝나면 갈래마다의 마지막 식, rescue 가 있으면 그것까지"""
+    kids = [c for c in _named(node) if c.type not in ("comment", "heredoc_body", "block_parameters")]
+    main = [c for c in kids if c.type not in ("rescue", "ensure", "else")]
+    out = _rb_tail(main[-1], depth) if main else []
+    for c in kids if depth < 6 else ():
+        if c.type == "else" or c.type == "rescue" and (c := c.child_by_field_name("body")) is not None:
+            out += _rb_tails(c, depth + 1)
+    return out
+
+
+def _rb_tail(ex: Node, depth: int) -> list:
+    if depth > 6 or ex.type in ("return", "while", "until", "for", "method", "class", "module"):
+        return []
+    if ex.type in ("if", "unless", "elsif"):
+        out = []
+        for part in (ex.child_by_field_name("consequence"), ex.child_by_field_name("alternative")):
+            if part is not None:
+                out += _rb_tail(part, depth + 1) if part.type == "elsif" else _rb_tails(part, depth + 1)
+        return out
+    if ex.type == "case":
+        return [x for c in _named(ex) if (b := c if c.type == "else" else c.child_by_field_name("body") if c.type == "when" else None) is not None for x in _rb_tails(b, depth + 1)]
+    if ex.type in ("begin", "parenthesized_statements"):
+        return _rb_tails(ex, depth + 1)
+    if ex.type in ("if_modifier", "unless_modifier", "rescue_modifier"):
+        return _rb_tail(b, depth + 1) if (b := ex.child_by_field_name("body")) is not None else []
+    return [ex]
+
+
 def visit_ruby(self: FileExtractor, node: Node):
     ty = node.type
     if ty in ("class", "module"):
@@ -657,7 +900,7 @@ def visit_ruby(self: FileExtractor, node: Node):
         full = _t(nm, self.src)
         cls = {"name": full.split("::")[-1], "fqn": full, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
                "kind": "class" if ty == "class" else "module", "bases": [b for b in bases if b], "fields": {},
-               "field_annos": {}, "annotations": [], "methods": [], "filters": []}
+               "field_annos": {}, "annotations": [], "methods": [], "filters": [], "end_line": node.end_point[0] + 1}
         prefix = "/".join(self.__dict__.get("_rb_mods", []))
         if prefix:
             cls["fqn"] = prefix + "::" + full
@@ -672,6 +915,9 @@ def visit_ruby(self: FileExtractor, node: Node):
         self._cls_stack.pop()
         _rb_apply_filters(self, cls)
         return
+    if ty == "call" and self._cls_stack and _t(node.child_by_field_name("method"), self.src) in ("attr_reader", "attr_accessor", "attr_writer"):
+        for a in _named(node.child_by_field_name("arguments")):
+            self._cls_stack[-1]["fields"][_t(a, self.src).strip(":'\"")] = ""
     if ty in ("method", "singleton_method"):
         nm = node.child_by_field_name("name")
         params, ptypes = _rb_params(self, node.child_by_field_name("parameters"))
@@ -684,10 +930,8 @@ def visit_ruby(self: FileExtractor, node: Node):
         fn["has_body"] = body is not None
         if body is not None:
             self._fn_stack.append(fn)
-            last = _named(body)[-1:] if body.type == "body_statement" else []
-            for ex in last:                                # 루비 암묵 반환: 마지막 식
-                if ex.type not in ("return",):
-                    self.add_assign("<return>", ex, ex.start_point[0] + 1)
+            for ex in _rb_tails(body) if body.type == "body_statement" else []:                                # 루비 암묵 반환: 마지막 식
+                self.add_assign("<return>", ex, ex.start_point[0] + 1)
             self.visit_children(body, self.visit_ruby)
             self._fn_stack.pop()
         return
@@ -698,15 +942,35 @@ def visit_ruby(self: FileExtractor, node: Node):
     if ty in ("block", "do_block") and self.cid(node) in self.__dict__.get("_rb_done_blocks", set()):
         return                                       # 라우트 namespace/resources/Sinatra 블록으로 이미 처리
     if ty in ("block", "do_block") and not _rb_is_routes_block(self, node):
-        params, _pt = _rb_params(self, node.child_by_field_name("parameters"))
+        up = node.parent
+        params, _pt = _rb_params(self, (up if up is not None and up.type == "lambda" else node).child_by_field_name("parameters"))          # ->(c) { … }
         fn = self.new_function("<anon>", node, params, kind="anon")
+        _inside(self, fn)
+        up = node.parent
+        if up is not None and up.type == "call" and up.child_by_field_name("receiver") is not None:
+            self._hand(_t(up.child_by_field_name("method"), self.src), up.child_by_field_name("receiver"), [], {node.id: fn["id"]}, node)
         self._fn_stack.append(fn)
+        for ex in _rb_tails(node.child_by_field_name("body") or node):
+            self.add_assign("<return>", ex, ex.start_point[0] + 1)
         self.visit_children(node, self.visit_ruby)
         self._fn_stack.pop()
         return
+    if ty == "for" and (got := each.turn(node, "ruby")) is not None:
+        for nm in each.names_in(got[0], self.src):
+            self._turn(nm, _named(got[1])[0] if got[1].type == "in" and _named(got[1]) else got[1], node.start_point[0] + 1)
+    if ty == "binary" and _t(node.child_by_field_name("operator"), self.src) == "<<" and (to := node.child_by_field_name("left")) is not None and to.type in ("identifier", "instance_variable"):
+        self._acc_assign = True                              # parts << x
+        try:
+            self.add_assign(_t(to, self.src).replace("@", "this."), node.child_by_field_name("right"), node.start_point[0] + 1)
+        finally:
+            self._acc_assign = False
     if ty in ("assignment", "operator_assignment"):
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-        if left is not None:
+        if left is not None and left.type == "left_assignment_list" and right is not None:                 # a, b = params[:pair]
+            names, vals = each.names_in(left, self.src), _named(right) if right.type in ("right_assignment_list", "array") else []
+            for i, x in enumerate(names):
+                self._turn(x, vals[i] if len(vals) == len(names) else right, node.start_point[0] + 1)
+        elif left is not None:
             tgt = _t(left, self.src).strip()
             if tgt.startswith("@") and not tgt.startswith("@@"):
                 tgt = "this." + tgt[1:]
@@ -727,10 +991,20 @@ def visit_ruby(self: FileExtractor, node: Node):
             ctor = name == "new" and recv is not None and recv.type in ("constant", "scope_resolution")
             self.add_call(node, _rb_const(self, recv) if ctor else name, "new" if ctor else (_t(recv, self.src) if recv is not None else ""),
                           args, kind="new" if ctor else "call", arg_names=names)
+            if args and not ctor:
+                if args[-1].type == "block_argument":
+                    self._hand(name, recv, args[-1:])
+                self._later(name, _t(recv, self.src) if recv is not None else "", args)
             _rb_route(self, node, name, recv, args, names)
+    elif ty == "yield" and self._fn_stack:                   # 받은 블록을 부른다
+        self.add_call(node, "yield", "", _named(_first(node, ("argument_list",))), kind="call")
     elif ty in ("subshell",) and self._fn_stack:
         # `cmd #{x}` 백틱 / %x() → 명령 실행
         self.add_call(node, "`", "", [node], kind="call")
+    elif ty == "element_reference" and _t(node.named_children[0], self.src) == "Dir":            # Dir["*.rb"] 은 Dir.glob 이다
+        self.add_call(node, "[]", "Dir", node.named_children[1:], kind="call")
+    elif ty == "element_reference" and node.named_children[0].type == "identifier" and self._vars._find(_t(node.named_children[0], self.src))[1]:          # run[x] 도 run.call(x) 다
+        self.add_call(node, "[]", _t(node.named_children[0], self.src), node.named_children[1:], kind="call")
     self.visit_children(node, self.visit_ruby)
 
 
@@ -754,7 +1028,7 @@ def _rb_call_parts(self, n: Node):
     if blk is not None:
         args.append(blk)
         names.append("&block")
-    return (_t(meth, self.src) if meth is not None else ""), recv, args, names
+    return (_t(meth, self.src) if meth is not None else "call" if recv is not None and al is not None else ""), recv, args, names          # run.(x) 는 run.call(x) 다
 
 
 _RB_LIST = ("array", "symbol_array", "string_array")         # [:a, :b] · %i[a b] · %w[a b]
@@ -967,6 +1241,8 @@ def _call_name_more(self: FileExtractor, n: Node):
         if n.type == "object_creation_expression":
             tyn = n.child_by_field_name("type")
             args, _nm = _cs_args(self, n.child_by_field_name("arguments"))
+            init = n.child_by_field_name("initializer") or _first(n, ("initializer_expression",))
+            args = [*args, *(x.child_by_field_name("right") if x.type == "assignment_expression" else x for x in _named(init))] if init is not None else args          # new Job { Cmd = cmd } · new List<string> { cmd }
             return (_t(tyn, self.src).split("<")[0].split(".")[-1] if tyn is not None else ""), [(a, "args") for a in args]
         if n.type == "cast_expression":
             t = _t(n.child_by_field_name("type"), self.src).strip().lower()
@@ -974,7 +1250,7 @@ def _call_name_more(self: FileExtractor, n: Node):
                 return "cast:" + t, [(n.child_by_field_name("value"), "args")]
     if fam == "ruby" and n.type == "call":
         name, recv, args, _nm = _rb_call_parts(self, n)
-        if name in ("to_i", "to_f", "to_r", "to_c", "to_sym"):
+        if name in ("to_i", "to_f", "to_r", "to_c"):
             return "cast:int", [(recv, "args")]
         return name, ([(recv, "recv")] if recv is not None else []) + [(a, "args") for a in args if a.type not in ("do_block", "block")]
     if fam == "go" and n.type == "type_conversion_expression":
@@ -1013,7 +1289,7 @@ def _expr_more(self: FileExtractor, n: Node, add, owner, stack) -> bool:
     if fam == "csharp":
         if ty == "member_access_expression":
             ex, nm = n.child_by_field_name("expression"), n.child_by_field_name("name")
-            if ex is not None and ex.type == "this_expression" and nm is not None:
+            if ex is not None and ex.type in ("this", "this_expression") and nm is not None:
                 add("this." + _t(nm, self.src), owner)
                 return True
             if ex is not None and ex.type == "identifier" and nm is not None:
@@ -1032,7 +1308,7 @@ def _expr_more(self: FileExtractor, n: Node, add, owner, stack) -> bool:
         if ty == "identifier" and n.parent is not None and n.parent.type in ("object_creation_expression",) and \
                 n.parent.child_by_field_name("type") == n:
             return True
-        if ty == "identifier" and self._cls_stack and _t(n, self.src) in (self._cls_stack[-1].get("consts") or {}):
+        if ty == "identifier" and self._cls_stack and _t(n, self.src) in (self._cls_stack[-1].get("firm") or ()):
             return True                               # 클래스 상수 필드 (const string BaseDir = "...")
     if fam == "ruby":
         if ty == "instance_variable":
@@ -1065,8 +1341,8 @@ def register():
     E._LANGS["csharp"] = Language(tree_sitter_c_sharp.language())
     E._LANGS["ruby"] = Language(tree_sitter_ruby.language())
     E.EXT_TO_LANG.update({".go": "go", ".cs": "csharp", ".rb": "ruby"})
-    E.SOURCE_PATTERNS["go"] = re.compile(_GO_SRC)
-    E.SOURCE_PATTERNS["csharp"] = re.compile(_CS_SRC)
+    E.SOURCE_PATTERNS["go"] = re.compile(_GO_SRC + "|" + E.LLM_ASK["go"])
+    E.SOURCE_PATTERNS["csharp"] = re.compile(_CS_SRC + "|" + E.LLM_ASK["csharp"])
     E.SOURCE_PATTERNS["ruby"] = re.compile(_RB_SRC)
     FileExtractor.visit_go = visit_go
     FileExtractor.go_closure = go_closure

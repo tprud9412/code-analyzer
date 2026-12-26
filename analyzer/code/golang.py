@@ -38,6 +38,7 @@ class GoNames:
         self.tops: dict[tuple, list] = defaultdict(list)     # (레포, 폴더) → 파일들의 맨 위
         self._around: dict[str, list] = {}
         self._fits: dict[tuple, list] = {}
+        self._chains: dict[tuple, list] = {}
         for (repo, file), fid in self.g.file_scope.items():
             if file.endswith(".go"):
                 self.tops[(repo, posixpath.dirname(file))].append(self.g.funcs[fid])
@@ -172,18 +173,39 @@ class GoNames:
         # 라이브러리가 돌려준 값은 라이브러리의 타입이다. 다만 함수나 만든 것을 넘기면 그것을 그대로 돌려주는 것일 수 있다 (lo.Must(NewStore()))
         return (out, False) if out or how != "typed_external" or any("(" in a["text"] for a in self.g.calls[i]["args"]) else OUTSIDE
 
-    def fields(self, classes: list, name: str, depth: int = 0) -> tuple:
+    def fields(self, classes: list, name: str) -> tuple:
         """구조체의 필드 타입. 끼워 넣은 구조체의 필드도 제 것처럼 쓴다"""
-        for c in classes:
+        for c in (c for cs in self._chain(classes, 4) for c in cs):
             t = c["fields"].get(name)
             if t:
                 return self.named(self._at(c), t, (c.get("quals") or {}).get(name, ""))
-        for c in classes if depth < 4 else ():
-            for b in c["bases"]:
-                got = self.fields(self.named(self._at(c), b, (c.get("quals") or {}).get(b, ""))[0], name, depth + 1)
-                if got != UNKNOWN:
-                    return got
         return UNKNOWN
+
+    def _ups(self, classes: list, seen: set) -> tuple:
+        """바로 끼워 넣은 타입들 → (타입마다 조각들, 저장소 밖의 타입도 끼워 넣었는가).
+        한 번 본 타입은 빼고 준다: 서로를 끼워 넣은 구조체가 있으면 갈래가 겹마다 곱으로 는다"""
+        out, gone = [], False
+        for c in classes:
+            for b in c["bases"]:
+                got, far = self.named(self._at(c), b, (c.get("quals") or {}).get(b, ""))
+                gone = gone or far
+                if got and id(got[0]) not in seen:
+                    seen.add(id(got[0]))
+                    out.append(got)
+        return out, gone
+
+    def _chain(self, classes: list, deep: int) -> list:
+        """제 타입, 끼워 넣은 타입, 그 타입에 끼워 넣은 타입 … deep 겹까지. Go 처럼 얕은 겹이 먼저다"""
+        if not classes:
+            return []
+        key = (id(classes[0]), len(classes), deep)
+        if key not in self._chains:
+            out, level, seen = [classes], [classes], {id(classes[0])}
+            for _ in range(deep):
+                level = [x for cs in level for x in self._ups(cs, seen)[0]]
+                out += level
+            self._chains[key] = out
+        return self._chains[key]
 
     def _at(self, c: dict) -> dict:
         """클래스를 적은 파일의 맨 위"""
@@ -215,21 +237,23 @@ class GoNames:
     def _own(self, classes: list, name: str) -> list:
         return [m for c in classes for m in self.res._own_methods(c, name)]
 
-    def methods(self, classes: list, name: str, depth: int = 0) -> tuple:
+    def methods(self, classes: list, name: str) -> tuple:
         """타입에 달린 메서드 → (함수들, 저장소 밖의 타입을 끼워 넣어 거기서 온 것일 수 있는가)"""
-        got, gone = self._own(classes, name), False
-        if got or depth > 4:
-            return got, False
-        wants = self.wants(classes)
-        if name in wants:
-            return self.fitting(classes, wants, name), False
-        for c in classes:
-            for b in c["bases"]:
-                up, out = self.named(self._at(c), b, (c.get("quals") or {}).get(b, ""))
-                got, more = self.methods(up, name, depth + 1) if up else ([], out)
+        level, seen, gone = [classes], set(), False
+        for depth in range(6):
+            up = []
+            for cs in level:
+                got, wants = self._own(cs, name), self.wants(cs)
+                if not got and name in wants:
+                    got = self.fitting(cs, wants, name)
+                    if not got and depth:
+                        continue
+                    return got, False
                 if got:
                     return got, False
-                gone = gone or more
+                more, far = self._ups(cs, seen)
+                up, gone = up + more, gone or far
+            level = up
         return [], gone
 
     def wants(self, classes: list, depth: int = 0) -> frozenset:
@@ -241,6 +265,10 @@ class GoNames:
                     out |= self.wants(self.named(self._at(c), b, (c.get("quals") or {}).get(b, ""))[0], depth + 1)
         return frozenset(out)
 
+    def has(self, classes: list, name: str) -> bool:
+        """이 이름의 메서드를 가졌는가: 제 것 · 끼워 넣은 구조체의 것 · 끼워 넣은 인터페이스가 바라는 것"""
+        return any(self._own(cs, name) or name in self.wants(cs) for cs in self._chain(classes, 3))
+
     def fitting(self, classes: list, wants: frozenset, name: str) -> list:
         """인터페이스의 메서드를 모두 가진 타입들의 그 메서드. 시험에 쓰는 흉내(mock)는 뺀다"""
         repo = classes[0]["repo"]
@@ -250,7 +278,7 @@ class GoNames:
             for (r, _d, _n), cs in self.parts.items():
                 if r != repo or cs[0]["kind"] == "interface" or not (got := self._own(cs, name)):
                     continue
-                if all(self._own(cs, w) or self.methods(cs, w, 3)[0] for w in wants):
+                if all(self.has(cs, w) for w in wants):
                     out += [m for m in got if not is_test_code(self.g.funcs[m]["file"]) and "mock" not in (self.g.funcs[m]["file"] + cs[0]["name"]).lower()]
             self._fits[key] = out if len(out) <= _MANY else []
         return self._fits[key]
@@ -259,13 +287,14 @@ class GoNames:
     def call(self, i: int, call: dict, fn: dict) -> tuple | None:
         """→ (함수들, 확신, 까닭, 종류). None: 이 규칙으로는 모른다"""
         name, recv = call["name"], call["recv"].strip()
-        got = self.find(fn, recv, name, call.get("recv_cid") or "")
+        got = self.find(fn, recv, name, call.get("recv_cid") or "", call.get("as"))
         if got is None:
             return None
         ids, why, how = got
         return (ids, "high" if len(ids) == 1 or how != "typed" else "medium", why, how) if ids else ([], "", "", how)
 
-    def find(self, fn: dict, recv: str, name: str, cid: str = "") -> tuple | None:
+    def find(self, fn: dict, recv: str, name: str, cid: str = "", said: list | None = None) -> tuple | None:
+        """said: 형을 적어 부른 것 x.(*store.Calm).Work(q) → ["store", "Calm"]"""
         if not recv:
             if self.hidden(fn, name):
                 return [], "", ""                            # 변수에 담아 둔 함수
@@ -278,7 +307,12 @@ class GoNames:
             if homes is None:
                 return None
             return self.funcs(fn, homes, name), f"패키지 '{imp['pkg']}' 의 함수", "import_module" if homes else "typed_external"
-        cls, gone = self.recv(fn, recv, cid)
+        if said:
+            cls, gone = self.named(fn, said[1], said[0])
+            for s in said[2:]:
+                cls, gone = self.fields(cls, s) if cls else (cls, gone)
+        else:
+            cls, gone = self.recv(fn, recv, cid)
         if not cls:
             return ([], "", "typed_external") if gone else None
         ids, out = self.methods(cls, name)

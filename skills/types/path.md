@@ -4,7 +4,7 @@
 > 방어: 정규화(실제 경로)한 **뒤** 기준 폴더 + 구분자로 시작하는지 확인; 심볼릭 링크를 풀거나 따라가지 않게 열기; 이름을 서버가 정함(id → 경로 표); 구분자·`..` 가 든 이름 거절
 
 ## path.traversal — 기준 폴더 밖으로 나간다
-> 키워드: ../, path traversal, 디렉터리 이동, join, resolve, basename, 절대 경로, 파일 다운로드, readFile, open · 규칙: go-file, py-open, js-fs, java-files, php-file, java-file-new, go-servefile · 신호: safepath, securepath, safejoin, resolvepath, checkpath, validatepath, sanitizepath, sanitizefilename, cleanpath, isinside, iswithin, issubpath
+> 키워드: ../, path traversal, 디렉터리 이동, join, resolve, basename, 절대 경로, 파일 다운로드, readFile, open · 규칙: go-file, py-open, js-fs, py-glob, js-glob, go-glob, php-glob, rb-glob, java-files, php-file, java-file-new, go-servefile · 신호: safepath, securepath, safejoin, resolvepath, checkpath, validatepath, sanitizepath, sanitizefilename, cleanpath, isinside, iswithin, issubpath
 - **이슈**: 외부 값이 경로에 들어가 `../` 나 절대 경로로 기준 폴더를 벗어난다.
 - **정적 탐지**: 가능. 외부 입력에서 파일 API 인자까지의 흐름. 단 중간 검사가 **모든 경로에서** 적용되는지는 지배 관계를 봐야 한다(조건문 안에서만 `basename` 을 거친 경우 등).
 - **볼 것**: 경로를 이루는 **조각 전부**의 출처 — 파일 이름만이 아니라 기준 폴더 아래에 끼워 넣는 이름(소유자·저장소·프로젝트·사용자 이름, URL 에서 자른 부분)도 외부 값이면 `..` 이 될 수 있다. `join(base, 입력)` 뒤에 결과가 여전히 base 아래인지 확인하는가(그 확인이 `..` 을 해소한 경로에 하는가). 기준 폴더가 **옵션**(`root`, `baseDir`)일 때 옵션을 주지 않으면 검사가 통째로 빠지는가 — 파일을 내려주는 라이브러리 함수는 옵션 없는 호출이 기본 사용법이다. 절대 경로 입력이 base 를 덮어쓰는 언어인가(Python `os.path.join`, Node `path.resolve`). 정규화가 비교 **앞**에 있는가. Windows 구분자 `\`, 드라이브 문자, NUL.

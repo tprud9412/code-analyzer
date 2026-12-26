@@ -28,9 +28,9 @@ from ..common import read_source
 FAMILY = {
     "injection": {"SQLI", "NOSQLI", "CMDI", "PATH", "SSRF", "XSS", "SSTI", "XXE", "DESER", "CODE", "LDAP", "XPATH", "PROTO",
                   "REDIRECT", "HEADER", "JNDI", "REFLECT", "INJECTION", "TEMPLATE"},
-    "authz": {"AUTHZ", "IDOR", "MASS_ASSIGN", "AUTH", "CLIENT_STATE", "BOLA", "BFLA"},
+    "authz": {"AUTHZ", "IDOR", "MASS_ASSIGN", "AUTH", "CLIENT_STATE", "BOLA", "BFLA", "GUARD"},
     "config": {"CONFIG", "CRYPTO", "JWT", "COOKIE", "CORS", "CSRF", "SECRET"},
-    "logic": {"STATE", "STATE_SKIP", "STATE_FLOW", "RACE", "ABUSE", "DOS", "LOGIC", "BUSINESS"},
+    "logic": {"STATE", "STATE_SKIP", "STATE_FLOW", "RACE", "ABUSE", "DOS", "LOGIC", "BUSINESS", "PAY", "CONTRACT", "LLM"},
 }
 SPECIALIST_LABEL = {"injection": "인젝션", "authz": "인증·인가", "config": "설정·암호", "logic": "로직·동시성·DoS"}
 
@@ -84,7 +84,7 @@ SPECIALIST_TOOLS = [t for t in TOOLS if t["name"] != "submit_verdict"] + [
     {"name": "report_finding", "description": "코드로 확인한 발견 하나를 보고한다 (여러 번 가능).",
      "parameters": {"type": "object", "properties": {
          "candidate_key": {"type": "string", "description": "기존 후보를 확인한 경우 그 key"},
-         "cat": {"type": "string", "description": "SQLI, CMDI, PATH, SSRF, XSS, SSTI, XXE, DESER, CODE, PROTO, AUTHZ, IDOR, MASS_ASSIGN, AUTH, CONFIG, RACE, STATE, DOS ..."},
+         "cat": {"type": "string", "description": "SQLI, CMDI, PATH, SSRF, XSS, SSTI, XXE, DESER, CODE, PROTO, AUTHZ, IDOR, MASS_ASSIGN, AUTH, CONFIG, RACE, STATE, DOS, PAY(결제·지갑), CONTRACT(스마트 컨트랙트), LLM(AI 챗봇·도구), GUARD(지나갈 수 있는 확인) ..."},
          "title": {"type": "string"}, "repo": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"},
          "fid": {"type": "string"}, "entry": {"type": "string", "description": "진입점 (메서드 경로)"},
          "exposure": {"type": "string", "enum": ["EXTERNAL", "INTERNAL", "UNKNOWN"]},
@@ -153,13 +153,21 @@ CHECKLIST = {
     "MASS_ASSIGN": ["요청 객체를 엔티티로 통째 복사/저장하는가", "권한/가격/상태 필드가 바인딩 가능한가 ($fillable/$guarded, DTO 필드)"],
     "ABUSE": ["수신자별·계정별·IP별 횟수 제한과 재발송 대기 시간", "실패 횟수 제한과 인증값 폐기", "참여·사용 여부 확인과 기록 사이의 잠금·유일 조건",
               "쿠폰·코드의 사용 처리(1회 제한)와 소유자·기간 확인"],
+    "PAY": ["결제 결과를 결제 대행사에 다시 묻거나 서명으로 확인하는가 (요청의 status 만 믿으면 취약)", "결제 건의 주문 번호와 금액을 저장된 주문과 견주는가", "금액·수량이 0 보다 큰지, 자기 자신에게 보내는지 보는가",
+            "같은 통지·결제 번호를 두 번 처리하지 않게 막는가", "비밀값이나 서명이 비었을 때 거절하는가 (건너뛰면 취약)", "지갑 로그인: 서버가 낸 일회용 값에 한 서명을 확인하고, 되찾은 주소를 요청의 주소와 견주는가"],
+    "CONTRACT": ["누구나 부를 수 있는가 (external/public 에 onlyOwner 같은 제한이 없는가)", "돈을 보내기 전에 기록을 먼저 고치는가 (재진입)", "서명에 nonce·만료·chainId·컨트랙트 주소가 들어가는가", "가격을 한 순간의 잔고 비율로 셈하는가 (플래시론)",
+                 "받는 최소 수량(slippage)과 기한을 호출자가 정하는가"],
+    "LLM": ["도구를 부르는 쪽이 누구인가 (모델이 읽은 글이 도구의 인자가 된다)", "모델의 답을 코드·명령·SQL·HTML 로 쓰는 자리가 있는가", "도구 서버에 인증과 Host·Origin 확인이 있는가", "도구가 여는 경로·주소가 정한 범위를 벗어나지 못하게 막는가",
+            "대화·문서 기록을 남의 번호로 볼 수 있는가", "열쇠(API key)가 브라우저나 로그로 나가는가"],
+    "GUARD": ["확인이 보는 값을 보내는 쪽이 정하는가 (Host · X-Forwarded-For · 세션 번호)", "값을 알아내지 못하거나 설정이 비었을 때 막는가 지나가는가", "그 확인이 꺼진 채로 시작하는가 (기본값)",
+              "허용 목록에 다른 명령을 돌릴 수 있는 프로그램이 있는가", "정지 · 삭제된 계정의 토큰이 계속 통하는가", "이 확인 뒤에 다른 확인이 또 있는가"],
     "RACE": ["읽기-계산-쓰기 사이 잠금/조건부 UPDATE/원자 연산", "트랜잭션 격리 수준", "중복 요청 방지 키"],
     "DOS": ["외부 값이 크기/반복/정규식/대기에 쓰이는가", "상한 검사"],
     "CONFIG": ["운영 경로에서 쓰이는 설정인가 (테스트/로컬 전용이면 제외)", "실제 영향 (TLS 검증 끄기, 디버그, 약한 암호)"],
 }
 
 SEV_BASE = {"critical": {"SQLI", "CMDI", "CODE", "DESER", "SSTI", "JNDI", "NOSQLI"},
-            "high": {"PATH", "SSRF", "XXE", "AUTHZ", "IDOR", "AUTH", "PROTO", "BOLA", "BFLA", "REFLECT", "MASS_ASSIGN"},
+            "high": {"PATH", "SSRF", "XXE", "AUTHZ", "IDOR", "AUTH", "PROTO", "BOLA", "BFLA", "REFLECT", "MASS_ASSIGN", "PAY", "CONTRACT", "LLM", "GUARD"},
             "medium": {"XSS", "REDIRECT", "LDAP", "XPATH", "RACE", "HEADER", "STATE", "STATE_SKIP", "STATE_FLOW", "CLIENT_STATE", "JWT"},
             "low": {"CONFIG", "DOS", "CRYPTO", "COOKIE", "CORS", "CSRF"}}
 SEV_ORDER = ["info", "low", "medium", "high", "critical"]

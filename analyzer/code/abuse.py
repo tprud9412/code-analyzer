@@ -140,8 +140,8 @@ def words_of(s: str) -> set:
 
 @functools.lru_cache(maxsize=100_000)
 def _words_of(s: str) -> frozenset:
-    s = (s or "").replace("e-mail", "email").replace("E-mail", "email").replace("2FA", "2fa")
-    out, cur, parts = set(), "", []
+    s = (s or "").rstrip("!?").replace("e-mail", "email").replace("E-mail", "email").replace("2FA", "2fa")
+    out, cur, parts, fine = set(), "", [], []
     for seg in s.replace("-", "/").replace("_", "/").replace(".", "/").replace(":", "/").replace("{", "/").replace("}", "/") \
             .replace("<", "/").replace(">", "/").replace(" ", "/").replace("#", "/").split("/"):
         if not seg:
@@ -155,13 +155,20 @@ def _words_of(s: str) -> frozenset:
                 cur += ch
         if cur:
             sub.append(cur)
-        sub = [x.lower() for x in sub]
+        small = []                                           # 줄임말 뒤에 붙은 낱말도 떼어 본다: MCPAllowed → mcp, allowed · sendSMSCode → send, sms, code (IPs · URLs · OAuth 는 그대로)
+        for x in sub:
+            k = next((i for i, ch in enumerate(x) if not ch.isupper()), len(x))
+            small += [x[:k - 1], x[k - 1:]] if k >= 3 and len(x) - k >= 2 and x[k:k + 2].isalpha() else [x]
+        sub, small = [x.lower() for x in sub], [x.lower() for x in small]
         out.update(sub)
+        out.update(small)
         out.add("".join(sub))
         parts.append(sub)
-    flat = [w for sub in parts for w in sub]
-    for a, b in zip(flat, flat[1:]):
-        out.add(a + b)
+        fine.append(small)
+    for them in (parts, fine) if parts != fine else (parts,):
+        flat = [w for sub in them for w in sub]
+        for a, b in zip(flat, flat[1:]):
+            out.add(a + b)
     return frozenset(out)
 
 
@@ -236,12 +243,31 @@ def _screen_file(f: str) -> bool:
     return not f.endswith((".php", ".phtml", ".html")) and "/server/" not in f and "/api/" not in f and _is_ui(f)
 
 
+def _asks_first(body: list) -> bool:
+    """이미 했는지를 조회로 확인하고 적는가: found = db.find(…) → if (found) … → save(…)"""
+    names, asked = set(), False
+    for _no, l in body:
+        low = l.lower().strip()
+        if low.startswith(("#", "//", "*")):
+            continue
+        if asked and _has(low, WRITE_TOKENS):
+            return True
+        test = low.startswith(("if", "elif", "} else if", "unless"))
+        isq = bool(_has(low, QUERY_TOKENS))
+        if isq and "=" in low and not test and not low.startswith(("return", "while")):
+            v = low.split("=", 1)[0].strip().split(" ")[-1].strip("$@:")
+            if v.isidentifier():
+                names.add(v)
+        asked = asked or test and (isq or bool(names & set("".join(ch if ch.isalnum() or ch == "_" else " " for ch in low).split())))
+    return False
+
+
 def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     from .logic import _ev, _key
     from .tries import told
     g, fn, e = L.g, L.g.funcs[fid], p["entry"]
     path, method = str(e.get("path") or ""), str(e.get("method") or "").upper()
-    if method in ("OPTIONS", "HEAD", "EVENT", "MCP"):
+    if method in ("OPTIONS", "HEAD", "EVENT", "MCP", "TOOL"):
         return []
     label = L.label(fid)
     pw = words_of(path)
@@ -321,7 +347,9 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     # PHP 파일 하나가 곧 경로인 앱: 요청을 읽지 않는 클래스·화면 조각 파일은 기능이 아니다
     if fn["name"] == "<file>" and not sends and not any(w in text for w in ("$_post", "$_get", "$_request", "php://input", "request")):
         send_path = authreq = frozenset()
-    by_name = (send_path or authreq) and changing and method != "DELETE" and not verifyish and \
+    # 밖의 서비스가 알려 오는 주소(결제 통지 · 웹훅)의 notify 는 우리가 보내는 것이 아니다
+    told_us = bool(p.get("signed") or p.get("paid") or pw & {"webhook", "webhooks", "callback", "ipn", "hook"} or pw & {"notify", "notification"} and pw & {"payment", "payments", "pay", "order", "orders", "alipay", "wechat", "wechatpay", "wxpay", "stripe", "paypal", "toss", "refund"})
+    by_name = (send_path or authreq) and changing and method != "DELETE" and not verifyish and not told_us and \
         (bool(nw & ASK_WORDS) or not nw & MANAGE_WORDS)
     if (sends or by_name) and not limit:
         if sends:
@@ -373,46 +401,17 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     # 3·4. 혜택 중복 처리 / 무제한 사용
     ben = nw & BENEFIT_WORDS
     if ben and changing and (ben - WEAK_BENEFIT or len(ben) >= 2 or any(w in text for w in ("coupon", "reward", "point", "event"))):
-        guard = _has(text, ONCE_GUARD)
-        check = None
-        for rf, b in bodies.items():
-            qvars = set()
-            for no, l in b:
-                low = l.lower().strip()
-                if low.startswith(("#", "//", "*")):
-                    continue
-                isq = bool(_has(low, QUERY_TOKENS))
-                if isq and "=" in low and not low.startswith(("if", "elif", "} else if", "return", "while")):
-                    v = low.split("=", 1)[0].strip().split(" ")[-1].strip("$@:")
-                    if v.isidentifier():
-                        qvars.add(v)
-                if not low.startswith(("if", "elif", "} else if", "unless")):
-                    continue
-                cond = low.split("if", 1)[1]
-                tested = isq or any(v in cond.replace("(", " ").replace(")", " ").replace("!", " ").replace(".", " ").replace(":", " ").split()
-                                    for v in qvars)
-                if not tested:
-                    continue
-                later = [(n2, l2) for n2, l2 in b if n2 > no and _has(l2.lower(), WRITE_TOKENS)]
-                if later:
-                    check = (rf, no, l.strip(), later[0])
-                    break
-            if check:
-                break
-        if check and not guard:
-            rf, no, l, (wn, wl) = check
+        rf, pair = L.races.near_pair(reach)                  # 확인하는 줄과 바꾸는 줄의 짝 (races.py)
+        if pair is not None:
+            L.__dict__.setdefault("_dup_told", set()).add(rf)
             rfn = g.funcs[rf]
-            cand("dup", "P1", 9 + (1 if open_ else 0),
-                 "참여·사용 여부를 확인한 뒤 처리 — 동시 요청으로 여러 번 참여·사용 (" + ", ".join(sorted(ben)[:3]) + ")", rfn["file"], no,
-                 ["이미 참여·사용했는지 조회로 확인한 뒤 기록·지급하는데, 그 사이를 막는 잠금·유일 조건 처리·원자적 갱신이 보이지 않음",
-                  "트랜잭션만으로는 막지 못한다 (기본 격리 수준에서는 동시에 들어온 요청이 모두 '아직 없음'을 본다)",
-                  "DB 스키마의 유일 조건(사용자 + 이벤트/쿠폰)은 코드에서 확인되지 않음 — 있으면 중복 기록은 막히지만 지급이 먼저 일어나는지 확인"],
-                 [_ev("check", "참여·사용 여부 확인", rfn["repo"], rfn["file"], no, l),
-                  _ev("write", "기록·지급", rfn["repo"], rfn["file"], wn, wl.strip())],
+            cand("dup", "P2" if pair.half else "P1", 8 if pair.half else 9 + (1 if open_ else 0),
+                 "참여·사용 여부를 확인한 뒤 처리 — 동시 요청으로 여러 번 참여·사용 (" + ", ".join(sorted(ben)[:3]) + ")", rfn["file"], L.races.spot(rfn, pair),
+                 L.races.flags(rf, pair), [_ev(k, d, rfn["repo"], f or rfn["file"], no, c) for k, d, f, no, c in L.races.shown(rfn, pair)],
                  ["같은 요청을 동시에 20~50개 보내면 확인을 모두 통과해 여러 번 참여·지급되는가?",
                   "유일 조건 위반이 나면 이미 지급한 포인트·쿠폰이 되돌려지는가?"],
                  "같은 요청을 동시에 20~50개 전송 (HTTP/2 단일 패킷 또는 병렬 클라이언트)")
-        elif not check and not guard and ben & ONCE_WORDS and not _has(text, USED_TOKENS) and not (nw & CRUD_WORDS and not nw & TAKE_WORDS):
+        elif ben & ONCE_WORDS and not _has(text, USED_TOKENS) and not _has(text, ONCE_GUARD) and not any(x in L.races.calm or x in L.races.sealed for x in reach) and not any(_asks_first(b) for b in bodies.values()) and not (nw & CRUD_WORDS and not nw & TAKE_WORDS):
             wr = next(((rf, no, l.strip()) for rf, b in bodies.items() for no, l in b if _has(l.lower(), WRITE_TOKENS)), None)
             if wr:
                 rf, no, l = wr
@@ -504,15 +503,15 @@ def repo_candidates(L, known=()) -> list[dict]:
         if (c.get("facts") or {}).get("abuse") == "dup":          # RACE 는 근거가 약해 뒤로 미룬 목록에 가므로 여기서 막지 않는다
             for v in [c] + (c.get("evidence") or []):
                 told.setdefault((c.get("repo"), v.get("file")), set()).add(v.get("line") or 0)
-    for fid, fn in g.funcs.items():
-        if fn.get("kind") == "mybatis" or L._TESTPATH.search((fn["file"] or "").replace("\\", "/")):
+    spots = set()
+    for fid, fn in sorted(g.funcs.items(), key=lambda x: x[1].get("kind") == "file"):          # 파일 전체는 맨 나중에: 안쪽 함수에서 이미 적은 줄을 되풀이하지 않는다
+        if fn.get("kind") == "mybatis" or L._TESTPATH.search((fn["file"] or "").replace("\\", "/")) or fid in L.races.pairs or fid in L.races.calm:          # 확인과 바꾸기를 짝지어 이미 판정했다
             continue
         body = L.src.body(fn)
         joined = "\n".join(l for _n, l in body)
         low = joined.lower()
-        hit = lost_update(body) if any(w in low for w in MONEY_WORDS) else None
-        uc = None if hit else use_counter(fn, g._calls_by_caller.get(fid, [])) if "used" in low or "usage" in low or "redemption" in low else None
-        if not hit and not uc:
+        uc = use_counter(fn, g._calls_by_caller.get(fid, [])) if "used" in low or "usage" in low or "redemption" in low else None
+        if not uc:
             continue
         # 잠금은 이 함수나 바로 부르는 함수에 있으면 된다
         if body and any(body[0][0] <= n <= body[-1][0] for n in told.get((fn["repo"], fn["file"]), ())):
@@ -522,14 +521,11 @@ def repo_candidates(L, known=()) -> list[dict]:
         if any(LOCK_RE.search(x) or ATOMIC_SQL.search(x) or _has(x.lower(), ONCE_GUARD) for x in around):
             continue
         lab = L.label(fid)
-        if hit:
-            (rn, rl), (cn, cl), (sn, sl) = hit
-            ev = [_ev("read", "현재 값 읽기", fn["repo"], fn["file"], rn, rl), _ev("compute", "더하기·빼기", fn["repo"], fn["file"], cn, cl),
-                  _ev("write", "계산한 값 저장", fn["repo"], fn["file"], sn, sl)]
-            line, what = rn, "잔액·재고를 읽어 계산한 값을 그대로 저장"
-        else:
-            line, what = uc.get("line") or fn["line"], "쿠폰·프로모션 사용 횟수를 메모리에서 올림"
-            ev = [_ev("write", "사용 횟수 증가", fn["repo"], fn["file"], line, uc.get("code") or "")]
+        line, what = uc.get("line") or fn["line"], "쿠폰·프로모션 사용 횟수를 메모리에서 올림"
+        ev = [_ev("write", "사용 횟수 증가", fn["repo"], fn["file"], line, uc.get("code") or "")]
+        if (fn["repo"], fn["file"], line) in spots:
+            continue
+        spots.add((fn["repo"], fn["file"], line))
         out.append({"key": _key("ABUSE", fn["repo"], fn["file"], lab, "dup-fn"), "type": "ABUSE", "cat": "ABUSE", "priority": "P2", "score": 7,
                     "title": f"{lab} — {what} (동시 요청으로 이중 사용)", "repo": fn["repo"], "file": fn["file"], "line": line, "fid": fid, "fn": lab,
                     "entry": {"method": None, "path": None, "framework": None, "file": fn["file"], "line": fn["line"], "exposure": "",

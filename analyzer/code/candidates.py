@@ -142,6 +142,26 @@ def _template_candidates(g) -> list[dict]:
     return out
 
 
+def outside(c: dict) -> dict:
+    """밖에서 부르는 주소의 정보. 안쪽 서비스의 결함이면 그것을 대신 불러 주는 맨 앞 서비스의 주소다"""
+    e = c.get("entry") or {}
+    front = e.get("from") or {}
+    return front if front.get("first") else e
+
+
+def _front(g, c: dict, profiles: dict) -> str | None:
+    """다른 서비스가 대신 불러 여기까지 오는 길이면 맨 앞의 진입점: POST /users/report → (http) → GET /internal/report"""
+    path = c["facts"].get("path") or []
+    inner = next((i for i, st in enumerate(path) if st.get("kind") == "entry"), len(path))
+    if not any(st.get("kind") == "http" for st in path[inner:]):
+        return None
+    for st in reversed([st for st in path[inner + 1:] if st.get("kind") == "entry"]):
+        for f in g.entries_by_label(st.get("label") or ""):
+            if f in profiles and g.funcs[f]["repo"] == st.get("repo") and g.entries[f].get("file") == st.get("file"):
+                return f
+    return None
+
+
 def _attach_requests(g, cands):
     """주입/템플릿 후보에 진입점 기준 요청 템플릿과 외부 입력 목록을 붙인다 (DAST 가 바로 쓰도록)"""
     la = getattr(g, "_logic", None)
@@ -168,6 +188,12 @@ def _attach_requests(g, cands):
             c["entry"] = la._entry_info(efid, p)
             if ahead:
                 c["entry"]["auth"], c["entry"]["others"] = c["facts"].get("auth") or c["entry"].get("auth"), []          # 처리 함수의 다른 주소에는 이 함수가 걸려 있지 않을 수 있다
+            if (front := _front(g, c, profiles)) and front != efid:
+                q = profiles[front]
+                info = la._entry_info(front, q)
+                c["entry"]["from"] = {**{k: v for k, v in info.items() if k not in ("others", "via")}, "repo": g.funcs[front]["repo"], "fid": front}
+                if not (p["ext_paths"] or p["exposure"] == "EXTERNAL") and (q["ext_paths"] or q["exposure"] == "EXTERNAL"):          # 안쪽 주소는 밖에서 부를 수 없다
+                    c["entry"]["from"]["first"], efid, p = True, front, q
             c["facts"]["inputs"] = p["inputs"]
             try:
                 c["request_template"] = la._request(efid, p, mode="plain")

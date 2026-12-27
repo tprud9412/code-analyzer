@@ -89,7 +89,8 @@ def main() -> None:
     p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
     p.add_argument("--load", help="시작하면서 불러올 지난 분석 id")
     p.add_argument("--no-browser", action="store_true", help="브라우저 자동 열기 안 함")
-    p.add_argument("--no-token", action="store_true", help="접근 토큰 없이 http://127.0.0.1:<포트> 로 연다 (이 PC 에 함께 로그인한 다른 사용자도 열 수 있게 된다)")
+    p.add_argument("--token", action="store_true", help="접근 토큰이 든 주소로만 열리게 한다 (이 PC 에 다른 사람도 함께 로그인할 때)")
+    p.add_argument("--no-token", action="store_true", help=argparse.SUPPRESS)          # 예전 이름. 지금은 이것이 기본이다
     p.add_argument("--aliases", type=Path, help="서비스 이름 → 레포 수동 매핑 YAML")
     p = sub.add_parser("trace", help="지정 위치(repo/file:line)를 sink로 보고 역추적")
     add_scan(p)
@@ -155,7 +156,7 @@ def main() -> None:
         return
     if args.cmd == "serve":
         from analyzer.server import serve
-        serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load, not args.no_token)
+        serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load, args.token and not args.no_token)
         return
     root = (args.dest if args.cmd == "all" else (getattr(args, "folder", None) or getattr(args, "root", None)))
     only, picked = getattr(args, "only", None), None

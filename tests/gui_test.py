@@ -49,7 +49,7 @@ class Dash:
         self.p = subprocess.Popen([sys.executable, str(ROOT / "cli.py"), "serve", *map(str, args), "--out", str(self.out), "--port", str(self.port), "--no-browser", "--workers", "2"],
                                   stdout=self.logf.open("wb"), stderr=subprocess.STDOUT, env=e, cwd=self.dir)
         self.url = self.wait_log(r"접속 URL: (\S+)", 30)
-        self.base = self.url.split("/?")[0]
+        self.base = self.url.split("?")[0].rstrip("/")
 
     def log(self) -> str:
         return self.logf.read_text(encoding="utf-8", errors="replace")
@@ -220,8 +220,9 @@ def g_base(g: Group) -> None:
 
     def request_box():
         p.type("#rq", "/users/report")
-        p.wait("document.querySelector('#rlist .item')?.textContent.includes('user-service')")
+        p.wait("document.querySelector('#rlist .item')?.textContent.includes('report-service')", why="바깥 주소로 찾으면 그것이 부르는 안쪽 서비스의 결함이 나오기")
         p.click("#rlist .item")
+        p.sees("#rdetail .kv", "들어오는 주소", "POST /users/report", "안쪽 진입점", "GET /internal/report")
         p.wait("document.querySelector('#rdetail .reqbox pre')?.textContent.startsWith('POST ')")
         p.type("#rdetail input[data-rv='{{HOST}}']", "shop.example.com")
         p.type("#rdetail input[data-rv='{{SESSION}}']", "abc123")
@@ -593,10 +594,15 @@ def g_runs(g: Group) -> None:
         return (400,)
 
     def no_token():
-        """--no-token: 주소만으로 열리고, 서버를 껐다 켜도 열어 둔 창을 그대로 쓴다"""
-        d3 = Dash("plain", "--no-token")
-        g.closers.append(d3.close)
+        """주소만으로 열리는 것이 기본이고, --token 이면 토큰이 든 주소로만 열린다"""
+        d3, d4 = Dash("plain"), Dash("closed", "--token")
+        g.closers += [d3.close, d4.close]
         assert d3.url.endswith("/") and "t=" not in d3.url, d3.url
+        assert "?t=" in d4.url, d4.url
+        shut = g.br.page(d4.base + "/")
+        shut.sees("body", "접근 토큰이 없습니다")
+        shut.js(f"location.href = {json.dumps(d4.url)}")
+        shut.sees("#homebody", "무엇을 분석할까요?")
         p3 = g.br.page(d3.url)
         p3.sees("#homebody", "무엇을 분석할까요?")
         go(p3, "analyze")

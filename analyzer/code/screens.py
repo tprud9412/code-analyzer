@@ -644,8 +644,13 @@ def attach(g, cands: list) -> None:
         e = c.get("entry") or {}
         fid = at.get((c["repo"], e.get("file"), e.get("line"), e.get("method"), e.get("path"))) or \
             next((f for k, f in at.items() if e.get("path") and k[1:] == (e.get("file"), e.get("line"), e.get("method"), e.get("path"))), None)
+        front = e.get("from") or {}
+        if front.get("first"):                                # 안쪽 서비스의 결함: 밖에서 들어오는 주소로 화면과 요청을 찾는다
+            fid, e = front["fid"], front
         raw, _, tail = (c.get("request_template") or "").partition("\n\n# DAST: ")
         note = [tail.strip()] if tail.strip() else []
+        if front.get("first"):
+            note.append(f"이 주소가 안에서 다른 서비스({c['repo'].split('/')[-1]})의 {c['entry'].get('method')} {c['entry'].get('path')} 를 부르고, 거기서 문제가 생깁니다")
         if not fid and c.get("fid") and not raw:
             fid = _entry_above(g, c["fid"], prof)
             if fid:

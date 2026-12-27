@@ -1,6 +1,6 @@
 """로컬 전용 웹 대시보드.
 
-- 127.0.0.1 에만 바인딩하고, 실행 시 출력되는 토큰 URL 로 들어와야 쿠키가 발급된다 (--no-token 이면 토큰 없이 연다).
+- 127.0.0.1 에만 바인딩한다. 주소만으로 열리고, --token 으로 켜면 출력되는 토큰 URL 로 들어와야 쿠키가 발급된다.
 - 이 PC 의 브라우저로 연 다른 사이트도 127.0.0.1 로 요청을 보낼 수 있다. Host 헤더(DNS rebinding), 보낸 곳(Sec-Fetch-Site), 바꾸는 요청의 X-CPA 헤더로 막는다.
 - 분석 결과(콜 그래프 전체)를 메모리에 올려두고 검색/그래프/역추적을 API 로 제공한다.
 - 표준 라이브러리만 사용 (추가 설치 없음).
@@ -28,6 +28,7 @@ from socketserver import TCPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .code import sinks as S
+from .code.candidates import outside
 from .code.graph import Graph, extract_all
 from .code.report import SnippetStore, build_report
 from .code.trace import Tracer, trace_all
@@ -652,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self, q) -> bool:
         if self.headers.get("Host", "") not in self.allowed_hosts:
             return False
-        if not self.token:              # --no-token: 이 PC 에서 주소를 직접 연 것과 우리 화면이 보낸 것만
+        if not self.token:              # 이 PC 에서 주소를 직접 연 것과 우리 화면이 보낸 것만
             return self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")
         c = cookies.SimpleCookie(self.headers.get("Cookie", ""))
         return self._cookie() in c and secrets.compare_digest(c[self._cookie()].value, self.token)
@@ -1113,7 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
         rows = []
         for c in cs:
             cur = (vds.get(c["key"]) or {}).get("current") or {}
-            en = c.get("entry") or {}
+            en = outside(c)
             facts = c.get("facts") or {}
             inputs = facts.get("inputs") or []
             rows.append({
@@ -1196,8 +1197,9 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             if rv == "none" and cur or rv and rv not in ("none", "any") and (not cur or cur["verdict"] != rv) or rv == "any" and not cur:
                 continue
-            en = c.get("entry") or {}
-            if qq and qq.lower() not in " ".join(map(str, (c["title"], c["repo"], c["file"], c["fn"], c["cat"], *c.get("flags", []), en.get("path") or "", *(en.get("external_paths") or [])))).lower():
+            en, front = c.get("entry") or {}, (c.get("entry") or {}).get("from") or {}
+            if qq and qq.lower() not in " ".join(map(str, (c["title"], c["repo"], c["file"], c["fn"], c["cat"], *c.get("flags", []), en.get("path") or "", *(en.get("external_paths") or []),
+                                                           front.get("path") or "", front.get("repo") or "", *(front.get("external_paths") or [])))).lower():
                 continue
             prios[eff] = prios.get(eff, 0) + 1          # 우선순위 단추의 건수: 다른 거르기만 반영
             if pr and eff != pr:
@@ -1224,7 +1226,7 @@ class Handler(BaseHTTPRequestHandler):
                            "score": c["score"],
                            "title": c["title"], "repo": c["repo"], "file": c["file"], "line": c["line"], "fn": c["fn"],
                            "flags": c.get("flags", [])[:4], "auth": (c.get("entry") or {}).get("auth"),
-                           "exposure": (c.get("entry") or {}).get("exposure"),
+                           "exposure": outside(c).get("exposure"),
                            "review": {"verdict": cur["verdict"], "source": cur.get("source"), "confidence": cur.get("confidence"),
                                       "mode": cur.get("mode")} if cur else None}
                           for c, cur in res[off:off + lim]]}
@@ -1428,7 +1430,7 @@ def _dast_detail(st, c: dict, cur: dict) -> dict:
     out = {"taint_path": [], "source": None, "sink": None, "dast": {}}
     fi = c.get("finding_idx")
     f = st.findings[fi] if fi is not None and 0 <= fi < len(st.findings) else None
-    en = c.get("entry") or {}
+    en = outside(c)
     if f:
         steps = (f.get("paths") or [{}])[0].get("steps", [])
         out["taint_path"] = [{"kind": x.get("kind"), "label": x.get("label"), "repo": x.get("repo"), "file": x.get("file"),
@@ -1473,7 +1475,7 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def serve(out: Path, port: int, workers: int, open_browser: bool, root: Path | None = None,
-          load: str | None = None, token: bool = True) -> None:
+          load: str | None = None, token: bool = False) -> None:
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     RV.set_dir(out / "review")

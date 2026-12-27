@@ -966,7 +966,7 @@ const S = STATIC && (() => {
 function filterCands(cl, p){
   const q = (p.q || "").toLowerCase();
   const hit = cl.filter(c => (!p.type || c.type === p.type) && (!p.repo || c.repo === p.repo)
-    && (!p.review || p.review === "none") && (!q || [c.title, c.repo, c.file, c.fn, c.cat, ...(c.flags || []), (c.entry || {}).path, ...((c.entry || {}).external_paths || [])].join(" ").toLowerCase().includes(q)));
+    && (!p.review || p.review === "none") && (!q || [c.title, c.repo, c.file, c.fn, c.cat, ...(c.flags || []), (c.entry || {}).path, ...((c.entry || {}).external_paths || []), ((c.entry || {}).from || {}).path, ((c.entry || {}).from || {}).repo, ...(((c.entry || {}).from || {}).external_paths || [])].join(" ").toLowerCase().includes(q)));
   const counts = {}, repo_counts = {}, prios = {}; hit.forEach(c => prios[c.priority] = (prios[c.priority] || 0) + 1);
   const res = hit.filter(c => !p.prio || c.priority === p.prio);
   res.forEach(c => { counts[c.type] = (counts[c.type] || 0) + 1; repo_counts[c.repo] = (repo_counts[c.repo] || 0) + 1; });
@@ -2095,14 +2095,14 @@ async function openCand(key, again){          // again: 보던 것을 새로 읽
   if (same) keepUi(() => drawCand(c), "#rdetail", "#rside"); else { drawCand(c); $("#rdetail").scrollTop = $("#rside").scrollTop = 0; }
 }
 function drawCand(c){
-  const en = c.entry || {};
+  const en = c.entry || {}, fr = en.from || null, out = fr && fr.first ? fr : en;
   let h = `<div class="ev-head"><span class="badge p-${c.priority}">${c.priority}</span><span class="badge b-cat">${esc(TL[c.type] || c.type)}</span><span class="badge b-cat">${esc(c.cat)}</span>
-    ${en.exposure ? `<span class="badge b-${en.exposure}">${VL[en.exposure] || en.exposure}</span>` : ""}${authBadge(en.auth)}${revBadge(c.review)}<span class="score">점수 ${c.score} · key ${c.key} <button class="btn" style="padding:0 6px" data-copy="${c.key}">⧉</button></span></div>`;
+    ${out.exposure ? `<span class="badge b-${out.exposure}">${VL[out.exposure] || out.exposure}</span>` : ""}${authBadge(out.auth)}${revBadge(c.review)}<span class="score">점수 ${c.score} · key ${c.key} <button class="btn" style="padding:0 6px" data-copy="${c.key}">⧉</button></span></div>`;
   h += `<div class="ev-title">${esc(titleOf(c))}</div>${locLine(c.repo, c.file, c.line)}`;
   if (c.finding_idx != null) h += `<div class="row"><button class="btn primary" data-finding="${c.finding_idx}">경로 그래프 보기</button>${c.fid && LIVE ? `<a class="lnk" data-node="${esc(c.fid)}">호출 관계 보기</a>` : ""}</div>`;
   else if (c.fid && LIVE) h += `<div class="row"><a class="lnk" data-node="${esc(c.fid)}">이 함수 주변 호출 관계 (탐색) →</a></div>`;
-  if (en.method) h += `<dl class="kv"><dt>진입점</dt><dd class="mono">${esc(en.method)} ${esc(en.path)} <span class="small">(${esc(en.framework || "")})</span></dd>
-    <dt>외부 경로</dt><dd class="mono">${(en.external_paths || []).map(esc).join("<br>") || "-"}</dd><dt>인증 판정</dt><dd>${authBadge(en.auth)} ${esc(en.auth_detail || "")}</dd>${(en.others || []).length ? `<dt>같은 기능의 다른 주소</dt><dd class="mono">${en.others.map(o => `${esc(o.method)} ${esc(o.path)} ${authBadge(o.auth)}`).join("<br>")}</dd>` : ""}</dl>`;
+  if (en.method) h += `<dl class="kv">${fr ? `<dt>${fr.first ? "들어오는 주소" : "앞단 주소"}</dt><dd class="mono">${esc(fr.method)} ${esc(fr.path)} <span class="small">(${esc((fr.repo || "").split("/").pop())})</span></dd>` : ""}<dt>${fr ? "안쪽 진입점" : "진입점"}</dt><dd class="mono">${esc(en.method)} ${esc(en.path)} <span class="small">(${esc(fr ? c.repo.split("/").pop() : en.framework || "")})</span></dd>
+    <dt>외부 경로</dt><dd class="mono">${(out.external_paths || []).map(esc).join("<br>") || "-"}</dd><dt>인증 판정</dt><dd>${authBadge(out.auth)} ${esc(out.auth_detail || "")}</dd>${(en.others || []).length ? `<dt>같은 기능의 다른 주소</dt><dd class="mono">${en.others.map(o => `${esc(o.method)} ${esc(o.path)} ${authBadge(o.auth)}`).join("<br>")}</dd>` : ""}</dl>`;
   if (c.access || c.ai_access) h += `<p class="sec-title" style="margin-top:12px">들어가는 길</p>` + (c.access && c.access.found ? accessHtml(c.access) : c.review && c.review.access || c.ai_access ? accessHtml(c.review && c.review.access || c.ai_access) + `<div class="small" style="margin-top:4px">AI 가 찾은 길입니다. 코드 분석으로는 화면을 찾지 못했습니다</div>` : accessHtml(c.access));
   if (c.request_template) h += requestHtml(c.request_template, c.request_note);
   if ((c.flags || []).length) h += `<p class="sec-title">코드가 찾은 사실</p>` + c.flags.map(f => `<div class="flag">${esc(flagText(f))}</div>`).join("");

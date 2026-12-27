@@ -188,6 +188,12 @@ def main() -> int:
         chk(adm and any("관리 기능" in f for f in adm[0]["flags"]) and any("MemberService.remove" in f for f in adm[0]["flags"])
             and adm[0]["priority"] == "P1", "인가: 관리자 경로 역할 검사 없음 + 같은 내부 함수를 부르는 @PreAuthorize 진입점과 비교")
         chk(bool(cand("CLIENT_STATE", "/pay/complete")), "상태: 클라이언트가 보낸 verified 로 분기 후 markPaid")
+        far = next((c for c in cands if c["repo"] == "grp/report-service" and c["cat"] == "CMDI"), None)
+        front = ((far or {}).get("entry") or {}).get("from") or {}
+        hit = next((t for t in json.loads((out / "dast_targets.json").read_text(encoding="utf-8"))["targets"] if far and t["id"] == far["key"]), {})
+        chk(far and far["entry"]["path"] == "/internal/report" and front.get("first") and front.get("path") == "/users/report" and far["request_template"].startswith("POST /api/users/report ")
+            and hit.get("endpoint", {}).get("path", "").endswith("/users/report") and any("/internal/report" in n for n in far["request_note"]),
+            f"안쪽 서비스의 결함: 밖에서 부르는 주소(POST /api/users/report)로 요청을 만든다 ({far and far['request_template'].splitlines()[:1]}, {hit.get('endpoint')})")
         chk(any(c["facts"]["session_key"] == "PAY_VERIFIED" for c in cand("STATE_FLOW")), "상태: 세션 PAY_VERIFIED 로 이어지는 verify → confirm 단계")
         chk(bool(cand("STATE_SKIP", "/pay/refund")) and not cand("STATE_SKIP", "/pay/confirm"),
             "상태: refund 는 선행 확인 없음 / confirm 은 세션 확인이 있어 제외")

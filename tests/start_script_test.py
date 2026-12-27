@@ -31,7 +31,7 @@ def powershell(d: Path) -> int:
             (["D:\\work\\repos"], ["serve", "--port", "8800", "D:\\work\\repos"]),
             (["-Port", "8900", "D:\\repos"], ["serve", "--port", "8900", "D:\\repos"]),
             (["D:\\업무 자료\\레포", "-Port", "8900"], ["serve", "--port", "8900", "D:\\업무 자료\\레포"]),
-            (["--no-token"], ["serve", "--port", "8800", "--no-token"]),
+            (["--token"], ["serve", "--port", "8800", "--token"]),
             (["--load", "20261224-101010", "--no-browser"], ["serve", "--port", "8800", "--load", "20261224-101010", "--no-browser"])):
         assert got(run + args, d) == want, (args, got(run + args, d))
         n += 1

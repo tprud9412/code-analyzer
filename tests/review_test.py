@@ -16,13 +16,13 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE.parent), str(HERE)]
+import tmpdir  # noqa: E402
 
 from analyzer.review import llm as LLM  # noqa: E402
 from analyzer.review import store as RV  # noqa: E402
@@ -192,7 +192,7 @@ def main() -> int:
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Mock)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
-    with tempfile.TemporaryDirectory() as tmp:
+    with tmpdir.folder("ca_rev_") as tmp:
         tmp = Path(tmp)
         LLM.ENV_FILE = tmp / "settings.env"      # 사용자 설정을 건드리지 않음
         LLM.LEGACY_ENV = tmp / "legacy.env"

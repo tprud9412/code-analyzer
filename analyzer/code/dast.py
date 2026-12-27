@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..common import write_json
+from .candidates import outside
 from .livewire import FRAME as LIVE, PATH as LIVE_PATH, live_of
 
 SCHEMA = "code-analyzer/dast-targets@1"
@@ -218,6 +219,9 @@ class _Builder:
         """후보가 속한 진입점 fid"""
         if c.get("type") in ("AUTHZ", "MASS_ASSIGN", "RACE", "ABUSE", "STATE", "STATE_SKIP", "IDOR", "PAY", "LLM", "GUARD") and c.get("fid") in self.g.entries:
             return c["fid"]
+        front = (c.get("entry") or {}).get("from") or {}
+        if front.get("first") and front.get("fid") in self.g.entries:          # 안쪽 서비스의 결함: 밖에서는 맨 앞의 주소로만 부를 수 있다
+            return front["fid"]
         if (c.get("facts") or {}).get("entry_fid") in self.g.entries:          # 안쪽 함수에서 찾은 것: 거기에 이르는 진입점
             return c["facts"]["entry_fid"]
         for st in (c.get("facts") or {}).get("path") or []:
@@ -416,7 +420,7 @@ class _Builder:
                  "title": c.get("title"), "confidence": (c.get("facts") or {}).get("confidence") or ("high" if prio == "P1" else "medium"),
                  "exposure": (self.g.exposure.get(efid) or {}).get("status"),
                  "endpoint": {"method": req["method"], "path": req["path"], "framework": self.g.entries[efid].get("framework"),
-                              "external_paths": (c.get("entry") or {}).get("external_paths") or []},
+                              "external_paths": outside(c).get("external_paths") or []},
                  "request": req, "auth": self.auth_of(efid), "evidence": self.evidence(c), "lang": lang}
             lg = logins.get((req["method"], req["path"]))
             if lg:

@@ -1,5 +1,5 @@
 """대시보드에 누가 들어올 수 있나: 이 PC 의 브라우저로 연 다른 사이트가 127.0.0.1 로 보내는 요청은 토큰을 쓰든 안 쓰든 막혀야 한다"""
-import http.client, json, sys, threading
+import http.client, inspect, json, sys, threading
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import tmpdir
@@ -61,6 +61,7 @@ s, t, _ = ask("GET", "/?t=old", Sec_Fetch_Site="none", Sec_Fetch_Mode="navigate"
 ck("토큰 없음: 예전 주소도 열린다", (s, "url=/" in t), (200, True))
 s, t, _ = ask("GET", "/", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="navigate")
 ck("토큰 없음: 다른 화면의 링크로 열면 우리 화면으로 다시 연다", (s, "url=/" in t, len(t) < 200), (200, True, True))
+ck("기본은 토큰 없이", inspect.signature(server.serve).parameters["token"].default, False)
 httpd.shutdown()
 print("dash_access_test " + ("OK" if not bad else "실패\n  " + "\n  ".join(bad)))
 sys.exit(1 if bad else 0)

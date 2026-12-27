@@ -102,6 +102,7 @@ def main() -> None:
     p.add_argument("--src", type=Path, help="푼 소스를 둘 폴더 (기본: <out>/app_src)")
     p.add_argument("--get-tools", action="store_true", help="jadx 가 없으면 공식 배포본을 ~/.code-analyzer/tools 에 받는다")
     p.add_argument("--unpack-only", action="store_true", help="풀기만 하고 분석은 하지 않는다")
+    p.add_argument("--names", type=Path, help="앱을 만든 쪽이 가진 이름 대응표(R8·ProGuard 의 mapping.txt). 난독화된 이름을 원래 이름으로 되돌린다. 앱 파일 옆에 mapping.txt 로 두어도 된다")
     p.add_argument("--name", default="", help="지난 분석 목록에 보일 이름 (기본: 앱 파일 이름)")
     p = sub.add_parser("all", help="fetch + inventory + gateway + analyze")
     add_fetch(p)
@@ -130,6 +131,8 @@ def main() -> None:
         src = (args.src or (args.out / "app_src")).resolve()
         src.mkdir(parents=True, exist_ok=True)
         files = []
+        if args.names and not args.names.is_file():
+            ap.error(f"--names 파일이 없습니다: {args.names}")
         for f in args.files:        # 폴더를 주면 그 안의 앱 파일 전부
             files += sorted(x for x in f.iterdir() if x.suffix.lower() in (".apk", ".xapk", ".apks", ".aab", ".ipa")) if f.is_dir() else [f]
 
@@ -137,7 +140,7 @@ def main() -> None:
             done = 0
             for f in files:
                 try:
-                    dest, info = appunpack.unpack(f, src, args.workers, args.get_tools)
+                    dest, info = appunpack.unpack(f, src, args.workers, args.get_tools, names=args.names)
                 except appunpack.UnpackError as e:
                     print(f"[app] {f.name}: {e}")
                     continue

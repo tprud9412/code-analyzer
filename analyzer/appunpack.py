@@ -21,6 +21,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from . import appnames
+
 TOOLS = Path.home() / ".code-analyzer" / "tools"
 JADX_RELEASE_API = "https://api.github.com/repos/skylot/jadx/releases/latest"
 MAX_MEMBER = 600 * 1024 * 1024          # 압축 안 파일 하나의 상한
@@ -233,7 +235,7 @@ def hidden_dex(apk: Path, tmp: Path) -> tuple[list[Path], list[str], list[str]]:
             for i in z.infolist():
                 n = i.filename
                 low = n.lower()
-                if i.is_dir() or i.file_size < 112 or i.file_size > MAX_MEMBER or ("/" not in n and low.startswith("classes")):
+                if i.is_dir() or i.file_size < 112 or i.file_size > MAX_MEMBER or ("/" not in n and low.startswith("classes")) or appnames.is_dex(n):
                     continue
                 if not low.endswith((".dex", ".jar", ".dat", ".bin", ".odex")) and not n.rsplit("/", 1)[-1].startswith("."):
                     continue
@@ -486,10 +488,13 @@ def java_env() -> dict | None:
 
 
 def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 7200, log=print, deobf: bool = False, extra=(),
-             names: Path | None = None, names_mode: str = "overwrite", no_res: bool = False, heap_mb: int = 4096, no_src: bool = False) -> None:
+             names: Path | None = None, names_mode: str = "overwrite", no_res: bool = False, heap_mb: int = 4096, no_src: bool = False,
+             table: Path | None = None, clues: bool = False) -> None:
     """apk → dest/sources(Java), dest/resources(AndroidManifest.xml·res·assets·lib). 일부 메서드 복원 실패는 정상이다(종료 코드 무시).
     deobf: 난독화로 짧아진 이름(a, b, c …)을 앱 전체에서 겹치지 않는 이름으로 바꾼다 (C0123a, m45a, f67b — 원래 이름은 주석으로 남음).
-           같은 이름이 수백 번 겹치면 호출 관계를 이름으로 이을 수 없기 때문이다. 소스 파일 이름·Kotlin 메타데이터에 남은 진짜 이름이 있으면 그것을 쓴다."""
+           같은 이름이 수백 번 겹치면 호출 관계를 이름으로 이을 수 없기 때문이다. 소스 파일 이름·Kotlin 메타데이터에 남은 진짜 이름이 있으면 그것을 쓴다.
+    table: 원래 이름으로 되돌릴 이름표. 앱을 만든 쪽의 대응표(appnames.tiny)나 앱에 남은 단서(nameclues)로 만든 것.
+    clues: 단서로 만든 표다 → jadx 의 이름 짐작은 끈다. 소스 파일 이름으로 짓는 클래스 이름은 다섯에 하나, 꺼내는 메서드 이름은 isX 꼴이 모두 틀렸다."""
     # verify-checksum=no: 도구를 막으려고 dex 머리의 체크섬을 일부러 틀리게 해 둔 파일도 읽는다 (실행 환경은 이 값을 보지 않는다)
     cmd = [jadx, "-d", str(dest), "-j", str(max(1, workers)), "--show-bad-code", "--no-imports", "--log-level", "ERROR",
            "-Pdex-input.verify-checksum=no",
@@ -497,10 +502,12 @@ def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 
            # (38 → CustomAlertDialog.TYPE_NO_DOT38) 없는 참조가 생기고, 읽는 사람도 틀린 뜻으로 읽는다
            "--no-replace-consts"]
     if deobf:
-        cmd.append("-Pkotlin-smap.class-alias-source-dbg=yes")      # Kotlin 디버그 정보에 남은 원래 클래스 이름을 쓴다
         # names: 풀어 준 이름의 대응표 파일 — 같은 앱을 나눠서 다시 풀 때 같은 이름이 나오게 한다
-        cmd += ["--deobf", "--use-source-name-as-class-name-alias", "if-better"]
+        cmd += ["--deobf", "--use-source-name-as-class-name-alias", "never" if clues else "if-better"]
+        cmd.append("-Pkotlin-metadata.getters=no" if clues else "-Pkotlin-smap.class-alias-source-dbg=yes")   # smap: Kotlin 디버그 정보에 남은 원래 클래스 이름을 쓴다
         cmd += ["--deobf-cfg-file", str(names), "--deobf-cfg-file-mode", names_mode] if names else ["--deobf-cfg-file-mode", "ignore"]
+    if table:
+        cmd += ["--mappings-path", str(table)]
     if no_res:
         cmd.append("--no-res")
     if no_src:
@@ -576,7 +583,7 @@ def jadx_heap_mb(apk: Path) -> tuple[int, int]:
     return min(max(4096, dex_mb * 70), cap), dex_mb
 
 
-def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra=(), log=print) -> int:
+def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra=(), log=print, table: Path | None = None) -> int:
     """dex 가 너무 커서 한 번에 풀 힙이 없을 때: 리소스는 한 번에 풀고, dex 는 힙에 들어가는 묶음으로 나눠 풀어 합친다. → 묶음 수
     이름을 바꾸지 않는 복원에만 쓴다 (묶음마다 풀어 준 이름이 달라지면 같은 클래스가 두 이름으로 생긴다)."""
     def num(n: str) -> int:
@@ -588,11 +595,12 @@ def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra
     with zipfile.ZipFile(apk) as z:
         for i in sorted(z.infolist(), key=lambda i: num(i.filename)):
             n = i.filename
-            if "/" in n or not n.lower().startswith("classes") or not n.lower().endswith(".dex") or i.file_size > MAX_MEMBER:
+            if not appnames.is_dex(n) or i.file_size > MAX_MEMBER:
                 continue
-            with z.open(i) as src, open(tmp / n, "wb") as dst:
+            to = tmp / n.replace("/", "_")
+            with z.open(i) as src, open(to, "wb") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
-            files.append((tmp / n, i.file_size))
+            files.append((to, i.file_size))
     limit = max(1, heap // 70) * 1024 * 1024
     groups, cur, size = [], [], 0
     for f, sz in files:
@@ -611,7 +619,7 @@ def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra
     for gi, g in enumerate(groups):
         work = dest / "_grp" / str(gi)
         try:
-            run_jadx(g[0], work, jadx, workers, log=log, extra=g[1:], heap_mb=heap, no_res=True)
+            run_jadx(g[0], work, jadx, workers, log=log, extra=g[1:], heap_mb=heap, no_res=True, table=table)
         except UnpackError as e:
             log(f"[app]   묶음 {gi + 1} 실패: {e}")
             continue
@@ -681,13 +689,13 @@ def dex_classes(data: bytes, limit: int = 400_000) -> list[str]:
 
 
 def apk_dex_classes(apk: Path) -> dict[str, str]:
-    """apk 의 classes*.dex 에 정의된 클래스 → 그 dex 파일 이름."""
+    """apk · aab 의 classes*.dex 에 정의된 클래스 → 그 dex 파일 이름."""
     out: dict[str, str] = {}
     try:
         with zipfile.ZipFile(apk) as z:
             for i in z.infolist():
                 n = i.filename
-                if "/" in n or not n.lower().startswith("classes") or not n.lower().endswith(".dex") or i.file_size > MAX_MEMBER:
+                if not appnames.is_dex(n) or i.file_size > MAX_MEMBER:
                     continue
                 for c in dex_classes(z.read(i)):
                     out.setdefault(c, n)
@@ -753,7 +761,7 @@ def absent_classes(dest: Path, where: dict) -> list[str]:
     return sorted(c for c in wanted if c and c not in where) if where else []
 
 
-def recover_missing(apk: Path, dest: Path, jadx: str, workers: int, deobf: bool, names: Path | None, where: dict, log=print) -> int:
+def recover_missing(apk: Path, dest: Path, jadx: str, workers: int, deobf: bool, names: Path | None, where: dict, log=print, table: Path | None = None) -> int:
     """힙이 모자라 jadx 가 클래스를 빠뜨렸을 때의 마지막 수단: dex 를 하나씩 다시 풀어 빠진 파일만 채운다. → 채운 파일 수
     이름을 푼 복원(deobf)에는 쓰지 않는다 — 나눠 풀면 풀어 준 이름이 서로 달라져 같은 클래스가 두 이름으로 생긴다.
     이름이 난독화된 클래스(다시 풀면 `renamed from` 주석이 붙는 것)는 채우지 않는다: 대부분 호출한 자리에 이미 펼쳐진 람다다."""
@@ -767,13 +775,13 @@ def recover_missing(apk: Path, dest: Path, jadx: str, workers: int, deobf: bool,
         with zipfile.ZipFile(apk) as z:
             dexes = sorted({n for n in where.values()})
             for n in dexes:
-                work = tmp / n.replace(".", "_")
+                work = tmp / n.replace(".", "_").replace("/", "_")
                 work.mkdir(parents=True, exist_ok=True)
-                one = work / n
+                one = work / n.rsplit("/", 1)[-1]
                 with z.open(n) as src, open(one, "wb") as dst:
                     shutil.copyfileobj(src, dst, 1024 * 1024)
                 try:
-                    run_jadx(one, work / "out", jadx, workers, log=log, deobf=deobf, names=names, names_mode="read", no_res=True)
+                    run_jadx(one, work / "out", jadx, workers, log=log, deobf=deobf, names=names, names_mode="read", no_res=True, table=table)
                 except UnpackError:
                     continue
                 base = work / "out" / "sources"
@@ -802,30 +810,71 @@ def recover_missing(apk: Path, dest: Path, jadx: str, workers: int, deobf: bool,
     return filled
 
 
-def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dict:
+def names_table(apk: Path, dest: Path, given: Path | None, where: dict, log=print) -> tuple[Path | None, dict, dict]:
+    """앱을 만든 쪽의 이름 대응표를 jadx 가 읽는 꼴로 바꾼다 → (표, 요약, {앱 안의 클래스 이름: 원래 이름}). 준 것 · 앱 옆에 둔 것 · AAB 안에 든 것을 차례로 본다"""
+    if not where:                                            # 언어 · 화면 크기별 조각에는 코드가 없다
+        return None, {}, {}
+    src = given or appnames.find(apk) or appnames.inside(apk, dest / "_names.txt")
+    if src is None:
+        return None, {}, {}
+    out = dest / "_names.tiny"
+    got = {"file": src.name if src.name != "_names.txt" else "앱 묶음(AAB)에 든 대응표", **appnames.tiny(src, out, where, appnames.build_ids(apk))}
+    now = got.pop("now", {})
+    if got.get("why"):
+        log(f"[app]   이름 대응표 {got['file']} 를 쓰지 않습니다: {got['why']}")
+        return None, got, {}
+    log(f"[app]   이름 대응표 {got['file']} 로 클래스 {got['classes']:,}개, 메서드·필드 {got['members']:,}개를 원래 이름으로 되돌립니다"
+        + ("" if got["id"] == "same" else " (같은 빌드의 것인지는 앱에 번호가 없어 확인하지 못했습니다)"))
+    return out, got, now
+
+
+def clue_table(apk: Path, dest: Path, log=print) -> tuple[Path | None, dict, dict]:
+    """대응표가 없을 때: 앱 안에 적힌 채 남은 것(소스 파일 이름 · 코루틴 표식 · Kotlin 메타데이터)과 공개 라이브러리의 이름 사전으로 이름표를 만든다
+    → (표, 요약, {지금 이름: 되찾은 이름})"""
+    from . import nameclues
+    out = dest / "_names.tiny"
+    try:
+        names = nameclues.solve(apk)
+        got = names.write(out)
+    except Exception as e:                                    # 단서를 못 읽어도 앱은 푼다 (jadx 의 짐작으로)
+        log(f"[app]   남은 단서로 이름을 찾지 못했습니다: {type(e).__name__}: {e}")
+        return None, {}, {}
+    if not any(got.values()):
+        return None, {}, {}
+    sure, near = nameclues.split_count(got)
+    log(f"[app]   앱에 남은 단서로 원래 이름을 되찾았습니다: 클래스 {sure['classes']:,}개 · 메서드 {sure['methods']:,}개 · 필드 {sure['fields']:,}개")
+    return out, {**sure, "near": near, "by": got}, {c: names.now(c) for c in names.classes}
+
+
+def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given: Path | None = None) -> dict:
     dest.mkdir(parents=True, exist_ok=True)
     extra, odd, hidden = hidden_dex(apk, dest / "_hidden")
     if hidden:
         log(f"[app]   classes*.dex 밖에 넣어 둔 dex {len(hidden)}개를 함께 풉니다 (실행 중에 따로 불러오는 코드): {', '.join(hidden[:4])}")
     where = apk_dex_classes(apk)
-    ratio, total = dex_obfuscation(where)
+    table, restored, now = names_table(apk, dest, given, where, log)
+    ratio, total = dex_obfuscation(now.get(c, c) for c in where)  # 대응표가 있으면 되돌린 이름으로 잰다: 짧은 이름을 새로 지을 까닭이 없다
     deobf = ratio >= 0.25 and total >= 20
-    names = None
+    names, clues = None, {}
     heap, dex_mb = jadx_heap_mb(apk)
     if deobf:
         # 난독화된 앱: 이름을 겹치지 않게 풀어서 복원하고, 이름이 바뀐 라이브러리를 패키지 단위로 갈라낸다
         log(f"[app]   난독화됨 (라이브러리를 뺀 클래스 {total:,}개 중 {ratio:.0%} 가 두 글자 이하 이름) — 이름을 풀어서 복원합니다")
+        if not table:
+            table, clues, now = clue_table(apk, dest, log)
+    # 매니페스트는 되돌린 이름으로 나온다: 두 이름 모두로 찾는다
+    classes, where = len(where), {**where, **{now[c]: n for c, n in where.items() if c in now}}
     if not deobf and dex_mb * 70 > heap:
-        run_grouped(apk, dest, jadx, workers, heap, extra, log)
+        run_grouped(apk, dest, jadx, workers, heap, extra, log, table)
     else:
-        run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, names=names, heap_mb=heap)
+        run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, names=names, heap_mb=heap, table=table, clues=bool(clues))
     done, all_ = jadx_progress(dest)
     lost = lost_classes(dest, where)
     short = bool(lost)
     if short:
         log(f"[app]   매니페스트의 클래스 {len(lost)}개가 dex 에는 있는데 복원되지 않았습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in lost[:4])}) — "
             f"jadx 는 힙이 모자라면 오류 없이 클래스를 빠뜨립니다 (dex {dex_mb}MB, 힙 {os.environ.get('JAVA_OPTS') or str(heap) + 'MB'})")
-    refilled = recover_missing(apk, dest, jadx, workers, deobf, names, where, log) if short else 0
+    refilled = recover_missing(apk, dest, jadx, workers, deobf, names, where, log, table) if short else 0
     if refilled:
         lost = lost_classes(dest, where)
         short = bool(lost)
@@ -842,7 +891,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dic
     info["library_files"] += sum(third.values())
     info["java_files"] -= info["library_files"]
     info["obfuscated_ratio"] = round(ratio, 2)
-    info["dex_classes"] = len(where)
+    info["dex_classes"] = classes
     info["refilled_files"] = refilled
     info["jadx_progress"] = [done, all_]
     info["incomplete"] = short
@@ -851,6 +900,12 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dic
     info["scrambled"] = scrambled_methods(dest)
     if deobf:
         info["deobfuscated"] = True
+    if restored:
+        info["names_map"] = restored
+    if clues:
+        info["names_clues"] = clues
+    for p in (dest / "_names.txt", dest / "_names.tiny"):
+        p.unlink(missing_ok=True)
     if ratio >= 0.05:
         from . import appsurface
         parsed = appsurface.parse_manifest(man.read_text(encoding="utf-8", errors="replace")) if man.exists() else {}
@@ -882,9 +937,9 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print) -> dic
     return info
 
 
-def unpack_bundle(path: Path, dest: Path, jadx: str, workers: int, log=print) -> dict:
+def unpack_bundle(path: Path, dest: Path, jadx: str, workers: int, log=print, given: Path | None = None) -> dict:
     """xapk/apks: 안의 apk 를 하나씩 푼다 (base 와 config 분할). aab 는 dex 와 리소스가 protobuf 라 jadx 에 그대로 넘긴다."""
-    tmp = dest / "_apks"
+    tmp, given = dest / "_apks", given or appnames.find(path)
     with zipfile.ZipFile(path) as z:
         safe_extract(z, tmp, [i for i in z.infolist() if i.filename.lower().endswith(".apk") and "/" not in i.filename])
     infos = []
@@ -895,7 +950,7 @@ def unpack_bundle(path: Path, dest: Path, jadx: str, workers: int, log=print) ->
         all_classes |= set(apk_dex_classes(apk))
         sub = dest / apk.stem
         try:
-            infos.append({"apk": apk.name, **unpack_apk(apk, sub, jadx, workers, log)})
+            infos.append({"apk": apk.name, **unpack_apk(apk, sub, jadx, workers, log, given)})
         except UnpackError as e:
             log(f"[app]   {apk.name}: {e}")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -1036,8 +1091,9 @@ def safe_name(path: Path) -> str:
     return out or "app"
 
 
-def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, log=print) -> tuple[Path, dict]:
-    """앱 파일 하나를 root/<이름>/ 아래에 푼다 → (푼 폴더, 요약). 이미 있으면 지우고 다시 푼다."""
+def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, log=print, names: Path | None = None) -> tuple[Path, dict]:
+    """앱 파일 하나를 root/<이름>/ 아래에 푼다 → (푼 폴더, 요약). 이미 있으면 지우고 다시 푼다.
+    names: 앱을 만든 쪽이 가진 이름 대응표(mapping.txt). 주지 않아도 앱 옆에 있거나 AAB 안에 있으면 쓴다."""
     path = Path(path)
     if not path.is_file():
         raise UnpackError(f"파일이 없습니다: {path}")
@@ -1058,7 +1114,7 @@ def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, lo
             raise UnpackError("jadx 가 없습니다. `--get-tools` 를 붙이면 받아 옵니다 (또는 PATH 에 jadx 를 두거나 환경변수 JADX 로 지정).")
         if java_env() is None:
             raise UnpackError("Java(11 이상)가 없습니다 — jadx 실행에 필요합니다." + (" 터미널에서 brew install openjdk 로 설치할 수 있습니다." if sys.platform == "darwin" else ""))
-        info = unpack_bundle(path, dest, jadx, workers, log) if kind == "bundle" else unpack_apk(path, dest, jadx, workers, log)
+        info = unpack_bundle(path, dest, jadx, workers, log, names) if kind == "bundle" else unpack_apk(path, dest, jadx, workers, log, names)
         if kind == "aab":
             info["kind"] = "aab"
     info["source"] = path.name
@@ -1083,6 +1139,20 @@ def describe(info: dict) -> list[str]:
         if info.get("deobfuscated"):
             out.append(f"  난독화된 앱입니다 — 짧은 이름을 겹치지 않는 이름으로 풀었습니다(C0123a 식, 원래 이름은 주석). 이름이 바뀐 라이브러리 "
                        f"{info.get('obf_library_files', 0):,}개를 패키지 단위로 갈라내고(vendor/java/_obf), 앱 쪽 {info.get('obf_app_files', 0):,}개는 남겼습니다")
+        nm = info.get("names_map") or {}
+        if nm.get("why"):
+            out.append(f"  ⚠ 이름 대응표 {nm.get('file', '')} 를 쓰지 않았습니다: {nm['why']}")
+        elif nm:
+            out.append(f"  이름 대응표 {nm.get('file', '')} 로 클래스 {nm.get('classes', 0):,}개, 메서드·필드 {nm.get('members', 0):,}개를 원래 이름으로 되돌렸습니다"
+                       + ("" if nm.get("id") == "same" else " (같은 빌드의 것인지는 확인하지 못했습니다)"))
+        nc = info.get("names_clues") or {}
+        if nc:
+            by = nc.get("by") or {}
+            libs = [sum(v for k, v in (by.get(x) or {}).items() if k == "lib") for x in ("classes", "methods", "fields")]
+            out.append(f"  앱에 남은 단서(소스 파일 이름 · 코루틴 표식 · Kotlin 메타데이터)와 공개 라이브러리 이름 사전으로 원래 이름을 되찾았습니다: 클래스 {nc['classes']:,}개 · 메서드 {nc['methods']:,}개 · "
+                       f"필드 {nc['fields']:,}개" + (f" (그 가운데 사전으로 찾은 것: 클래스 {libs[0]:,} · 메서드 {libs[1]:,} · 필드 {libs[2]:,})" if any(libs) else "") + (f". 한 파일에 여럿이라 어느 것인지 모르는 클래스 {nc['near']:,}개는 파일 이름에 지금 이름을 붙여 두었습니다(Wallet_r 꼴)" if nc.get("near") else ""))
+        if info.get("deobfuscated") and not (nm and not nm.get("why")):
+            out.append(("  나머지 이름은" if nc else "  원래 이름은") + " 앱 안에 없습니다. 앱을 만든 쪽의 mapping.txt 를 앱 파일 옆에 두고 다시 돌리면 모두 원래 이름으로 풀립니다")
         for pk in info.get("packers") or []:
             out.append(f"  패커/보호 솔루션 흔적: {pk} — dex 가 암호화돼 있으면 보이는 코드는 껍데기뿐입니다(실행 중 메모리에서 꺼낸 dex 가 필요)")
         ab = info.get("absent_classes") or []

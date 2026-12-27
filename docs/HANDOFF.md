@@ -2039,6 +2039,8 @@ CVE 7세트(334건, 수정 전·후 전체 재분석, 기준 dev94 → dev101):
 | `proofs.py` | `guard/omit` | 요청에 열쇠 · 암호 · CSRF 토큰이 **있을 때만** 맞는지 본다. 빼고 보내면 지나간다. 같은 읽기로 "빼도 틀려도 거절한다"(held)를 찾으면 IDOR 에서 주인을 아는 것으로 친다 |
 | `limits.py` | `guard/quota` | 횟수 제한이 있는데 셀지 말지 · 누구로 셀지 · 몇 번까지인지를 요청의 값이 정한다 |
 | `issued.py` | `guard/aud` | 받은 토큰이 우리 앱에 준 것인지 보지 않는다. `swap`(소셜 토큰으로 로그인) · `free`(남의 열쇠로 서명만 확인) · `field`(기록에 받는 쪽 칸이 있는데 만료만 본다) |
+| `inner.py` | `guard/inner` | 서버가 안쪽 주소로 요청하지 못하게 막는 확인에 빠진 대역이 있다. 막는 근거(대역 · 앞머리 · 정규식 · 언어의 물음 · 마디 견주기)를 모아 안쪽 주소 열세 갈래를 하나씩 넣어 본다. 읽지 못한 글에 그 대역이 적혀 있으면 막는 것으로 친다 |
+| `hops.py` | `guard/hop` | 주소를 확인한 뒤 옮겨 가라는 답을 저절로 따라간다 · 답이 알려 준 다음 주소를 확인하지 않고 다시 요청한다. 확인하는 함수는 `inner.walls` 와 이름(`_judging`), 도구마다의 기본값은 `client` |
 | `dyncalls.py` | `js-dyn-call` `js-dyn-store` `js-node-method` `py-dyn-call` `py-node-method` `php-dyn-call` `go-node-method` | 부를 것을 요청이 이름으로 고른다: 결제사 기능 · 계약의 함수 · 아무 표 · 체인 노드의 명령. C# · Go 는 `sinks.py` 의 `cs-reflect-*` `cs-assembly-load` `go-reflect-method` `go-plugin-open` |
 | `abuse.code_lookup` | ABUSE `guess` | 쿠폰 · 상품권 번호 하나로 기록을 찾아 주는데 횟수 제한이 없다. `limiter_names` 는 이름으로만 걸린 제한(`app.post('/x', strict, h)`)을 알아본다 |
 | `queries.py` | `js-prisma-operator` 와 NOSQLI 전부 | 조회 조건에서 **연산자로 읽힐 수 있는 자리**의 값만 남긴다. `$eq` 안 · 글로 이어 붙인 것은 뺀다 |
@@ -2055,18 +2057,32 @@ CVE 7세트(334건, 수정 전·후 전체 재분석, 기준 dev94 → dev101):
 - 다른 서버의 답은 보낸 값이 아니다: `axios.post('https://…', { code: req.query.code })` 의 답은 상대가 준 것이다 (`conds._own_text`).
 - 라라벨 · 하이퍼프의 `Context::get` 은 요청이 아니다(라이믹스/XE 에서만 요청이다). `reqread._static` 은 파일을 모르므로 아직 글만 보고 요청으로 읽는다.
 
-**검토 안내**: 규칙 79가지에 모두 안내가 있고(`rule_cards_test`), `guard/aud` 는 제 절차도 있다(`review_pack.FLOW_STEPS`).
+**SSRF 를 막는 확인을 보는 두 규칙** (`inner.py` · `hops.py`): `sinks.py` 는 `validate_url` 같은 이름을 지난 주소를 SSRF 로 보지 않는다. 그래서 확인이 있는 저장소는 줄이 아예 나오지 않았다. 두 규칙은 그 확인을 읽는다.
+- `inner._judge` 가 안쪽 주소를 가리는 묶음을 찾으면 `walls`(함수 → 가리는 줄)에 적는다. 막아 주는 라이브러리(`_LIBS`)를 쓰는 묶음은 `walls` 에는 넣고 빠진 대역은 말하지 않는다.
+- 막는 확인인지는 `_stops` 가 가린다: 참 · 거짓을 돌려주거나, 걸리면 거절하고 떠나는 것만 본다. 주소의 갈래에 따라 다른 일을 하는 것(공인 주소일 때만 공유기에 문을 열어 달라고 한다 · 가까운 순서로 점수를 매긴다: go-ethereum)은 아니다. 날것의 소켓을 여는 것(`_RAW`)과 시험 코드가 부르는 것은 "밖으로 요청을 보낸다" 는 근거로 치지 않는다.
+- 안쪽 주소일 때의 답이 맨 끝의 답과 같으면(아마존 주소 목록에 있을 때만 참인 coder 의 `CheckIP`) 정한 것만 지나가는 확인이라 빠진 대역을 말하지 않는다 (`_only`). Go 의 `netip` 은 `go.mod` 의 판이 1.21.11 · 1.22.4 이상이면 감싼 주소도 알아보는 것으로 친다 (`_go_new`).
+- `name`(이름을 주소로 풀어 보지 않는다)은 글로만 견주고, 둘레에 이름을 푸는 부르기가 없고, 정한 서버로만 보내는 것이 아닐 때 나온다. 비어 있으면 보지 않는 허용 목록(`allowed.length > 0 && …`)은 막는 것으로 치지 않는다 (`_listed`). CVE-2026-61612 의 원인이다.
+- 빠진 것이 감싼 꼴(NAT64 · `fe80::`)뿐이면 참고 목록으로 간다 (`candidates._low_tier`).
+- `hops.lead` 는 식에서 **어느 서버인지를 정하는** 이름만 남긴다: `f"{base}/x?u={u}"` 는 `base`. 확인한 값이 물음표 뒤에만 들어가면 그 확인은 이 요청과 상관이 없다. `hops.paths` 는 식에 나오는 이름 전부다.
+- 안쪽 주소를 가리는 확인이면 P2, 이름이 "믿는 주소인가" 를 말할 뿐이면 P3 이다. 옮겨 갈 때마다 · 연결하는 순간 다시 보는 장치(`_AGAIN`)가 그 함수나 파일에 있으면 나오지 않는다.
+- 스스로 요청을 보내는 함수를 부른 것은 확인이 아니다 (`_sends`): `try: crawl(url) except ImportError: urlopen(url)` 의 `crawl` 이 안에서 주소를 확인해도, 뒤의 요청은 확인한 주소에서 옮겨 간 것이 아니다.
+- 손으로 따라가는 것(`by_hand`)은 요청의 주소가 앞선 **답에서 온 값**이고(`_told_by`), 같은 파일이나 부르는 쪽에서 처음 주소를 확인하고, 그 사이에 다시 확인하지 않을 때만 나온다.
+
+**검토 안내**: 규칙 81가지에 모두 안내가 있고(`rule_cards_test`), `guard/aud` · `guard/inner` · `guard/hop` 은 제 절차도 있다(`review_pack.FLOW_STEPS`).
 
 **로그인 판정에 더한 것**: Vaadin `@PermitAll` 은 "로그인한 사람 모두"다. PHP 의 거절하는 부르기(`anon._REFUSES`)와 "거절할 수도 있는" 부르기(`_MAY`)를 나눠 본다. `ONLY_IF` 의 줄은 `(있어야 하는 말, 있으면 안 되는 말, 정규식)` 도 된다.
 
 **이름만 같은 자리는 근거가 아니다** (`alike_test`, 회귀 벤치를 줄 단위로 견주다 찾은 것):
 - 분기 조건의 이름은 요청을 담은 변수에서 꺼낸 것일 때만 보낸 값이다. 찾아 온 기록의 칸(`user.admin`)은 아니다 (`logic._told`).
-- 결제 · 장바구니 화면의 `product_id` 는 누구의 것인지를 고르는 번호가 아니다 (`_SHOPS` · `_GOODS`). `openai_api_key` · `country_code` · `pageNum` 도 아니다 (`_NOT_ID`).
+- 결제 · 장바구니 화면의 `product_id` 는 누구의 것인지를 고르는 번호가 아니다 (`_SHOPS` · `_GOODS`). `openai_api_key` · `country_code` · `pageNum` 도 아니다 (`logic._no_id`: 그런 낱말이 있고 이름이 key · code · num · no 로 끝날 때만. `pageId` · `apiKeyId` 는 번호다).
 - 찾아 온 기록 하나를 고치는 `user.update({…})` 의 인자는 찾을 조건이 아니라 적을 값이다 (`graph._one_record`).
 - 서버가 채운 값(로그인 토큰의 이름)은 글자로 굳어 있어 NOSQLI 의 연산자가 되지 못한다 → 참고 목록 (`candidates._low_tier`).
 - 원격 호출(GWT · gRPC · SOAP · GraphQL …)이 돌려준 글은 화면이 아니다 (`outputs._WIRED`).
 - 모든 요청 앞에서 도는 함수가 관리자인지 보고 멈추면 그 주소에는 역할 확인이 있다 (`logic._role_gate`). Symfony 의 `isGranted('ROLE_…')` 는 로그인하지 않은 사람에게 거짓이다 (`anon._known`).
 
-**시험**: `proofs_test` 16곳 · `limits_test` 32곳 · `nosql_test` 16곳 · `dyncalls_test` 34곳 · `issued_test` 19곳 · `picked_test` 234곳 · `alike_test` 저장소 5개 · `places_test`(두 표본). 모두 직접 만든 표본이라 0 은 성능이 아니다.
+**시험**: `proofs_test` 16곳 · `limits_test` 32곳 · `nosql_test` 16곳 · `dyncalls_test` 34곳 · `issued_test` 19곳 · `inner_test` 저장소 35개 · `hops_test` 저장소 12개, 21곳 · `picked_test` 234곳 · `alike_test` 저장소 5개 · `places_test`(두 표본). 모두 직접 만든 표본이라 0 은 성능이 아니다.
 
-**잰 것** (2026-12-27, `CACHE_VERSION` 293): 전체 시험 132개와 화면 시험 67가지 통과. 회귀 벤치 12종의 점수는 앞 판(383538a6)과 모두 같고, 후보는 7,034 → 7,011, P1 은 2,562 → 2,548 이다. CVE · AI · Web3 · 남용 세트는 이 판으로 아직 재지 않았다.
+**잰 것** (2026-12-27, `CACHE_VERSION` 294): 전체 시험 134개와 화면 시험 67가지 통과.
+- 회귀 벤치 12종의 점수는 383538a6 부터 그대로다. 후보는 383538a6 의 7,034건(P1 2,562)에서 c4917ab9 의 7,011건(P1 2,548)으로 줄었고, SSRF 규칙 둘을 더한 뒤에도 줄 하나 다르지 않다.
+- 두 규칙이 실제 저장소 151개에서 낸 줄은 모두 소스와 맞춰 보았다. 처음에 잘못 나온 네 갈래(주소를 갈래로만 나누는 코드 · 스스로 요청을 보내는 함수 · 정한 것만 지나가는 확인 · 새 Go 의 `netip`)는 고치고 표본에 넣었다. 이 저장소들은 규칙을 고칠 때 본 것이라 처음 보는 코드에서의 정확도는 아니다.
+- CVE · AI · Web3 · 남용 세트는 이 판으로 아직 재지 않았다.

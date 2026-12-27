@@ -25,7 +25,7 @@ from analyzer.review import gates, store  # noqa: E402
 from analyzer.review.agent import packet_text  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
-MODULES = {"pay": ("PAY", "pay.py", "wallet.py"), "contract": ("CONTRACT", "contracts.py"), "llm": ("LLM", "llm.py"), "guard": ("GUARD", "guards.py", "limits.py", "issued.py"), "race": ("RACE", "races.py")}
+MODULES = {"pay": ("PAY", "pay.py", "wallet.py"), "contract": ("CONTRACT", "contracts.py"), "llm": ("LLM", "llm.py"), "guard": ("GUARD", "guards.py", "limits.py", "issued.py", "inner.py", "hops.py"), "race": ("RACE", "races.py")}
 SOL = """// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 

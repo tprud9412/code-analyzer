@@ -2,7 +2,7 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 26개 · 인증 안내 14개 스택 · 섹션 285개
+유형 26개 · 인증 안내 14개 스택 · 섹션 287개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
@@ -18,7 +18,7 @@
 | [암호 사용](types/crypto.md) | CONFIG, AUTH | 5 |
 | [역직렬화](types/deser.md) | DESER | 4 |
 | [서비스 거부 (자원 고갈)](types/dos.md) | DOS, REDOS | 4 |
-| [지나갈 수 있는 확인](types/guard.md) | GUARD | 11 |
+| [지나갈 수 있는 확인](types/guard.md) | GUARD | 13 |
 | [업무 로직 · 프로토타입 오염 · 정보 노출](types/logic.md) | LOGIC, PROTO, INFO, GRAPHQL | 5 |
 | [메모리 안전 (C/C++)](types/memory.md) | MEMORY, FORMAT | 5 |
 | [셸 스크립트 · 바이너리 · 빌드 산출물](types/native.md) | CMDI, CONFIG, MEMORY | 5 |
@@ -179,9 +179,11 @@
 - `guard.optional-secret` — 열쇠를 보냈을 때만 맞는지 본다  (types/guard.md:51)
 - `guard.hollow-limit` — 요청 횟수 제한이 있는데 헛돈다  (types/guard.md:60)
 - `guard.borrowed-token` — 다른 앱 · 다른 서비스에 준 토큰을 받아들인다  (types/guard.md:69)
-- `guard.stale-access` — 한 번 내준 접근이 계속 통한다  (types/guard.md:79)
-- `guard.folder-prefix` — 정한 폴더 안인지를 앞글자만으로 가린다  (types/guard.md:88)
-- `guard.fetched-binary` — 받아 온 실행 파일이 바뀌었는지 보지 않는다  (types/guard.md:97)
+- `guard.inner-gap` — 안쪽 주소를 막는 확인에 빠진 대역이 있다  (types/guard.md:79)
+- `guard.redirect-hop` — 확인한 주소에서 옮겨 간 곳은 다시 확인하지 않는다  (types/guard.md:89)
+- `guard.stale-access` — 한 번 내준 접근이 계속 통한다  (types/guard.md:99)
+- `guard.folder-prefix` — 정한 폴더 안인지를 앞글자만으로 가린다  (types/guard.md:108)
+- `guard.fetched-binary` — 받아 온 실행 파일이 바뀌었는지 보지 않는다  (types/guard.md:117)
 
 ## 업무 로직 · 프로토타입 오염 · 정보 노출
 

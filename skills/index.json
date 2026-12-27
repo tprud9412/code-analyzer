@@ -359,8 +359,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1
    },
@@ -1332,6 +1334,8 @@
    "918": {
     "agent.key-exposure": 1,
     "agent.tool-arg-sink": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "ssrf.dns-rebinding": 1,
     "ssrf.ip-encoding": 1,
     "ssrf.no-guard": 1,
@@ -1664,6 +1668,12 @@
    },
    "guard/guest": {
     "guard.logged-in-only": 1
+   },
+   "guard/hop": {
+    "guard.redirect-hop": 1
+   },
+   "guard/inner": {
+    "guard.inner-gap": 1
    },
    "guard/lost": {
     "guard.fail-open": 1
@@ -2443,6 +2453,9 @@
     "agent.sandbox": 1,
     "guard.fail-open": 1
    },
+   "allowredirects": {
+    "guard.redirect-hop": 1
+   },
    "already": {
     "abuse.duplicate-benefit": 1
    },
@@ -2464,6 +2477,9 @@
    },
    "assert": {
     "guard.fail-open": 1
+   },
+   "assertsafe": {
+    "guard.redirect-hop": 1
    },
    "assertstring": {
     "validation.type-confusion": 1
@@ -2489,6 +2505,9 @@
    },
    "blacklist": {
     "validation.incomplete-denylist": 1
+   },
+   "blockednetworks": {
+    "guard.inner-gap": 1
    },
    "blockhash": {
     "contract.price": 1
@@ -2578,6 +2597,7 @@
     "validation.fail-open": 1
    },
    "checkredirect": {
+    "guard.redirect-hop": 1,
     "redirect.local-check": 1
    },
    "checkreferer": {
@@ -2769,11 +2789,17 @@
    "extracthost": {
     "ssrf.url-parse-diff": 1
    },
+   "filterflagnoprivrange": {
+    "guard.inner-gap": 1
+   },
    "filterhtml": {
     "xss.sanitizer-bypass": 1
    },
    "findbyfield": {
     "sqli.nosql-operator": 1
+   },
+   "followredirect": {
+    "guard.redirect-hop": 1
    },
    "generate": {
     "agent.cost": 1
@@ -2900,6 +2926,9 @@
    "isinternalurl": {
     "redirect.local-check": 1
    },
+   "islinklocal": {
+    "guard.inner-gap": 1
+   },
    "islocal": {
     "guard.host": 1
    },
@@ -2916,6 +2945,7 @@
     "guard.logged-in-only": 1
    },
    "isloopback": {
+    "guard.inner-gap": 1,
     "ssrf.ip-encoding": 1
    },
    "ismimetype": {
@@ -2928,6 +2958,8 @@
     "validation.regex-anchor": 1
    },
    "isprivate": {
+    "guard.inner-gap": 2,
+    "guard.redirect-hop": 1,
     "ssrf.ip-encoding": 1
    },
    "isprivateip": {
@@ -2950,6 +2982,9 @@
    },
    "issigned": {
     "authn.signature": 1
+   },
+   "issitelocaladdress": {
+    "guard.inner-gap": 1
    },
    "issortable": {
     "sqli.identifier": 1
@@ -3021,6 +3056,9 @@
    },
    "loopback": {
     "guard.host": 1
+   },
+   "maxredirects": {
+    "guard.redirect-hop": 1
    },
    "maxtokens": {
     "agent.cost": 1,
@@ -3112,6 +3150,9 @@
    },
    "privatekey": {
     "wallet.key": 1
+   },
+   "privateranges": {
+    "guard.inner-gap": 1
    },
    "promo": {
     "abuse.unlimited-use": 1
@@ -3493,6 +3534,7 @@
     "validation.order-of-checks": 1
    },
    "validateurl": {
+    "guard.redirect-hop": 1,
     "ssrf.url-parse-diff": 1
    },
    "validformat": {
@@ -3727,6 +3769,8 @@
     "dos.algorithmic": 1,
     "guard.folder-prefix": 1,
     "guard.host": 7,
+    "guard.inner-gap": 13,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "logic.numeric-rules": 1,
@@ -3786,6 +3830,7 @@
     "dos.algorithmic": 3,
     "guard.borrowed-token": 1,
     "guard.host": 3,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.client-ip": 1,
@@ -3807,9 +3852,11 @@
     "xxe.partial-hardening": 1
    },
    "10": {
+    "guard.inner-gap": 1,
     "ssrf.ip-encoding": 1
    },
    "100": {
+    "guard.inner-gap": 4,
     "pay.self-transfer": 1,
     "race.lost-update": 1,
     "ssrf.ip-encoding": 1
@@ -3843,6 +3890,10 @@
    "10진수": {
     "ssrf.ip-encoding": 4
    },
+   "11": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
+   },
    "110782": {
     "authn.signature": 1,
     "validation.incomplete-fix": 1,
@@ -3870,6 +3921,7 @@
    "127": {
     "agent.transport": 4,
     "guard.host": 3,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "proxy.direct-port": 1,
@@ -3893,6 +3945,9 @@
    "14": {
     "node.next-version": 1
    },
+   "141557": {
+    "guard.redirect-hop": 1
+   },
    "15": {
     "node.next-version": 1
    },
@@ -3900,15 +3955,27 @@
     "xss.dom": 1
    },
    "16": {
+    "guard.inner-gap": 1,
     "ssrf.ip-encoding": 1
+   },
+   "168": {
+    "guard.inner-gap": 1
    },
    "169": {
     "agent.tool-arg-sink": 1,
+    "guard.inner-gap": 7,
+    "guard.redirect-hop": 1,
     "ssrf.ip-encoding": 1,
     "ssrf.no-guard": 1
    },
    "16진수": {
     "ssrf.ip-encoding": 3
+   },
+   "172": {
+    "guard.inner-gap": 1
+   },
+   "192": {
+    "guard.inner-gap": 1
    },
    "1967": {
     "contract.slots": 1
@@ -3950,6 +4017,12 @@
     "wallet.sign-login": 1,
     "xxe.partial-hardening": 1
    },
+   "20": {
+    "guard.inner-gap": 1
+   },
+   "200": {
+    "guard.inner-gap": 1
+   },
    "2001": {
     "ssrf.ip-encoding": 1
    },
@@ -3961,6 +4034,9 @@
    },
    "2023": {
     "cmdi.argument": 1
+   },
+   "2024": {
+    "guard.inner-gap": 1
    },
    "2025": {
     "code.jndi-lookup": 1,
@@ -3991,6 +4067,8 @@
     "deser.polymorphic": 1,
     "guard.borrowed-token": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "path.symlink": 1,
     "path.traversal": 1,
     "path.upload": 1,
@@ -4019,8 +4097,14 @@
     "xss.wrong-context": 1,
     "xxe.partial-hardening": 1
    },
+   "21": {
+    "guard.inner-gap": 1
+   },
    "2130706433": {
     "ssrf.ip-encoding": 1
+   },
+   "22": {
+    "guard.inner-gap": 1
    },
    "23524": {
     "deser.native": 1
@@ -4031,6 +4115,9 @@
    "24656": {
     "deser.allowlist": 1
    },
+   "24790": {
+    "guard.inner-gap": 1
+   },
    "25": {
     "node.next-version": 1
    },
@@ -4039,6 +4126,8 @@
    },
    "254": {
     "agent.tool-arg-sink": 1,
+    "guard.inner-gap": 7,
+    "guard.redirect-hop": 1,
     "ssrf.ip-encoding": 1,
     "ssrf.no-guard": 1
    },
@@ -4091,6 +4180,9 @@
    "300": {
     "contract.reenter": 1
    },
+   "302": {
+    "guard.redirect-hop": 4
+   },
    "30번": {
     "abuse.send-flood": 1
    },
@@ -4103,6 +4195,9 @@
    "32비트에": {
     "memory.integer": 1
    },
+   "34583": {
+    "guard.inner-gap": 1
+   },
    "3bpage": {
     "shiro.version": 1
    },
@@ -4114,6 +4209,7 @@
     "assume.procedure": 1,
     "authn.token-verify": 1,
     "deser.allowlist": 1,
+    "guard.inner-gap": 1,
     "wallet.sign-login": 1,
     "xxe.partial-hardening": 1
    },
@@ -4164,6 +4260,9 @@
    },
    "51385": {
     "cmdi.argument": 1
+   },
+   "52776": {
+    "guard.inner-gap": 1
    },
    "53474": {
     "sqli.identifier": 1
@@ -4237,6 +4336,7 @@
     "validation.prefix-suffix": 1
    },
    "64": {
+    "guard.inner-gap": 4,
     "ssrf.ip-encoding": 1
    },
    "64비트": {
@@ -4295,6 +4395,12 @@
    },
    "77281": {
     "cmdi.template-to-shell": 1
+   },
+   "77315": {
+    "guard.redirect-hop": 1
+   },
+   "77380": {
+    "guard.redirect-hop": 1
    },
    "777": {
     "native.privileged-files": 3
@@ -4521,7 +4627,8 @@
     "dotnet.roles": 1
    },
    "addr": {
-    "go.wrap": 1
+    "go.wrap": 1,
+    "guard.inner-gap": 1
    },
    "addrequestheader": {
     "spring-gateway.identity-header": 4
@@ -4692,8 +4799,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -4767,6 +4876,9 @@
     "xxe.indirect": 1,
     "xxe.partial-hardening": 1
    },
+   "aiohttp": {
+    "guard.redirect-hop": 1
+   },
    "ajax": {
     "php.include": 1,
     "php.wp-hook": 1
@@ -4806,6 +4918,9 @@
    },
    "allow_missing": {
     "mesh-apigw.envoy": 1
+   },
+   "allow_redirects": {
+    "guard.redirect-hop": 4
    },
    "allowanonymous": {
     "dotnet.allow-anonymous": 12,
@@ -5305,6 +5420,9 @@
    "aws_lambda_function_url": {
     "mesh-apigw.function-url": 3
    },
+   "axios": {
+    "guard.redirect-hop": 1
+   },
    "azp": {
     "guard.borrowed-token": 4
    },
@@ -5410,6 +5528,9 @@
    "beforeexecuteroute": {
     "php.events": 4
    },
+   "beforeredirect": {
+    "guard.redirect-hop": 1
+   },
    "behaviors": {
     "php.mvc-list": 4
    },
@@ -5458,6 +5579,9 @@
    },
    "bola": {
     "authz.idor": 3
+   },
+   "bolt": {
+    "guard.redirect-hop": 1
    },
    "bomb": {
     "dos.decompression": 3
@@ -5584,6 +5708,7 @@
     "xss.dom": 1
    },
    "cgnat": {
+    "guard.inner-gap": 3,
     "ssrf.ip-encoding": 1
    },
    "chain": {
@@ -5624,6 +5749,9 @@
    "checkpoint": {
     "agent.arg-flag": 1,
     "cmdi.argument": 1
+   },
+   "checkredirect": {
+    "guard.redirect-hop": 4
    },
    "checkrole": {
     "shiro.sa-router": 1
@@ -5893,6 +6021,7 @@
    },
    "core": {
     "guard.command-list": 1,
+    "guard.redirect-hop": 1,
     "shiro.version": 3
    },
    "cors": {
@@ -5973,8 +6102,12 @@
    "curl": {
     "agent.arg-flag": 1,
     "cmdi.argument": 4,
+    "guard.redirect-hop": 1,
     "native.download-exec": 3,
     "ssrf.no-guard": 3
+   },
+   "curlopt_followlocation": {
+    "guard.redirect-hop": 1
    },
    "curlopt_ssl_verifypeer": {
     "config.tls-verify": 3
@@ -6016,6 +6149,8 @@
     "deser.polymorphic": 1,
     "guard.borrowed-token": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "node.next-version": 1,
     "path.symlink": 1,
     "path.traversal": 1,
@@ -6256,6 +6391,7 @@
    "dns": {
     "agent.transport": 4,
     "guard.host": 4,
+    "guard.redirect-hop": 7,
     "ssrf.dns-rebinding": 9
    },
    "do": {
@@ -6365,6 +6501,9 @@
    },
    "easy": {
     "mesh-apigw.azure-level": 1
+   },
+   "ec2": {
+    "guard.inner-gap": 1
    },
    "ecb": {
     "crypto.mode-and-key": 4
@@ -6508,7 +6647,8 @@
     "validation.fail-open": 1
    },
    "error": {
-    "go.abort": 4
+    "go.abort": 4,
+    "guard.redirect-hop": 1
    },
    "escape": {
     "sqli.escape-insufficient": 9
@@ -6541,6 +6681,9 @@
    },
    "event_dispatch": {
     "php.events": 4
+   },
+   "event_hooks": {
+    "guard.redirect-hop": 1
    },
    "events": {
     "mesh-apigw.serverless-authorizer": 3,
@@ -6690,6 +6833,7 @@
     "authn.token-verify": 3,
     "config.tls-verify": 3,
     "guard.fail-open": 3,
+    "guard.redirect-hop": 1,
     "identity.only-loads": 1,
     "node.nest-guard": 1,
     "node.optional": 3,
@@ -6723,6 +6867,7 @@
     "ssrf.ip-encoding": 1
    },
    "fd00": {
+    "guard.inner-gap": 1,
     "ssrf.ip-encoding": 1
    },
    "fe80": {
@@ -6732,6 +6877,7 @@
     "xxe.partial-hardening": 1
    },
    "fetch": {
+    "guard.redirect-hop": 1,
     "ssrf.no-guard": 3
    },
    "fetched": {
@@ -6741,6 +6887,7 @@
     "ssrf.ip-encoding": 1
    },
    "ffff": {
+    "guard.inner-gap": 4,
     "ssrf.ip-encoding": 4
    },
    "fiber": {
@@ -6758,6 +6905,7 @@
     "xss.file-content": 5
    },
    "file_get_contents": {
+    "guard.redirect-hop": 1,
     "ssrf.no-guard": 3
    },
    "filegator": {
@@ -6788,6 +6936,9 @@
     "spring-gateway.no-stop": 1,
     "spring-gateway.route-filter": 5,
     "spring-security.filter-skip": 5
+   },
+   "filter_flag_no_res_range": {
+    "guard.inner-gap": 1
    },
    "filterchaindefinition": {
     "shiro.first-match": 3,
@@ -6864,6 +7015,9 @@
    "fluxbox": {
     "cmdi.env-and-path": 1
    },
+   "flyto": {
+    "guard.redirect-hop": 1
+   },
    "fn": {
     "code.client-method": 4
    },
@@ -6874,7 +7028,11 @@
     "authz.body-ref": 4
    },
    "follow": {
+    "guard.redirect-hop": 3,
     "ssrf.dns-rebinding": 3
+   },
+   "follow_redirects": {
+    "guard.redirect-hop": 1
    },
    "for": {
     "authn.identity-source": 4,
@@ -6976,6 +7134,10 @@
     "identity.only-loads": 3,
     "python.flask-before": 1
    },
+   "gap": {
+    "guard.inner-gap": 5,
+    "ssrf.ip-encoding": 1
+   },
    "gate": {
     "identity.settings-list": 1,
     "php.laravel-policy": 4
@@ -7008,6 +7170,7 @@
     "go.empty-user": 3,
     "go.use-after": 1,
     "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1,
     "identity.method-skip": 1,
     "node.nest-roles": 4,
     "node.next-action": 3,
@@ -7167,6 +7330,8 @@
     "go.use-after": 5,
     "go.verify-only": 5,
     "go.wrap": 5,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.only-loads": 1,
     "pay.overflow": 1,
     "ssrf.no-guard": 1
@@ -7182,6 +7347,9 @@
    },
    "goroutine": {
     "race.async-state": 3
+   },
+   "got": {
+    "guard.redirect-hop": 1
    },
    "goto": {
     "memory.lifetime": 3
@@ -7216,11 +7384,14 @@
     "guard.folder-prefix": 5,
     "guard.hollow-limit": 5,
     "guard.host": 5,
+    "guard.inner-gap": 5,
     "guard.logged-in-only": 5,
     "guard.optional-secret": 5,
+    "guard.redirect-hop": 5,
     "guard.source-ip": 5,
     "guard.stale-access": 5,
     "node.nest-guard": 5,
+    "ssrf.ip-encoding": 1,
     "ssrf.no-guard": 5
    },
    "guarded": {
@@ -7355,6 +7526,9 @@
    "hooks": {
     "php.ci-hooks": 6
    },
+   "hop": {
+    "guard.redirect-hop": 5
+   },
    "host": {
     "agent.tool-arg-sink": 1,
     "agent.transport": 4,
@@ -7415,6 +7589,7 @@
     "go.abort": 4,
     "go.wrap": 7,
     "guard.fetched-binary": 1,
+    "guard.redirect-hop": 1,
     "mesh-apigw.azure-level": 4,
     "mesh-apigw.traefik": 3,
     "native.download-exec": 4,
@@ -7438,6 +7613,9 @@
     "python.optional-token": 1,
     "python.token-only": 4
    },
+   "httpclient": {
+    "guard.redirect-hop": 1
+   },
    "httpd": {
     "proxy.httpd-section": 5
    },
@@ -7456,6 +7634,12 @@
    },
    "httptrigger": {
     "mesh-apigw.azure-level": 3
+   },
+   "httpurlconnection": {
+    "guard.redirect-hop": 1
+   },
+   "httpx": {
+    "guard.redirect-hop": 1
    },
    "human": {
     "agent.confirm": 3
@@ -7636,6 +7820,10 @@
    "inline": {
     "xss.file-content": 4
    },
+   "inner": {
+    "guard.inner-gap": 5,
+    "ssrf.ip-encoding": 1
+   },
    "innerhtml": {
     "xss.dom": 4,
     "xss.raw-output": 3
@@ -7717,6 +7905,7 @@
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
     "authn.identity-source": 4,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 18,
     "identity.client-ip": 11,
     "node.trust-proxy": 4,
@@ -7724,7 +7913,11 @@
     "ssrf.dns-rebinding": 1,
     "ssrf.ip-encoding": 14
    },
+   "ipaddr": {
+    "guard.inner-gap": 1
+   },
    "ipaddress": {
+    "guard.inner-gap": 1,
     "ssrf.ip-encoding": 1
    },
    "ipextractor": {
@@ -7734,9 +7927,14 @@
     "pay.unverified": 3
    },
    "ipv4": {
+    "guard.inner-gap": 4,
     "ssrf.ip-encoding": 4
    },
+   "ipv4_mapped": {
+    "guard.inner-gap": 1
+   },
    "ipv6": {
+    "guard.inner-gap": 1,
     "ssrf.ip-encoding": 4,
     "validation.incomplete-denylist": 1
    },
@@ -7750,10 +7948,14 @@
    "is_authenticated": {
     "guard.logged-in-only": 3
    },
+   "is_global": {
+    "guard.inner-gap": 1
+   },
    "is_local": {
     "guard.host": 3
    },
    "is_private": {
+    "guard.inner-gap": 3,
     "ssrf.ip-encoding": 1
    },
    "is_relative_to": {
@@ -7789,6 +7991,7 @@
     "guard.logged-in-only": 3
    },
    "isprivate": {
+    "guard.inner-gap": 4,
     "ssrf.ip-encoding": 4
    },
    "iss": {
@@ -7797,6 +8000,9 @@
    "isset": {
     "guard.optional-secret": 3,
     "php.include": 1
+   },
+   "issitelocaladdress": {
+    "guard.inner-gap": 4
    },
    "istio": {
     "mesh-apigw.istio-no-token": 5,
@@ -7865,6 +8071,7 @@
     "xss.dom": 3
    },
    "js": {
+    "guard.inner-gap": 1,
     "node.next-matcher": 8,
     "node.next-version": 4,
     "node.not-a-check": 1,
@@ -8056,6 +8263,7 @@
     "dos.decompression": 1
    },
    "link": {
+    "guard.redirect-hop": 3,
     "path.zip-slip": 1,
     "ssrf.no-guard": 1
    },
@@ -8106,6 +8314,7 @@
    },
    "location": {
     "dotnet.webconfig": 4,
+    "guard.redirect-hop": 4,
     "identity.internal-path": 1,
     "php.htaccess": 1,
     "php.no-exit": 8,
@@ -8246,6 +8455,7 @@
     "dotnet.minimal": 3
    },
    "mapped": {
+    "guard.inner-gap": 3,
     "ssrf.ip-encoding": 4
    },
    "mapping": {
@@ -8298,6 +8508,9 @@
    },
    "max_tokens": {
     "agent.cost": 4
+   },
+   "maxredirects": {
+    "guard.redirect-hop": 4
    },
    "mcp": {
     "agent.tool-arg-sink": 7,
@@ -8444,6 +8657,9 @@
    "mobile": {
     "identity.other-door": 3
    },
+   "mod": {
+    "guard.inner-gap": 1
+   },
    "mode": {
     "crypto.mode-and-key": 5
    },
@@ -8567,6 +8783,9 @@
     "go.abort": 1,
     "proxy.boundary": 1,
     "validation.regex-anchor": 1
+   },
+   "netip": {
+    "guard.inner-gap": 1
    },
    "networkpolicy": {
     "kubernetes.inside": 3
@@ -9033,6 +9252,9 @@
    "pages": {
     "node.next-matcher": 1
    },
+   "pagination": {
+    "guard.redirect-hop": 3
+   },
    "paid": {
     "pay.unverified": 1,
     "race.state": 1
@@ -9226,6 +9448,8 @@
    "php": {
     "code.reflection": 1,
     "deser.native": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.method-skip": 1,
     "path.include": 1,
     "path.upload": 1,
@@ -9351,6 +9575,9 @@
    },
    "posts": {
     "php.laravel-nested": 3
+   },
+   "potato": {
+    "guard.redirect-hop": 1
    },
    "powershell": {
     "mesh-apigw.azure-level": 1
@@ -9636,6 +9863,7 @@
     "wallet.key": 4
    },
    "range": {
+    "guard.inner-gap": 1,
     "kubernetes.ingress-annotation": 4
    },
    "rate": {
@@ -9695,6 +9923,7 @@
    "rebinding": {
     "agent.transport": 3,
     "guard.host": 3,
+    "guard.redirect-hop": 3,
     "ssrf.dns-rebinding": 9
    },
    "recover": {
@@ -9707,6 +9936,7 @@
     "authn.recovery": 5
    },
    "redirect": {
+    "guard.redirect-hop": 9,
     "node.next-matcher": 3,
     "php.ci-hooks": 1,
     "redirect.header-injection": 5,
@@ -9719,6 +9949,9 @@
    "redirect_to": {
     "rails.halt": 1,
     "rails.skip": 1
+   },
+   "redirects": {
+    "guard.redirect-hop": 3
    },
    "redis": {
     "deser.native": 1
@@ -9896,6 +10129,7 @@
     "mesh-apigw.istio-no-token": 1
    },
    "requests": {
+    "guard.redirect-hop": 1,
     "ssrf.no-guard": 3
    },
    "requesturi": {
@@ -9991,6 +10225,9 @@
    },
    "restrictedpython": {
     "agent.sandbox": 3
+   },
+   "resttemplate": {
+    "guard.redirect-hop": 1
    },
    "resultcode": {
     "pay.unverified": 1
@@ -10763,6 +11000,8 @@
    "ssrf": {
     "agent.key-exposure": 1,
     "agent.tool-arg-sink": 1,
+    "guard.inner-gap": 3,
+    "guard.redirect-hop": 3,
     "ssrf.dns-rebinding": 5,
     "ssrf.ip-encoding": 5,
     "ssrf.no-guard": 6,
@@ -10976,6 +11215,9 @@
    "terraform": {
     "mesh-apigw.serverless-authorizer": 1
    },
+   "terriajs": {
+    "guard.inner-gap": 1
+   },
    "test": {
     "validation.regex-anchor": 1
    },
@@ -11029,11 +11271,17 @@
     "cmdi.template-to-shell": 5,
     "redirect.header-injection": 1
    },
+   "to4": {
+    "guard.inner-gap": 1
+   },
    "toctou": {
     "path.symlink": 3,
     "race.file-toctou": 5,
     "ssrf.dns-rebinding": 3,
     "validation.check-use-mismatch": 3
+   },
+   "toipv4address": {
+    "guard.inner-gap": 1
    },
    "tojson": {
     "logic.info-exposure": 3
@@ -11090,6 +11338,9 @@
    },
    "traversal": {
     "path.traversal": 8
+   },
+   "trestle": {
+    "guard.inner-gap": 1
    },
    "trim": {
     "validation.check-use-mismatch": 1
@@ -11217,6 +11468,9 @@
    "undefined": {
     "guard.fail-open": 4
    },
+   "unicast": {
+    "guard.inner-gap": 1
+   },
    "uniqid": {
     "crypto.weak-random": 3
    },
@@ -11230,6 +11484,9 @@
    },
    "unlimited": {
     "abuse.unlimited-use": 5
+   },
+   "unmap": {
+    "guard.inner-gap": 1
    },
    "unpack": {
     "path.zip-slip": 3
@@ -11314,6 +11571,9 @@
    },
    "urljoin": {
     "redirect.local-check": 1
+   },
+   "urllib": {
+    "guard.redirect-hop": 1
    },
    "urlpatterns": {
     "servlet.filter-pattern": 3
@@ -11850,6 +12110,7 @@
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "identity.internal-path": 1,
     "kubernetes.ingress-annotation": 1,
     "kubernetes.rewrite": 1,
@@ -11955,6 +12216,9 @@
     "code.client-method": 1,
     "guard.borrowed-token": 1
    },
+   "가기를": {
+    "guard.redirect-hop": 1
+   },
    "가까운": {
     "assume.permission-implies": 1
    },
@@ -11996,6 +12260,9 @@
     "agent.answer-sink": 1,
     "validation.fail-open": 1
    },
+   "가는지와": {
+    "guard.redirect-hop": 1
+   },
    "가능": {
     "abuse.guess-limit": 1,
     "agent.tool-arg-sink": 1,
@@ -12019,6 +12286,7 @@
     "dos.redos": 1,
     "guard.borrowed-token": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
@@ -12033,6 +12301,7 @@
     "redirect.open": 1,
     "sqli.concat": 1,
     "sqli.nosql-operator": 1,
+    "ssrf.ip-encoding": 1,
     "ssrf.no-guard": 1,
     "ssrf.path-injection": 1,
     "wallet.key": 1,
@@ -12089,6 +12358,7 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "logic.prototype-pollution": 1,
     "memory.bounds": 1,
@@ -12154,9 +12424,19 @@
    "가득": {
     "dos.decompression": 1
    },
+   "가라": {
+    "guard.redirect-hop": 1
+   },
+   "가라고": {
+    "guard.redirect-hop": 1
+   },
+   "가라는": {
+    "guard.redirect-hop": 1
+   },
    "가리는": {
     "contract.visible": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "identity.method-skip": 1
    },
    "가리는지": {
@@ -12172,6 +12452,7 @@
     "redirect.host-header": 1
    },
    "가리키게": {
+    "guard.inner-gap": 1,
     "race.file-toctou": 1
    },
    "가리키는": {
@@ -12276,6 +12557,7 @@
     "agent.implicit-trust": 1,
     "assume.caller-checked": 1,
     "deser.config-objects": 3,
+    "guard.inner-gap": 4,
     "native.binary-hardening": 9,
     "sqli.second-order": 3,
     "ssrf.no-guard": 3
@@ -12421,6 +12703,8 @@
     "xxe.partial-hardening": 1
    },
    "간": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 6,
     "path.upload": 1,
     "race.async-state": 3,
     "ssrf.path-injection": 4
@@ -12446,6 +12730,7 @@
     "abuse.send-flood": 1
    },
    "갈": {
+    "guard.redirect-hop": 1,
     "php.events": 1
    },
    "갈라지는": {
@@ -12477,6 +12762,7 @@
    },
    "감싼": {
     "go.wrap": 1,
+    "guard.inner-gap": 1,
     "php.laravel-group": 1,
     "race.check-then-act": 1
    },
@@ -12663,6 +12949,7 @@
     "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 4,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "identity.method-skip": 1,
@@ -12886,6 +13173,7 @@
     "contract.visible": 1,
     "deser.polymorphic": 1,
     "dos.decompression": 1,
+    "guard.redirect-hop": 1,
     "mesh-apigw.istio-no-token": 1,
     "mesh-apigw.kong": 1,
     "pay.binding": 1,
@@ -12949,6 +13237,7 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
@@ -13599,11 +13888,13 @@
     "go.empty-user": 1
    },
    "걸리면": {
-    "guard.logged-in-only": 1
+    "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1
    },
    "걸리지": {
     "go.use-after": 5,
     "guard.fail-open": 1,
+    "guard.inner-gap": 1,
     "node.next-action": 6,
     "node.per-method": 1,
     "proxy.httpd-section": 1,
@@ -13648,6 +13939,9 @@
    },
    "걸었는데": {
     "python.django-class": 1
+   },
+   "걸쳐": {
+    "guard.redirect-hop": 1
    },
    "걸친": {
     "contract.price": 1
@@ -13923,7 +14217,9 @@
     "assume.procedure": 1
    },
    "검토에서": {
-    "guard.hollow-limit": 1
+    "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
    },
    "검토자가": {
     "assume.procedure": 1
@@ -14010,8 +14306,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -14101,13 +14399,13 @@
     "race.once": 1
    },
    "것까지만": {
-    "deser.allowlist": 1,
-    "ssrf.ip-encoding": 1
+    "deser.allowlist": 1
    },
    "것도": {
     "agent.answer-sink": 1,
     "agent.data-scope": 1,
     "guard.hollow-limit": 1,
+    "guard.redirect-hop": 1,
     "spring-security.two-paths": 1
    },
    "것마다": {
@@ -14125,7 +14423,8 @@
    },
    "것만으로": {
     "agent.url-prompt": 1,
-    "guard.fetched-binary": 1
+    "guard.fetched-binary": 1,
+    "guard.inner-gap": 1
    },
    "것보다": {
     "race.give-first": 1
@@ -14135,6 +14434,9 @@
    },
    "것에": {
     "mesh-apigw.envoy": 1
+   },
+   "것에도": {
+    "guard.inner-gap": 1
    },
    "것에서": {
     "rails.scope": 6
@@ -14169,6 +14471,7 @@
     "guard.fail-open": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "kubernetes.inside": 1,
     "node.mount-path": 1,
     "node.per-method": 1,
@@ -14200,6 +14503,7 @@
     "code.eval": 1,
     "contract.arith": 1,
     "contract.signature": 1,
+    "guard.inner-gap": 1,
     "identity.settings-list": 1,
     "logic.trust-of-client": 1,
     "proxy.httpd-section": 1,
@@ -14226,6 +14530,7 @@
     "contract.visible": 1,
     "go.use-after": 1,
     "guard.fetched-binary": 1,
+    "guard.inner-gap": 1,
     "identity.settings-list": 1,
     "mesh-apigw.kong": 1,
     "mesh-apigw.traefik": 1,
@@ -14272,7 +14577,8 @@
    },
    "것이면": {
     "code.client-method": 1,
-    "guard.borrowed-token": 1
+    "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1
    },
    "것이지": {
     "code.client-method": 1
@@ -14350,7 +14656,8 @@
     "guard.logged-in-only": 1
    },
    "견주기": {
-    "contract.slots": 1
+    "contract.slots": 1,
+    "guard.inner-gap": 1
    },
    "견주는": {
     "agent.confirm": 1,
@@ -14359,6 +14666,7 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
@@ -14376,6 +14684,7 @@
     "wallet.sign-login": 1
    },
    "견주면": {
+    "guard.inner-gap": 1,
     "pay.unverified": 1
    },
    "견주어": {
@@ -14838,6 +15147,7 @@
     "memory.integer": 5
    },
    "계산하고": {
+    "guard.inner-gap": 1,
     "memory.bounds": 1,
     "race.lost-update": 1
    },
@@ -15000,7 +15310,8 @@
    },
    "고": {
     "agent.answer-sink": 1,
-    "agent.confirm": 1
+    "agent.confirm": 1,
+    "guard.inner-gap": 1
    },
    "고객": {
     "code.client-method": 1
@@ -15112,7 +15423,9 @@
    "고치는": {
     "code.client-method": 1,
     "contract.reenter": 1,
-    "guard.borrowed-token": 1
+    "guard.borrowed-token": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
    },
    "고치면": {
     "contract.arith": 1,
@@ -15185,6 +15498,12 @@
     "contract.access": 1,
     "native.ci-pipeline": 1
    },
+   "곳까지": {
+    "guard.redirect-hop": 1
+   },
+   "곳도": {
+    "guard.inner-gap": 1
+   },
    "곳부터": {
     "xxe.default-parser": 1
    },
@@ -15197,10 +15516,14 @@
    },
    "곳에서": {
     "agent.sandbox": 5,
-    "guard.fetched-binary": 1
+    "guard.fetched-binary": 1,
+    "guard.redirect-hop": 1
    },
    "곳에서만": {
     "dotnet.no-attribute": 1
+   },
+   "곳은": {
+    "guard.redirect-hop": 5
    },
    "곳을": {
     "agent.answer-sink": 1,
@@ -15325,7 +15648,11 @@
     "validation.fail-open": 1
    },
    "공격자는": {
-    "guard.borrowed-token": 1
+    "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1
+   },
+   "공격자의": {
+    "guard.redirect-hop": 1
    },
    "공급": {
     "validation.partial-coverage": 1
@@ -15350,6 +15677,7 @@
    },
    "공용": {
     "authz.idor": 1,
+    "guard.redirect-hop": 1,
     "xxe.default-parser": 1
    },
    "공유": {
@@ -15387,6 +15715,7 @@
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "mesh-apigw.azure-level": 5,
     "php.wp-hook": 1,
     "proxy.raw-uri": 1,
@@ -15477,6 +15806,10 @@
     "pay.unverified": 1,
     "wallet.deposit": 1,
     "xss.raw-output": 1
+   },
+   "관리자나": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
    },
    "관리자만": {
     "abuse.code-guess": 1,
@@ -15655,8 +15988,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -16073,6 +16408,7 @@
     "agent.data-scope": 1,
     "assume.uniqueness": 1,
     "cmdi.shell-string": 1,
+    "guard.inner-gap": 1,
     "logic.numeric-rules": 5,
     "mesh-apigw.envoy": 1,
     "mesh-apigw.traefik": 1,
@@ -16156,8 +16492,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.client-ip": 1,
@@ -16265,6 +16603,10 @@
    "그냥": {
     "contract.price": 1
    },
+   "그다음": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
+   },
    "그다음에": {
     "spring-security.http-method": 1
    },
@@ -16288,6 +16630,7 @@
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "identity.internal-path": 1,
     "kubernetes.snippet": 1,
     "logic.trust-of-client": 1,
@@ -16416,6 +16759,7 @@
    "근거": {
     "abuse.send-flood": 1,
     "authn.identity-source": 1,
+    "guard.inner-gap": 1,
     "logic.trust-of-client": 1
    },
    "근거가": {
@@ -16432,6 +16776,7 @@
    },
    "글": {
     "agent.answer-sink": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1
    },
@@ -16485,7 +16830,8 @@
    },
    "글자로만": {
     "agent.answer-sink": 1,
-    "guard.folder-prefix": 1
+    "guard.folder-prefix": 1,
+    "guard.inner-gap": 1
    },
    "글자를": {
     "go.empty-user": 1,
@@ -16591,6 +16937,7 @@
     "agent.key-exposure": 1,
     "authz.idor": 1,
     "authz.missing-check": 4,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "native.binary-hardening": 1,
     "native.download-exec": 1,
@@ -16796,6 +17143,7 @@
    },
    "기본으로": {
     "guard.fail-open": 1,
+    "guard.redirect-hop": 1,
     "servlet.interceptor-annotation": 1,
     "spring-security.filter-skip": 1,
     "xxe.indirect": 1
@@ -17100,9 +17448,11 @@
    },
    "끄거나": {
     "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1,
     "kubernetes.snippet": 1
    },
    "끄고": {
+    "guard.redirect-hop": 1,
     "xxe.partial-hardening": 1
    },
    "끄기": {
@@ -17112,7 +17462,8 @@
     "agent.implicit-trust": 1
    },
    "끄는": {
-    "config.tls-verify": 1
+    "config.tls-verify": 1,
+    "guard.redirect-hop": 1
    },
    "끄면": {
     "xxe.indirect": 1
@@ -17231,6 +17582,7 @@
     "spring-security.regex": 1
    },
    "끝의": {
+    "guard.inner-gap": 1,
     "node.path-compare": 1,
     "ssrf.url-parse-diff": 4
    },
@@ -17286,6 +17638,8 @@
     "wallet.key": 1
    },
    "나가는": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "logic.info-exposure": 1
    },
    "나간": {
@@ -17295,6 +17649,7 @@
     "agent.confirm": 1,
     "agent.key-exposure": 5,
     "agent.sandbox": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "logic.info-exposure": 1,
@@ -17343,6 +17698,7 @@
    },
    "나머지는": {
     "dotnet.path-compare": 1,
+    "guard.inner-gap": 1,
     "node.path-compare": 1
    },
    "나머지도": {
@@ -17415,6 +17771,7 @@
     "pay.overflow": 1
    },
    "나온": {
+    "guard.inner-gap": 1,
     "proxy.httpd-section": 1
    },
    "나온다": {
@@ -17625,6 +17982,8 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "native.binary-hardening": 1,
@@ -17759,6 +18118,7 @@
     "contract.access": 1,
     "deser.allowlist": 1,
     "deser.native": 1,
+    "guard.inner-gap": 3,
     "guard.optional-secret": 3,
     "identity.client-ip": 5,
     "logic.info-exposure": 4,
@@ -17997,7 +18357,8 @@
     "pay.overflow": 1
    },
    "넘어가기": {
-    "guard.hollow-limit": 1
+    "guard.hollow-limit": 1,
+    "guard.inner-gap": 1
    },
    "넘어가는": {
     "contract.reenter": 1
@@ -18090,6 +18451,7 @@
     "contract.reenter": 1,
     "go.skipper": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "identity.method-skip": 1,
     "node.next-matcher": 1,
     "node.path-compare": 1,
@@ -18137,6 +18499,7 @@
     "xxe.default-parser": 1
    },
    "넣은": {
+    "guard.redirect-hop": 1,
     "kubernetes.snippet": 5,
     "race.check-then-act": 1,
     "shiro.first-match": 6
@@ -18246,6 +18609,9 @@
    },
    "놓치거나": {
     "authz.idor": 1
+   },
+   "놓치기": {
+    "guard.redirect-hop": 1
    },
    "놓친다": {
     "assume.procedure": 1,
@@ -18386,8 +18752,10 @@
     "go.verify-only": 1,
     "guard.borrowed-token": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "kubernetes.inside": 1,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.istio-policy": 1,
@@ -18461,6 +18829,9 @@
    },
    "늘리는지": {
     "contract.stuck": 1
+   },
+   "늘리지": {
+    "guard.inner-gap": 1
    },
    "늘릴": {
     "contract.stuck": 1
@@ -18601,7 +18972,9 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "identity.other-door": 6,
     "kubernetes.ingress-annotation": 1,
@@ -18719,6 +19092,8 @@
     "contract.signature": 5,
     "contract.slots": 1,
     "deser.config-objects": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 6,
     "guard.stale-access": 1,
     "logic.numeric-rules": 1,
     "memory.lifetime": 1,
@@ -18751,6 +19126,7 @@
     "agent.answer-sink": 1,
     "authz.state-bypass": 1,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 4,
     "node.optional": 1,
     "race.give-first": 1,
     "race.lost-update": 1,
@@ -18778,6 +19154,8 @@
     "wallet.deposit": 1
    },
    "다이얼": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "ssrf.dns-rebinding": 1
    },
    "다중": {
@@ -18912,7 +19290,8 @@
     "validation.fail-open": 1
    },
    "달라": {
-    "spring-gateway.other-route": 1
+    "spring-gateway.other-route": 1,
+    "ssrf.ip-encoding": 1
    },
    "달라지는": {
     "guard.hollow-limit": 1
@@ -18993,7 +19372,8 @@
     "contract.visible": 1
    },
    "답에서": {
-    "guard.borrowed-token": 1
+    "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1
    },
    "답은": {
     "agent.answer-sink": 1
@@ -19002,13 +19382,19 @@
     "agent.answer-sink": 6,
     "contract.stuck": 1,
     "contract.visible": 1,
+    "guard.redirect-hop": 1,
     "pay.unverified": 1,
     "wallet.sign-login": 1
    },
    "답이": {
     "abuse.code-guess": 1,
     "agent.answer-sink": 1,
-    "agent.url-prompt": 1
+    "agent.url-prompt": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
+   },
+   "답하게": {
+    "guard.redirect-hop": 1
    },
    "답하고": {
     "authz.idor": 1,
@@ -19061,6 +19447,7 @@
     "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.source-ip": 1,
@@ -19106,6 +19493,9 @@
     "xxe.indirect": 1,
     "xxe.partial-hardening": 1
    },
+   "답했을": {
+    "guard.redirect-hop": 1
+   },
    "당첨자를": {
     "contract.price": 1
    },
@@ -19121,6 +19511,7 @@
     "agent.tool-arg-sink": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "kubernetes.rewrite": 1,
     "kubernetes.service-type": 5,
@@ -19321,6 +19712,7 @@
     "agent.tool-arg-sink": 1,
     "agent.transport": 1,
     "assume.value-meaning": 1,
+    "guard.inner-gap": 1,
     "wallet.oracle": 1
    },
    "대신하지": {
@@ -19348,11 +19740,22 @@
     "dos.redos": 1
    },
    "대역": {
+    "guard.inner-gap": 4,
     "ssrf.ip-encoding": 4,
     "validation.incomplete-denylist": 1
    },
-   "대역을": {
+   "대역은": {
     "ssrf.ip-encoding": 1
+   },
+   "대역을": {
+    "guard.inner-gap": 1,
+    "ssrf.ip-encoding": 1
+   },
+   "대역의": {
+    "guard.inner-gap": 1
+   },
+   "대역이": {
+    "guard.inner-gap": 6
    },
    "대응시켜라": {
     "xxe.partial-hardening": 1
@@ -19594,6 +19997,9 @@
    "데는": {
     "guard.host": 1
    },
+   "데로나": {
+    "guard.redirect-hop": 1
+   },
    "데몬": {
     "native.privileged-files": 1
    },
@@ -19647,6 +20053,7 @@
     "dotnet.allow-anonymous": 1,
     "dotnet.path-compare": 1,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.empty-secret": 1,
     "mesh-apigw.kong": 1,
@@ -19692,7 +20099,8 @@
     "assume.procedure": 1,
     "code.eval": 1,
     "guard.fetched-binary": 1,
-    "guard.folder-prefix": 1
+    "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1
    },
    "도구는": {
     "native.binary-hardening": 1
@@ -19708,7 +20116,8 @@
     "agent.roles": 1,
     "agent.transport": 1,
     "agent.url-prompt": 1,
-    "guard.fetched-binary": 1
+    "guard.fetched-binary": 1,
+    "guard.redirect-hop": 1
    },
    "도구마다": {
     "agent.confinement": 1
@@ -19723,7 +20132,8 @@
     "guard.command-list": 1
    },
    "도구와": {
-    "agent.url-prompt": 1
+    "agent.url-prompt": 1,
+    "guard.redirect-hop": 1
    },
    "도구의": {
     "agent.confinement": 1,
@@ -19776,6 +20186,9 @@
    },
    "도메인을": {
     "redirect.host-header": 1
+   },
+   "도메인이": {
+    "guard.inner-gap": 1
    },
    "도므로": {
     "agent.data-scope": 1
@@ -19910,6 +20323,9 @@
     "python.drf-object": 1,
     "python.middleware-list": 1,
     "spring-gateway.no-stop": 1
+   },
+   "돌려줌": {
+    "guard.redirect-hop": 1
    },
    "돌려줘야": {
     "contract.stuck": 1
@@ -20072,6 +20488,7 @@
     "code.client-method": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "identity.empty-secret": 1,
     "path.include": 1,
@@ -20121,6 +20538,9 @@
    "되면": {
     "contract.stuck": 1,
     "pay.overflow": 1
+   },
+   "되묶기": {
+    "guard.redirect-hop": 4
    },
    "되부르는": {
     "contract.reenter": 1
@@ -20203,6 +20623,7 @@
     "dos.redos": 1,
     "dotnet.roles": 1,
     "guard.hollow-limit": 1,
+    "guard.redirect-hop": 1,
     "identity.only-loads": 1,
     "node.order": 1,
     "pay.overflow": 1,
@@ -20236,6 +20657,9 @@
     "php.livewire": 1,
     "servlet.egov": 1
    },
+   "두는": {
+    "guard.inner-gap": 1
+   },
    "두는지": {
     "contract.slots": 1
    },
@@ -20256,6 +20680,7 @@
     "agent.roles": 1,
     "code.client-method": 1,
     "guard.fetched-binary": 1,
+    "guard.inner-gap": 1,
     "guard.stale-access": 1,
     "pay.self-transfer": 1,
     "pay.unverified": 1,
@@ -20317,6 +20742,7 @@
     "contract.price": 1,
     "contract.reenter": 1,
     "crypto.timing-compare": 1,
+    "guard.redirect-hop": 1,
     "memory.lifetime": 1,
     "pay.amount": 1,
     "pay.refund": 1,
@@ -20452,6 +20878,9 @@
    "뒤인지": {
     "agent.confinement": 1
    },
+   "뒤집는다": {
+    "guard.inner-gap": 1
+   },
    "뒤집힌다": {
     "pay.amount": 1
    },
@@ -20563,6 +20992,7 @@
     "contract.arith": 1,
     "contract.signature": 1,
     "contract.visible": 1,
+    "guard.redirect-hop": 1,
     "identity.settings-list": 1,
     "path.upload": 1,
     "proxy.boundary": 1,
@@ -20784,6 +21214,7 @@
     "agent.url-prompt": 1,
     "code.eval": 1,
     "guard.fail-open": 1,
+    "guard.inner-gap": 1,
     "rails.skip": 1,
     "xxe.default-parser": 1
    },
@@ -20792,6 +21223,7 @@
    },
    "따라가는": {
     "dos.algorithmic": 1,
+    "guard.redirect-hop": 1,
     "ssrf.dns-rebinding": 1
    },
    "따라가라": {
@@ -20801,6 +21233,7 @@
     "config.cors": 1,
     "deser.polymorphic": 1,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "memory.unchecked-return": 1,
     "path.zip-slip": 1,
     "redirect.local-check": 1,
@@ -20820,13 +21253,21 @@
    "따라가지만": {
     "sqli.second-order": 1
    },
+   "따라간": {
+    "guard.redirect-hop": 1
+   },
    "따라간다": {
     "agent.answer-sink": 1,
+    "guard.redirect-hop": 1,
     "logic.prototype-pollution": 5,
     "pay.amount": 1,
     "race.check-then-act": 1
    },
+   "따라간다면": {
+    "guard.redirect-hop": 1
+   },
    "따라감": {
+    "guard.redirect-hop": 1,
     "ssrf.no-guard": 1
    },
    "따로": {
@@ -20837,6 +21278,7 @@
     "go.wrap": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "identity.settings-list": 1,
@@ -20936,6 +21378,7 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.empty-secret": 1,
@@ -20996,12 +21439,14 @@
     "guard.source-ip": 1
    },
    "때마다": {
-    "agent.confirm": 1
+    "agent.confirm": 1,
+    "guard.redirect-hop": 1
    },
    "때만": {
     "authn.signature": 1,
     "contract.access": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 6,
     "guard.optional-secret": 6,
     "identity.other-door": 1,
@@ -21018,6 +21463,7 @@
    },
    "때문에": {
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "validation.order-of-checks": 1
    },
    "때에": {
@@ -21085,6 +21531,7 @@
     "dotnet.path-compare": 1,
     "go.verify-only": 1,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
     "identity.method-skip": 1,
@@ -21400,8 +21847,10 @@
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
     "guard.host": 6,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "identity.settings-list": 1,
     "logic.info-exposure": 1,
     "memory.bounds": 1,
@@ -21705,7 +22154,9 @@
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "identity.method-skip": 1,
     "kubernetes.ingress-annotation": 1,
     "logic.prototype-pollution": 5,
@@ -21765,6 +22216,7 @@
     "xxe.default-parser": 1
    },
    "리다이렉트": {
+    "guard.redirect-hop": 3,
     "redirect.host-header": 1,
     "redirect.open": 1,
     "ssrf.dns-rebinding": 4,
@@ -21831,6 +22283,7 @@
     "agent.implicit-trust": 1,
     "agent.url-prompt": 3,
     "authn.recovery": 4,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 3,
     "path.symlink": 4,
     "path.zip-slip": 1,
@@ -21876,10 +22329,14 @@
     "wallet.slippage": 1
    },
    "마다": {
-    "agent.tool-arg-sink": 1
+    "agent.tool-arg-sink": 1,
+    "guard.inner-gap": 1
    },
    "마디로": {
     "guard.folder-prefix": 1
+   },
+   "마디를": {
+    "guard.inner-gap": 1
    },
    "마이그레이션": {
     "abuse.duplicate-benefit": 1,
@@ -21925,6 +22382,7 @@
     "xss.sanitizer-bypass": 1
    },
    "막거나": {
+    "guard.inner-gap": 1,
     "spring-security.multi-chain": 1
    },
    "막고": {
@@ -21949,7 +22407,9 @@
     "config.csrf": 1,
     "guard.command-list": 1,
     "guard.host": 1,
+    "guard.inner-gap": 6,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "identity.internal-path": 1,
     "kubernetes.service-type": 1,
     "mesh-apigw.istio-no-token": 1,
@@ -21976,6 +22436,7 @@
    "막는다": {
     "contract.stuck": 1,
     "dotnet.path-compare": 1,
+    "guard.redirect-hop": 1,
     "identity.internal-path": 1,
     "node.next-action": 1,
     "node.not-a-check": 1,
@@ -21996,6 +22457,7 @@
    "막는지": {
     "agent.roles": 1,
     "agent.sandbox": 1,
+    "guard.inner-gap": 1,
     "redirect.header-injection": 1,
     "spring-security.filter-skip": 1
    },
@@ -22014,24 +22476,31 @@
    "막으면": {
     "authz.body-ref": 1,
     "dotnet.path-compare": 1,
+    "guard.inner-gap": 1,
     "node.path-compare": 1
    },
    "막으므로": {
     "guard.optional-secret": 1
    },
    "막은": {
+    "guard.inner-gap": 1,
     "php.htaccess": 5
    },
    "막을": {
     "dotnet.path-compare": 1,
+    "guard.inner-gap": 1,
     "node.mount-path": 1,
     "node.path-compare": 1,
     "servlet.raw-uri": 1
+   },
+   "막음": {
+    "guard.inner-gap": 1
    },
    "막지": {
     "abuse.duplicate-benefit": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
+    "guard.inner-gap": 1,
     "logic.prototype-pollution": 1,
     "mesh-apigw.istio-no-token": 5,
     "mesh-apigw.kong": 1,
@@ -22045,6 +22514,7 @@
    },
    "막혀": {
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "proxy.boundary": 1
    },
    "막히는": {
@@ -22056,6 +22526,7 @@
     "agent.data-scope": 1,
     "agent.tool-arg-sink": 1,
     "guard.command-list": 1,
+    "guard.redirect-hop": 1,
     "wallet.oracle": 1
    },
    "막히지": {
@@ -22066,6 +22537,7 @@
     "agent.answer-sink": 1
    },
    "막힌다": {
+    "guard.redirect-hop": 1,
     "xxe.partial-hardening": 1
    },
    "막힌다고": {
@@ -22074,6 +22546,9 @@
    },
    "막힐": {
     "node.mount-path": 1
+   },
+   "막힘": {
+    "guard.inner-gap": 1
    },
    "만": {
     "agent.sandbox": 1,
@@ -22119,6 +22594,7 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.redirect-hop": 1,
     "path.zip-slip": 1,
     "race.check-then-act": 1,
     "redirect.host-header": 1,
@@ -22146,6 +22622,7 @@
     "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "python.middleware-list": 5,
     "race.file-toctou": 1,
     "redirect.open": 1,
@@ -22300,6 +22777,7 @@
    "말고": {
     "abuse.code-guess": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "identity.settings-list": 1,
     "validation.fail-open": 1
    },
@@ -22317,6 +22795,9 @@
    },
    "말지": {
     "guard.hollow-limit": 1
+   },
+   "말하는": {
+    "guard.redirect-hop": 1
    },
    "말하면": {
     "agent.roles": 1
@@ -22518,6 +22999,7 @@
     "deser.polymorphic": 1
    },
    "맨": {
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "node.next-matcher": 1,
     "proxy.client-ip": 6,
@@ -22578,6 +23060,7 @@
     "contract.visible": 1,
     "crypto.timing-compare": 1,
     "go.use-after": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "kubernetes.inside": 1,
     "mesh-apigw.istio-policy": 1,
@@ -22618,7 +23101,8 @@
     "wallet.slippage": 1
    },
    "멀쩡해": {
-    "guard.optional-secret": 1
+    "guard.optional-secret": 1,
+    "guard.redirect-hop": 1
    },
    "멀티바이트": {
     "sqli.escape-insufficient": 1
@@ -22823,6 +23307,7 @@
     "redirect.host-header": 1
    },
    "메타데이터": {
+    "guard.inner-gap": 3,
     "pay.binding": 1,
     "ssrf.no-guard": 1,
     "xxe.indirect": 4
@@ -23011,6 +23496,7 @@
     "dotnet.allow-anonymous": 1,
     "dotnet.path-compare": 1,
     "guard.fail-open": 1,
+    "guard.inner-gap": 1,
     "guard.stale-access": 1,
     "identity.only-loads": 1,
     "kubernetes.rewrite": 1,
@@ -23129,7 +23615,8 @@
    },
    "모아": {
     "abuse.code-guess": 1,
-    "guard.borrowed-token": 1
+    "guard.borrowed-token": 1,
+    "guard.inner-gap": 1
    },
    "모양": {
     "contract.slots": 1,
@@ -23201,6 +23688,7 @@
     "contract.signature": 1,
     "deser.allowlist": 7,
     "guard.command-list": 7,
+    "guard.inner-gap": 1,
     "logic.info-exposure": 1,
     "path.include": 1,
     "python.drf-default": 1,
@@ -23233,11 +23721,13 @@
     "guard.source-ip": 1
    },
    "목록까지": {
-    "agent.sandbox": 1
+    "agent.sandbox": 1,
+    "guard.inner-gap": 1
    },
    "목록에": {
     "agent.sandbox": 1,
     "guard.command-list": 1,
+    "guard.redirect-hop": 1,
     "identity.internal-path": 1,
     "identity.settings-list": 1,
     "php.ci-hooks": 1,
@@ -23249,13 +23739,15 @@
    "목록에서": {
     "cmdi.shell-string": 1,
     "php.laravel-except": 1,
-    "rails.skip": 1
+    "rails.skip": 1,
+    "ssrf.ip-encoding": 1
    },
    "목록에서만": {
     "logic.prototype-pollution": 1
    },
    "목록으로": {
     "code.client-method": 1,
+    "guard.redirect-hop": 1,
     "spring-gateway.identity-header": 1,
     "validation.incomplete-denylist": 1
    },
@@ -23266,6 +23758,8 @@
     "code.jndi-lookup": 1,
     "contract.signature": 1,
     "contract.stuck": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.settings-list": 1,
     "node.mount-path": 1,
@@ -23351,6 +23845,7 @@
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "mesh-apigw.istio-no-token": 5,
     "wallet.slippage": 1
    },
@@ -23841,6 +24336,9 @@
    "물어보라": {
     "agent.confirm": 1
    },
+   "물음은": {
+    "guard.inner-gap": 1
+   },
    "물음표": {
     "dotnet.path-compare": 1,
     "go.skipper": 1,
@@ -23906,6 +24404,7 @@
     "contract.price": 1
    },
    "미리보기": {
+    "guard.inner-gap": 4,
     "ssrf.no-guard": 3,
     "xss.file-content": 4,
     "xxe.indirect": 1
@@ -23951,6 +24450,7 @@
    },
    "믿는": {
     "assume.identifier-origin": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1
    },
    "믿는다": {
@@ -24019,6 +24519,7 @@
     "node.fastify-scope": 1
    },
    "바깥에서": {
+    "guard.inner-gap": 1,
     "proxy.inherit": 1
    },
    "바깥으로": {
@@ -24170,6 +24671,7 @@
     "assume.order-state": 1,
     "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
+    "guard.redirect-hop": 1,
     "node.next-action": 1,
     "node.next-matcher": 1,
     "pay.amount": 1,
@@ -24313,7 +24815,8 @@
    },
    "반복문": {
     "contract.arith": 1,
-    "contract.stuck": 3
+    "contract.stuck": 3,
+    "guard.redirect-hop": 1
    },
    "반복문마다": {
     "dos.algorithmic": 1
@@ -24322,7 +24825,8 @@
     "contract.signature": 1
    },
    "반복문이면": {
-    "contract.arith": 1
+    "contract.arith": 1,
+    "guard.redirect-hop": 1
    },
    "반복의": {
     "dos.algorithmic": 1
@@ -24427,6 +24931,7 @@
     "authz.body-ref": 1,
     "guard.borrowed-token": 1,
     "guard.fetched-binary": 6,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "proxy.boundary": 1,
     "wallet.oracle": 1
@@ -24451,6 +24956,7 @@
     "agent.confinement": 1,
     "agent.confirm": 1,
     "guard.fetched-binary": 1,
+    "guard.redirect-hop": 1,
     "servlet.raw-uri": 1
    },
    "받은": {
@@ -24463,6 +24969,7 @@
     "deser.config-objects": 1,
     "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
+    "guard.redirect-hop": 1,
     "node.next-action": 1,
     "pay.amount": 1,
     "pay.refund": 1,
@@ -24475,6 +24982,7 @@
    },
    "받을": {
     "contract.stuck": 1,
+    "guard.redirect-hop": 1,
     "pay.amount": 5,
     "race.once": 1,
     "wallet.slippage": 5
@@ -24835,6 +25343,7 @@
     "contract.arith": 11,
     "contract.reenter": 1,
     "contract.signature": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 5,
     "identity.only-loads": 1,
     "logic.graphql": 1,
@@ -24944,6 +25453,7 @@
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.stale-access": 1,
     "identity.body-user": 1,
     "node.order": 1,
@@ -24968,6 +25478,7 @@
     "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "identity.body-user": 6,
     "identity.header": 1,
     "mesh-apigw.azure-level": 1,
@@ -25061,7 +25572,9 @@
    },
    "법": {
     "code.client-method": 1,
-    "guard.borrowed-token": 1
+    "guard.borrowed-token": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
    },
    "벗어나": {
     "race.async-state": 1
@@ -25265,6 +25778,7 @@
     "agent.answer-sink": 1,
     "agent.implicit-trust": 1,
     "guard.borrowed-token": 1,
+    "guard.inner-gap": 1,
     "identity.only-loads": 1,
     "mesh-apigw.istio-policy": 1,
     "pay.binding": 1,
@@ -25311,6 +25825,7 @@
     "assume.value-meaning": 1,
     "contract.price": 1,
     "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1,
     "pay.overflow": 1,
     "pay.replay": 1,
     "race.check-then-act": 1,
@@ -25338,6 +25853,7 @@
     "agent.url-prompt": 1,
     "contract.reenter": 1,
     "contract.stuck": 1,
+    "guard.inner-gap": 1,
     "node.not-a-check": 1,
     "wallet.oracle": 1
    },
@@ -25362,6 +25878,8 @@
     "contract.reenter": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 6,
     "pay.amount": 1,
     "pay.self-transfer": 1,
@@ -25373,6 +25891,9 @@
    },
    "보내는가": {
     "code.client-method": 1
+   },
+   "보내는데": {
+    "guard.redirect-hop": 1
    },
    "보내도": {
     "authn.signature": 1
@@ -25386,6 +25907,7 @@
     "guard.borrowed-token": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "logic.numeric-rules": 1,
     "mesh-apigw.istio-no-token": 1,
@@ -25430,6 +25952,7 @@
     "abuse.send-flood": 1,
     "agent.url-prompt": 6,
     "code.client-method": 1,
+    "guard.inner-gap": 1,
     "redirect.open": 1,
     "spring-gateway.no-stop": 5,
     "wallet.oracle": 5
@@ -25483,8 +26006,10 @@
     "guard.borrowed-token": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "pay.amount": 1,
     "pay.overflow": 1,
@@ -25512,6 +26037,7 @@
     "validation.partial-coverage": 1
    },
    "보다": {
+    "guard.inner-gap": 1,
     "node.next-version": 1,
     "pay.amount": 1,
     "pay.overflow": 1,
@@ -25567,11 +26093,15 @@
     "guard.borrowed-token": 1,
     "php.livewire": 1
    },
+   "보여서": {
+    "guard.redirect-hop": 1
+   },
    "보이고": {
     "validation.fail-open": 1
    },
    "보이기": {
-    "guard.hollow-limit": 1
+    "guard.hollow-limit": 1,
+    "guard.inner-gap": 1
    },
    "보이는": {
     "assume.order-state": 1,
@@ -25684,6 +26214,9 @@
     "memory.integer": 1,
     "path.zip-slip": 5
    },
+   "복사로": {
+    "guard.redirect-hop": 1
+   },
    "복사하거나": {
     "memory.bounds": 1
    },
@@ -25755,8 +26288,10 @@
     "go.wrap": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 5,
     "guard.optional-secret": 5,
+    "guard.redirect-hop": 1,
     "identity.client-ip": 1,
     "identity.empty-secret": 1,
     "identity.header": 1,
@@ -26050,8 +26585,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -26172,7 +26709,8 @@
    "부르기": {
     "agent.confirm": 1,
     "code.client-method": 1,
-    "contract.price": 1
+    "contract.price": 1,
+    "guard.redirect-hop": 1
    },
    "부르기에": {
     "guard.hollow-limit": 1
@@ -26500,7 +27038,6 @@
     "redirect.header-injection": 1,
     "redirect.local-check": 1,
     "sqli.escape-insufficient": 1,
-    "ssrf.ip-encoding": 1,
     "ssrf.url-parse-diff": 1,
     "validation.incomplete-denylist": 1,
     "xss.sanitizer-bypass": 1,
@@ -27223,8 +27760,10 @@
    },
    "빠진": {
     "assume.permission-implies": 1,
+    "guard.inner-gap": 6,
     "guard.stale-access": 1,
     "native.binary-hardening": 1,
+    "ssrf.ip-encoding": 1,
     "xxe.default-parser": 1
    },
    "빠진다": {
@@ -27326,6 +27865,9 @@
     "mesh-apigw.serverless-authorizer": 1,
     "node.mount-path": 1
    },
+   "뿐이고": {
+    "guard.inner-gap": 1
+   },
    "뿐이다": {
     "mesh-apigw.function-url": 1,
     "pay.unverified": 1,
@@ -27346,6 +27888,7 @@
    },
    "사내": {
     "agent.data-scope": 1,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1
    },
    "사라지는지": {
@@ -27511,8 +28054,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -27590,6 +28135,7 @@
     "contract.arith": 3
    },
    "사설": {
+    "guard.inner-gap": 4,
     "ssrf.ip-encoding": 4,
     "validation.incomplete-denylist": 1
    },
@@ -27706,6 +28252,8 @@
     "config.tls-verify": 1,
     "deser.config-objects": 1,
     "go.empty-user": 5,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.only-loads": 1,
     "logic.trust-of-client": 1,
     "native.privileged-files": 1,
@@ -27910,7 +28458,8 @@
    },
    "상대가": {
     "agent.answer-sink": 1,
-    "contract.reenter": 1
+    "contract.reenter": 1,
+    "guard.redirect-hop": 1
    },
    "상대에게": {
     "contract.reenter": 1
@@ -28122,6 +28671,7 @@
    "생기는": {
     "assume.identifier-origin": 1,
     "pay.amount": 1,
+    "ssrf.ip-encoding": 1,
     "wallet.key": 1
    },
    "생기지": {
@@ -28347,6 +28897,8 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "logic.numeric-rules": 1,
     "logic.trust-of-client": 1,
     "path.upload": 1,
@@ -28388,10 +28940,12 @@
     "agent.implicit-trust": 1,
     "agent.transport": 1,
     "guard.borrowed-token": 1,
-    "guard.host": 1
+    "guard.host": 1,
+    "guard.redirect-hop": 1
    },
    "서버에": {
     "agent.confirm": 1,
+    "guard.redirect-hop": 1,
     "logic.trust-of-client": 1,
     "pay.amount": 1,
     "pay.binding": 1
@@ -28407,6 +28961,8 @@
     "agent.transport": 6,
     "code.client-method": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "wallet.oracle": 6
    },
    "서버인지": {
@@ -28605,6 +29161,8 @@
     "deser.config-objects": 8,
     "deser.polymorphic": 1,
     "guard.command-list": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.settings-list": 15,
     "kubernetes.snippet": 5,
@@ -28699,6 +29257,7 @@
     "config.tls-verify": 1,
     "deser.polymorphic": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.empty-secret": 1,
     "pay.unverified": 1,
@@ -29101,6 +29660,7 @@
     "race.lost-update": 3
    },
    "손으로": {
+    "guard.redirect-hop": 1,
     "pay.unverified": 1
    },
    "손질하지": {
@@ -29181,6 +29741,7 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "kubernetes.inside": 6,
     "kubernetes.service-type": 1,
@@ -29294,6 +29855,7 @@
     "contract.price": 1
    },
    "수로": {
+    "guard.inner-gap": 1,
     "pay.overflow": 1
    },
    "수를": {
@@ -29374,7 +29936,12 @@
    },
    "순간": {
     "contract.price": 1,
-    "contract.reenter": 1
+    "contract.reenter": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
+   },
+   "순간에": {
+    "guard.inner-gap": 1
    },
    "순간의": {
     "wallet.slippage": 1
@@ -29480,6 +30047,8 @@
    },
    "쉽다": {
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "sqli.identifier": 1
    },
    "스니펫에": {
@@ -29820,7 +30389,8 @@
    },
    "식": {
     "code.eval": 4,
-    "code.ssti": 3
+    "code.ssti": 3,
+    "guard.inner-gap": 1
    },
    "식별": {
     "crypto.weak-hash-integrity": 1
@@ -30273,6 +30843,7 @@
     "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.body-user": 1,
     "identity.internal-path": 1,
@@ -30493,6 +31064,7 @@
     "crypto.password-storage": 1,
     "deser.native": 1,
     "guard.fail-open": 1,
+    "guard.inner-gap": 1,
     "node.mount-path": 1,
     "php.laravel-group": 1,
     "php.wp-hook": 1,
@@ -30585,6 +31157,7 @@
     "agent.sandbox": 1,
     "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "python.token-only": 1,
     "spring-security.filter-skip": 1,
     "spring-security.method-off": 1
@@ -30696,8 +31269,7 @@
     "agent.generated-output": 1,
     "contract.access": 1,
     "deser.allowlist": 1,
-    "spring-gateway.identity-header": 5,
-    "ssrf.ip-encoding": 1
+    "spring-gateway.identity-header": 5
    },
    "안에": {
     "abuse.send-flood": 1,
@@ -30708,6 +31280,7 @@
     "authz.mass-assignment": 1,
     "code.ssti": 1,
     "deser.native": 1,
+    "guard.redirect-hop": 1,
     "identity.other-door": 1,
     "node.fastify-scope": 1,
     "node.no-return": 1,
@@ -30789,6 +31362,9 @@
    "안인지를": {
     "guard.folder-prefix": 5
    },
+   "안일": {
+    "guard.inner-gap": 1
+   },
    "안전": {
     "deser.config-objects": 1,
     "guard.command-list": 1,
@@ -30820,6 +31396,8 @@
     "agent.sandbox": 1
    },
    "안쪽": {
+    "guard.inner-gap": 9,
+    "guard.redirect-hop": 1,
     "kubernetes.inside": 1,
     "node.fastify-scope": 1,
     "proxy.inherit": 6,
@@ -30829,10 +31407,14 @@
     "php.laravel-group": 1
    },
    "안쪽에": {
+    "guard.inner-gap": 1,
     "proxy.inherit": 1
    },
    "안쪽은": {
     "validation.partial-coverage": 1
+   },
+   "안쪽을": {
+    "guard.inner-gap": 1
    },
    "안팎에": {
     "sqli.concat": 1
@@ -30856,6 +31438,7 @@
     "authz.state-bypass": 1,
     "go.verify-only": 1,
     "guard.fail-open": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.source-ip": 1,
@@ -30891,6 +31474,7 @@
     "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.source-ip": 1,
     "identity.only-loads": 5,
@@ -30938,6 +31522,8 @@
     "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 5,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 5,
     "identity.body-user": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
@@ -31156,7 +31742,8 @@
     "authn.token-verify": 1
    },
    "알려": {
-    "abuse.code-guess": 1
+    "abuse.code-guess": 1,
+    "guard.redirect-hop": 1
    },
    "알려져": {
     "shiro.version": 1
@@ -31183,6 +31770,9 @@
    "알면": {
     "agent.transport": 1,
     "guard.optional-secret": 1
+   },
+   "알아보지": {
+    "guard.inner-gap": 1
    },
    "알아야": {
     "validation.check-use-mismatch": 1
@@ -31313,6 +31903,9 @@
    "앞만": {
     "validation.regex-anchor": 1
    },
+   "앞머리": {
+    "guard.inner-gap": 1
+   },
    "앞부분": {
     "crypto.timing-compare": 1,
     "kubernetes.rewrite": 1,
@@ -31355,6 +31948,7 @@
     "assume.procedure": 1
    },
    "앞선": {
+    "guard.inner-gap": 1,
     "memory.bounds": 1,
     "validation.order-of-checks": 1
    },
@@ -31597,6 +32191,8 @@
     "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.other-door": 1,
     "node.order": 1,
     "path.include": 1,
@@ -31620,6 +32216,7 @@
     "dotnet.allow-anonymous": 1
    },
    "어디까지": {
+    "guard.inner-gap": 1,
     "guard.stale-access": 1
    },
    "어디로": {
@@ -31686,6 +32283,7 @@
     "config.debug-exposure": 1,
     "contract.stuck": 1,
     "deser.polymorphic": 1,
+    "guard.redirect-hop": 1,
     "logic.prototype-pollution": 1,
     "native.privileged-files": 1,
     "node.nest-roles": 1,
@@ -31722,7 +32320,8 @@
     "ssrf.ip-encoding": 1
    },
    "언어의": {
-    "agent.generated-output": 1
+    "agent.generated-output": 1,
+    "guard.inner-gap": 1
    },
    "언어인가": {
     "path.traversal": 1
@@ -32018,6 +32617,7 @@
     "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "identity.empty-secret": 1,
     "identity.only-loads": 1,
@@ -32043,6 +32643,9 @@
     "spring-security.no-rule": 1,
     "validation.check-use-mismatch": 1,
     "wallet.oracle": 1
+   },
+   "없으므로": {
+    "guard.inner-gap": 1
    },
    "없을": {
     "agent.confirm": 1,
@@ -32076,6 +32679,7 @@
     "guard.fail-open": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "php.laravel-except": 1,
     "race.give-first": 3,
@@ -32110,6 +32714,7 @@
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "identity.header": 1,
     "kubernetes.ingress-annotation": 1,
     "mesh-apigw.oauth2-proxy": 1,
@@ -32165,6 +32770,7 @@
     "go.use-after": 1,
     "guard.borrowed-token": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "kubernetes.ingress-annotation": 1,
     "logic.prototype-pollution": 1,
     "memory.bounds": 1,
@@ -32377,6 +32983,7 @@
     "contract.signature": 1,
     "contract.stuck": 1,
     "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "logic.graphql": 1,
     "mesh-apigw.kong": 1,
@@ -32558,8 +33165,18 @@
    "연결인지": {
     "sqli.concat": 1
    },
+   "연결하고": {
+    "guard.inner-gap": 1
+   },
+   "연결하는": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
+   },
    "연결하라": {
     "xss.dom": 1
+   },
+   "연결하면": {
+    "guard.redirect-hop": 1
    },
    "연결한": {
     "guard.host": 1
@@ -32649,6 +33266,7 @@
    "열려": {
     "agent.transport": 1,
     "config.debug-exposure": 5,
+    "guard.inner-gap": 1,
     "identity.only-loads": 1,
     "mesh-apigw.function-url": 1,
     "proxy.direct-port": 1,
@@ -32702,6 +33320,7 @@
    },
    "열쇠가": {
     "agent.key-exposure": 6,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "mesh-apigw.kong": 1,
@@ -32753,6 +33372,7 @@
     "agent.implicit-trust": 1,
     "contract.access": 1,
     "dotnet.path-compare": 1,
+    "guard.inner-gap": 1,
     "identity.only-loads": 1,
     "identity.settings-list": 5,
     "node.path-compare": 1,
@@ -32994,6 +33614,7 @@
     "abuse.duplicate-benefit": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "logic.prototype-pollution": 1,
     "memory.format-string": 1
    },
@@ -33107,8 +33728,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -33253,6 +33876,8 @@
    "옮겨": {
     "code.client-method": 1,
     "contract.visible": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 6,
     "php.events": 1,
     "php.no-exit": 1
    },
@@ -33318,6 +33943,7 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "identity.only-loads": 1,
     "logic.numeric-rules": 1,
     "mesh-apigw.istio-policy": 1,
@@ -33565,6 +34191,7 @@
     "guard.fail-open": 1,
     "guard.hollow-limit": 6,
     "guard.host": 3,
+    "guard.redirect-hop": 1,
     "identity.method-skip": 5,
     "logic.graphql": 1,
     "logic.trust-of-client": 1,
@@ -33614,6 +34241,7 @@
     "authz.mass-assignment": 1,
     "config.csrf": 5,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "logic.graphql": 1,
     "node.per-method": 1,
     "pay.amount": 1,
@@ -33666,6 +34294,8 @@
     "abuse.unlimited-use": 1,
     "agent.key-exposure": 1,
     "assume.order-state": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "logic.numeric-rules": 1,
     "mesh-apigw.istio-no-token": 6,
     "pay.replay": 1,
@@ -33758,9 +34388,13 @@
     "code.client-method": 1
    },
    "요청한": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "wallet.deposit": 1
    },
    "요청한다": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "ssrf.no-guard": 1
    },
    "요청할": {
@@ -33929,6 +34563,7 @@
     "config.csrf": 1,
     "config.tls-verify": 1,
     "crypto.timing-compare": 1,
+    "guard.inner-gap": 4,
     "pay.replay": 3,
     "pay.unverified": 4,
     "race.once": 3,
@@ -33936,6 +34571,9 @@
    },
    "웹훅은": {
     "guard.fail-open": 1
+   },
+   "웹훅처럼": {
+    "guard.inner-gap": 1
    },
    "위": {
     "identity.settings-list": 3,
@@ -34186,6 +34824,7 @@
     "go.skipper": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "identity.method-skip": 1,
@@ -34229,6 +34868,7 @@
     "dotnet.path-compare": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.function-url": 1,
@@ -34297,6 +34937,7 @@
     "dos.redos": 1,
     "guard.fail-open": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "identity.method-skip": 1,
     "identity.other-door": 1,
@@ -34456,6 +35097,8 @@
     "go.verify-only": 1,
     "guard.borrowed-token": 1,
     "guard.folder-prefix": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.client-ip": 1,
     "identity.only-loads": 1,
     "kubernetes.inside": 1,
@@ -34600,7 +35243,9 @@
     "guard.fail-open": 1,
     "guard.hollow-limit": 1,
     "guard.host": 6,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.body-user": 1,
     "identity.client-ip": 1,
@@ -34936,6 +35581,8 @@
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.settings-list": 1,
     "path.upload": 1,
     "path.zip-slip": 6,
@@ -34970,6 +35617,7 @@
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.redirect-hop": 1,
     "identity.only-loads": 1,
     "identity.settings-list": 1,
     "path.upload": 1,
@@ -35009,6 +35657,7 @@
     "go.abort": 1,
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
+    "guard.inner-gap": 1,
     "pay.self-transfer": 1,
     "php.htaccess": 1,
     "proxy.httpd-section": 1,
@@ -35038,6 +35687,7 @@
    },
    "이미지": {
     "dos.decompression": 4,
+    "guard.inner-gap": 4,
     "memory.integer": 1,
     "xxe.indirect": 4
    },
@@ -35170,8 +35820,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -35706,6 +36358,7 @@
     "assume.procedure": 1,
     "config.csrf": 1,
     "contract.slots": 1,
+    "guard.inner-gap": 1,
     "path.traversal": 1,
     "race.once": 5
    },
@@ -35742,6 +36395,7 @@
     "guard.stale-access": 1,
     "identity.header": 1,
     "sqli.second-order": 1,
+    "ssrf.ip-encoding": 1,
     "validation.fail-open": 1,
     "validation.partial-coverage": 6,
     "xxe.partial-hardening": 3
@@ -35754,6 +36408,7 @@
    },
    "일부러": {
     "abuse.guess-limit": 1,
+    "guard.inner-gap": 1,
     "validation.fail-open": 1
    },
    "일부만": {
@@ -35917,6 +36572,7 @@
     "race.check-then-act": 1,
     "race.lost-update": 1,
     "servlet.custom-mark": 6,
+    "ssrf.ip-encoding": 1,
     "validation.partial-coverage": 1,
     "validation.type-confusion": 1,
     "xss.dom": 1
@@ -35964,6 +36620,7 @@
     "contract.arith": 1,
     "deser.polymorphic": 1,
     "guard.borrowed-token": 1,
+    "guard.redirect-hop": 1,
     "logic.prototype-pollution": 1,
     "native.privileged-files": 1,
     "pay.self-transfer": 1,
@@ -35973,7 +36630,8 @@
    },
    "읽어야": {
     "agent.data-scope": 1,
-    "agent.implicit-trust": 1
+    "agent.implicit-trust": 1,
+    "ssrf.ip-encoding": 1
    },
    "읽었는데": {
     "memory.unchecked-return": 1
@@ -36023,6 +36681,7 @@
    },
    "임시": {
     "assume.uniqueness": 4,
+    "guard.inner-gap": 1,
     "path.symlink": 3,
     "path.upload": 1,
     "race.file-toctou": 4
@@ -36140,6 +36799,9 @@
    "입출력": {
     "agent.transport": 1
    },
+   "잇고": {
+    "guard.redirect-hop": 1
+   },
    "있거나": {
     "abuse.duplicate-benefit": 1,
     "agent.confinement": 1,
@@ -36231,6 +36893,7 @@
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "kubernetes.inside": 1,
     "logic.graphql": 1,
@@ -36267,6 +36930,7 @@
    "있는데": {
     "dotnet.minimal": 1,
     "guard.hollow-limit": 5,
+    "guard.inner-gap": 1,
     "identity.other-door": 1,
     "node.nest-roles": 1,
     "node.per-method": 1,
@@ -36320,8 +36984,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "kubernetes.ingress-annotation": 1,
     "kubernetes.inside": 1,
     "kubernetes.service-type": 1,
@@ -36401,8 +37067,12 @@
    "있는지도": {
     "agent.implicit-trust": 1,
     "crypto.timing-compare": 1,
+    "guard.inner-gap": 1,
     "spring-gateway.whitelist": 1,
     "wallet.oracle": 1
+   },
+   "있는지를": {
+    "guard.redirect-hop": 1
    },
    "있는지만": {
     "identity.only-loads": 1
@@ -36435,6 +37105,7 @@
     "go.use-after": 1,
     "go.verify-only": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 6,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "identity.empty-secret": 1,
@@ -36521,7 +37192,6 @@
    "있다는": {
     "abuse.send-flood": 1,
     "deser.allowlist": 1,
-    "ssrf.ip-encoding": 1,
     "validation.incomplete-denylist": 1
    },
    "있다면": {
@@ -36559,12 +37229,14 @@
    "있어도": {
     "agent.sandbox": 1,
     "code.client-method": 1,
+    "guard.inner-gap": 1,
     "mesh-apigw.oauth2-proxy": 1,
     "race.once": 1
    },
    "있어야": {
     "assume.order-state": 1,
     "assume.procedure": 1,
+    "guard.redirect-hop": 1,
     "node.next-matcher": 1,
     "node.not-a-check": 1,
     "python.decorator-order": 1,
@@ -36607,6 +37279,7 @@
     "guard.fail-open": 5,
     "guard.fetched-binary": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "identity.empty-secret": 6,
@@ -36663,6 +37336,7 @@
     "agent.key-exposure": 1,
     "authn.signature": 1,
     "contract.access": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "race.state": 1,
@@ -36671,7 +37345,8 @@
    },
    "있음": {
     "assume.indistinguishable": 1,
-    "guard.hollow-limit": 1
+    "guard.hollow-limit": 1,
+    "guard.inner-gap": 1
    },
    "있지": {
     "agent.tool-arg-sink": 1,
@@ -36705,6 +37380,8 @@
     "contract.reenter": 1,
     "deser.config-objects": 1,
     "guard.borrowed-token": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "pay.self-transfer": 4,
     "proxy.direct-port": 1,
     "race.lost-update": 1,
@@ -36862,7 +37539,12 @@
     "contract.reenter": 1
    },
    "자바": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "pay.overflow": 1
+   },
+   "자바스크립트": {
+    "guard.redirect-hop": 1
    },
    "자산을": {
     "wallet.key": 1
@@ -37157,7 +37839,8 @@
     "abuse.duplicate-benefit": 1
    },
    "장치": {
-    "guard.optional-secret": 1
+    "guard.optional-secret": 1,
+    "guard.redirect-hop": 1
    },
    "재검사": {
     "path.symlink": 1
@@ -37416,6 +38099,7 @@
     "xss.raw-output": 1
    },
    "저절로": {
+    "guard.redirect-hop": 1,
     "spring-gateway.discovery": 6,
     "spring-security.method-off": 1
    },
@@ -37453,6 +38137,7 @@
     "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "memory.unchecked-return": 1,
     "path.traversal": 1,
     "pay.amount": 1,
@@ -37489,6 +38174,7 @@
     "contract.slots": 1,
     "dotnet.allow-anonymous": 1,
     "dotnet.minimal": 5,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "identity.body-user": 1,
     "identity.only-loads": 1,
@@ -37520,12 +38206,14 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "identity.settings-list": 1,
     "node.mount-path": 1,
     "php.livewire": 1,
     "race.once": 1,
     "spring-security.context-path": 1,
+    "ssrf.ip-encoding": 1,
     "wallet.deposit": 1,
     "wallet.sign-login": 1
    },
@@ -37577,8 +38265,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "memory.integer": 1,
@@ -37704,7 +38394,9 @@
     "contract.visible": 1,
     "go.use-after": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "identity.client-ip": 1,
     "mesh-apigw.envoy": 1,
     "node.trust-proxy": 1,
@@ -37766,6 +38458,7 @@
     "agent.url-prompt": 5,
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "identity.header": 5,
     "identity.settings-list": 1,
     "node.order": 1,
@@ -37882,6 +38575,7 @@
     "crypto.mode-and-key": 1,
     "crypto.timing-compare": 1,
     "dos.unbounded-size": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "pay.overflow": 1,
@@ -37943,6 +38637,9 @@
    "전이": {
     "logic.numeric-rules": 1,
     "race.state": 3
+   },
+   "전이나": {
+    "guard.inner-gap": 1
    },
    "전이를": {
     "assume.order-state": 1
@@ -38124,6 +38821,7 @@
    },
    "접속": {
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.source-ip": 6,
     "identity.client-ip": 5,
     "node.trust-proxy": 5,
@@ -38143,6 +38841,7 @@
    "정규식": {
     "config.cors": 3,
     "dos.redos": 4,
+    "guard.inner-gap": 1,
     "mesh-apigw.oauth2-proxy": 5,
     "proxy.location-pick": 1,
     "spring-security.regex": 5,
@@ -38223,6 +38922,7 @@
    "정말": {
     "assume.scope-level": 1,
     "contract.visible": 1,
+    "guard.inner-gap": 1,
     "php.include": 1,
     "php.laravel-policy": 5,
     "race.lost-update": 1
@@ -38410,8 +39110,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -38575,6 +39277,8 @@
    },
    "정하면": {
     "abuse.send-flood": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "proxy.header-pass": 1,
     "spring-gateway.identity-header": 1,
     "wallet.sign-login": 1
@@ -38588,6 +39292,7 @@
     "assume.procedure": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 6,
+    "guard.inner-gap": 1,
     "logic.prototype-pollution": 1,
     "path.upload": 1,
     "pay.overflow": 1,
@@ -38787,8 +39492,10 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.info-exposure": 1,
@@ -38838,9 +39545,11 @@
     "race.give-first": 1
    },
    "제외하되": {
+    "guard.inner-gap": 1,
     "pay.binding": 1
    },
    "제외한다": {
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "pay.overflow": 1
    },
@@ -39013,6 +39722,7 @@
     "agent.data-scope": 1,
     "contract.access": 1,
     "guard.fail-open": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "logic.numeric-rules": 1,
@@ -39248,6 +39958,7 @@
     "contract.visible": 1,
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
+    "guard.redirect-hop": 1,
     "php.livewire": 1,
     "python.optional-token": 5,
     "race.once": 1,
@@ -39340,7 +40051,9 @@
     "contract.slots": 1,
     "guard.borrowed-token": 1,
     "guard.host": 4,
+    "guard.inner-gap": 7,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "identity.body-user": 1,
     "identity.client-ip": 1,
     "identity.internal-path": 6,
@@ -39371,7 +40084,9 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.settings-list": 6,
     "kubernetes.ingress-annotation": 1,
@@ -39394,6 +40109,9 @@
     "spring-security.two-paths": 1,
     "ssrf.dns-rebinding": 5,
     "validation.incomplete-denylist": 1
+   },
+   "주소까지": {
+    "ssrf.ip-encoding": 1
    },
    "주소나": {
     "spring-gateway.whitelist": 1,
@@ -39425,6 +40143,8 @@
     "agent.url-prompt": 1,
     "contract.slots": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.client-ip": 5,
     "identity.header": 1,
     "identity.internal-path": 1,
@@ -39456,6 +40176,8 @@
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 6,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 6,
     "identity.client-ip": 1,
     "identity.internal-path": 1,
@@ -39546,6 +40268,7 @@
     "agent.url-prompt": 1,
     "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 5,
     "node.next-matcher": 5,
     "xss.dom": 1
    },
@@ -39562,6 +40285,7 @@
     "contract.access": 1,
     "contract.signature": 1,
     "guard.fetched-binary": 1,
+    "guard.inner-gap": 1,
     "proxy.auth-subrequest": 1,
     "proxy.raw-uri": 5,
     "ssrf.dns-rebinding": 5,
@@ -39587,8 +40311,12 @@
    "주소이고": {
     "node.next-action": 1
    },
+   "주소인가": {
+    "guard.redirect-hop": 1
+   },
    "주소인지": {
-    "guard.host": 1
+    "guard.host": 1,
+    "guard.redirect-hop": 1
    },
    "주어": {
     "guard.command-list": 1
@@ -39692,7 +40420,8 @@
     "node.nest-guard": 1,
     "pay.replay": 5,
     "proxy.auth-subrequest": 1,
-    "race.once": 6
+    "race.once": 6,
+    "ssrf.ip-encoding": 1
    },
    "줄": {
     "abuse.duplicate-benefit": 1,
@@ -39726,8 +40455,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "logic.prototype-pollution": 1,
     "node.not-a-check": 1,
@@ -39779,6 +40510,7 @@
     "wallet.key": 1
    },
    "줄까지": {
+    "guard.inner-gap": 1,
     "pay.unverified": 1,
     "wallet.sign-login": 1
    },
@@ -39853,6 +40585,7 @@
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "identity.only-loads": 1,
     "pay.binding": 1,
     "race.give-first": 1,
@@ -39892,6 +40625,7 @@
     "guard.folder-prefix": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.other-door": 1,
@@ -39917,6 +40651,7 @@
     "agent.transport": 1,
     "contract.reenter": 1,
     "dotnet.minimal": 1,
+    "guard.redirect-hop": 1,
     "pay.refund": 1,
     "race.give-first": 1,
     "race.once": 1
@@ -39938,6 +40673,7 @@
     "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "identity.internal-path": 1,
     "node.order": 1,
@@ -40170,19 +40906,22 @@
     "guard.optional-secret": 1
    },
    "지나가는": {
+    "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "node.optional": 5,
     "shiro.version": 1,
     "wallet.key": 1
    },
    "지나가는지": {
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1
    },
    "지나가면": {
     "guard.source-ip": 1
    },
    "지나간": {
-    "guard.folder-prefix": 1
+    "guard.folder-prefix": 1,
+    "guard.inner-gap": 1
    },
    "지나간다": {
     "contract.arith": 1,
@@ -40192,6 +40931,7 @@
     "guard.fail-open": 5,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "mesh-apigw.envoy": 1,
     "mesh-apigw.istio-no-token": 1,
     "mesh-apigw.oauth2-proxy": 1,
@@ -40204,7 +40944,11 @@
     "shiro.version": 5,
     "spring-security.pattern": 1
    },
+   "지나감을": {
+    "guard.inner-gap": 1
+   },
    "지나는": {
+    "guard.redirect-hop": 1,
     "pay.unverified": 1,
     "wallet.sign-login": 1
    },
@@ -40223,6 +40967,7 @@
    },
    "지난": {
     "abuse.duplicate-benefit": 1,
+    "guard.inner-gap": 1,
     "race.check-then-act": 1,
     "race.once": 1
    },
@@ -40317,8 +41062,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -40760,6 +41507,7 @@
     "authn.session": 1,
     "contract.reenter": 1,
     "guard.borrowed-token": 1,
+    "guard.redirect-hop": 4,
     "logic.trust-of-client": 1,
     "path.zip-slip": 1,
     "race.give-first": 1,
@@ -40770,6 +41518,7 @@
     "ssrf.url-parse-diff": 5
    },
    "쪽에": {
+    "guard.redirect-hop": 1,
     "race.give-first": 1
    },
    "쪽에는": {
@@ -40785,6 +41534,8 @@
     "guard.borrowed-token": 1
    },
    "쪽의": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "pay.amount": 1
    },
@@ -40801,6 +41552,7 @@
     "pay.self-transfer": 1,
     "proxy.auth-subrequest": 1,
     "sqli.identifier": 1,
+    "ssrf.ip-encoding": 1,
     "ssrf.url-parse-diff": 5
    },
    "쪽이나": {
@@ -40993,7 +41745,6 @@
     "rails.skip": 1,
     "servlet.custom-mark": 1,
     "spring-security.method-off": 1,
-    "ssrf.ip-encoding": 1,
     "xss.sanitizer-bypass": 1,
     "xxe.partial-hardening": 1
    },
@@ -41011,6 +41762,7 @@
     "dos.unbounded-size": 1,
     "go.verify-only": 1,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.other-door": 1,
@@ -41077,7 +41829,8 @@
    "찾은": {
     "abuse.code-guess": 1,
     "guard.stale-access": 1,
-    "identity.settings-list": 3
+    "identity.settings-list": 3,
+    "ssrf.ip-encoding": 1
    },
    "찾지": {
     "guard.borrowed-token": 1,
@@ -41970,6 +42723,7 @@
    "켜야": {
     "config.tls-verify": 1,
     "guard.fail-open": 1,
+    "guard.redirect-hop": 1,
     "php.ci-hooks": 5
    },
    "켜져": {
@@ -42052,6 +42806,8 @@
     "authn.session": 1,
     "authn.signature": 1,
     "deser.config-objects": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "identity.settings-list": 6,
     "memory.unchecked-return": 1,
     "path.symlink": 1,
@@ -42168,6 +42924,8 @@
    },
    "콜백": {
     "contract.access": 4,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "memory.lifetime": 4,
     "pay.unverified": 3,
     "race.async-state": 3,
@@ -42311,6 +43069,9 @@
     "pay.amount": 1,
     "pay.overflow": 1
    },
+   "클라우드에서는": {
+    "guard.inner-gap": 1
+   },
    "클라이언트": {
     "agent.generated-output": 1,
     "authn.identity-source": 4,
@@ -42333,6 +43094,9 @@
    },
    "클라이언트는": {
     "ssrf.url-parse-diff": 1
+   },
+   "클라이언트를": {
+    "guard.redirect-hop": 1
    },
    "클라이언트에": {
     "ssrf.url-parse-diff": 1
@@ -42598,8 +43362,10 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -42883,6 +43649,7 @@
     "guard.fail-open": 1
    },
    "통과시키고": {
+    "guard.inner-gap": 1,
     "identity.method-skip": 1,
     "ssrf.dns-rebinding": 1
    },
@@ -43097,6 +43864,12 @@
     "guard.hollow-limit": 1,
     "guard.source-ip": 1
    },
+   "틈": {
+    "guard.redirect-hop": 1
+   },
+   "틈은": {
+    "ssrf.ip-encoding": 1
+   },
    "파드가": {
     "kubernetes.inside": 1
    },
@@ -43171,7 +43944,9 @@
     "xxe.indirect": 1
    },
    "파이썬": {
-    "guard.borrowed-token": 1
+    "guard.borrowed-token": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
    },
    "파이썬을": {
     "agent.answer-sink": 1
@@ -43203,6 +43978,7 @@
     "dotnet.webconfig": 1,
     "guard.fetched-binary": 3,
     "guard.folder-prefix": 1,
+    "guard.redirect-hop": 1,
     "identity.method-skip": 1,
     "memory.bounds": 1,
     "native.binary-hardening": 1,
@@ -43229,6 +44005,10 @@
    },
    "파일까지": {
     "guard.folder-prefix": 1
+   },
+   "파일만": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
    },
    "파일에": {
     "agent.implicit-trust": 1,
@@ -43273,6 +44053,7 @@
     "code.eval": 1,
     "deser.config-objects": 1,
     "guard.fetched-binary": 1,
+    "guard.inner-gap": 1,
     "path.upload": 6,
     "php.include": 1
    },
@@ -43304,7 +44085,8 @@
     "path.include": 1
    },
    "판": {
-    "contract.arith": 1
+    "contract.arith": 1,
+    "guard.redirect-hop": 1
    },
    "판과": {
     "contract.arith": 1,
@@ -43360,7 +44142,11 @@
     "logic.trust-of-client": 1
    },
    "판에서": {
-    "contract.slots": 1
+    "contract.slots": 1,
+    "guard.inner-gap": 1
+   },
+   "판을": {
+    "guard.inner-gap": 1
    },
    "판이나": {
     "contract.arith": 1
@@ -43488,6 +44274,7 @@
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "logic.prototype-pollution": 1,
     "memory.unchecked-return": 1,
@@ -43778,6 +44565,9 @@
     "assume.uniqueness": 1,
     "assume.value-meaning": 1
    },
+   "표기처럼": {
+    "ssrf.ip-encoding": 1
+   },
    "표까지": {
     "code.client-method": 1
    },
@@ -43862,9 +44652,16 @@
    "표현식": {
     "native.ci-pipeline": 1
    },
+   "푸는": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
+   },
    "푸시": {
     "abuse.send-flood": 9,
     "authz.idor": 1
+   },
+   "푼": {
+    "guard.redirect-hop": 1
    },
    "푼다": {
     "dos.decompression": 1,
@@ -43881,6 +44678,7 @@
     "path.zip-slip": 1
    },
    "풀고": {
+    "guard.inner-gap": 1,
     "path.zip-slip": 1,
     "proxy.raw-uri": 1,
     "servlet.raw-uri": 1
@@ -43894,8 +44692,13 @@
    "풀리는지": {
     "race.check-then-act": 1
    },
+   "풀린": {
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1
+   },
    "풀어": {
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "ssrf.dns-rebinding": 1,
     "ssrf.ip-encoding": 1
    },
@@ -43903,6 +44706,7 @@
     "servlet.raw-uri": 1
    },
    "풀지": {
+    "guard.inner-gap": 1,
     "proxy.raw-uri": 1,
     "servlet.raw-uri": 1
    },
@@ -44032,6 +44836,8 @@
     "contract.access": 1,
     "contract.slots": 3,
     "deser.allowlist": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "redirect.host-header": 1,
     "ssrf.path-injection": 3
@@ -44041,6 +44847,7 @@
     "authn.identity-source": 1,
     "contract.slots": 1,
     "dos.unbounded-size": 1,
+    "guard.inner-gap": 1,
     "guard.source-ip": 1
    },
    "프록시를": {
@@ -44341,6 +45148,7 @@
    "하나만": {
     "abuse.code-guess": 1,
     "agent.sandbox": 1,
+    "guard.inner-gap": 1,
     "php.symfony": 5,
     "proxy.httpd-section": 1,
     "proxy.inherit": 1,
@@ -44354,6 +45162,7 @@
    },
    "하나씩": {
     "guard.command-list": 1,
+    "guard.inner-gap": 1,
     "identity.settings-list": 1,
     "kubernetes.ingress-annotation": 1,
     "pay.unverified": 1,
@@ -44454,7 +45263,8 @@
     "xxe.default-parser": 1
    },
    "하므로": {
-    "authn.identity-source": 1
+    "authn.identity-source": 1,
+    "guard.redirect-hop": 1
    },
    "하위": {
     "assume.scope-level": 4,
@@ -44509,6 +45319,7 @@
     "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 5,
     "identity.internal-path": 5,
@@ -44555,6 +45366,7 @@
     "config.csrf": 1,
     "contract.access": 5,
     "crypto.mode-and-key": 1,
+    "guard.redirect-hop": 1,
     "identity.empty-secret": 1,
     "logic.graphql": 1,
     "mesh-apigw.serverless-authorizer": 1,
@@ -44567,6 +45379,7 @@
     "python.token-only": 1,
     "rails.halt": 1,
     "shiro.version": 1,
+    "ssrf.ip-encoding": 1,
     "ssrf.path-injection": 1,
     "validation.check-use-mismatch": 1,
     "validation.order-of-checks": 1,
@@ -44669,6 +45482,8 @@
     "config.cors": 1,
     "guard.command-list": 1,
     "guard.fetched-binary": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "logic.info-exposure": 1,
     "native.download-exec": 1,
     "pay.binding": 1,
@@ -44690,6 +45505,8 @@
     "crypto.password-storage": 1,
     "go.skipper": 1,
     "guard.folder-prefix": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.other-door": 1,
     "memory.bounds": 1,
@@ -44723,6 +45540,7 @@
     "crypto.timing-compare": 1,
     "deser.allowlist": 1,
     "guard.fail-open": 1,
+    "guard.inner-gap": 1,
     "logic.prototype-pollution": 1,
     "memory.lifetime": 1,
     "mesh-apigw.serverless-authorizer": 1,
@@ -44755,8 +45573,7 @@
     "contract.access": 1
    },
    "함수들을": {
-    "deser.allowlist": 1,
-    "ssrf.ip-encoding": 1
+    "deser.allowlist": 1
    },
    "함수라면": {
     "sqli.identifier": 1
@@ -44781,6 +45598,7 @@
     "memory.unchecked-return": 1,
     "native.binary-hardening": 1,
     "sqli.escape-insufficient": 1,
+    "ssrf.ip-encoding": 1,
     "ssrf.url-parse-diff": 1,
     "validation.incomplete-fix": 1,
     "xxe.partial-hardening": 1
@@ -44802,6 +45620,7 @@
     "code.ssti": 1,
     "contract.access": 1,
     "contract.reenter": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "logic.prototype-pollution": 1,
     "mesh-apigw.function-url": 5,
@@ -44905,6 +45724,7 @@
    },
    "해": {
     "authn.signature": 1,
+    "guard.inner-gap": 1,
     "race.once": 1,
     "spring-gateway.identity-header": 1,
     "wallet.oracle": 1
@@ -45106,6 +45926,7 @@
     "guard.command-list": 4,
     "guard.fail-open": 4,
     "guard.folder-prefix": 3,
+    "guard.inner-gap": 1,
     "guard.source-ip": 4,
     "mesh-apigw.istio-policy": 1,
     "node.trust-proxy": 1,
@@ -45192,6 +46013,7 @@
     "config.csrf": 1,
     "dos.redos": 1,
     "guard.optional-secret": 1,
+    "guard.redirect-hop": 3,
     "native.binary-hardening": 1,
     "redirect.header-injection": 7,
     "redirect.host-header": 4,
@@ -45631,6 +46453,7 @@
     "agent.url-prompt": 6,
     "code.client-method": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "php.livewire": 1
    },
    "화면이면": {
@@ -45685,7 +46508,9 @@
     "guard.fetched-binary": 4,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 4,
+    "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -45746,7 +46571,9 @@
    },
    "확인에": {
     "abuse.guess-limit": 5,
-    "authz.scope-confusion": 1
+    "authz.scope-confusion": 1,
+    "guard.inner-gap": 5,
+    "guard.redirect-hop": 1
    },
    "확인으로": {
     "guard.optional-secret": 1
@@ -45771,6 +46598,7 @@
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.redirect-hop": 1,
     "identity.internal-path": 5,
     "pay.unverified": 1,
     "race.file-toctou": 1,
@@ -45793,7 +46621,9 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.inner-gap": 1,
     "guard.logged-in-only": 1,
+    "guard.redirect-hop": 1,
     "identity.other-door": 1,
     "kubernetes.inside": 1,
     "logic.graphql": 1,
@@ -45832,6 +46662,7 @@
     "authz.scope-confusion": 1,
     "config.cors": 1,
     "deser.polymorphic": 1,
+    "guard.redirect-hop": 1,
     "identity.other-door": 1,
     "logic.graphql": 1,
     "node.next-action": 1,
@@ -45865,6 +46696,7 @@
     "authz.state-bypass": 1,
     "contract.arith": 1,
     "guard.hollow-limit": 1,
+    "guard.redirect-hop": 1,
     "identity.other-door": 1,
     "memory.unchecked-return": 1,
     "path.traversal": 1,
@@ -45890,6 +46722,7 @@
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
+    "guard.redirect-hop": 1,
     "node.next-action": 1,
     "php.livewire": 1,
     "servlet.jsp-direct": 1,
@@ -45936,6 +46769,7 @@
     "agent.transport": 1,
     "assume.procedure": 1,
     "guard.fetched-binary": 1,
+    "guard.redirect-hop": 1,
     "race.give-first": 1
    },
    "확인하지": {
@@ -45947,6 +46781,7 @@
     "authz.idor": 1,
     "authz.missing-check": 1,
     "authz.state-bypass": 1,
+    "guard.redirect-hop": 5,
     "identity.other-door": 1,
     "memory.bounds": 5,
     "memory.unchecked-return": 6,
@@ -45962,6 +46797,8 @@
     "agent.confirm": 1,
     "authz.scope-confusion": 5,
     "go.verify-only": 1,
+    "guard.inner-gap": 1,
+    "guard.redirect-hop": 6,
     "pay.amount": 1,
     "race.check-then-act": 1,
     "race.file-toctou": 1
@@ -45972,6 +46809,7 @@
     "authn.identity-source": 1,
     "authz.scope-confusion": 1,
     "guard.borrowed-token": 1,
+    "guard.inner-gap": 1,
     "identity.header": 1,
     "identity.internal-path": 1,
     "kubernetes.ingress-annotation": 1,
@@ -45988,6 +46826,7 @@
    "확인할": {
     "guard.fail-open": 1,
     "guard.hollow-limit": 1,
+    "guard.redirect-hop": 1,
     "guard.stale-access": 1,
     "identity.settings-list": 1,
     "race.check-then-act": 1,
@@ -46133,6 +46972,9 @@
     "redirect.local-check": 1,
     "wallet.oracle": 1
    },
+   "횟수도": {
+    "guard.redirect-hop": 1
+   },
    "횟수로": {
     "abuse.guess-limit": 1
    },
@@ -46180,6 +47022,9 @@
    "후보로": {
     "code.client-method": 1,
     "xxe.default-parser": 1
+   },
+   "후보에": {
+    "guard.inner-gap": 1
    },
    "후에": {
     "redirect.local-check": 1
@@ -49208,7 +50053,7 @@
     "chmod",
     "공급망"
    ],
-   "line": 97,
+   "line": 117,
    "rules": [
     "guard/fetch"
    ],
@@ -49245,7 +50090,7 @@
     "경로 이탈",
     "구분자"
    ],
-   "line": 88,
+   "line": 108,
    "rules": [
     "guard/edge"
    ],
@@ -49329,6 +50174,50 @@
    "title": "이 컴퓨터에서 온 요청인지를 Host 로 가린다",
    "type": "guard"
   },
+  "guard.inner-gap": {
+   "cats": [
+    "GUARD"
+   ],
+   "cwe": [
+    "918"
+   ],
+   "file": "types/guard.md",
+   "keywords": [
+    "SSRF",
+    "안쪽 주소",
+    "내부 주소",
+    "사설 대역",
+    "메타데이터",
+    "169.254.169.254",
+    "::ffff",
+    "IPv4-mapped",
+    "0.0.0.0",
+    "CGNAT",
+    "100.64",
+    "isPrivate",
+    "isSiteLocalAddress",
+    "is_private",
+    "웹훅",
+    "미리보기",
+    "이미지 가져오기"
+   ],
+   "line": 79,
+   "rules": [
+    "guard/inner"
+   ],
+   "signals": [
+    "issitelocaladdress",
+    "isprivate",
+    "isprivate",
+    "isloopback",
+    "islinklocal",
+    "blockednetworks",
+    "privateranges",
+    "filterflagnoprivrange"
+   ],
+   "title": "안쪽 주소를 막는 확인에 빠진 대역이 있다",
+   "type": "guard"
+  },
   "guard.logged-in-only": {
    "cats": [
     "GUARD"
@@ -49404,6 +50293,46 @@
    "title": "열쇠를 보냈을 때만 맞는지 본다",
    "type": "guard"
   },
+  "guard.redirect-hop": {
+   "cats": [
+    "GUARD"
+   ],
+   "cwe": [
+    "918"
+   ],
+   "file": "types/guard.md",
+   "keywords": [
+    "SSRF",
+    "리다이렉트",
+    "redirect",
+    "302",
+    "Location",
+    "follow redirects",
+    "allow_redirects",
+    "maxRedirects",
+    "CheckRedirect",
+    "다음 쪽",
+    "pagination",
+    "Link 헤더",
+    "DNS 되묶기",
+    "DNS rebinding"
+   ],
+   "line": 89,
+   "rules": [
+    "guard/hop"
+   ],
+   "signals": [
+    "allowredirects",
+    "maxredirects",
+    "followredirect",
+    "checkredirect",
+    "validateurl",
+    "isprivate",
+    "assertsafe"
+   ],
+   "title": "확인한 주소에서 옮겨 간 곳은 다시 확인하지 않는다",
+   "type": "guard"
+  },
   "guard.source-ip": {
    "cats": [
     "GUARD"
@@ -49459,7 +50388,7 @@
     "웹소켓 재연결",
     "세션 번호"
    ],
-   "line": 79,
+   "line": 99,
    "rules": [
     "guard/state",
     "guard/seize"
@@ -54169,6 +55098,8 @@
     "guard.optional-secret",
     "guard.hollow-limit",
     "guard.borrowed-token",
+    "guard.inner-gap",
+    "guard.redirect-hop",
     "guard.stale-access",
     "guard.folder-prefix",
     "guard.fetched-binary"

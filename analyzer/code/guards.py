@@ -16,6 +16,8 @@
   omit     요청에 열쇠 · 암호 · CSRF 토큰이 있을 때만 맞는지 본다          그 값을 아예 빼고 보낸다
   quota    요청 횟수를 셀지, 누구로 셀지를 요청의 값으로 정한다 (limits.py)   그 값을 빼거나 바꿔 가며 끝없이 보낸다
   aud      받은 토큰이 우리 앱에 준 것인지 보지 않는다 (issued.py)          다른 앱에 로그인한 사람의 토큰을 보낸다
+  inner    서버가 안쪽 주소로 요청하지 못하게 막는데 빠진 대역이 있다 (inner.py)   169.254.169.254 · [::ffff:127.0.0.1] 을 적어 보낸다
+  hop      주소를 확인한 뒤 옮겨 가라는 답을 저절로 따라간다 (hops.py)       확인을 지나는 서버가 안쪽 주소로 옮겨 가라고 답한다
 
 정규식을 쓰지 않는다."""
 from __future__ import annotations
@@ -25,6 +27,8 @@ from .anon import _BINARY, _CALL, _IF, _LAMBDA, _LOOP as _LOOP_NODES, _NOT, _RET
 from .conds import Body, Cmp, Need, _in, _STOPS, literal, terms
 from .keys import attached
 from .logic import principal_at
+from .hops import Hops
+from .inner import Inner
 from .issued import Issued
 from .limits import Limits
 from .prefixes import Prefixes
@@ -161,16 +165,18 @@ def _ours(file: str) -> bool:
 
 class Guards(Base):
     CAT = "GUARD"
-    CWE = {"guest": 863, "near": 290, "addr": 348, "lost": 636, "off": 1188, "shell": 183, "opts": 184, "state": 863, "seize": 639, "fetch": 494, "edge": 22, "omit": 287, "quota": 799, "aud": 287}
+    CWE = {"guest": 863, "near": 290, "addr": 348, "lost": 636, "off": 1188, "shell": 183, "opts": 184, "state": 863, "seize": 639, "fetch": 494, "edge": 22, "omit": 287, "quota": 799, "aud": 287, "inner": 918, "hop": 918}
 
     def first(self) -> None:
         self.consts, self.locals, self.ips, self.wide, self.states, self.flags, self.trusts = {}, {}, {}, {}, {}, {}, {}
         self.gets, self.runs, self.prefixes, self.proofs, self.omits = {}, {}, Prefixes(self), proofs_of(self.L), set()
-        self.limits, self.issued = Limits(self), Issued(self)
+        self.limits, self.issued, self.inner, self.hops = Limits(self), Issued(self), Inner(self), Hops(self)
 
     def look(self, fid: str, fn: dict, low: str) -> None:
         if _screen_file(fn["file"]):
             return
+        self.inner.note(fid, fn, low)
+        self.hops.note(fn, low)
         if any(x in low for x in _GETS) and (no := self._got_at(fn)):
             self.gets[fid] = no
         if any(x in low for x in ("chmod", "setexecutable", "0755", "0o755")) and (no := self._runnable(fn)):
@@ -1123,6 +1129,8 @@ class Guards(Base):
     def last(self) -> list:
         self.fetch()
         self.issued.last()
+        self.inner.last()
+        self.hops.last()
         for repo, rows in self.states.items():
             helds = [(f, h) for f, _g, h, _l, _c, door in rows if h and door]
             for fid, gone, held, line, code, door in rows:

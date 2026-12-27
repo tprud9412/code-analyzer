@@ -67,7 +67,7 @@ def items(out_dir):
         ent = c.get("entry") or {}
         lines = {int(c.get("line") or 0)} | ({int(ent["line"])} if ent.get("line") and E.norm(ent.get("file", "")) == E.norm(c.get("file", "")) else set())
         # 폴더 이름의 앞글자만 보는 확인(guard/edge, CWE-22)은 경로 이탈로 센다
-        kcat = "PATH" if c["type"] == "GUARD" and c.get("cwe") == 22 else c["type"] if c["type"] in MORE else c["cat"]
+        kcat = {22: "PATH", 918: "SSRF"}.get(c.get("cwe"), "GUARD") if c["type"] == "GUARD" else c["type"] if c["type"] in MORE else c["cat"]
         it = {"src": "candidate", "type": c["type"], "sub": f"{c['type']}:{c['cat']}", "kcat": kcat, "cve": cve,
               "file": strip_prefix(c.get("repo", ""), c.get("file", "")), "lines": sorted(x for x in lines if x > 0), "fn": c.get("fn") or "",
               "priority": c.get("priority"), "baseline": False, "route": "", "flags": (c.get("flags") or [])[:4]}

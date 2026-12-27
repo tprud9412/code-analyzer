@@ -388,6 +388,8 @@ def _low_tier(c: dict, g=None) -> str:
             return "입력원이 명령행 인자·환경변수뿐 — 실행한 사람이 주는 값이라 원격에서 정할 수 없다 (CodeQL 위협 모델 기본값)"
         if f.get("verdict") == "NO_CALLER" and not f.get("structural") and _expected_param(c):
             return "호출자 없는 함수가 이름부터 명령·코드·템플릿인 매개변수를 실행 — 그렇게 쓰라고 만든 API (CodeQL 라이브러리 입력 예외, Fluffy)"
+    if t == "GUARD" and f.get("rule") == "inner" and set(f.get("gaps") or ("",)) <= {"wrap", "link6"}:
+        return "안쪽 주소를 막는 확인에서 빠진 것이 NAT64 · 6to4 로 감싼 꼴과 같은 망 안의 IPv6 주소뿐이다 — 그런 변환기가 있는 망에서만 통한다"
     if t == "AUTHZ" and not f.get("baseline"):
         fl = c.get("flags") or []
         if fl and all(x.startswith(_WEAK_AUTHZ_FLAGS) for x in fl):
@@ -433,11 +435,11 @@ def _merge_same_setting(cands: list[dict]) -> list[dict]:
     by: dict = {}
     for c in cands:
         rule = (c.get("facts") or {}).get("rule")
-        if (c.get("type"), rule) in _ONE_CALL and not (c.get("entry") or {}).get("path"):
-            by.setdefault((c["repo"], rule, c["priority"], c["title"].rpartition(" — ")[2]), []).append(c)
+        if (c.get("type"), rule) in _ONE_CALL and not (c.get("entry") or {}).get("path") or rule == "inner" and c["priority"] == "P3":          # 덜 급한 같은 빈틈: 고칠 곳도 하나다
+            by.setdefault((c["repo"], rule, c["priority"], "" if rule == "inner" else c["title"].rpartition(" — ")[2]), []).append(c)
     gone = set()
-    for (h, *rest) in by.values():
-        if len(rest) < 2:
+    for (_repo, rule, *_x), (h, *rest) in by.items():
+        if len(rest) < (1 if rule == "inner" else 2):
             continue
         gone |= {id(c) for c in rest}
         h["also"] = [{**_also(c), "file": c["file"], "fn": c.get("fn") or ""} for c in rest]

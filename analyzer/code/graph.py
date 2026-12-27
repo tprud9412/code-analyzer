@@ -46,7 +46,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "293"
+CACHE_VERSION = "294"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",

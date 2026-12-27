@@ -456,6 +456,8 @@ rule("py-requests", "SSRF", "high", "python", ["get", "post", "put", "delete", "
           r"(ClientSession|AsyncClient|Client|Session)\([^()]*\)$", require_source=True)     # aiohttp.ClientSession().get(url)
 rule("py-requests-req", "SSRF", "high", "python", ["request"], recv=r"(?i)(requests|httpx|session|client|http)",
      args=[1])
+rule("py-httpx-stream", "SSRF", "high", "python", ["stream"], recv=r"(?i)(httpx|session|client|http)$", args=[1], require_source=True,          # client.stream("GET", url)
+     code=r"""stream\(\s*(?:method\s?=\s?)?(?:["'][A-Za-z]{3,6}["']|[\w.]{0,30}method)""")
 rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$", require_source=True,
      nocode=r"Request\(\s*(?:self\.)?_?scope\b")          # Request(scope, receive): 받은 요청을 감싼 Starlette 의 객체다
 rule("py-open", "PATH", "high", "python", ["open"], recv="", require_source=True)

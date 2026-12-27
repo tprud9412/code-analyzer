@@ -277,15 +277,15 @@ class Base:
         a, z = fn["line"], fn.get("end_line") or 10 ** 9
         return any(x != fid and p <= line <= q and (fn["kind"] == "file" or a <= p and q <= z and q - p < z - a) for p, q, x in doors.get((fn["repo"], fn["file"]), ()))
 
-    def add(self, sub: str, fid: str, line: int, prio: str, score: int, title: str, flags: list, evidence: list, questions: list, how: str) -> dict | None:
-        """후보 한 줄을 적고 그 줄을 돌려준다. 같은 자리 · 같은 규칙이 이미 있으면 None"""
+    def add(self, sub: str, fid: str, line: int, prio: str, score: int, title: str, flags: list, evidence: list, questions: list, how: str, via: str = "") -> dict | None:
+        """후보 한 줄을 적고 그 줄을 돌려준다. 같은 자리 · 같은 규칙이 이미 있으면 None. via: 적는 자리(함수 밖의 목록)를 쓰는 함수 — 주소와 로그인은 그 함수에서 읽는다"""
         from .logic import _ev, _key
         g, fn = self.g, self.g.funcs[fid]
         k = (fn["repo"], fn["file"], line, sub)
         if k in self.seen or self._inner(fid, fn, line):
             return None
         self.seen.add(k)
-        eid = self.entry(fid)
+        eid = self.entry(via or fid)
         p = self.profiles.get(eid)
         if p is None or self.L._non_http_entry(p["entry"]):
             eid, p = None, None

@@ -2,7 +2,7 @@
 
   · 찾아 온 기록의 칸(user.admin)은 요청이 보낸 admin 이 아니다. 묶음에서 꺼낸 것(data.admin)은 보낸 값이다
   · 결제 · 장바구니 화면의 product_id 는 누구의 것인지를 고르는 번호가 아니다. order_id 는 그렇다
-  · openai_api_key · country_code · pageNum 은 끝이 key · code · num 이지만 자료의 번호가 아니다
+  · openai_api_key · country_code · pageNum 은 끝이 key · code · num 이지만 자료의 번호가 아니다. pageId · apiKeyId 는 번호다
   · 찾아 온 기록 하나를 고치는 user.update({…}) · wallet.updateOne({…}) 는 몽고DB 의 조건이 아니다. 모델에 대고 부르는 Wallet.updateOne(조건, …) 은 조건이다
   · 로그인 토큰에서 꺼낸 이름은 글자로 굳어 있어 연산자가 되지 않는다
   · 원격 호출(GWT-RPC)이 돌려준 HTML 글은 브라우저가 그리지 않는다. 스프링의 @RestController 가 돌려준 글은 그린다
@@ -112,6 +112,14 @@ def drop():
     data = request.get_json()
     db.threads.delete_one({'_id': str(data['thread_id'])})
     return jsonify(ok=True)
+
+
+@app.route('/bot/page/drop', methods=['POST'])
+def drop_page():
+    data = request.get_json()
+    db.pages.delete_one({'_id': str(data['pageId'])})
+    db.keys.delete_one({'_id': str(data['apiKeyId'])})
+    return jsonify(ok=True)
 """,
     },
     "java": {
@@ -188,7 +196,8 @@ def main() -> int:
         return [c for c in rows + low if c["type"] == "AUTHZ" and (c.get("entry") or {}).get("path") == path]
 
     ids = lambda path: {i for c in about(path) for i in (c.get("facts") or {}).get("id_inputs") or ()}
-    for path, one, there in (("/checkout", "product_id", False), ("/orders/cancel", "order_id", True), ("/bot/setup", "openai_api_key", False), ("/bot/setup", "country_code", False), ("/bot/setup", "pageNum", False), ("/bot/drop", "thread_id", True)):
+    for path, one, there in (("/checkout", "product_id", False), ("/orders/cancel", "order_id", True), ("/bot/setup", "openai_api_key", False), ("/bot/setup", "country_code", False), ("/bot/setup", "pageNum", False), ("/bot/drop", "thread_id", True),
+                             ("/bot/page/drop", "pageId", True), ("/bot/page/drop", "apiKeyId", True)):
         if (one in ids(path)) != there:
             bad.append(f"{path} 의 {one}: 자료의 번호로 {'보지 않았다' if there else '보았다'}")
     if not any(c["cat"] == "NOSQLI" and c["repo"] == "mongo" and c["line"] == 11 for c in low):

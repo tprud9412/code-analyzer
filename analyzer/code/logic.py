@@ -420,6 +420,13 @@ ID_NAME_RE = re.compile(r"(?i)(^id$|^idx$|^no$|^seq$|^key$|^uuid$|^guid$|^num$|i
 # 끝이 key · code · num 이어도 누구의 자료인지를 고르는 번호가 아닌 것: openai_api_key · country_code · pageNum · otp_code
 _NOT_ID = frozenset(("api", "apikey", "secret", "private", "encryption", "signing", "ssh", "zip", "postal", "country", "language", "lang", "currency", "area", "status", "error", "color", "region", "page", "row", "column", "total", "max", "min",
                      "auth", "otp", "sms", "captcha", "verification", "totp", "mfa", "pin"))
+
+
+def _no_id(name: str) -> bool:
+    """이름의 끝만 번호 같은 것인가. 끝이 id · seq · uuid 면 앞에 무엇이 붙어도 번호다 (pageId · apiKeyId)"""
+    return name.lower().endswith(("key", "code", "num", "no")) and bool(_words_of(name) & _NOT_ID)
+
+
 # 물건을 담고 사는 화면에서 가리키기만 하는 것. 물건에는 산 사람의 이름이 없다
 _GOODS = frozenset(("product", "products", "sku", "variant", "variation", "category", "goods", "brand", "country", "currency", "plan"))
 _SHOPS = frozenset(("checkout", "cart", "carts", "basket", "order", "orders", "purchase", "buy", "review", "reviews", "wishlist", "favorite", "favorites", "compare", "quote", "estimate", "subscribe", "subscription", "subscriptions"))
@@ -1395,7 +1402,7 @@ class LogicAnalyzer:
             seen.add(k)
             out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
                         # 엔티티 타입에 바인딩된 경로 변수({customer} → Customer $customer)도 객체 식별자
-                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name)) and not _words_of(name) & _NOT_ID) or _pk_use(name) or
+                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name)) and not _no_id(name)) or _pk_use(name) or
                                     (where in ("path", LIVE) and bool(re.match(r"^[A-Z]\w*$", typ or "")) and typ not in SIMPLE_TYPES))
                         and not whole, "whole": whole,
                         "state_like": bool(CLIENT_STATE_NAME_RE.match(name)), **({"under": under} if under and whole else {})})

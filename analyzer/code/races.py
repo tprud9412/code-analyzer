@@ -113,6 +113,8 @@ class Races(Base):
 
     # ------------------------------------------------------------------ 함수마다
     def look(self, fid: str, fn: dict, low: str) -> None:
+        if fn["repo"] in self.g.app_surface:
+            return                                           # 휴대폰 앱의 코드는 한 사람이 쓴다. 나란히 온 요청을 막는 것은 서버의 일이다
         if fn["kind"] == "file" and fn["lang"] != "php" or fn["lang"] in ("swift", "c", "cpp") or not any(w in low for w in _FEW) or _screen_file(fn["file"]) or self._nested(fid, fn):
             return
         if fn["lang"] in ("javascript", "typescript", "tsx") and not any(x in low for x in ("await ", ".then(", "function (err", "function(err", "(err,", "yield ")):

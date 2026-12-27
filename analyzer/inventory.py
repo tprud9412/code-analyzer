@@ -38,8 +38,6 @@ CONTENT_PRIORITY = ["Helm", "Kubernetes YAML", "Terraform", "Kong 설정", "Jenk
 CONTENT_ROLE = {"Helm": "infra", "Kubernetes YAML": "infra", "Terraform": "infra", "Ansible": "infra", "Docker": "infra",
                 "Jenkinsfile": "ci", "CI 설정": "ci", "Kong 설정": "gateway", "SQL": "database", "Shell": "scripts", "PowerShell": "scripts",
                 "Batch": "scripts", "YAML": "config", "설정": "config", "정적 리소스": "static", "문서": "docs"}
-# 코드가 없는 레포 역할 (진입점 없음이 정상)
-NONCODE_ROLES = {"infra", "ci", "database", "scripts", "config", "static", "docs"}
 
 BUILD_FILES = {
     "pom.xml": "maven", "build.gradle": "gradle", "build.gradle.kts": "gradle",

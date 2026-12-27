@@ -11,7 +11,6 @@ go / csharp 규칙은 추출기에 파서가 없어 현재는 매칭되지 않�
 """
 from __future__ import annotations
 
-SG_COMMIT = 'a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2'
 
 
 def register(rule, sanitizer) -> None:

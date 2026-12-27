@@ -533,9 +533,6 @@ SESSION_READ_RES = [re.compile(r"getAttribute\(\s*\"([\w.\-]+)\""), re.compile(r
                     re.compile(r"session\(\s*['\"]([\w.\-]+)['\"]\s*\)")]
 MAX_REACH = 4
 # 경쟁 조건: 한정 자원 값 (잔액/재고/포인트/쿠폰/사용 횟수 ...)
-COUNTER_RE = re.compile(r"(?i)(balance|stock|quantity|qty|points?|remain\w*|count\b|used\w*|usage|limit\b|coupon\w*|inventory|"
-                        r"seats?|tickets?|amount|credit\w*|money|cash|bonus|reward\w*|votes?|likes?|attempts?|retr(y|ies)|quota|"
-                        r"available|capacity|deposit|withdraw\w*|wallet|mileage|issued|redeemed?|remaining)")
 _CW = (r"(balance|stock|quantity|qty|points?|remain\w*|count|used\w*|usage|limit|coupon\w*|inventory|seats?|tickets?|"
        r"amount|credit\w*|money|cash|bonus|reward\w*|votes?|likes?|attempts?|quota|available|capacity|deposit|"
        r"withdraw\w*|wallet|mileage|issued|redeemed?|remaining)")

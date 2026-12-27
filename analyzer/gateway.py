@@ -111,10 +111,6 @@ def parse_spring(repo: str, rel: str, conf: dict) -> list[dict]:
 
 # ---------------- nginx ----------------
 
-def parse_nginx(repo: str, rel: str, text: str) -> list[dict]:
-    return nginx_routes(repo, {rel: text})
-
-
 def nginx_routes(repo: str, texts: dict, shift: int = 0) -> list[dict]:
     """texts: 설정 파일 → 글. include 로 서로 이어진 것은 펼쳐서 읽는다. shift: 다른 파일 안에 든 설정(ConfigMap)이 시작하는 줄"""
     trees, used = nginxconf.expand({f: nginxconf.parse(t, f) for f, t in texts.items()})

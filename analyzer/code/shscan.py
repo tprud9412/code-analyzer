@@ -21,7 +21,6 @@ import re
 SH_EXT = {".sh", ".bash", ".zsh"}
 PS_EXT = {".ps1", ".psm1"}
 BAT_EXT = {".bat", ".cmd"}
-SHELL_EXT = SH_EXT | PS_EXT | BAT_EXT
 
 _SH_VAR = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 _SH_POS = re.compile(r"\$\{?[1-9@*]")
@@ -36,8 +35,6 @@ _SHEBANG_SH = re.compile(r"^#![ \t]*\S*?(?:/|[ \t])(?:ba|da|z|k|a)?sh(?:[ \t]|$)
 
 _REQ_ENV = frozenset(("QUERY_STRING", "REQUEST_URI", "PATH_INFO", "PATH_TRANSLATED", "REQUEST_METHOD", "CONTENT_TYPE",
                       "REMOTE_USER", "REMOTE_HOST", "SSH_ORIGINAL_COMMAND", "OPTARG"))
-_ALWAYS_SET = frozenset(("HOME", "PWD", "OLDPWD", "RANDOM", "UID", "EUID", "USER", "LOGNAME", "HOSTNAME", "SHELL", "IFS",
-                         "BASH_SOURCE", "LINENO", "SECONDS", "PPID", "FUNCNAME", "PIPESTATUS", "OPTIND", "REPLY"))
 _SHELLS = frozenset(("sh", "bash", "zsh", "dash", "ksh", "ash"))
 _CMD_PREV = frozenset(("then", "do", "else", "exec", "sudo", "time", "command", "builtin", "!", "{", "(", "&&", "||", ";", "|"))
 

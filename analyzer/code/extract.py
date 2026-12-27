@@ -1874,7 +1874,12 @@ class FileExtractor:
         t = _t(node, self.src)
         full = t.split("<", 1)[0].replace("[]", "").strip()
         if "." in full and full[:1].islower():
-            self._fn_stack[0].setdefault("full_types", {})[full.rsplit(".", 1)[-1]] = full
+            top, name = self._fn_stack[0], full.rsplit(".", 1)[-1]
+            old = top.setdefault("full_types", {}).get(name)
+            if old and old != full:                          # 한 파일이 이름만 같은 두 타입을 쓴다
+                more = top.setdefault("full_more", {}).setdefault(name, [])
+                more += [old] if old not in more and len(more) < 6 else []
+            top["full_types"][name] = full
         return self._simple_type(t)
 
     def visit_java(self, node: Node):
@@ -1894,12 +1899,12 @@ class FileExtractor:
             ext = next((c for c in node.children if c.type == "extends_interfaces"), None)
             bases = []
             if sup is not None:
-                bases.append(self._simple_type(_t(sup, self.src).replace("extends", "")))
+                bases.append(self._java_type(next((c for c in reversed(sup.named_children) if "comment" not in c.type), None)))
             for part in (ifs, ext):
                 if part is not None:
                     for tnode in part.named_children:
                         for tt in (tnode.named_children if tnode.type == "type_list" else [tnode]):
-                            bases.append(self._simple_type(_t(tt, self.src)))
+                            bases.append(self._java_type(tt))
             cls = {"name": name, "repo": self.repo, "file": self.rel, "line": node.start_point[0] + 1,
                    "kind": "annotation" if ty == "annotation_type_declaration" else ty.split("_")[0], "bases": bases,
                    "fields": {}, "field_annos": {}, "annotations": self._java_annotations(mods), "methods": [], "end_line": node.end_point[0] + 1}

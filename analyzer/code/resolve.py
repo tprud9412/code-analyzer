@@ -207,8 +207,9 @@ class Resolver:
         """impl 이 상속·구현한 것이 이름만 같은 다른 클래스가 아니라 바로 이 cls 인가"""
         key = (impl["repo"], impl["file"], impl["name"], cls["repo"], cls["file"], cls["name"])
         if key not in self._base_memo:
-            got = self.resolve_type(cls["name"], {"repo": impl["repo"], "file": impl["file"], "lang": self._lang_of(impl)})
-            self._base_memo[key] = any(c is cls for c in got) or impl["repo"] == cls["repo"] and (not got or len(got) > 2)
+            here = {"repo": impl["repo"], "file": impl["file"], "lang": self._lang_of(impl)}
+            got = self.resolve_type(cls["name"], here)
+            self._base_memo[key] = any(c is cls for c in got) or impl["repo"] == cls["repo"] and (len(got) > 2 or not got and not self._outside(cls["name"], here))
         return self._base_memo[key]
 
     def impls(self, cls: dict) -> list[dict]:
@@ -251,6 +252,9 @@ class Resolver:
                         cls = self.classes_in_file.get((r, f), [])[:1]
                     if cls:
                         return cls
+        full = (fs.get("full_types") or {}).get(name) if not imps and not fs.get("wildcards") else None
+        if full:                                             # 가져오기 없이 전부 전체 경로로 적은 소스 (디컴파일된 앱)
+            return list({id(c): c for p in (full, *((fs.get("full_more") or {}).get(name) or ())) for c in self._at_path(p, ctx)}.values())
         pkg = fs.get("package", "")
         if pkg:
             sep = "\\" if lang == "php" else "."
@@ -274,6 +278,19 @@ class Resolver:
             return self.closest(lst, ctx)[:3]
         lst = g.classes_by_name.get(name, [])
         return lst[:1] if len(lst) == 1 else []
+
+    def _at_path(self, full: str, ctx: dict) -> list[dict]:
+        """전체 경로로 적은 타입의 클래스. 저장소에 없으면 라이브러리의 것이다: 이름만 같은 앱의 클래스로 잇지 않는다"""
+        outer, name = full.rsplit(".", 1)
+        hit = self.by_fqcn.get(full, [])
+        if hit:
+            return self.closest([c for c in hit if c["file"].rsplit("/", 1)[-1].split(".")[0] == name] or hit, ctx)[:3]
+        while "." in outer:                                  # 안쪽 클래스(com.x.Outer.a)는 색인에 com.x.a 로 있다: 바깥 클래스의 파일에서 찾는다
+            own = [c for o in self.closest(self.by_fqcn.get(outer, []), ctx) for c in self.classes_in_file.get((o["repo"], o["file"]), []) if c["name"] == name]
+            if own:
+                return own[:3]
+            outer = outer.rsplit(".", 1)[0]
+        return []
 
     def _chain(self, cls: dict, depth=0) -> list[dict]:
         out = [cls]

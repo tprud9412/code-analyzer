@@ -23,7 +23,6 @@ _ABOUT = ("ratelimit", "rate_limit", "rate-limit", "limiter", "throttl", "slowdo
 # 콜백의 이름 → 하는 일
 _OFF = frozenset(("skip", "skipif", "skipwhen", "exemptwhen", "next", "skipper", "skipfunc", "shouldskip", "requestfilter", "skiprequest", "exempt", "unless"))          # 참이면 세지 않는다
 _WHO = frozenset(("keygenerator", "gettracker", "generatekey", "keyfunc", "keygetter", "identifierextractor", "getident", "getkey", "partitionkey", "withkeyfuncs", "by", "keyprefix", "identifier"))          # 돌려준 글마다 따로 센다
-_PLAN = frozenset(("user", "getcachekey"))                   # 셀 것을 돌려준다. 비었으면 세지 않는다 (Yii 의 RateLimiter, DRF 의 throttle)
 _FAIL = frozenset(("skipfailedrequests",))                   # 참이면 거절한 요청을 세지 않는다
 _MAX = frozenset(("max", "limit", "points", "delayafter"))   # 몇 번까지
 _HEADS = ("ratelimit", "limiter", "throttl", "slowdown", "httprate")

@@ -40,7 +40,6 @@ _CALLBACKS = frozenset(("uniswapv2call", "uniswapv3swapcallback", "uniswapv3flas
 _SWAPS = frozenset(("swapexacttokensfortokens", "swapexactethfortokens", "swapexacttokensforeth", "swapexacttokensfortokenssupportingfeeontransfertokens", "swapexactethfortokenssupportingfeeontransfertokens",
                     "swapexacttokensforethsupportingfeeontransfertokens", "addliquidity", "addliquidityeth", "removeliquidity", "removeliquidityeth", "exactinputsingle", "exactinput", "exchange", "exchange_underlying", "add_liquidity", "remove_liquidity_one_coin"))
 _KEY = frozenset(("if", "for", "while", "return", "require", "assert", "revert", "new", "emit", "else", "do", "try", "catch", "returns", "assembly", "unchecked", "delete", "mapping", "function", "throw", "is", "import", "using"))
-_ELEM = ("uint", "int", "address", "bool", "bytes", "string", "mapping", "var", "fixed", "ufixed")
 _ASSIGN = frozenset(("=", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^="))
 _ZERO = frozenset(("0", "0x0", "0x0000000000000000000000000000000000000000"))
 _ENDS = ("return", "throw")
@@ -626,6 +625,9 @@ class Contracts:
                     self.upgrade(E, fn, E.steps(fn))
                 continue
             if fn.kind == "constructor":
+                for st in E.steps(fn):                       # 배포할 때 정한 난수도 그 블록의 값이라 누구나 다시 셈한다
+                    if st.fr.fn is fn and st.k == "expr":
+                        self.luck(E, fn, st, E.calls(st.fr.f, st.a, st.z))
                 continue
             steps = E.steps(fn)
             for st in steps:
@@ -754,7 +756,7 @@ class Contracts:
         lucky = words_of(name) & _LUCK or words_of(fn.name) & _LUCK
         if st.k == "cond" and by_hash and not hashed and not mod and any(T[i] == "==" for i in range(a, z)) and E.chosen(st.fr, a, z):
             return                                           # 최근 블록에 묶인 요청인지 본다: blockhash(n) == 받은 해시
-        if not (by_hash and "blockhash" not in fn.name.lower() or (hashed or mod and st.k != "cond") and (lucky or hashed and mod) or mod and st.k == "cond" and any(T[i] == "==" for i in range(a, z))):
+        if not (by_hash and "blockhash" not in fn.name.lower() and (fn.kind != "constructor" or hashed or mod or lucky) or (hashed or mod and st.k != "cond") and (lucky or hashed and mod) or mod and st.k == "cond" and any(T[i] == "==" for i in range(a, z))):
             return
         if any(w in T[a:z] for w in ("chainid", "DOMAIN_SEPARATOR")) or not (lucky or mod) and fn.kind == "function" and {"view", "pure"} & fn.mut:
             return
@@ -1356,8 +1358,13 @@ class Contracts:
         if not kind or kind == "+" and not f.old or "msg" in T[parts[1][0]:parts[1][1]] and "value" in T[parts[1][0]:parts[1][1]]:
             return
         x, y = f.text(*parts[0]), f.text(*parts[1])
-        near = [Cond(fr, *((s.a, s.z) if s.k == "if" else (s.a + 2, s.z - 1)), True, s.line) for s in E._all(fr.fn.tree) if s.line < st.line and (s.k == "if" or s.k == "expr" and T[s.a] in ("require", "assert"))]          # if (_amt > fees) _amt = fees;
-        for c in [*st.conds, *near]:
+        tests = [s for s in E._all(fr.fn.tree) if s.k == "if" or s.k == "expr" and T[s.a] in ("require", "assert")]
+        near = [Cond(fr, *((s.a, s.z) if s.k == "if" else (s.a + 2, s.z - 1)), True, s.line) for s in tests if s.line < st.line]          # if (_amt > fees) _amt = fees;
+        if kind == "*":                                      # 넘친 곱은 작은 수라 잔액과 견줘도 통과한다: 곱하는 수의 위쪽을 막았는지 본다
+            seen = [(c.fr.f, c.a, c.z, c.want) for c in st.conds] + [(f, s.a, s.z, None) if s.k == "if" else (f, s.a + 2, s.z - 1, True) for s in tests]
+            if all(self._capped(T[a1:z1], seen) for a1, z1 in parts if E.chosen(fr, a1, z1)):
+                return
+        for c in [*st.conds, *near] if kind != "*" else ():
             t = c.fr.f.text(c.a, c.z)
             if y in t and (">" in t or "<" in t) and not (t.endswith(">=0") and "-" in t):          # 이미 견준 값이다 (잔액 - 값 >= 0 은 늘 참이라 견준 것이 아니다)
                 read = E.reads(c.fr, c.a, c.z) if kind == "-" and v and "[" in x else ()          # 전체 발행량에서 빼는 것은 그 사람의 잔액을 견준 것으로 충분하다
@@ -1366,14 +1373,33 @@ class Contracts:
                 return
         if E.guards(st.conds).get("who"):
             return
-        after = [s for s in E._all(fr.fn.tree) if s.line > st.line and (s.k == "if" or s.k == "expr" and T[s.a] in ("require", "assert"))]
         tgt = T[z - 1] if z > a else ""
-        if any(tgt in T[s.a:s.z] and any(o in T[s.a:s.z] for o in (">", "<", ">=", "<=", "/")) for s in after):
+        if any(tgt in T[s.a:s.z] and any(o in T[s.a:s.z] for o in (("/",) if kind == "*" else (">", "<", ">=", "<=", "/"))) for s in tests if s.line > st.line):
             return
         word = {"+": "더한", "-": "뺀", "*": "곱한"}[kind]
         strong = kind in "-*"
         self.add("overflow", fn, f, st.line, "P2", 8 if strong else 7, f"{word} 값이 넘치거나 0 아래로 내려가도 그대로 쓴다", [f"`{x[:40]} {kind} {y[:40]}` 를 견주지 않고 셈한다 — 이 판의 솔리디티는 넘쳐도 멈추지 않는다" if f.old else f"`unchecked` 안에서 `{x[:40]} {kind} {y[:40]}` 를 견주지 않고 셈한다",
                  "아주 큰 수를 넣으면 작은 수가 되고, 0 에서 빼면 아주 큰 수가 된다"], [("sink", "견주지 않은 셈", None, st.line)], ["`SafeMath` 나 0.8 이상을 쓰는가?", "이 값이 잔액 · 발행량 · 값에 쓰이는가?"], "값을 넘기는 수(2^256-1 근처)를 넣고 잔액을 본다.")
+
+    @staticmethod
+    def _capped(v: list, seen: list) -> bool:
+        """이 값의 위쪽이 막혀 있는가 (0 보다 큰지만 본 것은 막은 것이 아니다)"""
+        n = len(v)
+        for f, a, z, want in seen:
+            T = f.T
+            for i in range(a, z - n + 1):
+                if T[i:i + n] != v:
+                    continue
+                nxt, prv = T[i + n:min(i + n + 2, z)], T[max(a, i - 2):i]
+                if len(nxt) == 2 and nxt[0] in (">", "<", ">=", "<=") and nxt[1] not in _ZERO:
+                    under = nxt[0][0] == "<"
+                elif len(prv) == 2 and prv[1] in (">", "<", ">=", "<=") and prv[0] not in _ZERO:
+                    under = prv[1][0] == ">"
+                else:
+                    continue
+                if want is None or under == want:
+                    return True
+        return False
 
     def narrow(self, E: Eye, fn: Fn, st: Step, held: str) -> None:
         """큰 수를 작은 형으로 줄여 적는다: uint8(amount)"""

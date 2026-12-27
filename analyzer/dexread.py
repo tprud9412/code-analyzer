@@ -100,18 +100,6 @@ class Dex:
         self._str[i] = s
         return s
 
-    def find_text(self, s: str) -> int:
-        """글자의 번호. 글자표는 차례대로 놓여 있다 → 반씩 나눠 찾는다. 없으면 -1"""
-        lo, hi = 0, len(self._at)
-        key = [ord(c) for c in s]
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if [ord(c) for c in self.text(mid)] < key:
-                lo = mid + 1
-            else:
-                hi = mid
-        return lo if lo < len(self._at) and self.text(lo) == s else -1
-
     def _types(self, off: int) -> tuple:
         """적힌 자리의 종류 목록"""
         if not off:
@@ -149,20 +137,6 @@ class Dex:
     def desc(self, proto: int) -> str:
         ret, params = self.proto(proto)
         return "(" + "".join(params) + ")" + ret
-
-    def methods_named(self, cls: str, name: str) -> list[int]:
-        """부르는 쪽 표에서 클래스 · 이름이 맞는 메서드 번호들. 표는 클래스 번호 차례로 놓여 있다"""
-        want, out = self.find_text(name), []
-        if want < 0 or cls not in self.types:
-            return out
-        ci = self.types.index(cls)
-        for i in range(self.n_meth):
-            c, _, n = struct.unpack_from("<HHI", self.d, self.o_meth + 8 * i)
-            if c == ci and n == want:
-                out.append(i)
-            elif c > ci:
-                break
-        return out
 
     def classes(self):
         for i in range(self.n_cls):

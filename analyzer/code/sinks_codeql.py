@@ -9,8 +9,6 @@
 """
 from __future__ import annotations
 
-N_RULES = 383
-N_SANITIZERS = 5
 
 
 def register(rule, sanitizer):

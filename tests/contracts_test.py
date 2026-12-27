@@ -209,6 +209,39 @@ contract OldWallet {
     }
 }
 
+contract OldAirdrop {
+    mapping(address => uint) balances;
+    uint answer;
+
+    constructor() public { answer = uint(keccak256(abi.encodePacked(blockhash(block.number - 1), now))); }  //= random
+
+    function many(address[] to, uint value) public {
+        uint sum = to.length * value;  //= overflow
+        require(value > 0 && balances[msg.sender] >= sum);
+        balances[msg.sender] -= sum;
+        for (uint i = 0; i < to.length; i++) balances[to[i]] += value;
+    }
+}
+
+contract GoodAirdrop {
+    mapping(address => uint) balances;
+    bytes32 genesis;
+
+    constructor() public { genesis = blockhash(block.number - 1); }
+
+    function many(address[] to, uint value) public {
+        uint sum = to.length * value;
+        require(value > 0 && sum / value == to.length && balances[msg.sender] >= sum);
+        balances[msg.sender] -= sum;
+    }
+
+    function some(uint count) public payable {
+        require(count <= 20);
+        uint cost = count * 1 ether;
+        require(msg.value == cost);
+    }
+}
+
 library SafeMath {
     function sub(uint a, uint b) internal pure returns (uint) { require(b <= a); return a - b; }
     function add(uint a, uint b) internal pure returns (uint c) { c = a + b; require(c >= a); }

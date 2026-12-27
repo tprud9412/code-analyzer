@@ -675,7 +675,7 @@ def write_ai_export(g, cands: list[dict], blind: dict, out: Path) -> None:
     try:                                                  # 남용 검토용 기능 목록 (skills/feature_pack.py 가 읽는다). 실패해도 분석 결과는 남긴다
         from .features import feature_list
         from .logic import LogicAnalyzer
-        write_json(ai / "features.json", feature_list(LogicAnalyzer(g)))
+        write_json(ai / "features.json", feature_list(getattr(g, "_logic", None) or LogicAnalyzer(g)))          # 저장소를 다 읽는 일이라 후보를 만들 때 쓴 것을 다시 쓴다
     except Exception as e:  # noqa: BLE001
         print(f"[ai] 기능 목록을 만들지 못함: {type(e).__name__}: {e}")
     guide = (Path(__file__).resolve().parent.parent / "review" / "AI_GUIDE.md")

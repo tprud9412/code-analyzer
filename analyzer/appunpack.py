@@ -101,22 +101,6 @@ def obf_placed(rel_parts: tuple) -> bool:
     return len(top) <= 2 or _jadx_pkg(top) or top == "defpackage"
 
 
-def obfuscation_ratio(dest: Path) -> tuple[float, int]:
-    """남은 앱 소스 중 이름이 두 글자 이하인 클래스의 비율 → (비율, 파일 수)."""
-    src = dest / "sources"
-    if not src.is_dir():
-        return 0.0, 0
-    total = short = 0
-    for p in src.rglob("*.java"):
-        stem = p.stem
-        if stem in ("R", "BuildConfig"):
-            continue
-        total += 1
-        if len(stem.split("$")[-1]) <= 2:
-            short += 1
-    return (short / total if total else 0.0), total
-
-
 def _refs(text: str, known: set) -> set:
     """소스 글에서 알려진 클래스 전체 이름을 찾는다 (--no-imports 라 참조가 전부 전체 이름으로 적혀 있다)."""
     out = set()

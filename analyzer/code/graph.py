@@ -13,6 +13,7 @@ import posixpath
 import re
 import sys
 from collections import Counter, defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 from ..common import FAULTS, expand_dotted, fault, load_yaml_docs, parse_properties, pool as common_pool, read_source, read_text, spared, walk_files
@@ -46,7 +47,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "295"
+CACHE_VERSION = "296"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -3310,8 +3311,14 @@ class Graph:
 
     def _pp_keyvars(self, fn: dict, body: str) -> tuple[set, set]:
         """키 변수 (파라미터 / 객체 키 순회 변수 / 경로 분할 원소 / toKey 결과) 와 열거되는 소스 객체 이름"""
-        kv = set(fn.get("params") or [])
-        enum_src = set()
+        params = set(fn.get("params") or [])
+        kv, enum_src = self._keyvars_of(body, frozenset(p for p in params if re.search(r"(?i)path|keys|parts|segments", p)))
+        return params | kv, set(enum_src)
+
+    @classmethod
+    @lru_cache(maxsize=64)          # 한 줄로 압축한 묶음에서는 그 줄에 든 함수 수백 개가 모두 같은 글을 받는다
+    def _keyvars_of(cls, body: str, paths: frozenset) -> tuple[set, set]:
+        kv, enum_src = set(), set()
         for m in re.finditer(r"for\s*\(\s*(?:const|let|var)?\s*(\w+)\s+in\s+([\w$.]+)", body):
             kv.add(m.group(1))
             enum_src.add(m.group(2))
@@ -3324,11 +3331,11 @@ class Graph:
         # 여러 줄 선언 (let a = x,\n parts = key\n .replace(..)\n .split('.')) 도 잡도록 ; 까지 최대 300자
         # 정규식 (?:[^;=]|[=!]==?){0,300}?\.split\( 는 압축 JS 처럼 ; 와 = 가 드문 긴 문자열에서 역추적이 폭발했다
         # → split 호출 위치에서 뒤로 300자(문장 경계 ; 까지)만 보고 대입 변수를 찾는다 (선형)
-        arrs = self._assigned_before(body, re.compile(r"\.split\("), allow_eq=True) | \
-            self._assigned_before(body, re.compile(r"\b(?:castPath|toPath|stringToPath|getPathSegments|splitPath|parsePath|split\w*)\(")) | \
-            self._assigned_before(body, self._PP_TOKENIZE) | \
+        arrs = cls._assigned_before(body, re.compile(r"\.split\("), allow_eq=True) | \
+            cls._assigned_before(body, re.compile(r"\b(?:castPath|toPath|stringToPath|getPathSegments|splitPath|parsePath|split\w*)\(")) | \
+            cls._assigned_before(body, cls._PP_TOKENIZE) | \
             set(re.findall(r"\b(\w+)\s*=\s*(?:Object\.keys|Object\.getOwnPropertyNames|Reflect\.ownKeys|Object\.entries)\(", body)) | \
-            {p for p in (fn.get("params") or []) if re.search(r"(?i)path|keys|parts|segments", p)}
+            paths
         # 배열 변수마다 정규식 4개로 본문을 훑으면 (변수 수 × 본문) + 정규식 캐시(512개) 초과로 매번 재컴파일 →
         # 변수 이름을 한 정규식의 대안으로 묶어 본문을 4번만 훑는다 (같은 결과)
         names = sorted(a for a in arrs if a)
@@ -3338,7 +3345,7 @@ class Graph:
             kv |= set(re.findall(rf"for\s*\(\s*(?:const|let|var)\s+(\w+)\s+of\s+(?:{alt})\b", body))
             kv |= set(re.findall(rf"\b(?:{alt})\s*\.\s*(?:forEach|map|reduce)\(\s*(?:function\s*\w*\s*\(\s*)?\(?\s*(?:\w+\s*,\s*)?(\w+)", body))
             kv |= set(re.findall(rf"\b(\w+)\s*=\s*(?:{alt})\s*\.\s*(?:shift|pop)\(", body))
-            kv |= self._assigned_before(body, re.compile(rf"\b(?:{alt})\s*\.\s*(?:shift|pop)\("))
+            kv |= cls._assigned_before(body, re.compile(rf"\b(?:{alt})\s*\.\s*(?:shift|pop)\("))
         kv |= set(re.findall(r"\b(\w+)\s*=\s*(?:toKey|String|toString|\w+\.trim)\(", body))
         return kv, enum_src
 
@@ -3576,8 +3583,11 @@ class Graph:
     @classmethod
     def _ts_uncast(cls, s: str) -> str:
         """TS 형 단언 괄호 제거: '(target as any)[key]' → 'target[key]' (괄호 안에 괄호가 없는 구간만, 한 번 훑기 = 선형)"""
-        if " as " not in s:
-            return s
+        return cls._uncast(s) if " as " in s else s
+
+    @classmethod
+    @lru_cache(maxsize=64)          # _keyvars_of 와 같은 까닭
+    def _uncast(cls, s: str) -> str:
         out, last, opn = [], 0, -1
         for i, ch in enumerate(s):
             if ch == "(":
@@ -4042,9 +4052,8 @@ class Graph:
             calls = self._calls_by_caller.get(fid, [])
             if any(self._PIW_OWNFN.search(c.get("name") or "") for c in calls):
                 continue
-            helpers = {self.funcs[f]["name"]: f for f in self.funcs
-                       if self.funcs[f].get("file") == fn["file"] and self.funcs[f].get("repo") == fn["repo"]}
-            if any(self._PID_OWN.search(self._fn_src(self.funcs[helpers[c["name"]]]) or "")
+            helpers = {f["name"]: f for f in self.funcs_in_file(fn["repo"], fn["file"])}
+            if any(self._PID_OWN.search(self._fn_src(helpers[c["name"]]) or "")
                    for c in calls if c.get("name") in helpers):
                 continue
             # 외부에서 받은 경로 문자열을 분할한 변수 (파라미터에서 온 것만)
@@ -4187,6 +4196,7 @@ class Graph:
             if not wkeys:
                 continue
             uncast: dict = {}                              # 파일 안 함수 본문 (압축된 묶음 파일은 함수가 수천 개라 매번 만들면 끝나지 않는다)
+            lasts = None                                   # 마지막 조각을 꺼내는 줄 [(왼쪽, 오른쪽)]: 같은 까닭으로 파일마다 한 번만 모은다
             def _b3(f3):
                 if f3 not in uncast:
                     uncast[f3] = self._ts_uncast(self._fn_src(self.funcs[f3]) or "")
@@ -4225,25 +4235,19 @@ class Graph:
                     # 그 변수에서 꺼낸 값이 쓰기 키인가 (V[i] / V.pop() / V.shift() / for (x of V))
                     # 분할 결과에서 '마지막 세그먼트' 를 꺼낸 변수를 모은다 (중첩 설정 관용구)
                     lastvars = set()
-                    for f3 in fids:
-                        b3 = _b3(f3)
-                        for l3 in b3.split("\n"):
-                            if "=" not in l3:
-                                continue
-                            lhs, _, rhs = l3.partition("=")
-                            if not any(v3 and v3 in rhs for v3 in held):
-                                continue
-                            flat = rhs.replace(" ", "")
-                            if not (".pop()" in flat or ".shift()" in flat or ".at(-1)" in flat
-                                    or "length-1]" in flat):
-                                continue
-                            tok = lhs.strip()
-                            for kw in ("const", "let", "var"):
-                                if tok.startswith(kw + " "):
-                                    tok = tok[len(kw):].strip()
-                            tok = tok.split(":")[0].strip()
-                            if tok and tok.isidentifier():
-                                lastvars.add(tok)
+                    if lasts is None:
+                        cut = (l3.partition("=") for f3 in fids for l3 in _b3(f3).split("\n"))
+                        lasts = [(lhs, rhs) for lhs, _, rhs in cut if any(w in rhs.replace(" ", "") for w in (".pop()", ".shift()", ".at(-1)", "length-1]"))]
+                    for lhs, rhs in lasts:
+                        if not any(v3 and v3 in rhs for v3 in held):
+                            continue
+                        tok = lhs.strip()
+                        for kw in ("const", "let", "var"):
+                            if tok.startswith(kw + " "):
+                                tok = tok[len(kw):].strip()
+                        tok = tok.split(":")[0].strip()
+                        if tok and tok.isidentifier():
+                            lastvars.add(tok)
                     if not (lastvars & wkeys):
                         break                              # 마지막 세그먼트가 쓰기 키로 쓰이지 않는다
                     line = (fn.get("line") or 1) + bi

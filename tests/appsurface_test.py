@@ -124,8 +124,6 @@ def main():
         kept, moved = U.split_obfuscated_libraries(o, {"com.x.app.Main"})
         assert (kept, moved) == (2, 25), (kept, moved)
         assert (o / "sources/c/b/a/x.java").exists() and (o / "sources/c/b/d/y.java").exists() and (o / "vendor/java/_obf/b/k/l0.java").exists()
-        ratio, total = U.obfuscation_ratio(o)
-        assert total == 3 and ratio > 0.6, (ratio, total)
 
         # iOS
         app = d / "i/Payload/X.app"

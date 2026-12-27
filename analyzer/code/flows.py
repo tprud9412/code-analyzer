@@ -70,7 +70,6 @@ WRITEISH = frozenset(("save", "update", "create", "insert", "delete", "remove", 
 SENS_NAME = frozenset(("reset", "password", "login", "signin", "callback", "authorize", "authenticate", "2fa", "mfa", "twofactor", "totp", "otp", "passkey",
                        "webauthn", "register", "signup", "oauth", "oidc", "saml", "payment", "order", "checkout", "stepup", "recovery", "elevate"))
 
-REQ_HINT = ("req", "request", "ctx", "context", "headers", "header", "input", "event", "c", "r", "$request", "http", "exchange")
 OUT_HINT = ("res.", "resp", "response", "reply", "w.header", "setheader", "set_header", "addheader", "add_header", "header.set", "headers.set", "header().set",
             "header.add", "headers.append", "headers.add", ".del(", "defaultheaders", "withheader", "extraheaders", "curlopt", "new headers", "header(\"location",
             "header('location", "headers.delete", "allowheaders", "allowedheaders", "allow_headers", "exposeheaders", "exposedheaders")

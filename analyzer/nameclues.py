@@ -10,7 +10,7 @@ R8 은 클래스 · 메서드 · 필드의 이름을 a, b, c 로 바꾸지만 �
 함께 묶인 공개 라이브러리(AndroidX · Kotlin · OkHttp …)의 이름은 사전과 견줘 찾는다 (libnames).
 같은 메서드를 물려받아 고쳐 쓴 것들은 이름도 같다: 구현에서 찾은 이름을 인터페이스와 다른 구현에도 붙인다.
 
-보호 솔루션이 암호로 바꿔 둔 글자는 풀지 않는다. 그런 글자는 단서로 쓰지 못한다.
+보호 솔루션이 암호로 바꿔 둔 글자는 단서로 쓰지 못한다 (dxshield.py 가 먼저 풀어 준 것은 쓴다).
 
   solve(앱 파일) → Names          classes · methods · fields: 지금 이름 → (원래 이름, 근거)
   Names.write(쓸 곳)              jadx 가 읽는 Tiny v2 이름표
@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import dexread, ktmeta, libnames
-from .dexread import NATIVE, STATIC, SYNTHETIC
+from .dexread import STATIC, SYNTHETIC
 
 PRIVATE, BRIDGE, ENUM = 0x2, 0x40, 0x4000
 SYN = "R8$$SyntheticClass"                                     # R8 이 스스로 만든 클래스: 원래 이름이 없다

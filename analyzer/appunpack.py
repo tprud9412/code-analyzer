@@ -2,8 +2,8 @@
 
   Android  jadx 로 dex → Java, 리소스(AndroidManifest.xml 포함)를 글로 복원한다. 네이티브 라이브러리(lib/*.so)와
            assets(웹뷰 페이지, React Native·Cordova 번들)는 그대로 둔다 → 기존 Java/JS 규칙·매니페스트 규칙·바이너리 점검이 본다.
-  iOS      압축을 풀고, 바이너리 plist 를 XML 로 바꾸고, 실행 파일의 코드 서명에서 entitlements 를 꺼낸다.
-           실행 파일 자체는 디컴파일하지 않는다(기계어). App Store 에서 받은 그대로면 암호화돼 있어 문자열도 읽을 수 없다 → 그 사실을 알린다.
+  iOS      압축을 풀고, 바이너리 plist 를 XML 로 바꾸고, 실행 파일의 코드 서명에서 entitlements 를 꺼내고, 기계어를 Swift 꼴의 코드로 되짚는다(iosapp).
+           App Store 에서 받은 그대로면 암호화돼 있어 읽을 수 없다 → 그 사실을 알린다.
 
 앱 안의 것은 아무것도 실행하지 않는다. 압축 안의 경로는 대상 폴더 밖으로 나가지 못하게 확인한다.
 jadx 는 외부 도구다: 환경변수 JADX, PATH, ~/.code-analyzer/tools/jadx 순서로 찾고, 없으면 `fetch_jadx()` 로 받는다(요청했을 때만).
@@ -21,7 +21,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import appnames
+from . import appnames, dxshield, iosapp
 
 TOOLS = Path.home() / ".code-analyzer" / "tools"
 JADX_RELEASE_API = "https://api.github.com/repos/skylot/jadx/releases/latest"
@@ -275,7 +275,7 @@ def detect_packer(apk: Path) -> list[str]:
 def split_third_party(dest: Path, package: str) -> dict[str, int]:
     """이름이 그대로 남은 패키지 중 앱의 것이 아닌 것(목록에 없는 SDK·보안 모듈·차트 라이브러리 …)을 vendor/java/ 로 옮긴다. → {패키지 뿌리: 파일 수}
     패키지 뿌리(앞 두 마디, 예: com.scichart)마다:
-      - 앱 패키지와 이름 마디를 같이 쓰면 앱의 것 (com.btckorea.bithumb ↔ com.bithumb.chart)
+      - 앱 패키지와 이름 마디를 같이 쓰면 앱의 것 (com.corp.shop ↔ com.shop.chart)
       - 앱의 것을 참조하는 파일이 하나라도 있으면 앱의 것 (라이브러리는 앱을 모른다. 합쳐진 R 은 근거에서 뺀다)
       - 둘 다 아니면 제3자 코드
     옮긴 것은 결과 요약에 이름과 수를 적는다 — 잘못 옮겨졌으면 거기서 보인다."""
@@ -720,6 +720,11 @@ def dex_obfuscation(classes) -> tuple[float, int]:
     return (short / total if total else 0.0), total
 
 
+def dex_name(c: str) -> str:
+    """매니페스트에 적힌 이름 → dex 에 적힌 이름과 견줄 이름. jadx 는 짧은 패키지 이름 앞에 pNNN 을 붙이고(ui → p054ui) 매니페스트도 그렇게 고쳐 적는다"""
+    return ".".join(strip_jadx(s) for s in c.replace("$", ".").split("."))
+
+
 def lost_classes(dest: Path, where: dict) -> list[str]:
     """매니페스트에 적힌 클래스 중 dex 에는 있는데 복원된 소스가 없는 것 — 복원이 다 됐는지 보는 확실한 기준.
     (jadx 의 진행 줄은 가끔씩만 찍혀서 다 끝난 작은 앱도 93% 에서 멈춘 것처럼 보인다)"""
@@ -727,8 +732,8 @@ def lost_classes(dest: Path, where: dict) -> list[str]:
     man = dest / "resources" / "AndroidManifest.xml"
     parsed = appsurface.parse_manifest(man.read_text(encoding="utf-8", errors="replace")) if man.exists() else {}
     wanted = {c.get("target") or c["name"] for c in parsed.get("components", [])} | {parsed.get("application", {}).get("name", "")}
-    idx = appsurface.source_index(dest)
-    return sorted(c for c in wanted if c and c in where and c not in idx)
+    idx, known = appsurface.source_index(dest), {c.replace("$", ".") for c in where}
+    return sorted(c for c in wanted if c and dex_name(c) in known and c not in idx and not any(c.rsplit(".", k)[0] in idx for k in (1, 2)))      # 안에 든 클래스는 바깥 클래스의 파일에 있다
 
 
 def scrambled_methods(dest: Path) -> dict:
@@ -757,8 +762,9 @@ def absent_classes(dest: Path, where: dict) -> list[str]:
     from . import appsurface
     man = dest / "resources" / "AndroidManifest.xml"
     parsed = appsurface.parse_manifest(man.read_text(encoding="utf-8", errors="replace")) if man.exists() else {}
-    wanted = {c.get("target") or c["name"] for c in parsed.get("components", []) if c.get("enabled", True)} |         {parsed.get("application", {}).get("name", "")}
-    return sorted(c for c in wanted if c and c not in where) if where else []
+    wanted = {c.get("target") or c["name"] for c in parsed.get("components", []) if c.get("enabled", True)} | {parsed.get("application", {}).get("name", "")}
+    known = {c.replace("$", ".") for c in where}
+    return sorted(c for c in wanted if c and dex_name(c) not in known) if where else []
 
 
 def recover_missing(apk: Path, dest: Path, jadx: str, workers: int, deobf: bool, names: Path | None, where: dict, log=print, table: Path | None = None) -> int:
@@ -846,8 +852,25 @@ def clue_table(apk: Path, dest: Path, log=print) -> tuple[Path | None, dict, dic
     return out, {**sure, "near": near, "by": got}, {c: names.now(c) for c in names.classes}
 
 
+def unshield(apk: Path, dest: Path, log=print) -> tuple[Path, dict]:
+    """보호 솔루션을 벗길 줄 아는 앱이면 벗긴 작업용 파일로 바꿔 준다 → (디컴파일할 파일, 요약)"""
+    to = dest / "_plain.apk"
+    try:
+        got = dxshield.restore(apk, to)
+    except Exception as e:                                    # 판이 다르거나 파일이 어긋나도 앱은 보이는 대로 푼다
+        got = {"why": f"{type(e).__name__}: {e}"}
+        to.unlink(missing_ok=True)
+        log(f"[app]   보호 솔루션 DxShield 를 벗기지 못했습니다 ({got['why']})")
+    if got and "why" not in got:
+        log(f"[app]   보호 솔루션 DxShield {got['version']} 을 벗겼습니다: 글자·숫자 {got['texts']:,}곳, 숨긴 클래스 {got['classes']:,}개")
+        return to, got
+    return apk, got or {}
+
+
 def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given: Path | None = None) -> dict:
     dest.mkdir(parents=True, exist_ok=True)
+    original, given = apk, given or appnames.find(apk)
+    apk, shield = unshield(apk, dest, log)
     extra, odd, hidden = hidden_dex(apk, dest / "_hidden")
     if hidden:
         log(f"[app]   classes*.dex 밖에 넣어 둔 dex {len(hidden)}개를 함께 풉니다 (실행 중에 따로 불러오는 코드): {', '.join(hidden[:4])}")
@@ -915,9 +938,12 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
         info["obf_library_files"] = moved
         info["library_files"] += moved
         info["java_files"] -= moved
-    info["packers"] = detect_packer(apk)
+    info["packers"] = detect_packer(original)
+    if shield:
+        info["shield"] = shield
+        (dest / "_plain.apk").unlink(missing_ok=True)
     from .appchecks import signing
-    info["signing"] = signing(apk)
+    info["signing"] = signing(original)
     info["hidden_dex"] = len(hidden)
     info["encrypted_dex"] = odd
     shutil.rmtree(dest / "_hidden", ignore_errors=True)
@@ -958,7 +984,8 @@ def unpack_bundle(path: Path, dest: Path, jadx: str, workers: int, log=print, gi
         raise UnpackError("묶음 안에서 풀 수 있는 apk 를 찾지 못했습니다")
     main = max(infos, key=lambda i: i.get("dex_classes", 0))      # 코드가 든 조각의 정보(난독화·빠진 클래스 등)를 요약에 그대로 쓴다
     if main.get("absent_classes"):                                 # 다른 조각(기능 모듈)의 dex 에 있는 것은 빠진 것이 아니다
-        main["absent_classes"] = [c for c in main["absent_classes"] if c not in all_classes]
+        known = {c.replace("$", ".") for c in all_classes}
+        main["absent_classes"] = [c for c in main["absent_classes"] if dex_name(c) not in known]
     out = {k: v for k, v in main.items() if k not in ("apk", "kind")}
     out.update({"kind": "bundle", "parts": infos, "package": next((i.get("package") for i in infos if i.get("package")), ""),
                 "java_files": sum(i.get("java_files", 0) for i in infos),
@@ -1041,7 +1068,7 @@ def plist_to_xml(p: Path) -> bool:
         return False
 
 
-def unpack_ipa(ipa: Path, dest: Path, log=print) -> dict:
+def unpack_ipa(ipa: Path, dest: Path, workers: int = 4, log=print, names: Path | None = None) -> dict:
     with zipfile.ZipFile(ipa) as z:
         safe_extract(z, dest)
     apps = sorted((dest / "Payload").glob("*.app")) if (dest / "Payload").exists() else []
@@ -1070,6 +1097,10 @@ def unpack_ipa(ipa: Path, dest: Path, log=print) -> dict:
         if ent:
             (app / "entitlements.plist").write_bytes(ent)       # 이름이 .plist 라 기존 plist 규칙이 본다
             info["entitlements"] = True
+        try:
+            info["code"] = iosapp.restore(app, dest, exe_name, names or ipa, workers, log)
+        except Exception as e:                                  # 코드를 되짚지 못해도 나머지는 본다
+            info["code"] = {"why": f"{type(e).__name__}: {e}"}
     if (app / "main.jsbundle").exists():
         head = (app / "main.jsbundle").read_bytes()[:4]
         info["frameworks"].append("React Native" + (" (Hermes 바이트코드 — JS 로 읽을 수 없음)" if head == b"\xc6\x1f\xbc\x03" else ""))
@@ -1093,7 +1124,7 @@ def safe_name(path: Path) -> str:
 
 def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, log=print, names: Path | None = None) -> tuple[Path, dict]:
     """앱 파일 하나를 root/<이름>/ 아래에 푼다 → (푼 폴더, 요약). 이미 있으면 지우고 다시 푼다.
-    names: 앱을 만든 쪽이 가진 이름 대응표(mapping.txt). 주지 않아도 앱 옆에 있거나 AAB 안에 있으면 쓴다."""
+    names: 앱을 만든 쪽이 가진 이름 대응표(안드로이드는 mapping.txt, iOS 는 dSYM). 주지 않아도 앱 옆에 있거나 AAB 안에 있으면 쓴다."""
     path = Path(path)
     if not path.is_file():
         raise UnpackError(f"파일이 없습니다: {path}")
@@ -1105,7 +1136,7 @@ def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, lo
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     if kind == "ipa":
-        info = unpack_ipa(path, dest, log)
+        info = unpack_ipa(path, dest, workers, log, names)
     else:
         jadx = find_jadx()
         if not jadx and get_tools:
@@ -1153,7 +1184,13 @@ def describe(info: dict) -> list[str]:
                        f"필드 {nc['fields']:,}개" + (f" (그 가운데 사전으로 찾은 것: 클래스 {libs[0]:,} · 메서드 {libs[1]:,} · 필드 {libs[2]:,})" if any(libs) else "") + (f". 한 파일에 여럿이라 어느 것인지 모르는 클래스 {nc['near']:,}개는 파일 이름에 지금 이름을 붙여 두었습니다(Wallet_r 꼴)" if nc.get("near") else ""))
         if info.get("deobfuscated") and not (nm and not nm.get("why")):
             out.append(("  나머지 이름은" if nc else "  원래 이름은") + " 앱 안에 없습니다. 앱을 만든 쪽의 mapping.txt 를 앱 파일 옆에 두고 다시 돌리면 모두 원래 이름으로 풀립니다")
-        for pk in info.get("packers") or []:
+        sh = info.get("shield") or {}
+        if sh.get("why"):
+            out.append(f"  ⚠ 보호 솔루션 DxShield 를 벗기지 못했습니다({sh['why']}) — 풀 줄 아는 판(6.9.10)과 다릅니다. 암호로 바뀐 글자는 com.xshield.dc.…(번호) 로 남습니다")
+        elif sh:
+            out.append(f"  보호 솔루션 DxShield {sh['version']} 을 벗겼습니다: 암호로 바뀌어 있던 글자·숫자 {sh['texts']:,}곳을 원래 값으로 되돌리고, 숨겨 둔 클래스 {sh['classes']:,}개를 되찾았습니다"
+                       + (f" (되돌리지 못한 곳 {sh['left']:,})" if sh.get("left") else ""))
+        for pk in [x for x in info.get("packers") or [] if not (sh.get("texts") and x.startswith("DxShield"))]:
             out.append(f"  패커/보호 솔루션 흔적: {pk} — dex 가 암호화돼 있으면 보이는 코드는 껍데기뿐입니다(실행 중 메모리에서 꺼낸 dex 가 필요)")
         ab = info.get("absent_classes") or []
         if ab:
@@ -1182,9 +1219,18 @@ def describe(info: dict) -> list[str]:
     elif k == "ipa":
         out.append(f"iOS {info.get('package') or info.get('app') or ''} {info.get('version') or ''} — plist {info.get('plists_converted', 0)}개 변환")
         enc = info.get("encrypted")
-        if enc:
-            out.append("  실행 파일이 암호화돼 있습니다(App Store 원본) — 바이너리 문자열·심볼은 읽을 수 없습니다. 복호화된 ipa 가 필요합니다")
-        out.append("  iOS 실행 파일(기계어)은 디컴파일하지 않습니다 — Info.plist·entitlements·내장 파일·웹 번들·바이너리 보호 기법만 봅니다")
+        co = info.get("code") or {}
+        if enc or co.get("locked"):
+            out.append("  ⚠ 실행 파일이 암호화돼 있습니다(App Store 원본). 푸는 열쇠가 기기 안에 있어 코드와 문자열을 읽을 수 없습니다 — 앱을 만든 쪽이 빌드한 ipa 를 받아 넣으세요")
+        if co.get("functions"):
+            out.append(f"  실행 파일의 기계어를 Swift 꼴의 코드로 되짚었습니다: 함수 {co['functions']:,}개 → 앱 코드 파일 {co['files']:,}개(sources/). 공개 라이브러리 파일 {co['library_files']:,}개는 vendor/ 로 옮겨 분석에서 뺌. "
+                       "원본 소스가 아니며 지역 변수 이름은 새로 지은 것입니다" + (f". 되짚지 못한 함수 {co['failed']:,}개" if co.get("failed") else ""))
+            out.append("  앱 옆에 있는 dSYM 으로 함수의 원래 이름을 되찾았습니다" if co.get("dsym") else
+                       f"  이름이 남아 있는 함수는 {co['named']:,}개입니다. 나머지는 빌드할 때 이름이 지워져 sub_주소 로 적었습니다. 앱을 만든 쪽의 dSYM 을 앱 파일 옆에 두고 다시 돌리면 원래 이름이 나옵니다")
+            if co.get("libraries"):
+                out.append(f"  공개 라이브러리 프레임워크는 읽지 않았습니다: {', '.join(co['libraries'][:12])}" + (" …" if len(co["libraries"]) > 12 else ""))
+        elif not enc and not co.get("locked"):
+            out.append(f"  ⚠ 실행 파일의 기계어를 되짚지 못했습니다({co.get('why') or 'arm64 코드가 없음'}) — Info.plist · entitlements · 내장 파일 · 웹 번들 · 바이너리 보호 기법만 봅니다")
     for f in info.get("frameworks") or []:
         out.append(f"  프레임워크: {f}")
     out += info.get("surface") or []

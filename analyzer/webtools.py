@@ -26,7 +26,7 @@ from . import fetch, net
 HOME = Path(__file__).resolve().parent.parent
 CLI, SKILLS = HOME / "cli.py", HOME / "skills"
 APP_EXT = (".apk", ".xapk", ".apks", ".aab", ".ipa")
-FILE_EXT = {"app": APP_EXT, "yml": (".yml", ".yaml"), "pem": (".pem", ".crt", ".cer"), "txt": (".txt", ".map")}
+FILE_EXT = {"app": APP_EXT, "yml": (".yml", ".yaml"), "pem": (".pem", ".crt", ".cer"), "txt": (".txt", ".map", ".zip")}
 FEATURE_KINDS = ("guess", "send", "once", "step", "trust")
 LABEL = {"app": "앱 분석", "fetch": "GitLab 받기", "all": "GitLab 받아서 분석", "inventory": "레포 목록", "gateway": "라우트 목록", "diff": "회차 비교",
          "review_pack": "AI 검토 팩", "feature_pack": "남용·업무 흐름 자료", "find_validators": "검증 함수 찾기", "find_sinks": "위험 동작 자리 찾기",
@@ -129,7 +129,7 @@ def build(st, kind: str, b: dict) -> dict:
         if not files:
             raise ValueError("앱 파일을 고르세요")
         names = str(b.get("names") or "").strip().strip('"')
-        if names and not Path(names).expanduser().is_file():
+        if names and not Path(names).expanduser().exists():
             raise ValueError(f"이름 대응표 파일이 없습니다: {names}")
         only_unpack = bool(b.get("unpack_only"))
         rid = new_id(runs, "app", b.get("name") or files[0].stem)

@@ -41,8 +41,15 @@ def main():
         assert info["package"] == "com.x" and info["encrypted"] is False and info["entitlements"]
         assert b"get-task-allow" in (dest / "Payload/X.app/entitlements.plist").read_bytes()
         assert A.macho_encrypted(macho(1)) is True and A.macho_encrypted(b"hello") is None
-        assert any("디컴파일하지 않습니다" in l for l in A.describe(info))
+        assert any("되짚지 못했습니다" in l for l in A.describe(info))          # 기계어가 들어 있지 않은 껍데기 파일
         assert any("암호화" in l for l in A.describe({"kind": "ipa", "encrypted": True}))
+        # 매니페스트의 클래스가 dex 에 있는가: jadx 가 짧은 패키지 이름 앞에 붙인 pNNN 과 안에 든 클래스를 같은 것으로 본다
+        (d / "m/resources").mkdir(parents=True); (d / "m/sources/com/x/p054ui").mkdir(parents=True)
+        (d / "m/sources/com/x/p054ui/Main.java").write_text("class Main {}")
+        (d / "m/resources/AndroidManifest.xml").write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.x"><application>' + "".join(
+            f'<activity android:name="com.x.{n}"/>' for n in ("p054ui.Main", "p054ui.Main.Inner", "p054ui.Lost", "Gone")) + "</application></manifest>")
+        where = dict.fromkeys(("com.x.ui.Main", "com.x.ui.Main$Inner", "com.x.ui.Lost"), "classes.dex")
+        assert A.absent_classes(d / "m", where) == ["com.x.Gone"] and A.lost_classes(d / "m", where) == ["com.x.p054ui.Lost"]
         # 라이브러리 패키지 분리: 앱 패키지가 그 아래면 옮기지 않는다
         for pkg, f in (("com/android/bank", "Login.java"), ("com/google/gson", "Gson.java"), ("android/support/v4", "A.java"), ("kr/co/shop", "Main.java")):
             p = d / "j" / "sources" / pkg; p.mkdir(parents=True); (p / f).write_text("class X {}")

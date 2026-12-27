@@ -958,7 +958,8 @@ class Checks:
                 return self._null(x, same, deep)
             if kind == "bool" or kind == "num" and val in (0, 1) and fname in ("preg_match", "strcmp", "strcasecmp", "strncmp", "match", "count"):
                 if fname in ("strcmp", "strcasecmp"):
-                    return self._same(*self.run._parts(c)[2][:2], want == (sign == "=="), n) if val == 0 else {}
+                    two = self.run._parts(c)[2][:2]
+                    return self._same(*two, want == (sign == "=="), n) if val == 0 and len(two) == 2 else {}
                 return self.tells(x, bool(val) == same, deep + 1)
             who = self.name(x) if same else ""
             return {who: [{"kind": "one"}]} if who else {}

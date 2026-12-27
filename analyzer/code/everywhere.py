@@ -57,7 +57,7 @@ class Everywhere:
             return
         for f in fns if mode else ():
             ps.modes[f["id"]] = mode
-        one = {"ev": _ev("app-gate", f"{said}", file, line, repo, code[:160]), "fns": fns, "fws": fws, "idle": None, "sure": False, "trail": None, "inc": None, "exc": (), "rx": None, "when": None, "root": None, "group": "", **more}
+        one = {"ev": {**_ev("app-gate", f"{said}", file, line, repo, code[:160]), "by": [f["id"] for f in fns[:4]]}, "fns": fns, "fws": fws, "idle": None, "sure": False, "trail": None, "inc": None, "exc": (), "rx": None, "when": None, "root": None, "group": "", **more}
         self.any[repo].append(one)
         n = name or fns[0].get("cls") or fns[0]["name"]
         one["sure"] = any(off.guarding(f) for f in fns)

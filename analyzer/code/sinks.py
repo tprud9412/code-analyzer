@@ -712,6 +712,8 @@ rule("php-xor-crypto", "CONFIG", "low", "php", ["base64_encode", "base64_decode"
 rule("js-nosql-operator", "NOSQLI", "high", "js", ["find", "findOne", "update", "updateOne", "updateMany", "deleteOne", "deleteMany",
                                                     "remove", "count", "countDocuments", "findOneAndUpdate", "findOneAndDelete", "replaceOne"],
      args=[0], ctx=r"\{\s*[\w$'\"]+\s*:\s*(req|request|ctx\.request)\.(body|query|params)\.[\w$]+\s*[,}]", require_source=True)
+# Prisma: 연산자가 기호 없는 보통 낱말이다 { token: { not: "" } }. where 칸에 그대로 놓인 값만 남기는 일은 graph 가 한다 (libs.direct)
+rule("js-prisma-operator", "NOSQLI", "high", "js", ["findFirst", "findFirstOrThrow", "findMany", "updateMany", "deleteMany"], args=[0], ctx=r"\bwhere\b", require_source=True)
 # ============================================================ vm 샌드박스: 상수 코드가 컨텍스트의 외부 데이터를 eval
 rule("js-template-autoescape-off", "CONFIG", "medium", "js", ["setDefaults", "configure", "compile", "Environment", "renderFile",
                                                                 "compileFile", "registerHelper"],
@@ -1132,7 +1134,8 @@ rule("java-weak-keysize", "CONFIG", "medium", "java", ["initialize"], recv=r"(?i
 rule("java-hardcoded-key", "CONFIG", "medium", "java", ["SecretKeySpec", "PBEKeySpec", "DESKeySpec", "DESedeKeySpec"], recv="new", kind="new", ctx=r"\(\s*\"[^\"]+\"\.getBytes|\(\s*new\s+byte\[\]\s*\{|\"[^\"]+\"\.toCharArray\(\)", always=True)
 
 def sanitizer(id, fam, names, cats, recv=None, text=None):
-    SANITIZERS.append({"id": id, "fam": fam, "names": set(names), "cats": {*cats, *(["GOTO"] if "REDIRECT" in cats else [])}, "recv": recv, "text": text})          # GOTO: 이동할 주소의 앞부분만 보는 REDIRECT (trace._READ_AS)
+    more = ["GOTO"] * ("REDIRECT" in cats) + ["NOQL"] * ({"SQLI", "NOSQLI"} <= set(cats))          # GOTO: 이동할 주소의 앞부분만 보는 REDIRECT · NOQL: 조건을 객체가 아니라 글로 적는 NOSQLI (trace._READ_AS)
+    SANITIZERS.append({"id": id, "fam": fam, "names": set(names), "cats": {*cats, *more}, "recv": recv, "text": text})
 
 
 # JS sanitizer 추가 (CodeQL UriEncodingSanitizer / JsonStringifySanitizer / SerializeJavascriptSanitizer / RegExpSanitizationCall / mongo-sanitize)
@@ -1209,7 +1212,8 @@ sanitizer("js-shell", "js", ["quote"], {"CMDI"}, recv=r"(?i)shell|shellQuote|^$"
 sanitizer("js-basename", "js", ["basename"], {"PATH", "LFI"}, recv=r"^(path|)$")
 sanitizer("js-dotdot-strip", "js", ["replace", "replaceAll"], {"PATH", "LFI"},
           text=r"normalize\([^)]*\)\s*\.\s*replace(All)?\(\s*/[^/]*\\.\\.")
-sanitizer("js-nosql-string", "js", ["toString", "String"], {"NOSQLI"})
+sanitizer("js-nosql-string", "js", ["toString", "String", "trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase", "normalize", "replace", "replaceAll", "substring", "substr",
+                                    "padStart", "padEnd", "charAt", "toFixed", "digest", "encodeURIComponent", "decodeURIComponent", "ObjectId", "ObjectID", "createFromHexString", "toISOString", "getTime"], {"NOSQLI"})          # 글이 아닌 것에 부르면 예외가 난다
 sanitizer("js-nest-pipe", "js", ["ParseIntPipe", "ParseFloatPipe", "ParseBoolPipe", "ParseUUIDPipe", "ParseEnumPipe"],
           NUMERIC)
 
@@ -1340,6 +1344,8 @@ def own_job(text: str) -> str:
 def auth_like(name: str) -> bool:
     """이름(또는 이름이 든 글)이 로그인·권한을 확인하는 것으로 보이는가"""
     n = name or ""
+    if "-" in n and n.replace("-", "a").isalnum() and not _hits(n):          # is-logged-in · check-session
+        n = n.replace("-", "_")
     if not n or n.lower() == "authorization" or public_like(n) or not _hits(n):
         return False
     return _hits(own_job(n))
@@ -1757,7 +1763,7 @@ def _mod_names(mod: str | None) -> tuple:
     return (mod, mod.rsplit(".", 1)[-1]) if mod else ()
 
 
-_WIDE = NUMERIC | {"GOTO"}
+_WIDE = NUMERIC | {"GOTO", "NOQL"}
 
 
 def is_sanitizer(call: dict, lang: str, cat: str) -> dict | None:
@@ -1839,6 +1845,8 @@ rule("go-syscall-exec", "CMDI", "critical", "go", ["Exec", "StartProcess", "Fork
 rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll", "Rename",
                                        "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate", "Lstat", "Stat"],
      recv=r"^(os|ioutil)$", args=[0], require_source=True)
+rule("go-reflect-method", "REFLECT", "medium", "go", ["MethodByName"], args=[0], require_source=True)
+rule("go-plugin-open", "REFLECT", "high", "go", ["Open"], recv=r"^plugin$", args=[0], require_source=True)
 rule("go-glob", "PATH", "medium", "go", ["Glob", "FilepathGlob"], recv=r"^(filepath|zglob|doublestar)$", args=[0], require_source=True)
 rule("go-servefile", "PATH", "high", "go", ["ServeFile"], recv=r"^http$", args=[2])
 rule("go-gin-file", "PATH", "high", "go", ["File", "FileAttachment", "Attachment", "Inline", "SendFile", "Download"],
@@ -1905,6 +1913,9 @@ rule("cs-httpclient", "SSRF", "high", "csharp", ["GetAsync", "GetStringAsync", "
                                                  "DownloadData", "DownloadFile", "OpenRead"],
      recv=r"(?i)client|http|web", args=[0])
 rule("cs-webrequest", "SSRF", "high", "csharp", ["Create", "CreateHttp"], recv=r"^(Http)?WebRequest$", args=[0])
+rule("cs-reflect-type", "REFLECT", "high", "csharp", ["GetType"], recv=r"(?i)^(system\.)?type$|assembly$", args=[0], require_source=True)          # 받은 이름의 타입을 찾아 만든다. obj.GetType() 은 인자가 없다
+rule("cs-assembly-load", "REFLECT", "high", "csharp", ["Load", "LoadFrom", "LoadFile", "UnsafeLoadFrom", "LoadFromAssemblyPath", "LoadFromAssemblyName"], recv=r"(?i)^(system\.reflection\.)?assembly$|loadcontext", args=[0], require_source=True)
+rule("cs-reflect-method", "REFLECT", "medium", "csharp", ["GetMethod", "GetRuntimeMethod", "InvokeMember"], args=[0], require_source=True)
 rule("cs-redirect", "REDIRECT", "medium", "csharp", ["Redirect", "RedirectPermanent", "RedirectPreserveMethod"], recv=r"^(|Response)$",
      args=[0])
 rule("cs-html-raw", "XSS", "high", "csharp", ["Raw"], recv=r"^(Html|@Html|IHtmlHelper)$", args=[0])

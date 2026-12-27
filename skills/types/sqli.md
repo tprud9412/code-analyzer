@@ -31,8 +31,8 @@
 - **사례**: OpenMeter CVE-2026-8462 (`sqlbuilder.Escape` 를 거친 값이 `JSON_VALUE` 경로 문자열 안에).
 
 ## sqli.nosql-operator — 값 자리에 연산자 객체가 들어간다
-> 키워드: MongoDB, $ne, $gt, $where, 연산자 주입, req.body, req.query, 객체 주입, findOne · CWE: 943 · 분류: NOSQLI · 규칙: js-mongo-input, js-mongo-where, py-mongo- · 신호: findbyfield
-- **이슈**: 문자열을 기대한 자리에 `{"$ne": null}` 같은 객체가 들어가 조건이 항상 참이 된다. 로그인·토큰 조회에서 치명적이다.
+> 키워드: MongoDB, Prisma, $ne, $gt, $where, not, 연산자 주입, req.body, req.query, 객체 주입, findOne, findFirst · CWE: 943 · 분류: NOSQLI · 규칙: js-mongo-input, js-mongo-where, js-nosql-operator, js-prisma-operator, py-mongo- · 신호: findbyfield
+- **이슈**: 문자열을 기대한 자리에 `{"$ne": null}` 같은 객체가 들어가 조건이 항상 참이 된다. 로그인·토큰 조회에서 치명적이다. Prisma 는 연산자가 기호 없는 낱말이라 `{"not": ""}` 로 같은 일이 된다.
 - **정적 탐지**: 가능. 요청 본문·쿼리 값이 질의 객체의 값으로 들어가는 흐름. 경로 매개변수는 항상 문자열이라 해당 없음.
 - **볼 것**: 값의 타입을 강제하는지(`String(x)`, 스키마 검증), 본문 파서가 중첩 객체를 허용하는지, `$where`·집계 파이프라인에 문자열이 들어가는지.
 - **AI 지시**: "질의 조건에 들어가는 각 값의 출처와 타입 보장을 확인하라. 요청 본문이나 쿼리 문자열의 중첩 표기(`a[$ne]=`)로 객체를 넣을 수 있는 값이 있으면, 그 값이 문자열로 변환되지 않고 조건에 쓰이는지 답하라."

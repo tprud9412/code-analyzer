@@ -47,7 +47,7 @@ _BUILDS = frozenset(("where", "query", "with", "select", "filter", "filter_by", 
                      "prepare", "limit", "include", "includes", "populate", "lean", "eq", "exclude", "values", "only", "wherehas", "latest", "options"))
 _SCHEMES = ("OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "HTTPBearer", "HTTPBasic", "HTTPDigest", "APIKeyHeader", "APIKeyCookie", "APIKeyQuery", "OpenIdConnect")      # FastAPI: 없으면 스스로 401·403
 # 처리 함수가 누구인지 묻는 말이 있을 만한가 (없으면 돌려 보지 않는다)
-_WHO_AT = re.compile(r"(?i)session|principal|auth|token|jwt|login|logged|user|member|cookie|sso|\bsid\b|identity|account")
+_WHO_AT = re.compile(r"(?i)check_?(any)?permission|has_?permission|ispermitted|checkroles?\b|session|principal|auth|token|jwt|login|logged|user|member|cookie|sso|\bsid\b|identity|account")
 # 서버가 '누구인지' 를 채워 두는 자리: req.user · ctx.state.user · request.getAttribute("member") · User.Identity
 _SEAT = frozenset(("req", "request", "ctx", "context", "c", "r", "g", "flask", "locals", "state", "info", "exchange", "event", "httpcontext", "httprequest", "httpservletrequest", "self", "this", "current_user", "currentuser", "sess", "webauth", "securitycontext"))
 _SEAT_IN = frozenset(("user", "auth", "identity", "principal", "viewer", "member", "account"))          # 앞에 무엇이 더 붙어 있을 때만: req.user.id · User.Identity.Name

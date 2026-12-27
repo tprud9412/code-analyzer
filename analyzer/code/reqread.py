@@ -13,6 +13,7 @@ _BY_NAME = {"get", "getOrDefault", "getString", "getLong", "getInt", "getInteger
             "getCookie", "getParam", "getHeaderLine", "get_header", "get_request_header", "get_post", "post_get", "server",
             "getAttribute", "GetString", "Locals", "get_cookie", "get_argument", "get_query_argument", "get_body_argument",
             "getData", "getQuery", "getPostValue", "getQueryValue", "getBodyParam", "getQueryParam", "getRequiredBodyParam", "getRequiredParam", "getRequiredQueryParam", "fromPost", "fromQuery", "fromRoute", "fromHeader", "_getParam", "params", "getFormAttribute",
+            "getVal", "getRawVal", "getArgument", "URLParam", "URLParamDefault", "QueryParameter", "PathParameter", "BodyParameter", "HeaderParameter", "PostValue", "GetQuery", "GetForm",          # MediaWiki · TYPO3 · iris · go-restful · GoFrame
             "get_param", "get_param_as_int", "get_param_as_float", "get_param_as_bool", "get_param_as_list"}
 # 값을 바꾸지 않고 모양만 바꾸는 것
 _SAME = {"toString", "ToString", "trim", "strip", "Trim", "toLong", "toInt", "toLongOrNull", "toIntOrNull", "to_i", "to_s", "to_str", "longValue", "intValue", "orElseThrow", "orElse", "get", "dict",
@@ -101,6 +102,8 @@ def _spoken(name: str, text: str, j: int) -> tuple | None:
             return None
         lit = lit if low == "request" else lit.split("/")[0].rpartition(".")[2]
         return "request()", [(lit, "input") if lit else ("all", "()")], closing(text, j) + 1
+    if name in ("post", "required_param", "optional_param") and (lit := _literal(text, j + 1)[0]):                # October 의 post('id') · Moodle 의 required_param('id', PARAM_INT)
+        return "request()", [(lit, "input" if name != "post" else "post")], closing(text, j) + 1
     if low in ("filter_input", "filter_input_array"):
         end = closing(text, j)
         box, _comma, rest = text[j + 1:end].partition(",")
@@ -117,8 +120,9 @@ def _spoken(name: str, text: str, j: int) -> tuple | None:
     return None
 
 
+_XE_SET = frozenset(("logged_info", "is_logged", "module_info", "grant", "site_module_info", "lang_type", "layout_info", "current_mid_url", "current_url", "request_uri", "oDocument", "member_info"))          # 서버가 채운다
 # 클래스 이름으로 읽는 것: Tools::getValue('id_order') (PrestaShop) · Request::input('id') (Laravel) · JRequest::getVar('id') (Joomla)
-_STATIC = {"Tools": ("getValue", "getAllValues"), "Request": ("input", "get", "query", "post", "json", "all", "only"), "Input": ("get", "input", "all", "only", "post", "query", "json"),
+_STATIC = {"Context": ("get", "getRequestVars"), "Flight": ("request",), "GeneralUtility": ("_GP", "_GET", "_POST", "_GPmerged"), "Tools": ("getValue", "getAllValues"), "Request": ("input", "get", "query", "post", "json", "all", "only"), "Input": ("get", "input", "all", "only", "post", "query", "json"),
            "JRequest": ("getVar", "getString", "getCmd", "getWord", "getInt")}
 
 
@@ -129,6 +133,10 @@ def _static(name: str, text: str, j: int) -> tuple | None:
     if text[k:k + 1] != "(":
         return None
     end = closing(text, k)
+    if name == "Context" and (lit := _literal(text, k + 1)[0]) and lit not in _XE_SET or name == "Context" and m == "getRequestVars":                            # 라이믹스/XE
+        return "request()", [(lit, "input") if m == "get" else ("all", "()")], end + 1
+    if name == "Flight" and m == "request" and end == k + 1:
+        return "request", [], end + 1
     if name in ("Factory", "JFactory", "Mage", "Drupal") and m in ("getApplication", "app", "request") and end == k + 1:            # Factory::getApplication()->input->getInt('id') · \Drupal::request()->query->get('id')
         return "request" if m == "request" else "this", [], end + 1
     if m not in _STATIC.get(name, ()):
@@ -254,7 +262,8 @@ _WHERE = {"_get": "get", "_post": "post", "_request": "request", "_cookie": "coo
           "headers": "header", "header": "header", "getheader": "header", "cookies": "cookie", "cookie": "cookie", "body": "body", "getparameter": "query/form", "parameters": "query/form",
           "all": "body", "validate": "body", "validated": "body", "only": "body", "except": "body", "safe": "body", "readfromjsonasync": "body", "receive": "body", "inputstream": "body", "reader": "body",
           "query_params": "query", "path_params": "path", "param": "path", "params": "path", "pathvalue": "path", "pathparam": "path", "pathvariable": "path", "routevalues": "path", "pathparameters": "path",
-          "querystringparameters": "query", "multivaluequerystringparameters": "query", "multivalueheaders": "header", "httpheaders": "header", "requestheaders": "header", "getallheaders": "header",
+          "vars": "query/form", "post_vars": "form", "get_vars": "query", "urlparam": "query", "urlparamdefault": "query", "queryparameter": "query", "pathparameter": "path", "bodyparameter": "form", "headerparameter": "header", "postvalue": "form", "getform": "form", "getval": "query/form", "getrawval": "query/form", "getargument": "query/form", "getarguments": "query/form",
+          "extractrequestparams": "query/form", "querystringparameters": "query", "multivaluequerystringparameters": "query", "multivalueheaders": "header", "httpheaders": "header", "requestheaders": "header", "getallheaders": "header",
           "apache_request_headers": "header", "getheaderline": "header", "get_header": "header", "get_request_header": "header", "getcookie": "cookie", "getparam": "query/form", "getpost": "form", "getget": "query",
           "getvar": "query/form", "getpostget": "query/form", "getgetpost": "query/form", "get_post": "query/form", "post_get": "query/form", "parsedbody": "body", "getcontent": "body", "getpayload": "body", "toarray": "body", "payload": "body", "text": "body", "receivetext": "body", "readformasync": "form", "parsebody": "body", "json_body": "body", "media": "body", "get_media": "body", "forms": "form", "bodyasclass": "body", "bodyasbytes": "body", "cookieparams": "cookie",
           "getdata": "body", "getquery": "query", "getpostvalue": "form", "getqueryvalue": "query", "frompost": "form", "fromquery": "query", "fromroute": "path", "fromheader": "header", "getbodyparam": "body",
@@ -268,12 +277,15 @@ _ROOTS = {"java": ("request", "req", "httpServletRequest", "httpRequest", "ctx",
           "go": ("c", "ctx", "context", "r", "req", "request", "gc", "ec"), "csharp": ("Request", "HttpContext", "context", "httpContext", "req", "request"), "ruby": ("params", "cookies", "request", "env"),
           "kotlin": ("request", "req", "call", "ctx", "context", "httpServletRequest", "httpRequest", "serverRequest", "headers", "httpHeaders", "requestHeaders"),
           "js": ("req", "request", "ctx", "c", "context", "cookies()", "headers()", "searchParams", "url", "event")}
-_HINT = {k: (*{w.lower().rstrip("()") for w in v}, *{"python": ("self.kwargs", "self.get_", "form.", "req."), "php": ("$this->input", "tools::", "->params", "getparam", "input", " i(", "(i("), "js": ("call.request",)}.get(k, ())) for k, v in _ROOTS.items()}
+_HINT = {k: (*{w.lower().rstrip("()") for w in v}, *{"python": ("self.kwargs", "self.get_", "form.", "req.", ".payload", "web.input"), "php": ("$this->input", "tools::", "->params", "getparam", "input", " i(", "(i(", "context::", "flight::", "post(", "->get(", "getval(", "required_param", "optional_param", "extractrequest"), "js": ("call.request",)}.get(k, ())) for k, v in _ROOTS.items()}
 # 요청을 들고 있는 것: self.request, exchange.getRequest(), filterContext.HttpContext.Request, Yii::$app->request
 _HELD = ("request", "req", "httprequest", "httpservletrequest", "serverrequest", "current_request", "_request")
 _FALCON = ("media", "params", "get_media", "bounded_stream", "cookies")
 _PHP_BOX = {"post": "form", "get": "query", "request": "query/form", "cookie": "cookie", "files": "form", "query": "query", "data": "body"}          # OpenCart 의 $this->request->post['x'] · CakePHP 2 의 ->data['x']
 _PHP_GET = {"getint": "query/form", "getstring": "query/form", "getcmd": "query/form", "getword": "query/form", "getfloat": "query/form", "getuint": "query/form", "getraw": "query/form", "gethtml": "query/form"}
+_N8N = {"bodyData": "body", "queryData": "query", "headerData": "header", "paramsData": "path", "requestObject": "request", "getBodyData": "body", "getQueryData": "query", "getHeaderData": "header", "getParamsData": "path",
+        "getRequestObject": "request"}
+_INSIDE = frozenset(("db", "database", "prisma", "storage", "scheduler", "orm", "repo", "repos", "services", "adapter"))
 _EVENT = ("headers", "body", "querystringparameters", "pathparameters", "multivalueheaders", "multivaluequerystringparameters")
 
 
@@ -290,10 +302,27 @@ def asked(root: str, mem: list, lang: str, header_get: bool = False) -> tuple:
         return [mem[0][0]], "form"
     if lang == "js" and root == "call" and mem and mem[0] == ("request", "."):                       # gRPC 처리 함수의 call.request.amount
         return [m for m, v in mem[1:] if v != "()"], "body"
+    if lang == "js" and root == "this" and mem and mem[0][0] in _N8N:                                # n8n 의 웹훅 노드: this.getBodyData().amount
+        return [m for m, v in mem[1:] if v != "()"], _N8N[mem[0][0]]
+    if lang == "js" and mem and mem[0][0] in _INSIDE and mem[0][1] == ".":                            # ctx.db.query('orders') 는 요청의 query 가 아니다
+        return [], ""
     if lang == "go" and len(mem) > 2 and mem[0] == ("Ctx", ".") and mem[1] == ("Input", "."):              # beego 의 this.Ctx.Input.Query("id")
         root, mem = "request", mem[2:]
     if lang == "php" and root == "this" and mem and (mem[0][1] in ("params", "_getParam") or mem[0] == ("params", "()") and len(mem) > 1):     # Laminas 의 $this->params()->fromPost('id') · $this->params('id')
         root, mem = "request", mem[mem[0] == ("params", "()"):]
+    if lang == "php" and root in ("f3", "fw", "app", "request") and mem and mem[0][1] == "get" and mem[0][0].split(".")[0] in ("GET", "POST", "REQUEST", "PARAMS", "COOKIE") and "." in mem[0][0]:          # Fat-Free 의 $f3->get('POST.amount')
+        box, _, rest = mem[0][0].partition(".")
+        return [rest], {"GET": "query", "POST": "form", "PARAMS": "path", "COOKIE": "cookie"}.get(box, "query/form")
+    if lang == "ruby" and root in ("req", "r") and mem and mem[0] == ("params", "."):               # Rack::Request · Roda
+        root, mem = "params", mem[1:]
+    if lang == "python" and root.split("_")[-1] in ("api", "ns") and mem and mem[0] == ("payload", "."):                       # Flask-RESTX
+        return [m for m, v in mem[1:] if v != "()"], "body"
+    if lang == "php" and root == "this" and mem and mem[0][0] == "extractRequestParams":             # MediaWiki
+        return [m for m, v in mem[1:] if v != "()"], "query/form"
+    if lang == "php" and root in ("r", "wgRequest") and mem and mem[0][1] in ("getVal", "getRawVal", "getText", "getInt", "getArray", "getBool"):
+        return [mem[0][0]], "query/form"
+    if lang == "python" and root == "web" and mem and mem[0] == ("input", "()"):                    # web.py
+        return [m for m, v in mem[1:] if v != "()"], "query/form"
     if lang == "go" and mem and mem[0][1] == "ByName":       # func(w, r, ps httprouter.Params): ps.ByName("id")
         return [mem[0][0]], "path"
     if root not in (_ROOTS.get(lang) or ()):
@@ -386,8 +415,44 @@ def wire_header(name: str) -> str:
     return "-".join(p.capitalize() for p in name[5:].split("_")) if name.startswith("HTTP_") else name
 
 
-def pulled(text: str) -> list:
-    """const { orderId, memo: m = "" } = req.body → [(orderId, body, 자리), (memo, body, 자리)]. 여러 줄에 걸쳐 적은 것도 읽는다"""
+_LOOSE = {"js": ("JSON.parse", "Object.assign", "qs.parse", "querystring.parse"), "python": ("json.loads", "orjson.loads", "ujson.loads", "simplejson.loads", "dict"), "php": ("json_decode", "collect", "array_merge", "array_filter"),
+          "ruby": ("JSON.parse",)}
+_BUNDLES = frozenset(("body", "form", "query", "query/form", "post", "get", "request", "path"))
+
+
+def boxed(text: str, lang: str) -> str:
+    """요청 묶음을 통째로 담는 식이면 어느 묶음인지, 아니면 "": await req.json() · json.loads(request.data) · $request->all() · (await req.json()) as PayBody"""
+    lang, s = family(lang), text.strip()[:400]
+    while s[:1] == "(" or s.startswith(("await ", "...")):
+        s = s[1:].lstrip() if s[0] == "(" else s[6:].lstrip() if s[0] == "a" else s[3:]
+    for w in _LOOSE.get(lang, ()):
+        if s.startswith(w + "("):
+            return "body" if "php://input" in s or lang == "js" and ".text()" in s else boxed(s[len(w) + 1:].lstrip("{} ,").removeprefix("..."), lang)
+    if s[:1] == "{" and s[1:].lstrip().startswith("..."):    # { ...req.body }
+        s = s[1:].lstrip()[3:]
+    got = chains(s)[:1]
+    if not got or got[0][2] > 1 or any(x in s for x in ("&&", " and ", "==", " in ", " ? ")):
+        return ""
+    path, where = asked(got[0][0], got[0][1], lang)
+    return where if not path and where in _BUNDLES else ""
+
+
+_NOT_FIELD = frozenset(("length", "constructor", "prototype", "size", "keys", "values", "items", "entries"))
+
+
+def fields(line: str, boxes: dict) -> list:
+    """묶음을 담은 변수에서 이름으로 꺼내는 것: data["orderId"] · body.amount · form.get("to") → [(이름, 어느 묶음)]"""
+    out = []
+    for root, mem, _i in chains(line):
+        if root in boxes and mem and mem[0][1] != "()" and mem[0][0] and (mem[0][1] != "." or mem[0][0] not in _NOT_FIELD):
+            nm = mem[0][0]
+            if nm.replace("_", "a").replace("-", "a").replace(".", "a").isalnum() and not nm.isdigit():
+                out.append((nm, boxes[root]))
+    return out
+
+
+def pulled(text: str, boxes=()) -> list:
+    """const { orderId, memo: m = "" } = req.body → [(orderId, body, 자리), (memo, body, 자리)]. 여러 줄에 걸쳐 적은 것도 읽는다. boxes: 묶음을 담아 둔 변수들"""
     out, i = [], text.find("}")
     while i >= 0:
         rest = text[i + 1:i + 160].lstrip()
@@ -396,6 +461,8 @@ def pulled(text: str) -> list:
             rhs = rhs.replace("(await headers())", "headers()").replace("(await cookies())", "cookies()").removeprefix("await ").lstrip("( ")
             got = chains(rhs)[:1]
             path, where = asked(got[0][0], got[0][1], "js") if got and not got[0][2] else ([], "")
+            if not where and got and not got[0][1] and not got[0][2] and got[0][0] in boxes:
+                where = boxes[got[0][0]]
             if where:
                 a, d = i, 0
                 while a >= 0:

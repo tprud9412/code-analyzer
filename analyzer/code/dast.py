@@ -118,6 +118,11 @@ def _payloads(cat: str, lang: str, where: str, rule: str = "") -> list[dict]:
             add("sleep(5)", [_delay()])
         else:
             add(CALC, [_body(CALC_RES)])
+    elif cat == "NOSQLI" and "prisma" in rule:
+        add({"not": ""}, [_o("diff_vs_baseline", expect="more_data_or_auth_bypass")], "연산자 객체 (Prisma, JSON 본문)", json_value=True)
+        add({"contains": ""}, [_o("diff_vs_baseline")], "연산자 객체 (글자 칸)", json_value=True)
+        if where in ("query", "form"):
+            add("[not]=" + MARK, [_o("diff_vs_baseline")], "qs 배열 문법: name[not]=x (Express)", bracket=True)
     elif cat == "NOSQLI":
         add({"$ne": None}, [_o("diff_vs_baseline", expect="more_data_or_auth_bypass")], "연산자 객체 (JSON 본문)", json_value=True)
         add({"$gt": ""}, [_o("diff_vs_baseline")], "연산자 객체", json_value=True)

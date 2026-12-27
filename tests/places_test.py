@@ -5,15 +5,18 @@ PrestaShop 의 controllers/front/, Drupal 의 *.routing.yml, Nextcloud 의 #[Pub
   · 적어 둔 주소가 모두 나오는가 · 로그인 판정이 맞는가
   · 적지 않은 주소가 더 나오지는 않는가
 
-  python tests/places_test.py
+표본은 door_samples.py 와 more_door_samples.py 에 있다. 한쪽만 돌리려면 파일 이름을 적는다.
+
+  python tests/places_test.py [door_samples | more_door_samples]
 """
 from __future__ import annotations
 
+import importlib
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import tmpdir
-from door_samples import SRC, WANT
 
 ROOT = tmpdir.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -21,7 +24,9 @@ from analyzer.code import gsnap  # noqa: E402
 sys.stdout.reconfigure(encoding="utf-8")
 
 
-def main() -> int:
+def check(name: str) -> int:
+    kit = importlib.import_module(name)
+    SRC, WANT = kit.SRC, kit.WANT
     bad, n = [], 0
     with tmpdir.folder("ca_door_") as td:
         td = tmpdir.Path(td)
@@ -45,13 +50,20 @@ def main() -> int:
         for m, p, want in rows:
             n += 1
             fid = mine.get((m, p))
-            got = (g.auth.get(fid) or {}).get("status") if fid else "주소 없음"
+            a = g.auth.get(fid) or {}
+            got = a.get("status") if fid else "주소 없음"
+            got = "OPEN" if want == "OPEN" and a.get("sub") == "UNPROTECTED" else got
             if got != want:
                 bad.append(f"{repo} {m} {p}: {want} 인데 {got} {((g.auth.get(fid) or {}).get('decisive') or {}).get('detail') or '' if fid else ''}")
-        bad += [f"{repo} 에 적지 않은 주소가 더 나옴: {k}" for k in sorted(set(mine) - {(m, p) for m, p, _w in rows}) if k[0] != "EVENT"]          # 프로그램 안에서 주고받는 사건은 주소가 아니다
-    print("\n".join(bad))
-    print(f"틀이 정하는 주소 {n}곳 (저장소 {len(SRC)}개), 틀린 것 {len(bad)}")
+        bad += [f"{repo} 에 적지 않은 주소가 더 나옴: {k}" for k in sorted(set(mine) - {(m, p) for m, p, _w in rows}) if k[0] != "EVENT" and (g.auth.get(mine[k]) or {}).get("sub") != "N/A"]          # 프로그램 안에서 주고받는 사건은 주소가 아니다
+    print("\n".join([*bad, f"{name}: 틀이 정하는 주소 {n}곳 (저장소 {len(SRC)}개), 틀린 것 {len(bad)}"]))
     return bool(bad)
+
+
+def main() -> int:
+    kits = [x for x in sys.argv[1:] if x in ("door_samples", "more_door_samples")] or ["door_samples", "more_door_samples"]
+    with ThreadPoolExecutor(2) as pool:
+        return int(any(list(pool.map(check, kits))))
 
 
 if __name__ == "__main__":

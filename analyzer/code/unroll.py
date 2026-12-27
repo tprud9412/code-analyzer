@@ -443,7 +443,7 @@ class Unrolled:
         if low in ("tolowercase", "touppercase", "lower", "upper", "tolower", "toupper", "strip", "trim", "trimspace", "tostring", "string", "str"):
             y = self.norm(args[0] if args else on, env, at, deep) if args or on is not None else (["?"], env, at)
             return (["s", y[0][1].lower() if "lower" in low else y[0][1].upper() if "upper" in low else y[0][1].strip()], {}, at) if y[0][0] == "s" else (x, env, at)
-        if low in ("freeze", "seal", "list", "tuple", "sorted", "reversed", "from", "handlerfunc", "of") and args and low != "handlerfunc":
+        if low in ("freeze", "seal", "list", "tuple", "sorted", "reversed", "from", "handlerfunc", "of", "createroute") and args and low != "handlerfunc":          # Hono 의 createRoute({ method, path })
             return self.norm(args[0], env, at, deep)
         if low in ("filter", "sort", "reverse", "slice", "copy", "concat", "flat") and on is not None:
             y = self.norm(on, env, at, deep)

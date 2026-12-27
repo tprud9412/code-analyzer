@@ -110,8 +110,14 @@ def as_json(g, fn: dict) -> bool:
     return "rest_framework.response import" in t and "HTMLRenderer" not in t
 
 
+# 돌려준 값을 제 형식(XML · JSON · 이진)에 담아 보내는 틀: 브라우저가 그 글을 화면으로 그리지 않는다
+_WIRED = frozenset(("gwt", "dwr", "jax-ws", "spring-ws", "wcf", "asmx", "grpc", "graphql", "trpc", "orpc", "connect", "thrift", "jsonrpc", "mcp", "llm-tool", "magento-api", "firebase-call", "hilla"))
+
+
 def goes_out(g, fn: dict, e: dict | None) -> bool:
     """이 함수가 돌려준 글이 화면이 될 수 있는가. Rails 의 도우미가 돌려준 글은 그릴 때 거르고, FastAPI 는 글을 JSON 으로 바꾼다"""
+    if e and e.get("framework") in _WIRED:
+        return False
     if fn["lang"] in ("ruby", "php"):
         return fn["lang"] == "php" and not e or bool(e) and e["framework"] in _SAYS_BODY
     if fn["lang"] != "python" or not e:

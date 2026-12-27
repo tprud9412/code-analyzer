@@ -14,6 +14,7 @@
   site   어느 서버로 갈지가 정해져 있다                            path      정한 폴더 안인지 본다
   mark   is 에 적은 꼴이다 (Email)                                 redirect  이 사이트 안의 주소인지 본다
   or     of 의 묶음마다 하나씩은 맞아야 한다                       any       이름으로 보아 확인하는 함수다
+  text   객체가 아니라 글이나 수 하나다 (몽고 연산자를 담지 못한다)
 함수가 돌려주는 값은 fn["back"] 에 [줄, 참일 때, 거짓일 때, 몇 번째 값] 으로 남긴다. 그 값이 될 수 없으면 0, 될 수 있지만 아는 것이 없으면 1 이다.
 """
 from __future__ import annotations
@@ -46,6 +47,11 @@ _IS = {
                      "len", "strlen"), None),
 }
 _NOT_NUMBER = frozenset(("isnan",))
+# 참이면 객체가 아니라 글이나 수다. validator 는 글이 아닌 것을 받으면 예외를 낸다
+_TEXTUAL = frozenset(k for k, v in _IS.items() if v is not None) | frozenset(("isstring", "isurl", "isuri", "isascii", "isprintable", "islowercase", "isuppercase", "islower", "isupper", "islength", "isbytelength", "isemail",
+                                                                                "isscalar", "isprimitive", "isfqdn", "ismobilephone", "iscreditcard", "isstrongpassword", "ispostalcode", "isiban", "isstr"))
+_OBJECTS = frozenset(("isobject", "isplainobject", "isobjectlike", "ismap", "isdict"))
+_TYPES = frozenset(("string", "number", "boolean", "bigint"))
 # 꼴이 맞지 않으면 예외나 오류를 내는 읽기 → 지나왔다면 남는 글자
 _PARSE = {
     "python": {"int": _DIGIT + "+-_", "float": _NUMBER + "_", "Decimal": _NUMBER, "UUID": _HEX + "-{}", "ip_address": _HEX + ".:", "IPv4Address": _DIGIT + "."},
@@ -935,6 +941,9 @@ class Checks:
         if ly is not None and lx is None:
             kind, val = ly
             c = self.core(x)
+            if self.fam == "js" and c is not None and c.type == "unary_expression" and self.t(c).startswith("typeof") and c.named_children and sign in ("==", "!="):          # typeof q === 'string'
+                who = self.name(c.named_children[-1]) if val in _TYPES and want == (sign == "==") or val == "object" and want == (sign == "!=") else ""
+                return {who: [{"kind": "text"}]} if who else {}
             fname = self.run._parts(c)[0].lower() if c is not None and c.type in _CALL else ""
             if kind == "num" and fname in _HAS_AT | _FIND and sign in ("==", "!=", "<", ">", "<=", ">="):
                 ways = [i for i in (-1, 0, 1) if {"==": i == val, "!=": i != val, "<": i < val, ">": i > val, "<=": i <= val, ">=": i >= val}[sign] == want]
@@ -1145,7 +1154,7 @@ class Checks:
             have = _NUMBER if "INT" in how or "FLOAT" in how else _HEX + ".:" if "_IP" in how else ""
             return {who: [{"kind": "left", "left": have} if have else {"kind": "mark", "is": "Email"}]} if want and (have or "EMAIL" in how) else {}
         if flat in ("isinstance", "issubclass") and len(args) == 2 and (who := self.name(args[0])):
-            return {who: [{"kind": "left", "left": _NUMBER}]} if want and self.t(args[1]) in ("int", "float", "bool", "(int, float)", "Number") else {}
+            return {who: [{"kind": "left", "left": _NUMBER}]} if want and self.t(args[1]) in ("int", "float", "bool", "(int, float)", "Number") else {who: [{"kind": "text"}]} if want and self.t(args[1]) in ("str", "bytes", "(str, int)") or not want and self.t(args[1]) in ("dict", "Mapping") else {}
         if on is not None and flat in ("isin", "matches") and self.t(on).rpartition(".")[2].lower() == "validator" and len(args) >= 2:
             return self._in(args[1], args[0], want) if flat == "isin" else self._match(args[1], args[0], want, False)
         out = {}
@@ -1161,6 +1170,10 @@ class Checks:
                 rec["else"] = [{"kind": "left", "left": _IS[flat]}] if _IS[flat] else []
             elif want and flat == "isemail":
                 rec["else"] = [{"kind": "mark", "is": "Email"}]
+            if i == 0 and (flat in _TEXTUAL if want else flat in _OBJECTS):
+                rec["else"] = [*(rec.get("else") or ()), {"kind": "text"}]
+            elif "else" in rec:
+                pass
             elif want and any(w in flat for w in _TRUST) and "invalid" not in flat and "notallowed" not in flat or not want and any(w in flat for w in _DENY):
                 rec["else"] = [{"kind": "any"}]
             out[who] = [rec]

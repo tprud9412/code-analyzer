@@ -2,10 +2,12 @@
 
   PHP     PrestaShop · Magento 1/2 · OpenCart · CakePHP · ThinkPHP · Laminas/Zend · Drupal · Symfony(yaml) · Nextcloud · Joomla · WordPress(REST · 결제 알림)
   JS/TS   Cloudflare Worker · Deno/Bun · Firebase Functions · Vercel · AdonisJS · LoopBack 4 · Elysia · node:http · gRPC · NestJS 마이크로서비스 · 챗봇(Slack·Discord·Telegram)
+          그 밖에 설정 객체 · 파일 자리 · 클래스로 적는 틀(Payload · Strapi · Medusa · Meteor · Feathers · Sails …)은 jsplaces.py
   Java    Vert.x(이름으로 가리킨 것) · Play(conf/routes) · gRPC
   C#      FastEndpoints · gRPC · WebForms · .asmx · .ashx · Web API 2
   Go      Beego · gRPC · Connect
   Python  gRPC · CherryPy · Channels · Gradio · Streamlit · Chainlit · 챗봇
+  그 밖의 PHP · Python · Java · C# · Go · Ruby 틀(Frappe · Odoo · 라이믹스 · Moodle · DWR · JAX-WS · Jenkins · go-zero …)은 moreplaces.py
 
 로그인이 필요한지를 틀이 정해 두는 것(관리자 화면, 결제 알림 주소, 스스로 잠가 두는 틀)은 door 로 함께 적는다. 판정은 auth.py 가 한다.
 요청 값이 어느 인자로 들어오는지는 given() 이 말한다."""
@@ -15,8 +17,10 @@ import re
 from xml.etree import ElementTree as ET
 
 from ..common import fault, load_yaml_docs, read_text
+from .jsplaces import FRAMEWORKS as JS_MADE, JsPlaces, takes
 from .keys import keylike
 from .livewire import live_of
+from .moreplaces import FRAMEWORKS as MORE, MorePlaces, takes as more_takes
 from .pathrules import close, split
 
 REQ, PUB, MAYBE = "REQUIRED", "PUBLIC", "LIKELY"
@@ -98,8 +102,8 @@ class Places:
                 self.cls_of.setdefault((c["repo"], c["file"]), []).append(c)
 
     def run(self) -> None:
-        for step in (self.livewire, self.php_classes, self.magento, self.yaml_routes, self.nextcloud, self.wordpress, self.js_files, self.js_calls, self.java_classes, self.vertx, self.small_servers, self.play,
-                     self.dotnet, self.beego, self.go_rpc, self.python_classes, self.screens, self.sockets, self.bots):
+        for step in (self.livewire, self.php_classes, self.magento, self.yaml_routes, self.nextcloud, self.wordpress, self.js_files, self.js_calls, self.js_made, self.java_classes, self.vertx, self.small_servers, self.play,
+                     self.dotnet, self.beego, self.go_rpc, self.python_classes, self.screens, self.more, self.sockets, self.bots):
             try:
                 step()
             except Exception as ex:  # noqa: BLE001  (틀 하나를 읽다가 실패해도 나머지는 읽는다)
@@ -177,8 +181,9 @@ class Places:
         box = self.__dict__.setdefault("_confs", {})
         if repo not in box:
             box[repo] = out = []
-            if not any(f.endswith((".php", ".module", ".inc", ".java", ".kt")) for f in self.by_repo.get(repo) or ()):
+            if not any(f.endswith((".php", ".module", ".inc", ".java", ".kt", ".go")) for f in self.by_repo.get(repo) or ()):
                 return out                                   # 이런 설정 파일로 주소를 적는 언어가 없다
+            go = any(f.endswith(".go") for f in self.by_repo[repo])
             from ..common import walk
             top = self.g.root / repo
             for n, (d, dirs, fs) in enumerate(walk(top)):
@@ -186,13 +191,17 @@ class Places:
                 if n > 20_000:
                     break
                 for f in fs:
-                    if f in ("routes.xml", "webapi.xml", "di.xml", "schema.graphqls", "routes", "routing.yml", "routes.yml", "routing.yaml", "routes.yaml") or f.endswith((".routing.yml", ".routes")) or \
+                    if f in ("routes.xml", "webapi.xml", "di.xml", "schema.graphqls", "routes", "routing.yml", "routes.yml", "routing.yaml", "routes.yaml", "module.xml", "extension.json", "dwr.xml", "faces-config.xml") or \
+                            f.endswith((".routing.yml", ".routes")) or f.endswith(".xhtml") and not any(x.endswith(".xhtml") for _r, x in out) or go and f.endswith((".yaml", ".yml")) and any(w in f.lower() for w in ("openapi", "swagger", "api", "spec")) or \
                             "/config/routes/" in f"{d}/".replace("\\", "/") and f.endswith((".yml", ".yaml")):
                         out.append(((type(top)(d) / f).relative_to(top).as_posix(), f))
         return box[repo]
 
     def livewire(self) -> None:
         live_of(self.g).entries(self.put)
+
+    def more(self) -> None:
+        MorePlaces(self).run()
 
     # ------------------------------------------------------------------ PHP: 클래스의 자리와 이름
     def php_classes(self) -> None:
@@ -662,6 +671,9 @@ class Places:
                     door = (REQ, "@authenticate 가 붙어 있다") if "authenticate" in marks and "skip" not in marks else None
                     self.put(f, verb, path, "loopback", a.get("line") or f["line"], door=door)
 
+    def js_made(self) -> None:
+        JsPlaces(self).run()
+
     def js_calls(self) -> None:
         g = self.g
         for (repo, file), calls in list(self.F.calls_by_file.items()):
@@ -881,7 +893,8 @@ class Places:
                     cls, _, m = who.rpartition(".")
                     for fid in self.g.methods.get((repo, _last(cls), m), [])[:1]:
                         path = re.sub(r"[:*](\w+)", r"{\1}", named(two[1], "$", "<>"))
-                        self.put(self.g.funcs[fid], two[0], path, "play", no, ln.strip(), file=rel)
+                        f = self.g.funcs[fid]
+                        self.put(f, two[0], path, "revel" if f["lang"] == "go" else "play", no, ln.strip(), file=rel)
 
     # ------------------------------------------------------------------ C#
     def dotnet(self) -> None:
@@ -1269,6 +1282,12 @@ def given(fn: dict, e: dict) -> list:
     """이 틀이 요청을 담아 주는 인자 → [(이름, 묶음 전체인가, 형)]"""
     fw, lang, types, out = e.get("framework") or "", fn["lang"], fn.get("param_types") or {}, []
     ps = [str(p) for p in fn.get("params") or [] if str(p) not in ("self", "cls")]
+    if fw in JS_MADE and (lang != "php" and lang != "python"):
+        return takes(fn, e)
+    if fw in MORE and lang != "python":
+        return more_takes(fn, e)
+    if lang == "php" and fw in ("php-mvc", "codeigniter", "codeigniter4", "cakephp", "thinkphp"):                            # 주소의 조각이나 질의가 인자로 온다: public function view($id)
+        return [(p.lstrip("&.").lstrip("$"), False, str(types.get(p) or "")) for p in ps if "{" + p.lstrip("$") + "}" not in e["path"] and str(types.get(p) or "")[:1].islower() | (str(types.get(p) or "") == "")]
     if fw in ("gradio", "cherrypy", "asmx", "magento-api") or fw == "webforms" and e["path"].rsplit("/", 1)[-1] == fn["name"]:
         return [(p.lstrip("$*&").split("=")[0].split(":")[0].strip(), str(types.get(p) or "")[:1].isupper() and types.get(p) not in _PLAIN_TYPES, str(types.get(p) or "")) for p in ps]
     if fw == "graphql" and lang == "php":
@@ -1300,7 +1319,7 @@ def given(fn: dict, e: dict) -> list:
         return [(p.split(":")[0].strip(), any(a.startswith("requestBody") for a in annos[i]), str(types.get(p) or "")) for i, p in enumerate(ps) if i < len(annos) and annos[i] and not any(a.startswith(("inject", "service", "repository")) for a in annos[i])]
     if fw == "adonis":
         return []
-    if lang == "python" and any(a["name"] in ("use_args", "use_json_args") for a in fn["annotations"]):                          # webargs: 검사한 요청을 첫 인자로 준다
+    if lang == "python" and any(a["name"] in ("use_args", "use_json_args") or a["name"] == "arguments" and a.get("recv") for a in fn["annotations"]):                          # webargs · flask-smorest: 검사한 요청을 첫 인자로 준다
         free = [p for p in ps if "{" + p.split("=")[0].strip() + "}" not in e["path"] and f"<{p}>" not in e["path"] and f":{p}>" not in e["path"]]
         return [(free[0].split("=")[0].strip(), True, "")] if free else []
     if fw in ("chatbot", "chainlit"):                        # 보낸 글만 고른 값이다. 보낸 사람의 번호(message.author.id)는 그 서비스가 채운다

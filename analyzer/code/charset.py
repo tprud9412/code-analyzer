@@ -21,6 +21,7 @@ KINDS = {"alnum": _LETTER | _DIGIT, "alpha": _LETTER, "digit": _DIGIT, "lower": 
 _BREAK = {
     "SQLI": frozenset("'\"`\\();=<>*#|&") | _SPACE | {"\0"},
     "NOSQLI": frozenset("'\"`\\(){}[]$;:"),
+    "NOQL": frozenset("'\"`\\(){}[]$;:=<>*#|&/") | _SPACE,
     "CMDI": frozenset("'\"`\\(){}[]<>|&;$!*?~#^%") | _SPACE,
     "XSS": frozenset("<>\"'`"),
     "SSTI": frozenset("'\"`\\(){}[]<>$%#@*"),

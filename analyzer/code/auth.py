@@ -27,6 +27,7 @@ from .gateoff import GateOff, strength
 from .jsgates import JsGates
 from .keys import kind
 from .livewire import FRAME as LIVE, live_of
+from .moreplaces import OPEN as _MORE_OPEN
 from .mounts import covers
 from .passes import Spared
 from .pathrules import ant_regex, listed, outside, path_match
@@ -70,7 +71,8 @@ _MODELED_FW = {"express", "fastify", "koa", "hapi", "nestjs", "fastapi/flask", "
                "bottle", "sanic", "aiohttp", "falcon", "tornado", "laravel", "slim", "rails", "sinatra", "grape", "gin", "echo",
                "fiber", "chi", "gorilla", "go", "net/http", "aspnet", "aspnet-minimal", "nextjs", "nextjs-api", "nextjs-page",
                "serverless", "prestashop", "magento", "magento1", "opencart", "cakephp", "thinkphp", "drupal", "loopback", "adonis", "elysia", "worker", "deno", "bun", "vercel", "firebase",
-               "firebase-call", "node-http", "vertx", "play", "beego", "cherrypy", "channels", "gradio", "streamlit", "chainlit", "grpc"}
+               "firebase-call", "node-http", "vertx", "play", "beego", "cherrypy", "channels", "gradio", "streamlit", "chainlit", "grpc",
+               "payload", "moleculer", "better-auth", "encore", "orpc", "ts-rest", "convex", "meteor", "feathers", "astro", "medusa", "sails", "n8n", "routing-controllers", *_MORE_OPEN}
 # 테스트/예제 코드 안의 라우트 (운영 진입점 아님)
 _TEST_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|specs|testing|e2e|fixtures?|examples?|samples?|demo)(/|$)|"
                         r"\.(test|spec)\.[jt]sx?$|_test\.(go|py)$|(^|/)test_[^/]+\.py$|Tests?\.(java|kt|cs|php)$")
@@ -748,6 +750,8 @@ class AuthDetector:
         for a in annos:
             nm = a["name"]
             argtxt = " ".join(map(str, a.get("args", []))) + " " + " ".join(map(str, a.get("kv", {}).values()))
+            if nm == "PermitAll" and any(w in x for x in (self.g._file_lines(fn["repo"], fn["file"]) or [])[:60] for w in ("com.vaadin.", "dev.hilla.")):
+                return "REQUIRED", _ev("annotation", f"{where} @PermitAll — Vaadin·Hilla 에서는 '로그인한 사람이면 누구나' 라는 뜻이다", fn["file"], a["line"], fn["repo"])
             if nm in PUB_ANNOS or S.public_like(nm):
                 return "PUBLIC", _ev("annotation", f"{where} @{nm}", fn["file"], a["line"], fn["repo"])
             if nm in ("PreAuthorize", "Secured", "RolesAllowed") and re.search(r"permitAll|isAnonymous|IS_AUTHENTICATED_ANONYMOUSLY|IS_ANONYMOUS", argtxt):
@@ -1588,9 +1592,8 @@ class AuthDetector:
 
     # 예전 정규식 (?:\s*/\*.*?\*/|\s*//[^\n]*|\s*#[^\n]*|…)* 는 주석 줄이 많은 파일(MantisBT)에서 주석 한 줄을 여러 조각으로
     # 나누는 경우의 수가 지수적으로 늘어 멈췄다 → 머리말(주석·declare·namespace·use)은 선형으로 건너뛰고, 그 위치에서만 검사
-    _PHP_GUARD_AT = re.compile(r"(?i)(?:defined\s*\(\s*['\"](BASEPATH|ABSPATH|_JEXEC|JPATH_BASE|SYSPATH|APPPATH|"
-                               r"IN_\w+|\w+_INCLUDED|\w+_ROOT|\w+_PATH)['\"]\s*\)\s*(or|\|\|)\s*(exit|die)|"
-                               r"if\s*\(\s*!\s*defined\s*\(\s*['\"]\w+['\"]\s*\)\s*\)\s*\{?\s*(exit|die|header))")
+    _PHP_GUARD_AT = re.compile(r"(?i)(?:defined\s*\(\s*['\"]\w+['\"]\s*\)\s*(or|\|\|)\s*(exit|die|return)|"
+                               r"if\s*\(\s*!\s*defined\s*\(\s*['\"]\w+['\"]\s*\)\s*\)\s*(?:\{\s*)?(exit|die|header))")
     _PHP_STMT = re.compile(r"(?i)(declare\s*\([^)]*\)\s*;|namespace\s+[^;{]+;|use\s+[^;]+;)")
 
     @classmethod
@@ -1825,6 +1828,9 @@ def detect_auth(g) -> None:
             ev = _ev("no-auth-mechanism", f"{where}에서 인증 장치(보안 설정·필터·미들웨어·가드·인증 데코레이터·로그인 검사)를 찾지 못함 — "
                                           "게이트웨이/외부 프록시가 인증하는지 확인", fn["file"], fn["line"], repo)
             return {"status": "UNKNOWN", "sub": "NONE", "decisive": ev, "evidence": [ev]}
+        left = next((x for x in e.get("gate_off") or () if x["kind"] == "left-out"), None) if e is g.entries[fid] else None
+        if left and (e.get("framework") or "") not in _MODELED_FW:         # 컨트롤러가 스스로 거는 검사가 이 기능만 빼 두었다 (Yii 의 only · except)
+            return {"status": "UNKNOWN", "sub": "UNPROTECTED", "decisive": left, "evidence": [left]}
         if (e.get("framework") or "") in _MODELED_FW:
             # 인증 적용 방식을 전부 보는 프레임워크(라우트 미들웨어·데코레이터·가드·전역 설정)에서 아무것도 안 걸림 = 기본값 공개
             ev = _ev("unprotected", f"레포에는 인증 장치가 있지만 이 라우트에는 적용되지 않음 ({e.get('framework')}: 미들웨어·데코레이터·가드 없음)",

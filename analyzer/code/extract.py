@@ -125,7 +125,19 @@ SOURCE_PATTERNS = {
 }
 # 파일에 그 틀이 보일 때만 입력원으로 보는 것: 같은 이름이 다른 틀에서는 입력이 아니다 (gin 의 c.GetString 은 미들웨어가 넣어 둔 값이고 argparse 의 parse_args 는 명령줄이다)
 ONLY_IF = {
+    # 라이믹스/XE 의 Context::get('x') 는 요청 값이다. 서버가 채우는 이름(logged_info …)은 뺀다. 그 클래스는 이름공간이 없다: 라라벨 · Hyperf 의 Context 는 서버가 담아 둔 값이다
+    "php": [((b"Context::",), (b"\\Context;", b"\\Context as ", b"\\Context\\{", b"Illuminate\\", b"Hyperf\\"), r"\bContext::getRequestVars\(|\bContext::get\(\s*['\"](?!logged_info|is_logged|module_info|grant|site_module_info|lang_type|layout_info|current_mid_url|current_url|request_uri|oDocument|member_info)"),
+            ((b"MediaWiki", b"wgRequest", b"SpecialPage", b"ApiBase"), r"(\$wgRequest|\$request|\$req|\$r|getRequest\(\))->(getVal|getText|getRawVal|getArray|getValues|getQueryValues|getPostValues)\(|->extractRequestParams\("),
+            ((b"Flight",), r"\bFlight::request\(\)->(data|query|cookies|files|body|getBody|url)\b"),
+            ((b"October\\", b"Cms\\Classes", b"Winter\\", b"Backend\\Classes", b"System\\Classes"), r"(?<![\w>:$])(post|get)\(\s*['\"]"),
+            ((b"TYPO3\\",), r"\bGeneralUtility::_(GP|GET|POST|GPmerged)\(|->request->(getArgument|getArguments)\("),
+            ((b"Nette\\",), r"->getHttpRequest\(\)->(getPost|getQuery|getFile|getCookie|getHeader|getRawBody)\("),
+            ((b"Base::instance", b"$f3"), r"->get\(\s*['\"](GET|POST|REQUEST|COOKIE|PARAMS|BODY|FILES)\b"),
+            ((b"MOODLE_INTERNAL", b"moodle", b"config.php"), r"\b(required_param|optional_param|required_param_array|optional_param_array)\((?![^()]*\bPARAM_(INT|BOOL|FLOAT|ALPHA|ALPHANUM|ALPHAEXT|ALPHANUMEXT|SAFEDIR|SAFEPATH|COMPONENT|PLUGIN|AREA|SEQUENCE|USERNAME|LANG|STRINGID|PERMISSION|CAPABILITY)\b)")],
     "python": [((b"reqparse",), r"\bparse_args\(\s*\)"),
+               ((b"import web",), r"\bweb\.(input|data)\("),
+               ((b"flask_restx", b"flask_restplus"), r"(?<=ns)\.payload\b|(?<=api)\.payload\b"),
+               ((b"request.vars", b"request.post_vars", b"request.get_vars"), r"\brequest\.(vars|post_vars|get_vars)\b"),
                ((b"import streamlit", b"from streamlit"), r"\bst\.(sidebar\.)?(text_input|text_area|chat_input|file_uploader|query_params|experimental_get_query_params)\b")],
     "js": [((b"grpc",), r"\bcall\.request\b"), ((b"firebase-functions",), r"\brequest\.data\b")],
     "go": [((b"beego",), r"(?<!viper)(?<!config)(?<!conf)(?<!cfg)\.(GetString|GetStrings|GetFile|GetFiles|ParseForm|BindJSON|BindForm)\(|"
@@ -158,7 +170,7 @@ def _typed_in(src: bytes) -> tuple:
 def source_re(family: str, src: bytes):
     """이 파일에서 바깥 입력으로 볼 표현"""
     base = SOURCE_PATTERNS.get(family) or SOURCE_PATTERNS["java"]
-    more = tuple(rx for marks, rx in ONLY_IF.get(family, ()) if any(m in src for m in marks))
+    more = tuple(row[-1] for row in ONLY_IF.get(family, ()) if any(m in src for m in row[0]) and not (len(row) > 2 and any(m in src for m in row[1])))
     if family == "kotlin" and b"EditText" in src:
         more += _typed_in(src)
     if not more:
@@ -692,6 +704,29 @@ class FileExtractor:
     # 표에서 하나를 고르는 식: COLS[k] · COLS.get(k, "name")
     _PICK = frozenset(("subscript_expression", "subscript", "index_expression", "array_access", "element_access_expression", "element_reference"))
     _PICK_CALL = frozenset(("get", "getOrDefault", "fetch", "GetValueOrDefault", "getOrElse"))
+
+    # 고른 것에서 정해진 메서드를 부르는 모양까지 보는 묶음: 어느 표 · 어느 자원을 다룰지를 이름으로 고른다
+    _SHELVES = frozenset(("prisma", "db", "models", "orm", "database", "mongoose", "sequelize", "stripe", "tx", "trx", "repositories", "collections", "sdk"))
+
+    def _named_by(self, node: Node) -> dict | None:
+        """부를 것을 이름으로 고르는 자리 → {"of": 묶음의 글, "keys": [고르는 식], "then": 고른 것에서 부르는 정해진 이름}. 글자로 적은 이름만 있으면 None.
+        stripe[a][b](…) · (api as any)[m]?.(…) · api[m].call(api, …) · prisma[t].findMany(…)"""
+        f, then = self._unwrap(node.child_by_field_name("function")), ""
+        if f is not None and f.type in ("member_expression", "attribute"):
+            then = _t(f.child_by_field_name("property") or f.child_by_field_name("attribute"), self.src)
+            f = self._unwrap(f.child_by_field_name("object"))
+        keys = []
+        while f is not None and f.type in ("subscript_expression", "subscript"):
+            k = f.child_by_field_name("index") or f.child_by_field_name("subscript")
+            if k is not None and k.type not in self._LIT_TYPES and k.type != "slice":
+                keys.append(k)
+            f = self._unwrap(f.child_by_field_name("object") or f.child_by_field_name("value"))
+        base = flat(_t(f, self.src)) if keys else ""
+        then = "" if then in ("call", "apply", "bind") else then
+        if not base or len(base) > 200 or then and base.rpartition(".")[2].lower() not in self._SHELVES:
+            return None
+        got = [x for x in (self.analyze_expr(k) for k in keys) if x["idents"] or x["sources"]]
+        return {"of": base, "keys": got, "then": then} if got else None
 
     # 글자로 적힌 칸 이름
     _KEY_LIT = frozenset(("string", "string_literal", "interpreted_string_literal", "raw_string_literal", "verbatim_string_literal", "encapsed_string", "simple_symbol", "hash_key_symbol", "line_string_literal"))
@@ -1262,6 +1297,8 @@ class FileExtractor:
         _cc = self._ctl[fn.get("_ctl0", 0):]
         if _cc:
             call["ctl"] = _cc[-12:]
+        if self.family in ("js", "python") and (by := self._named_by(node)):
+            call["by"] = by
         # 체인 호출: 수신자가 다른 호출의 결과인 경우 그 호출을 가리킨다 (a.getB().doC())
         _, parts = self._call_name(node)
         on = next((c for c, k in parts if k == "recv" and c is not None), None)
@@ -2065,6 +2102,11 @@ class FileExtractor:
                    "kind": "class", "bases": bases, "fields": {}, "field_annos": {}, "annotations": decos,
                    "methods": [], "end_line": node.end_point[0] + 1}
             self.classes.append(cls)
+            for a in decos if any(d["name"] == "route" and d["recv"] for d in decos) else ():                 # Flask-RESTX · flask-smorest: @ns.route('/<int:id>') class Pay(Resource)
+                for p in a["args"] if a["name"] == "route" and a["recv"] else ():
+                    if p.startswith("/") or not p:
+                        self.routes.append({"framework": "fastapi/flask", "method": "ANY", "path": p, "handler_ref": "", "handler_cls": name, "as_view": True, "handler": name, "recv": a["recv"],
+                                            "file": self.rel, "line": a["line"], "code": f"@{a['recv']}.route('{p}')", "repo": self.repo, "middlewares": []})
             self._cls_stack.append(cls)
             fn_stack_backup = self._fn_stack
             self._fn_stack = self._fn_stack[:1]  # 클래스 본문 코드는 파일 단위 소속
@@ -2154,7 +2196,8 @@ class FileExtractor:
                     rt = _t(right, self.src)
                     m = re.search(r"(?:url_prefix|prefix|path)\s*=\s*['\"]([^'\"]*)['\"]", rt)
                     deps = re.search(r"dependencies\s*=\s*\[([^\]]*)\]", rt)
-                    self._mount(kind="decl", var=lt, prefix=m.group(1) if m else "", line=node.start_point[0] + 1,
+                    own = next((_strip_quotes(_t(a, self.src)) for a in right.child_by_field_name("arguments").named_children[:1] if a.type == "string"), "") if fname == "Namespace" and not m else ""          # Flask-RESTX: 주소를 적지 않은 Namespace('pay') 는 /pay 다
+                    self._mount(kind="decl", var=lt, prefix=m.group(1) if m else own and "/" + own, line=node.start_point[0] + 1,
                                 deps=deps.group(1)[:200] if deps else "", ctor=fname)
             if left is not None and left.type in ("pattern_list", "tuple_pattern", "list_pattern") and (rows := each.seats(left, right, self.src)):
                 for nm, v in ((nm, v) for ns, v in rows for nm in ns):
@@ -2893,7 +2936,7 @@ class FileExtractor:
         return [x for n in nodes for x in ([c for c in n.named_children if c.type != "comment"] if n is not None and n.type == "array" else [n])]
 
     def _js_is_router(self, recv: str) -> bool:
-        return recv in self._router_vars or bool(self._ROUTER_RECV.match(recv))
+        return recv in self._router_vars or bool(self._ROUTER_RECV.match(recv)) or recv.startswith(self._MADE_NOW) and recv.endswith(")")
 
     def _js_mount(self, recv: str, call: dict, args: list) -> None:
         """app.use('/api', lock, boats) · app.use(boats) · app.use(mount('/api', api)) · fastify.register(plugin, { prefix: '/api' })"""
@@ -3001,6 +3044,7 @@ class FileExtractor:
         return ""
 
     _HTTP_VERBS = {"get", "post", "put", "delete", "patch", "all", "options", "head", "use"}
+    _MADE_NOW = ("polka(", "express(", "restana(", "zero(")          # polka().use(a).post('/x', h): 변수에 담지 않고 바로 이어 부른다
     _CHAINED = _HTTP_VERBS | {"route", "basePath", "param", "addHook", "register", "on", "onError", "notFound"}
     _ROUTER_RECV = re.compile(r"^(app|router|api|server|route|routes|r|\w*[Rr]outer|\w*[Aa]pp|fastify|koa\w*)$")
 
@@ -3078,6 +3122,11 @@ class FileExtractor:
                     not (self._js_is_router(recv) or recv.split(".")[-1].lower().endswith(("server", "fastify", "app", "instance"))):
                 return False
             given = {"cfg": args[0]}
+        elif name == "openapi" and len(args) > 1:            # Hono: app.openapi(createRoute({ method, path, middleware }), (c) => …)
+            recv, of = self._js_chain_top(fnode) or _t(on, self.src), unroll.Spots(self.src).of(args[0])
+            if not self._js_is_router(recv):
+                return False
+            given = {"path": ["g", of, "path"], "method": ["g", of, "method"], "handler": args[1], "mws": [["g", of, "middleware"]]}
         elif not name or name in self._HTTP_VERBS and name != "use":
             how = ["s", name] if name else fnode.child_by_field_name("index")
             if chained:                                      # router.route(path)[method](h)
@@ -3586,7 +3635,7 @@ _LOMBOK = frozenset(("AllArgsConstructor", "RequiredArgsConstructor", "Data", "V
 _JS_REQ = re.compile(r"(?:const|let|var)\s+(\w+|\{[^}]*\})\s*=\s*(?:await\s+)?require\(\s*['\"]([^'\"]+)['\"]\s*\)")
 _PY_FROM = re.compile(r"^[ \t]*from\s+([.\w]+)\s+import\s+(\([^)]*\)|[^\n]+)", re.M)
 _PY_IMP = re.compile(r"^[ \t]*import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)", re.M)
-_PHP_NS = re.compile(r"^\s*namespace\s+([\w\\]+)\s*[;{]", re.M)
+_PHP_NS = re.compile(r"^\s*(?:<\?php\s+)?namespace\s+([\w\\]+)\s*[;{]", re.M)
 _PHP_USE = re.compile(r"^\s*use\s+(?!function\b|const\b)([\w\\]+)(?:\s+as\s+(\w+))?\s*;", re.M)
 _PHP_GROUP = re.compile(r"^\s*use\s+([\w\\]+)\\\{([^}]*)\}\s*;", re.M)
 

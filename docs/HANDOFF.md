@@ -2029,3 +2029,44 @@ CVE 7세트(334건, 수정 전·후 전체 재분석, 기준 dev94 → dev101):
 4. 화면(GUI) 시험, 리눅스 시험, 같은 조건의 분석 시간 비교.
 
 경쟁 조건 규칙은 표본을 본 뒤 고친 것이라 표본의 0 은 성능이 아니다. 분석기를 읽지 않은 사람이 쓴 80곳에서 처음에 22곳이 틀렸다(놓침 20/39, 헛후보 2/41). 이쪽이 처음 보는 저장소에서 기대할 값에 가깝다.
+
+## 61. 값이 없을 때 · 이름으로 고를 때 · 남의 앱에 준 토큰 (2026-12-27)
+
+실제 권고를 놓친 까닭을 유형별로 규칙으로 옮겼다. 새 파일은 모두 구문 나무로 읽고 정규식을 쓰지 않는다. 앞머리 글에 보는 꼴과 보지 않는 꼴이 적혀 있다.
+
+| 파일 | 규칙 | 뜻 |
+|---|---|---|
+| `proofs.py` | `guard/omit` | 요청에 열쇠 · 암호 · CSRF 토큰이 **있을 때만** 맞는지 본다. 빼고 보내면 지나간다. 같은 읽기로 "빼도 틀려도 거절한다"(held)를 찾으면 IDOR 에서 주인을 아는 것으로 친다 |
+| `limits.py` | `guard/quota` | 횟수 제한이 있는데 셀지 말지 · 누구로 셀지 · 몇 번까지인지를 요청의 값이 정한다 |
+| `issued.py` | `guard/aud` | 받은 토큰이 우리 앱에 준 것인지 보지 않는다. `swap`(소셜 토큰으로 로그인) · `free`(남의 열쇠로 서명만 확인) · `field`(기록에 받는 쪽 칸이 있는데 만료만 본다) |
+| `dyncalls.py` | `js-dyn-call` `js-dyn-store` `js-node-method` `py-dyn-call` `py-node-method` `php-dyn-call` `go-node-method` | 부를 것을 요청이 이름으로 고른다: 결제사 기능 · 계약의 함수 · 아무 표 · 체인 노드의 명령. C# · Go 는 `sinks.py` 의 `cs-reflect-*` `cs-assembly-load` `go-reflect-method` `go-plugin-open` |
+| `abuse.code_lookup` | ABUSE `guess` | 쿠폰 · 상품권 번호 하나로 기록을 찾아 주는데 횟수 제한이 없다. `limiter_names` 는 이름으로만 걸린 제한(`app.post('/x', strict, h)`)을 알아본다 |
+| `queries.py` | `js-prisma-operator` 와 NOSQLI 전부 | 조회 조건에서 **연산자로 읽힐 수 있는 자리**의 값만 남긴다. `$eq` 안 · 글로 이어 붙인 것은 뺀다 |
+
+**추적기의 '다르게 읽는' 유형** (`trace._READ_AS`): 같은 규칙이라도 막는 것이 다르면 이름을 따로 둔다. `GOTO` 는 이동할 주소의 앞부분만 보는 REDIRECT, `NOQL` 은 조건을 객체가 아니라 글 · 코드로 적는 NOSQLI(`$where`, N1QL)다. 글로 바꾸는 것(`String(x)`)은 NOSQLI 는 막지만 `NOQL` 은 막지 못한다. 새 유형 이름을 붙일 때는 `sinks.sanitizer` 의 `more` 와 `_WIDE` 도 함께 본다.
+
+**Host 머리글로 만드는 이동 주소**: `redirect('https://' + req.headers.host + …)` 는 `host-redirect` 로 '영향이 낮은 유형'에 둔다. 우리 주소로 보낸다고 끝내는 판단(`_own_host`)보다 먼저 본다 — 순서를 바꾸면 CVE-2026-25651 을 놓친다.
+
+**주소가 정해지는 자리** (`jsplaces.py` · `moreplaces.py`): 부르기 한 줄이 아니라 설정 객체 · 파일이 놓인 자리 · 클래스와 함수의 이름이 주소를 정하는 틀 예순 가지 남짓. 표본은 `tests/more_door_samples.py`(저장소 71개, 주소 157개)이고, 틀의 문서를 확인하지 않고 아는 대로 적은 것이라 `OPEN` 으로 적은 줄은 "로그인이 필요한지 틀만 보고는 모른다"는 뜻이다.
+
+**보낸 값으로 치는 것이 넓어졌다.** 모든 규칙의 입력이 바뀌므로 `logic.py` · `reqread.py` · `places.py` · `conds.py` 를 고치면 회귀 벤치 12종을 줄 단위로 견준다.
+- 묶음을 담은 변수에서 꺼낸 것도 보낸 값이다: `const data = await req.json(); data.orderId` (`reqread.boxed` · `fields`).
+- 주소에 적힌 이름은 `logic.path_vars` 가 읽는다. Flask 의 `<int:id>` 와 Sanic 의 `<id:int>` 를 함께 본다.
+- 다른 서버의 답은 보낸 값이 아니다: `axios.post('https://…', { code: req.query.code })` 의 답은 상대가 준 것이다 (`conds._own_text`).
+- 라라벨 · 하이퍼프의 `Context::get` 은 요청이 아니다(라이믹스/XE 에서만 요청이다). `reqread._static` 은 파일을 모르므로 아직 글만 보고 요청으로 읽는다.
+
+**검토 안내**: 규칙 79가지에 모두 안내가 있고(`rule_cards_test`), `guard/aud` 는 제 절차도 있다(`review_pack.FLOW_STEPS`).
+
+**로그인 판정에 더한 것**: Vaadin `@PermitAll` 은 "로그인한 사람 모두"다. PHP 의 거절하는 부르기(`anon._REFUSES`)와 "거절할 수도 있는" 부르기(`_MAY`)를 나눠 본다. `ONLY_IF` 의 줄은 `(있어야 하는 말, 있으면 안 되는 말, 정규식)` 도 된다.
+
+**이름만 같은 자리는 근거가 아니다** (`alike_test`, 회귀 벤치를 줄 단위로 견주다 찾은 것):
+- 분기 조건의 이름은 요청을 담은 변수에서 꺼낸 것일 때만 보낸 값이다. 찾아 온 기록의 칸(`user.admin`)은 아니다 (`logic._told`).
+- 결제 · 장바구니 화면의 `product_id` 는 누구의 것인지를 고르는 번호가 아니다 (`_SHOPS` · `_GOODS`). `openai_api_key` · `country_code` · `pageNum` 도 아니다 (`_NOT_ID`).
+- 찾아 온 기록 하나를 고치는 `user.update({…})` 의 인자는 찾을 조건이 아니라 적을 값이다 (`graph._one_record`).
+- 서버가 채운 값(로그인 토큰의 이름)은 글자로 굳어 있어 NOSQLI 의 연산자가 되지 못한다 → 참고 목록 (`candidates._low_tier`).
+- 원격 호출(GWT · gRPC · SOAP · GraphQL …)이 돌려준 글은 화면이 아니다 (`outputs._WIRED`).
+- 모든 요청 앞에서 도는 함수가 관리자인지 보고 멈추면 그 주소에는 역할 확인이 있다 (`logic._role_gate`). Symfony 의 `isGranted('ROLE_…')` 는 로그인하지 않은 사람에게 거짓이다 (`anon._known`).
+
+**시험**: `proofs_test` 16곳 · `limits_test` 32곳 · `nosql_test` 16곳 · `dyncalls_test` 34곳 · `issued_test` 19곳 · `picked_test` 234곳 · `alike_test` 저장소 5개 · `places_test`(두 표본). 모두 직접 만든 표본이라 0 은 성능이 아니다.
+
+**잰 것** (2026-12-27, `CACHE_VERSION` 293): 전체 시험 132개와 화면 시험 67가지 통과. 회귀 벤치 12종의 점수는 앞 판(383538a6)과 모두 같고, 후보는 7,034 → 7,011, P1 은 2,562 → 2,548 이다. CVE · AI · Web3 · 남용 세트는 이 판으로 아직 재지 않았다.

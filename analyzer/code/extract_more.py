@@ -1340,7 +1340,7 @@ def register():
     E._LANGS["go"] = Language(tree_sitter_go.language())
     E._LANGS["csharp"] = Language(tree_sitter_c_sharp.language())
     E._LANGS["ruby"] = Language(tree_sitter_ruby.language())
-    E.EXT_TO_LANG.update({".go": "go", ".cs": "csharp", ".rb": "ruby"})
+    E.EXT_TO_LANG.update({".go": "go", ".cs": "csharp", ".rb": "ruby", ".ru": "ruby"})
     E.SOURCE_PATTERNS["go"] = re.compile(_GO_SRC + "|" + E.LLM_ASK["go"])
     E.SOURCE_PATTERNS["csharp"] = re.compile(_CS_SRC + "|" + E.LLM_ASK["csharp"])
     E.SOURCE_PATTERNS["ruby"] = re.compile(_RB_SRC)

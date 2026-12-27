@@ -303,7 +303,7 @@ class GoRouters(Routers):
             if n2 not in _PLAIN:
                 wraps += n2 in ("Then", "ThenFunc") and self.chained(r2) or [self.callee(body)[:80]]
             body = self._held(a2)
-        path = re.sub(r"[:*](\w+)", r"{\1}", path)
+        path = re.sub(r"(?<!\w)[:*](\w+)", r"{\1}", path)                 # iris 의 {id:int} 와 /v1/orders:cancel 은 그대로 둔다
         rec = {"framework": "go", "method": verb or on.verb or "ANY", "path": path, "file": ex.rel, "line": line, "code": ex.code_line(line), "repo": ex.repo,
                "wraps": wraps, "handler": self.callee(body), "at": self.fn["id"]}
         if body is not None and body.type == "func_literal":

@@ -305,6 +305,29 @@ class Body:
             yes, alts = rest[0] if rest else None, rest[1:]
         return cond, yes, alts
 
+    def holds(self, x, leaf):
+        """식의 참거짓 (모르면 None). leaf(마디) 가 아는 것만 넣는다"""
+        while x is not None and x.type in ("parenthesized_expression", "condition_clause", "then", "await_expression", "await", "expression_statement", "value_argument", "argument") and x.named_child_count == 1 and leaf(x) is None:
+            x = x.named_children[0]
+        if x is None:
+            return None
+        v = leaf(x)
+        if v is not None:
+            return v
+        if x.type in _NOT and x.named_children and self.t(x).lstrip().startswith(("!", "not ")):
+            v = self.holds(x.named_children[-1], leaf)
+            return None if v is None else not v
+        if x.type in _BINARY:
+            a, op, z = self.two(x)
+            if a is not None and op in ("&&", "and", "||", "or"):
+                stop = op in ("||", "or")
+                vs = [self.holds(y, leaf) for y in (a, z)]
+                return stop if stop in vs else None if None in vs else not stop
+        c = self.by.get(x.id)
+        if c is not None and c.name.lower() in ("bool", "boolean") and len(c.nodes) == 1:
+            return self.holds(c.nodes[0], leaf)
+        return None
+
     # ------------------------------------------------------------------ 그 자리에 이르는 조건
     def _need(self, n, want: bool) -> list:
         """조건 하나를 잘게: a && b 가 참이면 a 도 b 도 참이다. !a 가 참이면 a 는 거짓이다"""
@@ -956,6 +979,18 @@ class Picks:
             raw[i:j] = b" " * (j - i)
         return raw.decode("utf-8", "replace").strip()
 
+    def _own_text(self, body: Body, n, c, a0, name: str) -> str:
+        """이름을 적어 꺼내는 부르기의 글. 뒤의 인자에 적은 것은 그 부르기가 돌려주는 값이 아니다: axios.post('https://…', { code: req.query.code }) 의 답은 상대가 준 것이다"""
+        said = self._said(body, n)
+        if c is None or len(c.nodes) < 2 or a0 is None or a0.type not in _STRING or name in _SAME:
+            return said
+        raw, a = bytearray(said.encode("utf-8", "replace")), n.start_byte + len(body.src[n.start_byte:n.end_byte]) - len(body.src[n.start_byte:n.end_byte].lstrip())
+        for x in c.nodes[1:]:
+            i, j = x.start_byte - a, x.end_byte - a
+            if 0 <= i < j <= len(raw):
+                raw[i:j] = b" " * (j - i)
+        return raw.decode("utf-8", "replace")
+
     def picks(self, body: Body, n, got: Chosen, depth: int = 0) -> str:
         """이 식의 값을 보내는 쪽이 골랐으면 요청에서의 이름, 아니면 빈 글"""
         while n is not None and n.type in _LIFT and n.named_child_count:
@@ -1009,7 +1044,7 @@ class Picks:
                 while a0 is not None and a0.type in _LIFT and a0.named_child_count == 1:
                     a0 = a0.named_children[0]
                 wraps = name.rpartition(".")[2] not in ("of", "from", "valueof") or _numeric(c.recv)
-                direct = named(self._said(body, n)[:300], body.fam) if a0 is None or a0.type in _STRING or a0.type in ("simple_symbol", "hash_key_symbol") or name in _SAME and wraps or name == "filter_input" or body.fam == "go" and c.recv in _PACKAGE else []
+                direct = named(self._own_text(body, n, c, a0, name)[:300], body.fam) if a0 is None or a0.type in _STRING or a0.type in ("simple_symbol", "hash_key_symbol") or name in _SAME and wraps or name == "filter_input" or body.fam == "go" and c.recv in _PACKAGE else []
                 if direct and s.count("(") <= 2:
                     return direct[0][0]
                 if name.rpartition(".")[2] in _SUMS:

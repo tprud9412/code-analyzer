@@ -870,7 +870,7 @@ class BaseController extends Controller
     }
 }
 '''
-WANT["lar_yii"] = {"ANY /post/create": (P, ""), "ANY /post/updateTitle": (R, ""), "ANY /post/delete": (U, "left-out"), "ANY /staff/delete": (R, ""), "ANY /staff/login": (P, "")}
+WANT["lar_yii"] = {"ANY /post/create": (P, ""), "ANY /post/update-title": (R, ""), "ANY /post/delete": (U, "left-out"), "ANY /staff/delete": (R, ""), "ANY /staff/login": (P, "")}
 
 # ------------------------------------------------------------------ 기능마다 다르게 거는 검사
 SRC["act_drf"] = r'''

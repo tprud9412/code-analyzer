@@ -23,12 +23,13 @@ from .bound import bound_of
 from .claims import Claims, told
 from .consts import Names
 from .graph import in_process
-from .passes import _LIGHT, _LIGHT_ON
+from .passes import _LIGHT, _LIGHT_ON, STOPS
 from .refs import Refs
 from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike, kind
 from .livewire import FRAME as LIVE, live_of
+from .proofs import proofs_of
 from .places import given, OWN
-from .reqread import chains, family, mask, named, pulled, shut, wire_header
+from .reqread import asked, boxed, chains, family, fields, has, mask, named, pulled, shut, wire_header
 
 # ----------------------------------------------------------------------------- 패턴
 ROLE_RE = re.compile(
@@ -59,6 +60,7 @@ _SMALL = ("get", "is", "has", "to", "as", "format", "parse", "sub", "char", "rou
 _STORES = ("repo", "dao", "mapper", "service", "client", "db", "store", "manager", "template", "gateway", "conn", "sql", "entity", "api", "http", "queue", "kafka", "redis", "mongo", "session", "statement", "cursor", "orm", "pdo")
 _OPEN_PAGES = frozenset(("contact", "contact-us", "contactus", "about", "faq", "home", "index", "terms", "privacy", "landing", "help", "logout"))
 _ONLY_ADMIN = frozenset(("admin", "administrator", "isadmin", "superuser", "superadmin", "staff", "isstaff", "operator", "backoffice"))
+_PLACE = frozenset(("path", "route", "url", "uri", "controller", "module", "prefix", "area", "page", "segment", "segments", "namespace", "folder", "host", "domain"))          # 누구인지가 아니라 어디인지를 묻는 말
 _DQ_VERBS = ("find", "get", "delete", "exists", "count", "read", "query", "remove", "stream")
 _DQ_OWNER = ("Owner", "User", "CreatedBy", "Creator", "Author", "Account", "Tenant", "Member", "Customer", "Principal")
 
@@ -415,6 +417,12 @@ _CS_SIMPLE = frozenset(("string", "int", "long", "short", "byte", "uint", "ulong
                          "Decimal", "Double"))
 ID_NAME_RE = re.compile(r"(?i)(^id$|^idx$|^no$|^seq$|^key$|^uuid$|^guid$|^num$|id$|_id$|Id$|_no$|No$|_seq$|Seq$|"
                         r"_idx$|Idx$|_key$|Key$|uuid$|Uuid$|_num$|Num$|code$|Code$)")
+# 끝이 key · code · num 이어도 누구의 자료인지를 고르는 번호가 아닌 것: openai_api_key · country_code · pageNum · otp_code
+_NOT_ID = frozenset(("api", "apikey", "secret", "private", "encryption", "signing", "ssh", "zip", "postal", "country", "language", "lang", "currency", "area", "status", "error", "color", "region", "page", "row", "column", "total", "max", "min",
+                     "auth", "otp", "sms", "captcha", "verification", "totp", "mfa", "pin"))
+# 물건을 담고 사는 화면에서 가리키기만 하는 것. 물건에는 산 사람의 이름이 없다
+_GOODS = frozenset(("product", "products", "sku", "variant", "variation", "category", "goods", "brand", "country", "currency", "plan"))
+_SHOPS = frozenset(("checkout", "cart", "carts", "basket", "order", "orders", "purchase", "buy", "review", "reviews", "wishlist", "favorite", "favorites", "compare", "quote", "estimate", "subscribe", "subscription", "subscriptions"))
 NOT_INPUT_TYPES = {"HttpServletRequest", "HttpServletResponse", "HttpSession", "Model", "ModelMap", "ModelAndView",
                    "Principal", "Authentication", "BindingResult", "Errors", "Locale", "RedirectAttributes",
                    "SessionStatus", "UriComponentsBuilder", "WebRequest", "ServerHttpRequest", "ServerHttpResponse",
@@ -427,6 +435,7 @@ INPUT_ANNOS = {"MapRequestPayload": "body", "MapQueryString": "query", "MapQuery
                "CookieValue": "cookie", "ModelAttribute": "form", "RequestPart": "multipart", "MatrixVariable": "path",
                "Param": "path", "Query": "query", "Body": "body", "Headers": "header", "UploadedFile": "multipart",
                "UploadedFiles": "multipart", "Req": "request",
+               "BodyParams": "body", "QueryParams": "query", "PathParams": "path", "HeaderParams": "header", "BodyParam": "body",           # Ts.ED · routing-controllers
                # GraphQL 인자: Spring @Argument, DGS @InputArgument, NestJS @Args, type-graphql @Arg, MicroProfile @Name
                "Argument": "graphql", "InputArgument": "graphql", "Args": "graphql", "Arg": "graphql",
                # JAX-RS · Quarkus · Micronaut
@@ -435,9 +444,41 @@ INPUT_ANNOS = {"MapRequestPayload": "body", "MapQueryString": "query", "MapQuery
                # ASP.NET Core 바인딩
                "FromBody": "body", "FromForm": "form", "FromQuery": "query", "FromRoute": "path", "FromHeader": "header",
                # NestJS 게이트웨이 · 마이크로서비스, Spring 메시지
-               "MessageBody": "body", "Payload": "body", "DestinationVariable": "path"}
-BIND_ANNOS = {"RequestBody", "ModelAttribute", "Body", "RequestPart", "FromBody", "FromForm", "BeanParam", "MapRequestPayload", "MapQueryString", "MessageBody", "Payload"}
+               "MessageBody": "body", "Payload": "body", "DestinationVariable": "path",
+               # Jenkins · Spring-WS · JAX-WS · Actuator
+               "QueryParameter": "query", "RequestPayload": "body", "Selector": "path"}
+# 어떤 칸이 오는지 형이 말해 주지 않는 묶음
+_LOOSE_TYPES = frozenset(("", "Map", "HashMap", "LinkedHashMap", "MultiValueMap", "dict", "Dict", "Mapping", "any", "unknown", "object", "Object", "Record", "JsonNode", "ObjectNode", "JSONObject", "JsonObject", "JObject", "JsonElement", "dynamic",
+                          "FormData", "WP_REST_Request"))
+BIND_ANNOS = {"RequestPayload", "RequestBody", "ModelAttribute", "Body", "RequestPart", "FromBody", "FromForm", "BeanParam", "MapRequestPayload", "MapQueryString", "MessageBody", "Payload"}
 DTO_IGNORE_ANNOS = {"JsonIgnore", "JsonBackReference", "Transient", "JsonIgnoreProperties"}
+def path_vars(path: str) -> list:
+    """주소에 든 이름들: /pay/{id} · /pay/{id:int} · /pay/:id · Flask 의 <int:id> · Sanic 의 <id:int>"""
+    out, i, n = [], 0, len(path)
+    while i < n:
+        c = path[i]
+        if c in "{<" or c == ":" and not path[i - 1:i].isalnum():
+            j = i + 1
+            while j < n and (path[j].isalnum() or path[j] == "_"):
+                j += 1
+            name = path[i + 1:j]
+            if c == "<" and path[j:j + 1] == ":":            # <형:이름> 이거나 <이름:형>
+                k = j + 1
+                while k < n and (path[k].isalnum() or path[k] == "_"):
+                    k += 1
+                two = path[j + 1:k]
+                name, j = name if two in _PATH_KINDS and name not in _PATH_KINDS else two, k
+            end = {"{": "}", "<": ">"}.get(c, "")
+            z = path.find(end, j) if end else j
+            if name and (not end or z >= 0 and (c == "<" and z == j or c == "{" and path[j:j + 1] in ("}", ":"))):
+                out.append(name)
+            i = max(j, i + 1)
+            continue
+        i += 1
+    return out
+
+
+_PATH_KINDS = frozenset(("int", "str", "string", "float", "uuid", "path", "slug", "number", "alpha", "ymd", "ext", "strorempty", "regex", "any"))
 SIMPLE_TYPES = {"String", "Integer", "int", "Long", "long", "Boolean", "boolean", "Double", "double", "Float", "float",
                 "BigDecimal", "BigInteger", "Short", "short", "Byte", "byte", "Character", "char", "UUID", "Date",
                 "LocalDate", "LocalDateTime", "Instant", "MultipartFile", "List", "Set", "Map", "Optional", "Object",
@@ -1354,23 +1395,28 @@ class LogicAnalyzer:
             seen.add(k)
             out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
                         # 엔티티 타입에 바인딩된 경로 변수({customer} → Customer $customer)도 객체 식별자
-                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name))) or _pk_use(name) or
+                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name)) and not _words_of(name) & _NOT_ID) or _pk_use(name) or
                                     (where in ("path", LIVE) and bool(re.match(r"^[A-Z]\w*$", typ or "")) and typ not in SIMPLE_TYPES))
                         and not whole, "whole": whole,
                         "state_like": bool(CLIENT_STATE_NAME_RE.match(name)), **({"under": under} if under and whole else {})})
         tool = e.get("framework") in ("mcp", "llm-tool")          # 도구의 '주소' mcp:tool:get_by_id 는 이름이지 경로 변수가 아니다
-        pvars = set() if tool else set(re.findall(r"\{(\w+)(?::[^}]*)?\}|:(\w+)|<(?:\w+:)?(\w+)>", e.get("path", "")))
-        pvars = {x for t in pvars for x in t if x}
+        pvars = set() if tool else set(path_vars(e.get("path", "")))
         for nm, no, typ in self._tool_args(fn) if tool else ():
             add(nm, "tool", f"도구 인자 {nm}", no, typ=typ)
+        gave = given(fn, e) if e else []                     # 틀이 요청을 담아 주는 인자: gRPC 의 request, Firebase 의 data, Gradio 처리 함수의 인자
         for i, p in enumerate(fn.get("params", [])):
             pn = p.lstrip("$*&").split("=")[0].strip()
+            if fn["lang"] == "python" and any(n == pn and all_ for n, all_, _t in gave):
+                continue
             annos = set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else [])
             ptype = (fn.get("param_types") or {}).get(p, "") or (fn.get("param_types") or {}).get(pn, "")
             dv = (fn.get("param_defaults") or {}).get(p, "")
             if annos & INJECTED_ANNOS or ptype in NOT_INPUT_TYPES:
                 continue
-            if fn["lang"] == "csharp" and e.get("framework") == "aspnet" and ptype and not annos and pn not in pvars:
+            if fn["lang"] == "csharp" and e.get("framework") == "graphql" and ptype and not annos:                       # HotChocolate: 서비스([Service])가 아닌 인자는 모두 질의에 적어 보낸 값이다
+                add(pn, "graphql", f"{ptype} {pn} (GraphQL 인자)", typ=ptype, whole=ptype not in SIMPLE_TYPES and self._cs_param(fn["repo"], ptype) == "body")
+                continue
+            if fn["lang"] == "csharp" and e.get("framework") in ("aspnet", "razor-pages") and ptype and not annos and pn not in pvars:
                 if how := self._cs_param(fn["repo"], ptype):
                     add(pn, how, f"{ptype} {pn} (특성 없음: {'요청 본문' if how == 'body' else '쿼리'}으로 바인딩)", typ=ptype, whole=how == "body")
                 continue
@@ -1387,7 +1433,7 @@ class LogicAnalyzer:
                     typ=ptype, whole=ptype not in SIMPLE_TYPES)
             elif fn["lang"] in ("java", "kotlin") and e.get("framework") == "jax-rs" and ptype and not annos:
                 add(pn, "body", f"{ptype} {pn} (어노테이션 없음: 요청 본문)", typ=ptype, whole=ptype not in SIMPLE_TYPES)
-            elif fn["lang"] == "python" and e and e.get("framework") not in OWN:
+            elif fn["lang"] == "python" and e and e.get("framework") not in OWN and e["framework"] != "graphql":
                 core, many = _py_core(ptype)
                 if core.split("[")[0].rsplit(".", 1)[-1] in _PY_GIVEN:
                     continue
@@ -1398,7 +1444,7 @@ class LogicAnalyzer:
                 add(pn, "path", f"경로 변수 {pn}", typ=ptype)
             elif fn["lang"] == "kotlin" and e.get("framework") == "spring" and not annos:                    # 숫자·문자열은 형이 비어 있다
                 add(pn, "query/form", f"{pn} (어노테이션 없음: 요청 파라미터로 바인딩)")
-        for n, all_, typ in given(fn, e) if e else ():        # 틀이 요청을 담아 주는 인자: gRPC 의 request, Firebase 의 data, Gradio 처리 함수의 인자
+        for n, all_, typ in gave:
             if "." in n:                                     # 봇이 받은 글: message.content · event["text"]
                 a, _, b = n.partition(".")
                 if not any(x in (g._fn_src(fn) or "") for x in (n, f'{a}["{b}"]', f"{a}['{b}']")):
@@ -1463,9 +1509,14 @@ class LogicAnalyzer:
             for nm, where in named(line, fn["lang"], fiber):
                 if nm not in have:
                     add(nm, where, line.strip(), no)
+        boxes = self._boxes(fn, out) if e else {}
+        for no, line in body if boxes else ():
+            for nm, where in fields(line, boxes) if any(has(line, b) for b in boxes) else ():
+                if nm not in have:
+                    add(nm, where, line.strip(), no)
         if fam == "js" and body:
             text = "\n".join(l for _n, l in body)
-            for nm, where, at in pulled(text):
+            for nm, where, at in pulled(text, boxes):
                 if nm not in have:
                     no = body[0][0] + text.count("\n", 0, at)
                     add(nm, where, self.src.lines(fn["repo"], fn["file"])[no - 1].strip(), no)
@@ -1819,12 +1870,15 @@ class LogicAnalyzer:
         agg = {"role": [], "principal": [], "owner_cmp": [], "state_check": [], "sess_w": [], "sess_r": []}
         data, acts, reached = [], [], []
         for rf, d, path in self.reach(fid):
+            rfn = g.funcs[rf]
             if d <= 2:
                 s = self.scan(rf)
                 for k in agg:
                     agg[k].extend(s[k][:6])
+                for q in proofs_of(self).of(rf):             # 주문 열쇠 · 공유 링크의 암호: 빼도 틀려도 거절한다 → 아는 사람만 그 기록을 본다
+                    if q.how == "held" and q.where == "record" and not _words_of(q.key) & {"signature", "sig", "sign", "hmac", "mac", "digest", "checksum"}:          # 서명은 내용이 맞는지 보는 것이다
+                        agg["owner_cmp"].append(_ev("code", f"기록에 적힌 비밀 값과 같아야 지나간다 (`{q.key}`): 빼도 틀려도 거절한다", rfn["repo"], rfn["file"], q.line, q.text))
             reached.append(rf)
-            rfn = g.funcs[rf]
             for dc in self.data_calls(rf):
                 c = dc["call"]
                 data.append({"op": dc["op"], "fid": rf, "depth": d,
@@ -1918,6 +1972,12 @@ class LogicAnalyzer:
 
     def _role_gate(self, e: dict, d: dict) -> dict | None:
         """라우트에 붙은 검사가 관리자인지도 보는가: 이름(validateAdminToken)이나 본문(if (!data.is_admin) 이면 돌려보낸다)"""
+        for f in [self.g.funcs[x] for x in d.get("by") or () if x in self.g.funcs] if d.get("kind") == "app-gate" else ():          # 모든 요청 앞에서 도는 함수: if (!$auth->has_role('admin')) throw …
+            body = list(self.src.inside(f))
+            for i, (no, l) in enumerate(body):
+                if {"if", "unless"}.intersection(_name_words(l)) and STOPS.search(" ".join(x for _n, x in body[i:i + 4])) and \
+                        any(_ONLY_ADMIN.intersection(w := _name_words(x)) and not _PLACE.intersection(w) for x in l.replace("||", "&&").replace(" and ", "&&").replace(" or ", "&&").split("&&")):
+                    return _ev("app-gate", f"{f['name']} 이 관리자인지 확인한다", f["repo"], f["file"], no, l.strip())
         if d.get("kind") != "route-middleware" or "라우트 미들웨어 " not in d.get("detail", ""):
             return None
         for m in d["detail"].partition("라우트 미들웨어 ")[2].split(", "):
@@ -2203,6 +2263,9 @@ class LogicAnalyzer:
         writes = [d for d in p["data"] if d["op"] == "write"]
         reads = [d for d in p["data"] if d["op"] == "read"]
         ids = [i for i in p["inputs"] if i["id_like"]]
+        about = _words_of((e.get("path") or "").replace("/", "_").replace("-", "_").replace(".", "_")) | _words_of(fn["name"])
+        if about & _SHOPS and not about & _GOODS:            # POST /checkout {product_id}: 누구의 것인지를 고르는 번호가 아니다
+            ids = [i for i in ids if not _words_of(i["name"]) & _GOODS]
         door = e.get("path", "").partition("action=")[2] if "/wp-admin/admin-" in e.get("path", "") else e.get("path", "")          # admin-ajax.php 는 이름과 달리 회원과 손님의 요청을 받는 자리다
         admin_like = bool(ADMIN_PATH_RE.search(door) or re.search(r"(?i)admin|manage|backoffice", fn.get("cls", "") + fn["file"]))
         if p["role"] and any(re.search(r"(?i)admin|superuser|staff|manager|operator", (r.get("detail") or "") + " " + (r.get("code") or ""))
@@ -2855,10 +2918,30 @@ class LogicAnalyzer:
             })
         return out
 
+    @staticmethod
+    def _boxes(fn: dict, ins: list) -> dict:
+        """요청을 묶음째 담은 변수 → 어느 묶음인가: const data = await req.json(); data.orderId"""
+        fam = family(fn["lang"])
+        got = {v.lstrip("$"): w for v, lst in (fn.get("assigns") or {}).items() for a in lst if not a.get("part") and (w := boxed(a.get("text") or "", fam))}
+        return got | {o["name"]: o["where"] for o in ins if o["whole"] and str(o["name"]).isidentifier() and str(o["type"]).split("<")[0].split("[")[0].rsplit(".", 1)[-1] in _LOOSE_TYPES}
+
+    @staticmethod
+    def _told(fn: dict, line: str, nm: str, boxes: dict) -> bool:
+        """이 줄의 이름이 보낸 값인가. 이 함수가 만들거나 찾아 온 것의 칸(user.admin)은 이름이 같아도 보낸 값이 아니다"""
+        mine, seen = {v.lstrip("$") for v in fn.get("assigns") or {}} | {"this", "self", "config", "settings", "process", "env"}, False
+        for root, mem, _i in chains(line):
+            if root == nm:
+                return True
+            if any(m == nm for m, _how in mem):
+                seen = True
+                if root in boxes or root not in mine or asked(root, mem, family(fn["lang"]))[1]:
+                    return True
+        return not seen
+
     # ------------------------------------------------------------ 후보: 상태/단계
     def _state(self, fid, p, profiles) -> list[dict]:
         g, fn, e = self.g, self.g.funcs[fid], p["entry"]
-        out = []
+        out, boxes = [], None
         if p.get("signed") == "ok":                          # 서명을 확인한 통지: 상태 값을 적은 것은 결제 대행사다
             return out
         body, told = self.src.body(fn), {c["name"] for c in p.get("claims") or []}
@@ -2870,6 +2953,9 @@ class LogicAnalyzer:
             nm = re.escape(inp["name"])
             conds = [(no, l.strip()) for no, l in body if re.search(rf"\b(if|unless|elif|when|switch|case|while)\b.*\b{nm}\b|\b{nm}\b\s*\?|"
                                                                      rf"\b{nm}\b\s*(==|!=|===|&&|\|\|)", l)]
+            if conds:
+                boxes = self._boxes(fn, p["inputs"]) if boxes is None else boxes
+                conds = [(no, l) for no, l in conds if self._told(fn, l, inp["name"], boxes)]
             if not conds:
                 continue
             word = inp["name"].lower().replace("_", "").removeprefix("is")

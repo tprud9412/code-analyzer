@@ -103,10 +103,13 @@ _PLAIN_LOADS = frozenset(("json", "simplejson", "ujson", "orjson", "rapidjson", 
 _SIGNED = ("sig", "hmac", "digest", "hash", "secret", "password", "passwd")          # 이런 이름과 견주는 것은 보내는 쪽이 맞출 수 없다
 _READ = frozenset(("get", "getheader", "getattribute", "getfirst", "header", "cookie", "getstring", "getcookie", "getparameter", "input", "query", "bearertoken", "get_signed_cookie", "gethttpheader", "session", "getcookievalue", "userdata", "getint32", "getint", "getint64", "getuint", "getuint64", "getbool",
                    "get_secure_cookie", "getheaderstring", "headervalue", "pull", "getheaders", "defaultquery", "formvalue", "postform", "getheaderline", "locals", "param",
-                   "attribute", "sessionattribute", "headers"))
+                   "attribute", "sessionattribute", "headers", "headerparameter"))
 _HAS = frozenset(("containskey", "trygetvalue", "has", "hasheader", "hascookie", "contains", "exists", "has_key", "key?", "has_key?", "include?", "has_userdata", "hassession", "filled"))
 _NOBODY = frozenset(("getuserprincipal", "getremoteuser", "getserversession", "get_current_user", "get_jwt_identity", "authuser"))          # 로그인하지 않았으면 비어 있는 것을 돌려주는 호출
 _NOBODY_OF = {"csharp": ("findfirst", "findfirstvalue", "getuserid"), "js": ("gettoken",)}                                    # 다른 언어에서는 흔한 이름이다 (자바의 stream().findFirst())
+# 권한이 없으면 스스로 예외를 내는 라이브러리 함수: Jenkins.get().checkPermission(Jenkins.ADMINISTER) · Shiro 의 subject.checkRole("x") · MediaWiki 의 $this->checkUserRightsAny('x')
+_REFUSES = {"java": ("checkpermission", "checkpermissions", "checkanypermission", "checkrole", "checkroles"), "php": ("checkuserrightsany", "requirelogin", "requirenameduser")}
+_MAY = frozenset(("haspermission", "ispermitted", "isuserinrole"))          # 자바: 로그인하지 않았으면 거짓
 _FLAG_NO = frozenset(("is_authenticated", "isauthenticated", "is_staff", "is_superuser", "is_admin", "isadmin", "is_active", "isloggedin", "is_logged_in", "logged_in", "loggedin"))
 _ASK_NO = frozenset(("isauthenticated", "user_signed_in?", "logged_in?", "signed_in?", "member_signed_in?", "admin_signed_in?", "is_user_logged_in"))
 _ANON_SAYS = {"is_authenticated": NO, "is_anonymous": YES, "has_perm": NO, "has_perms": NO, "has_module_perms": NO, "get_username": BLANK, "get_id": EMPTY}
@@ -1193,6 +1196,8 @@ class Run:
         if up in ("_session", "_cookie", "_server", "_get", "_post", "_request") or up in _BOX and segs[0] in _ROOTS:
             none = BLANK if self.fam == "csharp" and up in ("headers", "query", "form") else EMPTY
             return self._mine(none, up in _CLIENT)
+        if self.fam == "js" and root == "this" and last == "userid" and (b"meteor/" in self.src or b"Meteor." in self.src):               # Meteor.methods 안의 this.userId
+            return self._mine(EMPTY)
         if self.fam == "js" and root in ("req", "request", "ctx.state", "ctx", "ctx.request", "ctx.req", "context", "res.locals", "c", "event.locals", "locals", "event.context"):
             return self._mine(EMPTY)
         return None
@@ -1641,7 +1646,9 @@ class Run:
             return None, r | THROW                           # 무엇을 받았는지 모른다
         root = self.t(recv).removeprefix("await ") if recv is not None else ""
         tail = root.replace("->", ".").split(".")[-1].lstrip("$@_").lower()
-        if recv is None and low == "_next" or name in ("doFilter", "filter", "proceed", "ServeHTTP", "Invoke", "InvokeAsync", "handle", "call", "Next", "next") and recv is not None and \
+        if self.fam == "js" and low in ("getuseridentity", "getauthuserid") and not self.box.callee(self.fn, n):           # Convex: ctx.auth 는 늘 있고, 로그인하지 않았으면 null 을 돌려준다
+            return self._mine(EMPTY), FALL
+        if recv is None and low == "_next" or name in ("doFilter", "ProcessFilter", "filter", "proceed", "ServeHTTP", "Invoke", "InvokeAsync", "handle", "call", "Next", "next") and recv is not None and \
                 (tail in ("next", "chain", "filterchain", "app", "handler", "h", "delegate", "get_response") or root in self.given and name in ("doFilter", "ServeHTTP", "Next")) or \
                 root == "self" and name in ("get_response", "app", "call_next", "f", "fn", "func", "view_func") or name == self.fn["name"] and root.startswith("super(") and self.mode == "chain" or \
                 name == "invoke" and str((self.fn.get("param_types") or {}).get(root, "")).endswith("ActionInvocation"):          # Struts 인터셉터
@@ -1822,6 +1829,16 @@ class Run:
             return YES if (low[2:] if low in ("isget", "ispost") else str(one or "").lower()) == self.method.lower() else NO, FALL
         if low in ("exit", "die", "wp_die", "auth_redirect") and not root or self.ci and not root and low in ("redirect", "show_error", "show_404") or hl in ("os.exit", "log.fatal", "log.fatalf", "sys.exit", "process.exit") or low == "abortwith":
             return None, STOP
+        if low in _REFUSES.get(fam, ()) and not self.box.callee(self.fn, n):
+            return self._mine(None), THROW if self.world != "member" else FALL
+        if fam == "java" and low in _MAY and root and not self.box.callee(self.fn, n) or \
+                fam == "php" and low in ("isregistered", "isnamed", "isanon", "isallowed", "isallowedany") and rl.endswith(("getuser()", "getauthority()", "$user", "->user", "$wguser")):
+            return self._mine(YES if low == "isanon" else NO), FALL
+        if fam == "php" and len(vals) < 2 and not self.box.callee(self.fn, n) and (low in ("isgranted", "denyaccessunlessgranted") and key.startswith(("ROLE_", "IS_AUTHENTICATED")) and "ANONYMOUS" not in key or
+                                                                               low in ("has_role", "hasrole") and any(w in rl for w in ("auth", "security", "user"))):          # Symfony · PHPixie: 로그인하지 않은 사람에게는 어떤 역할도 없다
+            return self._mine(NO), THROW if low[0] == "d" and self.world != "member" else FALL
+        if fam == "js" and low in ("userid", "user") and rl == "meteor" and not vals:
+            return self._mine(EMPTY), FALL
         if fam == "ruby" and low in _GONE and root in ("", "self") and (not self.page or low == "halt"):
             return None, STOP
         if self.event and low in ("setresponse", "setcontroller"):                                # Symfony: 응답을 넣어 주면 처리 함수는 돌지 않는다

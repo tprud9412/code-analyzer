@@ -14,7 +14,7 @@ import re
 from collections import defaultdict, deque
 
 from ..common import fault, is_test_code
-from . import charset, checks, each, outgoing, reach, reqread, turned
+from . import charset, checks, each, outgoing, queries, reach, reqread, turned
 from . import sinks as S
 from .bound import bound_of
 from .carried import Carried
@@ -191,7 +191,7 @@ def _weak_guard(fn: dict, gd: dict, cat: str) -> bool:
 
 _PATHS = ("PATH", "LFI", "PATH~")                            # PATH~: 윈도우가 아닌 서버에서만 막히는가를 물을 때
 _HOW = ("%", "&", "*")                                       # 확인한 다음에 풀어 쓰는 값 (_opened)
-_FENCED = frozenset(("SQLI", "CMDI", "XPATH", "XSS", "CODE", "SSTI", "NOSQLI"))
+_FENCED = frozenset(("SQLI", "CMDI", "XPATH", "XSS", "CODE", "SSTI", "NOSQLI", "NOQL"))
 
 
 def _fenced(fn: dict, name: str, q: str, line) -> bool:
@@ -344,6 +344,8 @@ def _holds_up(fn: dict, g: dict, cat: str, deep: int = 0) -> bool:
         return cat in ("SSRF", "REDIRECT", "GOTO")
     if k == "lacks":
         return cat in _PATHS and _no_way_up(None, {g["s"]}, cat)
+    if k == "text":
+        return cat == "NOSQLI"
     if k == "quote":                                         # 어디에 쓰는지까지 봐야 안다 (_among)
         return False
     if k == "same":                                          # 우리가 가진 값과 같다: if (q !== session.cmd) return
@@ -891,6 +893,11 @@ def _effective(fn: dict, a: dict, cat: str, line=None) -> tuple[list, list, list
     if srcs and (hit := _told(fn, a, cat, line or a.get("line"))):
         ids, srcs = [i for i in ids if i[:2] != "()" and checks.says(hit[1], i.split(".")[0].lstrip("$"))], []
         san = san + [{"name": "조건 검사", "rule": "check", "text": hit[0]["text"], "idents": []}]
+    if cat == "NOSQLI" and (ids or srcs) and fn["lang"] in ("javascript", "typescript", "tsx") and (kept := queries.loose(a.get("text") or "")) is not None:          # { $eq: x } 안의 값 · `${x}` 는 연산자로 읽히지 않는다
+        out = [i for i in (*ids, *srcs) if reqread.has(a["text"], i.lstrip("$")) and not any(reqread.has(k, i.lstrip("$")) for k in kept)]
+        if out:
+            san = san + [{"name": "연산자로 읽히지 않는 자리", "rule": "query", "text": a["text"], "idents": [i for i in ids if i in out]}]
+            ids, srcs = [i for i in ids if i not in out], [s for s in srcs if s not in out]
     if (p := a.get("picks")) and (ids or srcs) and _G is not None:
         # COLS[입력]: 나오는 값은 입력이 아니라 표에 적힌 것이다. 표가 고정됐을 때만 키를 뺀다
         got = [(x, _looks().known(fn, x[0])) for x in p["of"]]          # [표, 키의 이름들, 키의 외부입력, 표의 이름들, 표의 외부입력]
@@ -922,15 +929,21 @@ def _hosts(fn: dict, a: dict, cat: str) -> list | None:
 
 
 # 주소가 아니라 글 전체가 위험한 자리: 그려 줄 HTML · 뒤에 붙인 설정까지 읽는 jdbc 주소. 이동(REDIRECT)은 주소의 앞부분만 본다
-_READ_AS = {"js-headless-setcontent": "XSS", "js-wkhtml": "XSS", "java-jdbc-url": "REQ_PATH", **dict.fromkeys(outgoing.GOES, "GOTO")}
+# 조건을 글로 적는 조회 언어와 $where 의 코드(NOQL)는 값이 글이어도 위험하다. 객체를 넣어 연산자로 읽히게 하는 것(NOSQLI)과 막는 방법이 다르다
+_IN_CODE = frozenset(("js-mongo-where", "js-mongo-js-op", "py-mongo-where"))
+_READ_AS = {"js-headless-setcontent": "XSS", "js-wkhtml": "XSS", "java-jdbc-url": "REQ_PATH", **dict.fromkeys(outgoing.GOES, "GOTO"),
+            **dict.fromkeys((*_IN_CODE, "java-cypher", "java-n1ql", "java-mongo-where", "java-mongo-where-obj", *(f"{f}-querylang" for f in ("js", "python", "java", "go", "csharp", "php", "ruby"))), "NOQL")}
 _SITES = frozenset(("SSRF", "GOTO"))                         # 주소의 앞부분(어느 서버 · 어느 사이트)만 보는 유형
 
 
 def _member(a: dict, key: str) -> dict:
     """req := &Req{URL: base + p, Body: b} 뒤의 req.URL: 그 자리에 넣은 식만"""
     x = outgoing.member(a.get("text") or "", key)
-    if x is None:
-        return a
+    return a if x is None else _part(a, x)
+
+
+def _part(a: dict, x: str) -> dict:
+    """식 a 에서 x 라고 적은 곳만"""
     whole, calls = "".join(x.split()), a.get("calls") or []
     at = [n for n, c in enumerate(calls) if "".join(c["text"].split())[:80] in whole]
     some = [{**{k: v for k, v in calls[n].items() if k != "up"}, **({"up": at.index(calls[n]["up"])} if calls[n].get("up") in at else {})} for n in at]
@@ -1200,6 +1213,7 @@ def _field_writes(fn: dict, fname: str) -> list:
 
 
 _ENC_CACHE: dict = {}
+_LEFT_CACHE: dict = {}                   # (담은 함수, 담은 기록, 유형, 깊이, 함께 도는 화면들) → _put_in 의 답 (읽기만 한다)
 _DOM_CACHE: dict = {}                    # (함수, 변수, 사용 줄, 영역) → 살아 있는 대입 목록 (읽기만 한다)
 
 
@@ -1434,11 +1448,17 @@ def _left_there(res: dict, fn: dict, name: str, key: str, cat: str, depth: int) 
         return False
     was = _NOW[0]
     for wf, a in rows:
-        _NOW[0] = was if "::" in name else _looks().held.both(fn, wf, was)
-        try:
-            c2 = _put_in(wf, a, cat, depth + 1, a.get("ctl"))
-        finally:
-            _NOW[0] = was
+        now = was if "::" in name else _looks().held.both(fn, wf, was)
+        k = (id(_G), wf["id"], id(a), cat, depth, now)       # 전역 변수를 주고받는 화면들은 같은 자리를 서로 거쳐 수백만 번 다시 묻는다
+        if k not in _LEFT_CACHE:
+            if len(_LEFT_CACHE) > 20_000:
+                _LEFT_CACHE.clear()
+            _NOW[0] = now
+            try:
+                _LEFT_CACHE[k] = _put_in(wf, a, cat, depth + 1, a.get("ctl"))
+            finally:
+                _NOW[0] = was
+        c2 = _LEFT_CACHE[k]
         if not (_has(c2) or c2["outer"]):
             continue
         for k in ("sources", "sanitized", "half"):
@@ -1870,6 +1890,7 @@ class Tracer:
         _NOW[0] = None
         _ENC_CACHE.clear()
         _DOM_CACHE.clear()
+        _LEFT_CACHE.clear()
         _CALLEE_IDX.clear()
         _PKG_CACHE.clear()
         self.g, self.made, self.carried = g, Made(g), Carried(g)
@@ -2373,6 +2394,8 @@ class Tracer:
         else:
             ids, srcs, sans = [], [], []
             for a in sink["args"]:
+                if sink.get("rule") in _IN_CODE and (code := queries.scripts(a.get("text") or "")) is not None:          # 코드로 읽히는 칸만. 옆 칸의 값은 다른 규칙이 본다
+                    a = _part(a, " ".join(code))
                 i, s, san = _carried(fn, a, cat, line=sink["line"])
                 ids, srcs, sans = ids + i, srcs + s, sans + san
             pre = [{"var": "(sink 인자)", "line": sink["line"], "text": x["text"], "names": [x["name"]]} for x in sans]
@@ -2390,8 +2413,12 @@ class Tracer:
             top = res["paths"][0]["steps"][0]
             top["label"] = top["label"].replace("[REQ_PATH]", "[SSRF]")
             return res
-        if cat == "GOTO" and res is not None and not res["source_confirmed"] and self._own_host(fn, sink["args"], True):
-            return None                                      # 설정에 적어 둔 우리 주소로 보낸다
+        if cat == "GOTO" and (res is None or res["verdict"] == "SANITIZED" or not res["source_confirmed"] and self._own_host(fn, sink["args"], True)):
+            said = [a.get("text") or "" for a in sink["args"]]
+            if outgoing.by_host(said + [x.get("text") or "" for t in said for x in (fn.get("assigns") or {}).get(t.strip().lstrip("$")) or ()]):          # 낮은 등급으로만 남긴다
+                return self.trace_sink({**sink, "rule": "host-redirect", "sev": "low", "detail": "보내는 쪽이 적는 Host 머리글로 이동할 주소를 만든다: 앞단이 Host 를 확인하지 않으면 다른 사이트로 보낸다 (캐시에 남으면 다른 사람도 그리로 간다)"})
+            if res is None or res["verdict"] != "SANITIZED" or self._own_host(fn, sink["args"], True):
+                return None                                  # 설정에 적어 둔 우리 주소로 보낸다
         if res is not None and res["verdict"] == "SANITIZED" and cat == "SQLI" and sink.get("taint_params") is None:
             res = self._unquoted_escape_retry(sink, fn, first, res) or res
         if res is None:

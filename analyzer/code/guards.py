@@ -13,6 +13,9 @@
   seize    요청이 보낸 세션 번호로 열려 있는 세션을 이어받는다 (누구의 것인지 보지 않는다)
   fetch    받아 온 실행 파일이 배포한 그대로인지(해시 · 서명) 보지 않고 실행 권한을 준다
   edge     정한 폴더 안인지를 경로의 앞글자만으로 가린다                  /data/app 이면 /data/app-old/… 도 지나간다
+  omit     요청에 열쇠 · 암호 · CSRF 토큰이 있을 때만 맞는지 본다          그 값을 아예 빼고 보낸다
+  quota    요청 횟수를 셀지, 누구로 셀지를 요청의 값으로 정한다 (limits.py)   그 값을 빼거나 바꿔 가며 끝없이 보낸다
+  aud      받은 토큰이 우리 앱에 준 것인지 보지 않는다 (issued.py)          다른 앱에 로그인한 사람의 토큰을 보낸다
 
 정규식을 쓰지 않는다."""
 from __future__ import annotations
@@ -22,7 +25,10 @@ from .anon import _BINARY, _CALL, _IF, _LAMBDA, _LOOP as _LOOP_NODES, _NOT, _RET
 from .conds import Body, Cmp, Need, _in, _STOPS, literal, terms
 from .keys import attached
 from .logic import principal_at
+from .issued import Issued
+from .limits import Limits
 from .prefixes import Prefixes
+from .proofs import about_content, proofs_of
 from .rulebase import Base, _short, _ws
 
 _LOOP = ("localhost", "127.0.0.1", "::1", "127.0.0.")
@@ -155,11 +161,12 @@ def _ours(file: str) -> bool:
 
 class Guards(Base):
     CAT = "GUARD"
-    CWE = {"guest": 863, "near": 290, "addr": 348, "lost": 636, "off": 1188, "shell": 183, "opts": 184, "state": 863, "seize": 639, "fetch": 494, "edge": 22}
+    CWE = {"guest": 863, "near": 290, "addr": 348, "lost": 636, "off": 1188, "shell": 183, "opts": 184, "state": 863, "seize": 639, "fetch": 494, "edge": 22, "omit": 287, "quota": 799, "aud": 287}
 
     def first(self) -> None:
         self.consts, self.locals, self.ips, self.wide, self.states, self.flags, self.trusts = {}, {}, {}, {}, {}, {}, {}
-        self.gets, self.runs, self.prefixes = {}, {}, Prefixes(self)
+        self.gets, self.runs, self.prefixes, self.proofs, self.omits = {}, {}, Prefixes(self), proofs_of(self.L), set()
+        self.limits, self.issued = Limits(self), Issued(self)
 
     def look(self, fid: str, fn: dict, low: str) -> None:
         if _screen_file(fn["file"]):
@@ -181,7 +188,10 @@ class Guards(Base):
         opts = any(q + x + q in low for x in _TRICKY for q in "\"'`") and any(q + "-" in low for q in "\"'`")
         guest = ("&&" in low or " and " in low or low.count("if") > 1) and any(x in low for x in ("403", "404", "forbid", "denied", "unauthor", "abort", "die(", "exit", "throw", "raise", "redirect")) and self._open_door(fid)
         edge = any(x in low for x in _HEADS) and any(x in low for x in _TIDY)
-        if not (near or addr or lost or off or shell or opts or state or seize or guest or edge):
+        omit = [p for p in self.proofs.of(fid) if p.how == "open"]
+        quota = self.limits.about(fn, low)
+        aud = self.issued.about(fn, low)
+        if not (near or addr or lost or off or shell or opts or state or seize or guest or edge or omit or quota or aud):
             return
         b = self.reader.of(fn)
         if b is None:
@@ -190,6 +200,10 @@ class Guards(Base):
             self.shell(fid, fn, b)
         if edge:
             self.edge(fid, fn, b)
+        if quota:
+            self.limits.look(fid, fn, b)
+        if aud:
+            self.issued.look(fid, fn, b, low)
         if fn["kind"] == "file" and fn["lang"] != "php":     # PHP 는 파일이 곧 화면이다
             return
         if near:
@@ -206,6 +220,8 @@ class Guards(Base):
             self.state(fid, fn, b)
         if seize:
             self.seize(fid, fn, b)
+        if omit:
+            self.omit(fid, fn, b, omit)
         if guest:
             self.guest(fid, fn, b)
 
@@ -247,26 +263,7 @@ class Guards(Base):
 
     def val(self, b: Body, x, leaf):
         """식의 참거짓 (모르면 None). leaf(마디) 가 아는 것만 넣는다"""
-        while x is not None and x.type in ("parenthesized_expression", "condition_clause", "then", "await_expression", "await", "expression_statement", "value_argument", "argument") and x.named_child_count == 1 and leaf(x) is None:
-            x = x.named_children[0]
-        if x is None:
-            return None
-        v = leaf(x)
-        if v is not None:
-            return v
-        if x.type in _NOT and x.named_children and b.t(x).lstrip().startswith(("!", "not ")):
-            v = self.val(b, x.named_children[-1], leaf)
-            return None if v is None else not v
-        if x.type in _BINARY:
-            a, op, z = b.two(x)
-            if a is not None and op in ("&&", "and", "||", "or"):
-                stop = op in ("||", "or")
-                vs = [self.val(b, y, leaf) for y in (a, z)]
-                return stop if stop in vs else None if None in vs else not stop
-        c = b.by.get(x.id)
-        if c is not None and c.name.lower() in ("bool", "boolean") and len(c.nodes) == 1:
-            return self.val(b, c.nodes[0], leaf)
-        return None
+        return b.holds(x, leaf)
 
     def worlds(self, b: Body, tests: dict) -> tuple:
         """tests {마디 번호: 맞을 때의 참거짓} → (맞는 세상의 leaf, 어긋난 세상의 leaf). 답을 담아 둔 이름도 따라간다"""
@@ -797,10 +794,57 @@ class Guards(Base):
         p = self.profiles[self.entry(fid)]
         known = p["auth"]["status"] == "PUBLIC" or p["auth"].get("sub") == "UNPROTECTED"
         line = b.line(hit)
+        if (fn["repo"], fn["file"], line) in self.omits:     # 같은 조건을 열쇠 쪽에서 이미 적었다
+            return
         self.add("guest", fid, line, "P1" if known else "P2", 10 if known else 8, "로그인하지 않으면 주인 확인을 건너뛴다",
                  ["로그인한 사람이 있을 때만 주인인지 본다. 로그인하지 않고 부르면 거절하는 줄을 지나지 않는다", "이 주소에 로그인을 요구하는 문이 보이지 않는다"],
                  [("condition", "로그인했을 때만 보는 주인 확인", "", line, _short(b.t(b.split(hit)[0]), 140))],
                  ["로그인하지 않은 요청이 이 함수까지 오는가(앞단 · 미들웨어)?", "로그인하지 않은 사람이 봐도 되는 자료인가?"], "로그인 쿠키 · 토큰을 빼고 남의 번호로 요청해 본다")
+
+    # ------------------------------------------------------------------ 값을 보냈을 때만 맞는지 본다
+    def omit(self, fid: str, fn: dict, b: Body, found: list) -> None:
+        mine = self._mine(b)
+        for q in found:
+            w = words_of(q.key)
+            if w & {"signature", "sign", "sig", "hmac"} and not w & {"token"} or about_content(b, q):          # 서명은 pay/skip 이 본다
+                continue
+            mine_only = bool(w & {"current", "old", "present"} and w & {"password", "passwd", "pwd"})          # 자기 암호를 바꾸는 화면: 주인은 이미 안다
+            if q.where != "session" and not mine_only and any(self._asks_me(b, c, mine) for c in q.rest):
+                continue                                     # 열쇠가 없으면 주인인지 따로 본다
+            if q.where == "server" and any(words_of("".join(x if x.isalnum() or x == "_" else " " for x in b.t(c))) & (_ACC | {"user", "session", "login"}) or terms(b.t(c)) & {"user", "session", "login", "auth", "token"} for c in q.rest):
+                continue                                     # 열쇠가 아니면 로그인으로 들어온다
+            eid = self.entry(fid)
+            p = self.profiles.get(eid)
+            a, z = b.line(q.at[0]), q.at[0].end_point[0] + 1
+            if p and q.where != "session" and not mine_only and any(not (o["file"] == fn["file"] and a <= o["line"] <= z) for o in p["owner_cmp"]):
+                continue                                     # 주인 확인이 다른 자리에 있다
+            shut = bool(p) and p["auth"]["status"] in ("REQUIRED", "LIKELY")
+            if q.where == "server" and (shut or self._marks(b, q)):
+                continue                                     # 다른 확인이 있거나, 열쇠가 맞는 요청에 표시만 해 둔다
+            open_ = bool(p) and not shut and not mine_only
+            what = "CSRF 토큰" if w & {"csrf", "xsrf"} else "암호" if w & {"password", "passwd", "pwd", "passcode", "pin", "passphrase"} else "보안 문자" if "captcha" in w else "인증번호" if w & {"otp", "code"} else "열쇠"
+            prio, score = ("P2", 8) if q.where == "session" or mine_only else ("P1", 11) if open_ else ("P2", 9 if p else 7)
+            if self.add("omit", fid, q.line, prio, score, f"{what}를 보냈을 때만 맞는지 본다" if what not in ("CSRF 토큰", "보안 문자", "인증번호") else f"{what}{'을' if what == 'CSRF 토큰' else '를'} 보냈을 때만 맞는지 본다",
+                        [f"`{q.key}` 이(가) 요청에 있을 때만 `{_short(q.other, 50)}` 과 견준다: 그 값을 아예 빼고 보내면 거절하는 줄을 지나지 않는다", "값이 없는 것도 틀린 것과 똑같이 거절해야 한다"]
+                        + (["로그인만 하면 누구나 부를 수 있는 주소다: 다른 사람의 자료 번호를 적어도 막는 줄이 없다"] if shut and q.where == "record" and not mine_only else [])
+                        + (["로그인된 화면을 잠깐 쓸 수 있게 된 사람이 지금 암호를 몰라도 새 암호로 바꾼다"] if mine_only else []),
+                        [("condition", "값이 있을 때만 견주는 자리", "", q.line, q.text)],
+                        [f"`{q.key}` 을(를) 빼고 보내면 뒤의 일이 그대로 되는가?", "값이 없을 때 다른 방법(로그인 · 주인 확인)으로 가리는 줄이 있는가?"], f"`{q.key}` 을(를) 빼고 같은 요청을 전송"):
+                self.omits.add((fn["repo"], fn["file"], q.line))
+
+    def _asks_me(self, b: Body, cond, mine: set) -> bool:
+        """이 조건 안에서 로그인한 사람을 기록의 주인과 견주거나, 그 사람이 할 수 있는지 묻는가"""
+        for c in b.cmps:
+            if _in(c.node, cond) and c.op in ("==", "!=", "in", "not in") and self._me(c.left, mine, b.fam) != self._me(c.right, mine, b.fam) and not literal(c.left) and not literal(c.right):
+                return True
+        return any(_in(c.node, cond) and words_of(c.name) & {"can", "cannot", "owns", "owned", "owner", "allows", "allowed", "allow", "authorize", "authorized", "permission", "granted", "isgranted", "member"} for c in b.calls)
+
+    @staticmethod
+    def _marks(b: Body, q) -> bool:
+        """맞는 열쇠를 보낸 요청에 표시를 남기는가: req.internal = true · c.Set("trusted", true). 빼고 보내면 표시가 없는 보통 요청이다"""
+        a = q.at[1].end_byte
+        return any(not p.pair and p.node.start_byte > a and p.to.replace("->", ".").lstrip("$").split(".")[0].lower() in ("req", "request", "ctx", "context", "c", "res", "g", "self", "this", "current_user", "user") and "." in p.to.replace("->", ".") for p in b.puts) or any(
+            c.node.start_byte > a and (c.recv in ("c", "ctx", "context", "session", "g", "request", "req") and c.name.rpartition(".")[2].lower() in ("set", "put", "setattribute", "add", "withvalue") or "securitycontext" in c.name.lower() or "setauthentication" in c.name.lower()) for c in b.calls)
 
     # ------------------------------------------------------------------ 폴더 이름의 앞글자만 본다
     def edge(self, fid: str, fn: dict, b: Body) -> None:
@@ -1078,6 +1122,7 @@ class Guards(Base):
 
     def last(self) -> list:
         self.fetch()
+        self.issued.last()
         for repo, rows in self.states.items():
             helds = [(f, h) for f, _g, h, _l, _c, door in rows if h and door]
             for fid, gone, held, line, code, door in rows:

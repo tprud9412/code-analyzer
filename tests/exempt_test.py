@@ -1658,7 +1658,7 @@ def run(sql, args):
     with sqlite3.connect("desk.db") as con:
         return con.execute(sql, args).fetchone()
 '''
-WANT["tornado"] = {"POST /login": (U, ""), "DELETE /desks/{p}": (R, "")}
+WANT["tornado"] = {"POST /login": (U, ""), "DELETE /desks/{desk_id}": (R, "")}
 NEST_MAIN = r'''
 === package.json
 {"name": "desk", "dependencies": {"@nestjs/core": "10.0.0", "@nestjs/common": "10.0.0", "express-session": "1.17.0"}}

@@ -237,6 +237,67 @@ def send_call(c: dict) -> str:
     return ""
 
 
+_VALUE = frozenset(("coupon", "coupons", "couponcode", "voucher", "vouchers", "giftcard", "giftcards", "gift", "gifts", "promo", "promos", "promocode", "promotion", "promotions", "redeem", "redemption"))
+_CASHY = frozenset(("giftcard", "giftcards", "gift", "voucher", "vouchers"))          # 번호가 곧 돈인 것
+_ASKED = frozenset(("find", "get", "load", "fetch", "lookup", "search", "query", "select", "where", "by", "check", "validate", "verify", "redeem", "apply", "use", "claim", "exists", "first", "one", "single", "filter", "resolve", "retrieve", "read"))
+_MADE = frozenset(("create", "insert", "save", "update", "delete", "remove", "log", "info", "debug", "warn", "error", "json", "send", "render", "format", "set", "push", "add", "generate", "new", "store", "import", "export"))
+_MINE = frozenset(("user", "userid", "customer", "customerid", "member", "memberid", "owner", "ownerid", "account", "accountid"))
+
+
+def code_lookup(L, reach: list, near: set) -> tuple | None:
+    """요청이 보낸 쿠폰 · 상품권 번호 하나로 기록을 찾는 자리 → (함수, 줄, 줄의 글, 값의 이름, 돈이 든 번호인가)"""
+    from .conds import picks_of
+    from .limits import codey
+    g, picks = L.g, picks_of(L)
+    for rf in reach:
+        fn = g.funcs[rf]
+        body = L.src.body(fn)
+        low = "\n".join(l for _n, l in body).lower()
+        if not (near & _VALUE or any(w in low for w in ("coupon", "voucher", "gift", "promo"))) or not any(w in low for w in ("code", "number", "pin", "serial", "voucher", "coupon")):
+            continue
+        b, got = L._reader.of(fn), picks.of(rf)
+        if b is None or not (got.vals or got.objs):
+            continue
+        for c in b.calls:
+            name = words_of(c.name.rpartition(".")[2].rpartition("::")[2])
+            if not name & _ASKED or name & _MADE or c.recv == "new" or not c.nodes:
+                continue
+            inside = [p for p in b.puts if p.pair and c.node.start_byte <= p.node.start_byte and p.node.end_byte <= c.node.end_byte]
+            if any(words_of(p.to) & _MINE for p in inside) or any(words_of(a) & _MINE for a in c.args):          # 내 쿠폰만 찾는다
+                continue
+            around = near | words_of(c.recv) | words_of(c.name) | (words_of(fn.get("cls") or "") if rf == reach[0] else set())
+            for n, to in [*((p.val, p.to) for p in inside), *((x, "") for x in c.nodes)]:
+                key = picks.picks(b, n, got) if n is not None else ""
+                if key and (codey(key) or words_of(key) <= {"number", "num", "no", "serial", "pin"}) and (around | words_of(key) | words_of(to)) & _VALUE:          # /giftcard/balance 의 number 는 상품권 번호다
+                    seen = around | words_of(key) | words_of(to)
+                    return rf, c.line, next((l.strip() for no, l in body if no == c.line), ""), key, bool(seen & _CASHY)
+    return None
+
+
+_MAKERS = ("ratelimit(", "ratelimiter(", "slowdown(", "ratelimit.", "ratelimiter.", "limiter(", "throttle(", "ratelimitermemory(", "ratelimiterredis(", "expressbrute(", "bruteforce.")
+
+
+def limiter_names(L, repo: str) -> set:
+    """횟수 제한을 담은 이름들: const loginLimit = rateLimit({…}) · exports.strict = limiter({…}). 라우트에는 이름만 적힌다"""
+    got = L.__dict__.setdefault("_limiters", {})
+    if repo not in got:
+        out = got[repo] = set()
+        for f in L.g.repo_files.get(repo) or []:
+            if not f.endswith((".js", ".ts", ".mjs", ".cjs", ".tsx", ".go", ".py")) or L._TESTPATH.search("/" + f):
+                continue
+            for l in L.src.lines(repo, f) or []:
+                if "=" not in l and ":" not in l or len(l) > 400:
+                    continue
+                low = l.lower().replace("_", "").replace(" ", "")
+                if (i := min((low.find(m) for m in _MAKERS if m in low), default=-1)) < 0:
+                    continue
+                head = l.split(":=")[0] if ":=" in l else l.split("=")[0] if "=" in l else l.split(":")[0]
+                name = head.split(":")[0].strip().split(" ")[-1].rpartition(".")[2]
+                if name.isidentifier() and low.find(name.lower().replace("_", "")) < i:
+                    out.add(name)
+    return got[repo]
+
+
 def _screen_file(f: str) -> bool:
     from .features import _is_ui
     f = f.replace(chr(92), "/").lower()
@@ -276,7 +337,8 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
         return []                                    # 브라우저에서 도는 화면 코드 · 시험용 가짜 서버
     reach = [rf for rf, d, _ in L.reach(fid) if d <= 3 and rf in g.funcs and g.funcs[rf].get("kind") != "mybatis"]
     verifyish = bool(nw & VERIFY_STRONG) or bool(nw & VERIFY_WORDS and nw & SECRET_WORDS)
-    interesting = verifyish or nw & (SEND_WORDS | AUTHREQ_WORDS | BENEFIT_WORDS)
+    coded = any(words_of(str(i.get("name") or "")) & _VALUE for i in p.get("inputs") or [])
+    interesting = verifyish or coded or nw & (SEND_WORDS | AUTHREQ_WORDS | BENEFIT_WORDS)
     sends = []
     for rf in reach:
         for c in g._calls_by_caller.get(rf, []):
@@ -302,6 +364,8 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     if tops:
         above.append(code_only(reversed(block[:tops[-1] + 1])))
     ctx = (str(e.get("note") or "") + " " + head + " " + " ".join(above) + " " + str(e.get("code") or "")).lower()
+    if (mws := [str(m[0]) for m in e.get("mws") or () if m]) and any(m.rpartition(".")[2].strip("()") in limiter_names(L, fn["repo"]) for m in mws):          # app.post('/login', strict, login) 의 strict 가 횟수 제한이다
+        ctx += " ratelimit"
     text = ctx + "\n" + "\n".join(code_only([l for _n, l in b]) for b in bodies.values())
     names = ctx + "\n" + "\n".join(code_only([l for _n, l in b], strings=False) for b in bodies.values())
     # 진입점 파일의 전역 미들웨어 (app.use(limiter))
@@ -424,6 +488,21 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
                      ["같은 쿠폰 코드로 요청을 두 번 보내면 두 번 다 할인·지급되는가?",
                       "쿠폰의 소유자·유효 기간·최소 금액·대상 상품을 서버가 확인하는가?", "금액이 0 미만으로 내려갈 수 있는가?"],
                      "같은 요청을 순서대로 여러 번 전송해 할인·지급이 누적되는지 확인")
+    # 2-2. 쿠폰 · 상품권 번호 대입: 번호 하나로 기록을 찾아 주는데 횟수 제한이 없다
+    if (coded or nw & _VALUE) and method != "DELETE" and not nw & {"admin", "manage", "management"} and not any(r["kind"] != "deny" for r in p.get("role") or []) and not any(c["facts"]["abuse"] == "guess" for c in out) and \
+            not limited(GUESS_TOKENS) and not limited(LIMIT_TOKENS) and (hit := code_lookup(L, reach, nw)):
+        rf, no, l, key, cash = hit
+        rfn = g.funcs[rf]
+        if same := next((c for c in out if c["facts"]["abuse"] in ("dup", "unlimited")), None):          # 같은 기능에 줄을 하나 더 적지 않는다
+            same["flags"].append(f"횟수 제한도 보이지 않는다: 요청의 `{key}` 를 바꿔 가며 보내면 쓸 수 있는 번호를 맞혀 볼 수 있다")
+            return out
+        cand("guess", "P1" if open_ and cash else "P2" if open_ or cash else "P3", 9 if open_ and cash else 7 if open_ or cash else 4,
+             f"횟수 제한 없이 {'상품권' if cash else '쿠폰'} 번호를 확인해 준다 (번호 대입)", rfn["file"], no,
+             [f"요청의 `{key}` 하나로 {'상품권' if cash else '쿠폰'}을 찾아 있는지 없는지를 알려 준다. 틀린 번호를 몇 번이든 보낼 수 있다", unseen],
+             [_ev("compare", "보낸 번호로 찾는 자리", rfn["repo"], rfn["file"], no, l)],
+             ["번호가 얼마나 긴가, 순서대로 매기거나 짧은 낱말로 만드는가? (짧으면 몇 시간 안에 모두 맞혀 본다)", "찾은 번호로 바로 할인 · 잔액 사용이 되는가? 소유자나 비밀번호(PIN)를 함께 확인하는가?",
+              "틀린 번호와 맞는 번호의 답이 다른가?"],
+             "없는 번호로 100회 이상 연속 전송해 차단 · 지연이 생기는지 확인")
     return out
 
 

@@ -379,6 +379,8 @@ def _low_tier(c: dict, g=None) -> str:
             return "브라우저에서만 도는 화면 코드이고 키가 바깥에서 온다는 근거가 없다 — 바뀌어도 자기 화면의 객체뿐이다"
         if f.get("verdict") == "CONFIG" and c.get("cat") in ("CONFIG", "LOG") and not mobile:
             return "설정 위생 점검 (약한 해시·쿠키 속성·로그 등, 값 추적 없음)"
+        if c.get("cat") == "NOSQLI" and f.get("ours") and not (f.get("rule") or "").endswith("-querylang"):
+            return "보낸 값이 아니라 서버가 채운 값(로그인 정보)이다 — 글자로 굳어 있어 연산자 객체({$ne: …})가 될 수 없다"
         if c.get("cat") == "NOSQLI" and not (f.get("rule") or "").endswith("-querylang") and _flow_sources(c) and all(t.startswith(("req.params", "request.params", "ctx.params"))
                                                                  for t in _flow_sources(c)):
             return "입력원이 경로 매개변수뿐 — 라우터가 항상 문자열로 주므로 연산자 객체({$ne: …})를 넣을 수 없다"

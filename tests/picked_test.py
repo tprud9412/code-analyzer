@@ -58,6 +58,9 @@ SRC = {
 }
 MORE = {
  "m_js": {"package.json": '{"dependencies":{"express":"4"}}', "a.js": "const PRICES = { a: '1' };\n" + JS([
+  ("const r = await axios.post('https://pg.example/pay', { plan: req.body.plan, amount: req.body.amount }); const amount = r.data.amount;", "NOT"),
+  ("const { data } = await http.post('https://pg.example/quote', { amount: req.body.amount }); const amount = data.amount;", "NOT"),
+  ("const amount = await lookup('fees', { amount: req.body.amount });", "NOT"), ("const amount = req.get('x-amount', 'none');", "RUN"),
   ("const amount = PRICES[req.body.plan]; log(req.body.amount);", "NOT"), ("const amount = PRICES[req.body.plan];", "NOT"), ("const amount = plans.get(req.body.plan).price;", "NOT"), ("const key = 'amount'; const amount = req.body[key];", "RUN"), ("const amount = req.body[req.body.which];", "RUN"),
   ("const amount = (req.body ?? {}).amount;", "RUN"), ("const amount = _.get(req.body, 'pay.amount', 0);", "RUN"), ("const amount = Math.abs(Number((req.query || {}).amount));", "RUN"), ("const amount = await redis.get('amount');", "NOT"), ("const amount = get(settings, 'amount');", "NOT")])},
  "m_py": {"requirements.txt": "flask\n", "a.py": "PRICES = {'a': '1'}\n" + PY([

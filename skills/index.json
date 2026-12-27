@@ -232,6 +232,7 @@
  "inv": {
   "cat": {
    "ABUSE": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -351,12 +352,15 @@
     "sqli.second-order": 1
    },
    "GUARD": {
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1
    },
@@ -486,6 +490,7 @@
     "dos.unbounded-size": 1
    },
    "REFLECT": {
+    "code.client-method": 1,
     "code.eval": 1,
     "code.reflection": 1
    },
@@ -758,7 +763,9 @@
     "logic.graphql": 1
    },
    "287": {
-    "authn.token-verify": 1
+    "authn.token-verify": 1,
+    "guard.borrowed-token": 1,
+    "guard.optional-secret": 1
    },
    "290": {
     "authn.identity-source": 1,
@@ -785,7 +792,9 @@
     "wallet.oracle": 1
    },
    "307": {
-    "abuse.guess-limit": 1
+    "abuse.code-guess": 1,
+    "abuse.guess-limit": 1,
+    "guard.hollow-limit": 1
    },
    "312": {
     "config.secrets": 1
@@ -815,6 +824,9 @@
     "crypto.weak-random": 1,
     "wallet.key": 1
    },
+   "340": {
+    "abuse.code-guess": 1
+   },
    "345": {
     "agent.roles": 1,
     "assume.caller-checked": 1,
@@ -828,6 +840,7 @@
     "assume.value-meaning": 1,
     "authn.signature": 1,
     "contract.price": 1,
+    "guard.borrowed-token": 1,
     "native.download-exec": 1,
     "pay.unverified": 1,
     "wallet.deposit": 1,
@@ -858,7 +871,8 @@
    "352": {
     "agent.tool-arg-sink": 1,
     "agent.url-prompt": 1,
-    "config.csrf": 1
+    "config.csrf": 1,
+    "guard.optional-secret": 1
    },
    "354": {
     "pay.binding": 1,
@@ -962,6 +976,7 @@
     "contract.slots": 1
    },
    "470": {
+    "code.client-method": 1,
     "code.reflection": 1
    },
    "472": {
@@ -1057,6 +1072,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
     "pay.binding": 1,
@@ -1129,6 +1145,7 @@
     "code.jndi-lookup": 1
    },
    "749": {
+    "code.client-method": 1,
     "config.debug-exposure": 1
    },
    "754": {
@@ -1198,10 +1215,12 @@
     "wallet.key": 1
    },
    "799": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
     "abuse.unlimited-use": 1,
-    "agent.cost": 1
+    "agent.cost": 1,
+    "guard.hollow-limit": 1
    },
    "80": {
     "xss.raw-output": 1
@@ -1272,6 +1291,8 @@
     "agent.confirm": 1,
     "authz.body-ref": 1,
     "authz.scope-confusion": 1,
+    "code.client-method": 1,
+    "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
     "guard.stale-access": 1,
     "validation.order-of-checks": 1,
@@ -1531,6 +1552,15 @@
    "contract/unsent": {
     "contract.stuck": 1
    },
+   "cs-assembly-load": {
+    "code.reflection": 1
+   },
+   "cs-reflect-method": {
+    "code.reflection": 1
+   },
+   "cs-reflect-type": {
+    "code.reflection": 1
+   },
    "cs-typenamehandling": {
     "deser.polymorphic": 1
    },
@@ -1580,15 +1610,24 @@
    "go-net-dial": {
     "ssrf.no-guard": 1
    },
+   "go-node-method": {
+    "code.client-method": 1
+   },
    "go-orm-fragment": {
     "sqli.concat": 1,
     "sqli.identifier": 1
+   },
+   "go-plugin-open": {
+    "code.reflection": 1
    },
    "go-pprof-": {
     "config.debug-exposure": 1
    },
    "go-readall-body": {
     "dos.unbounded-size": 1
+   },
+   "go-reflect-method": {
+    "code.reflection": 1
    },
    "go-servefile": {
     "path.traversal": 1
@@ -1614,6 +1653,9 @@
    "guard/addr": {
     "guard.source-ip": 1
    },
+   "guard/aud": {
+    "guard.borrowed-token": 1
+   },
    "guard/edge": {
     "guard.folder-prefix": 1
    },
@@ -1632,8 +1674,14 @@
    "guard/off": {
     "guard.fail-open": 1
    },
+   "guard/omit": {
+    "guard.optional-secret": 1
+   },
    "guard/opts": {
     "guard.command-list": 1
+   },
+   "guard/quota": {
+    "guard.hollow-limit": 1
    },
    "guard/seize": {
     "guard.stale-access": 1
@@ -1721,6 +1769,12 @@
    },
    "java-redirect": {
     "redirect.open": 1
+   },
+   "java-reflect": {
+    "code.reflection": 1
+   },
+   "java-reflect-method": {
+    "code.reflection": 1
    },
    "java-runtime-exec": {
     "cmdi.shell-string": 1
@@ -1818,9 +1872,15 @@
    "js-dom-": {
     "xss.dom": 1
    },
+   "js-dyn-call": {
+    "code.client-method": 1
+   },
    "js-dyn-require": {
     "code.reflection": 1,
     "path.include": 1
+   },
+   "js-dyn-store": {
+    "code.client-method": 1
    },
    "js-eval": {
     "code.eval": 1
@@ -1859,8 +1919,17 @@
    "js-mongo-where": {
     "sqli.nosql-operator": 1
    },
+   "js-node-method": {
+    "code.client-method": 1
+   },
+   "js-nosql-operator": {
+    "sqli.nosql-operator": 1
+   },
    "js-postmessage-origin": {
     "xss.dom": 1
+   },
+   "js-prisma-operator": {
+    "sqli.nosql-operator": 1
    },
    "js-proto-assign": {
     "logic.prototype-pollution": 1
@@ -2017,6 +2086,9 @@
     "sqli.concat": 1,
     "sqli.identifier": 1
    },
+   "php-dyn-call": {
+    "code.client-method": 1
+   },
    "php-dyn-new": {
     "code.reflection": 1
    },
@@ -2089,6 +2161,9 @@
    "py-csrf-exempt": {
     "config.csrf": 1
    },
+   "py-dyn-call": {
+    "code.client-method": 1
+   },
    "py-eval": {
     "code.eval": 1
    },
@@ -2129,6 +2204,9 @@
    "py-mongo-": {
     "sqli.nosql-operator": 1
    },
+   "py-node-method": {
+    "code.client-method": 1
+   },
    "py-open": {
     "path.traversal": 1
    },
@@ -2149,6 +2227,9 @@
    },
    "py-redirect": {
     "redirect.open": 1
+   },
+   "py-reflect": {
+    "code.reflection": 1
    },
    "py-requests": {
     "ssrf.no-guard": 1
@@ -2212,8 +2293,14 @@
    "race/torn": {
     "race.give-first": 1
    },
+   "rb-constantize": {
+    "code.reflection": 1
+   },
    "rb-glob": {
     "path.traversal": 1
+   },
+   "rb-send": {
+    "code.reflection": 1
    },
    "redirect-weak-prefix": {
     "redirect.local-check": 1
@@ -2319,6 +2406,9 @@
    "acceptclass": {
     "deser.allowlist": 1
    },
+   "accesskey": {
+    "guard.optional-secret": 1
+   },
    "allowclass": {
     "deser.allowlist": 1
    },
@@ -2385,6 +2475,7 @@
     "guard.logged-in-only": 1
    },
    "balance": {
+    "abuse.code-guess": 1,
     "pay.replay": 1
    },
    "baseurl": {
@@ -2572,6 +2663,9 @@
    "corsorigin": {
     "config.cors": 1
    },
+   "couponcode": {
+    "abuse.code-guess": 1
+   },
    "createsecure": {
     "xxe.partial-hardening": 1
    },
@@ -2580,6 +2674,12 @@
    },
    "credit": {
     "pay.replay": 1
+   },
+   "csrf": {
+    "guard.optional-secret": 1
+   },
+   "currentpassword": {
+    "guard.optional-secret": 1
    },
    "defaultpassword": {
     "config.secrets": 1
@@ -2657,6 +2757,9 @@
    "evaluatetemplate": {
     "code.ssti": 1
    },
+   "exemptwhen": {
+    "guard.hollow-limit": 1
+   },
    "existsby": {
     "abuse.duplicate-benefit": 1
    },
@@ -2691,6 +2794,7 @@
     "wallet.deposit": 1
    },
    "giftcard": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1
    },
    "hardenparser": {
@@ -2888,14 +2992,23 @@
    "join": {
     "abuse.duplicate-benefit": 1
    },
+   "kapi.kakao.com": {
+    "guard.borrowed-token": 1
+   },
    "keccak256": {
     "contract.visible": 1
+   },
+   "keygenerator": {
+    "guard.hollow-limit": 1
    },
    "keystore": {
     "wallet.key": 1
    },
    "latestrounddata": {
     "contract.price": 1
+   },
+   "limiter": {
+    "guard.hollow-limit": 1
    },
    "localhost": {
     "guard.host": 1
@@ -2942,6 +3055,9 @@
    },
    "nextpublic": {
     "agent.key-exposure": 1
+   },
+   "nid/me": {
+    "guard.borrowed-token": 1
    },
    "notify": {
     "pay.unverified": 1
@@ -3000,6 +3116,9 @@
    "promo": {
     "abuse.unlimited-use": 1
    },
+   "promocode": {
+    "abuse.code-guess": 1
+   },
    "qty": {
     "pay.amount": 1
    },
@@ -3016,6 +3135,9 @@
    "quotestring": {
     "sqli.escape-insufficient": 1
    },
+   "ratelimit": {
+    "guard.hollow-limit": 1
+   },
    "receipt": {
     "wallet.deposit": 1
    },
@@ -3024,6 +3146,7 @@
     "wallet.sign-login": 1
    },
    "redeem": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.unlimited-use": 1
    },
@@ -3151,6 +3274,9 @@
    "securefeatures": {
     "xxe.partial-hardening": 1
    },
+   "securekey": {
+    "guard.optional-secret": 1
+   },
    "securepath": {
     "path.traversal": 1
    },
@@ -3190,6 +3316,9 @@
    "sha256": {
     "guard.fetched-binary": 1
    },
+   "sharetoken": {
+    "guard.optional-secret": 1
+   },
    "signature": {
     "wallet.sign-login": 1
    },
@@ -3201,6 +3330,12 @@
    },
    "siwe": {
     "wallet.sign-login": 1
+   },
+   "skipclientidcheck": {
+    "guard.borrowed-token": 1
+   },
+   "skipfailedrequests": {
+    "guard.hollow-limit": 1
    },
    "slippage": {
     "wallet.slippage": 1
@@ -3240,6 +3375,12 @@
    },
    "threadid": {
     "agent.data-scope": 1
+   },
+   "throttle": {
+    "guard.hollow-limit": 1
+   },
+   "tokeninfo": {
+    "guard.borrowed-token": 1
    },
    "tokensreceived": {
     "contract.reenter": 1
@@ -3286,6 +3427,12 @@
    "usecoupon": {
     "abuse.unlimited-use": 1
    },
+   "userfromtoken": {
+    "guard.borrowed-token": 1
+   },
+   "userinfo": {
+    "guard.borrowed-token": 1
+   },
    "validate": {
     "guard.fail-open": 1
    },
@@ -3294,6 +3441,9 @@
    },
    "validatearg": {
     "cmdi.argument": 1
+   },
+   "validateaudience": {
+    "guard.borrowed-token": 1
    },
    "validateclass": {
     "deser.allowlist": 1
@@ -3354,6 +3504,9 @@
    "verifyassertion": {
     "authn.signature": 1
    },
+   "verifyaud": {
+    "guard.borrowed-token": 1
+   },
    "verifychecksum": {
     "crypto.weak-hash-integrity": 1,
     "native.download-exec": 1
@@ -3369,6 +3522,9 @@
    },
    "verifyhostname": {
     "config.tls-verify": 1
+   },
+   "verifyidtoken": {
+    "guard.borrowed-token": 1
    },
    "verifyjwt": {
     "authn.token-verify": 1
@@ -3421,6 +3577,7 @@
     "pay.refund": 1
    },
    "voucher": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1
    },
    "walletaddress": {
@@ -3438,6 +3595,9 @@
    },
    "workspaceroot": {
     "guard.folder-prefix": 1
+   },
+   "x-api-key": {
+    "guard.optional-secret": 1
    },
    "x-forwarded-for": {
     "guard.source-ip": 1
@@ -3624,6 +3784,7 @@
     "contract.stuck": 1,
     "deser.allowlist": 1,
     "dos.algorithmic": 3,
+    "guard.borrowed-token": 1,
     "guard.host": 3,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
@@ -3665,6 +3826,9 @@
    "104099": {
     "validation.check-use-mismatch": 1
    },
+   "105848": {
+    "code.client-method": 1
+   },
    "107806": {
     "deser.config-objects": 1,
     "path.zip-slip": 1,
@@ -3672,6 +3836,9 @@
    },
    "109549": {
     "authz.idor": 1
+   },
+   "10번": {
+    "abuse.code-guess": 1
    },
    "10진수": {
     "ssrf.ip-encoding": 4
@@ -3681,9 +3848,15 @@
     "validation.incomplete-fix": 1,
     "validation.order-of-checks": 1
    },
+   "111771": {
+    "guard.borrowed-token": 1
+   },
    "11222": {
     "redirect.open": 1,
     "xss.dom": 1
+   },
+   "116684": {
+    "guard.borrowed-token": 1
    },
    "119298": {
     "validation.prefix-suffix": 1
@@ -3703,6 +3876,7 @@
     "ssrf.ip-encoding": 1
    },
    "128비트": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 1
    },
    "129235": {
@@ -3745,6 +3919,9 @@
    "1원으로": {
     "pay.amount": 1
    },
+   "1초에": {
+    "abuse.code-guess": 1
+   },
    "1회": {
     "abuse.unlimited-use": 4,
     "logic.numeric-rules": 1
@@ -3763,6 +3940,7 @@
     "authn.token-verify": 1,
     "contract.reenter": 1,
     "deser.allowlist": 1,
+    "guard.borrowed-token": 1,
     "guard.stale-access": 1,
     "node.next-version": 1,
     "path.zip-slip": 1,
@@ -3804,12 +3982,15 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.ssti": 1,
     "deser.allowlist": 1,
     "deser.config-objects": 1,
     "deser.native": 1,
     "deser.polymorphic": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "path.symlink": 1,
     "path.traversal": 1,
     "path.upload": 1,
@@ -4002,6 +4183,9 @@
    "55779": {
     "xss.raw-output": 1
    },
+   "55795": {
+    "guard.hollow-limit": 1
+   },
    "55839": {
     "xss.wrong-context": 1
    },
@@ -4140,6 +4324,9 @@
    "85732": {
     "ssrf.no-guard": 1
    },
+   "8707": {
+    "guard.borrowed-token": 3
+   },
    "8진수": {
     "ssrf.ip-encoding": 4
    },
@@ -4153,6 +4340,7 @@
     "ssrf.ip-encoding": 1
    },
    "_": {
+    "code.client-method": 4,
     "dotnet.roles": 1,
     "sqli.escape-insufficient": 1
    },
@@ -4225,6 +4413,7 @@
     "path.zip-slip": 1
    },
    "abuse": {
+    "abuse.code-guess": 5,
     "abuse.duplicate-benefit": 5,
     "abuse.guess-limit": 5,
     "abuse.send-flood": 5,
@@ -4233,6 +4422,8 @@
    "access": {
     "config.cors": 4,
     "contract.access": 5,
+    "guard.borrowed-token": 3,
+    "guard.optional-secret": 3,
     "guard.stale-access": 5,
     "path.symlink": 1,
     "race.file-toctou": 3
@@ -4245,6 +4436,9 @@
    },
    "access_external_stylesheet": {
     "xxe.default-parser": 1
+   },
+   "access_token_info": {
+    "guard.borrowed-token": 1
    },
    "accesscontrol": {
     "php.mvc-list": 8
@@ -4266,6 +4460,7 @@
    "action": {
     "agent.arg-flag": 1,
     "cmdi.argument": 1,
+    "code.client-method": 3,
     "mesh-apigw.istio-policy": 1,
     "node.next-action": 5,
     "python.drf-action": 12,
@@ -4369,6 +4564,9 @@
    "admin$": {
     "spring-security.regex": 1
    },
+   "admin_": {
+    "code.client-method": 1
+   },
    "admin_init": {
     "php.wp-hook": 4
    },
@@ -4413,6 +4611,7 @@
     "race.file-toctou": 1
    },
    "ai": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -4455,6 +4654,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -4485,12 +4685,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -4796,6 +4999,9 @@
    "app_guard": {
     "node.nest-guard": 4
    },
+   "app_id": {
+    "guard.borrowed-token": 4
+   },
    "application": {
     "identity.settings-list": 1,
     "xss.raw-output": 1
@@ -4818,6 +5024,9 @@
    },
    "argon2": {
     "crypto.password-storage": 4
+   },
+   "args": {
+    "code.client-method": 3
    },
    "argument": {
     "cmdi.argument": 8,
@@ -4901,7 +5110,11 @@
     "dotnet.no-attribute": 5
    },
    "aud": {
-    "authn.token-verify": 4
+    "authn.token-verify": 4,
+    "guard.borrowed-token": 4
+   },
+   "audience": {
+    "guard.borrowed-token": 3
    },
    "auth": {
     "go.use-after": 1,
@@ -5092,6 +5305,9 @@
    "aws_lambda_function_url": {
     "mesh-apigw.function-url": 3
    },
+   "azp": {
+    "guard.borrowed-token": 4
+   },
    "azure": {
     "mesh-apigw.azure-level": 13
    },
@@ -5251,6 +5467,9 @@
     "spring-security.method-off": 1,
     "spring-security.pattern": 1
    },
+   "borrowed": {
+    "guard.borrowed-token": 5
+   },
    "boundary": {
     "proxy.boundary": 5
    },
@@ -5347,12 +5566,18 @@
    "capability": {
     "authz.missing-check": 3
    },
+   "card": {
+    "abuse.code-guess": 3
+   },
    "catch": {
     "validation.fail-open": 4,
     "xxe.partial-hardening": 1
    },
    "cbc": {
     "crypto.mode-and-key": 3
+   },
+   "cdn": {
+    "guard.hollow-limit": 1
    },
    "central": {
     "redirect.open": 1,
@@ -5460,10 +5685,14 @@
     "php.livewire": 3
    },
    "client": {
+    "code.client-method": 11,
     "guard.host": 1,
     "identity.client-ip": 8,
     "logic.trust-of-client": 5,
     "proxy.client-ip": 5
+   },
+   "client_id": {
+    "guard.borrowed-token": 1
    },
    "clientip": {
     "guard.source-ip": 4
@@ -5493,7 +5722,9 @@
     "cmdi.template-to-shell": 5
    },
    "code": {
+    "abuse.code-guess": 8,
     "agent.sandbox": 3,
+    "code.client-method": 5,
     "code.eval": 5,
     "code.jndi-lookup": 5,
     "code.reflection": 5,
@@ -5505,6 +5736,7 @@
    },
    "com": {
     "config.cors": 1,
+    "guard.borrowed-token": 1,
     "redirect.local-check": 1,
     "ssrf.url-parse-diff": 1,
     "validation.prefix-suffix": 1,
@@ -5519,6 +5751,9 @@
    },
    "comments": {
     "php.laravel-nested": 3
+   },
+   "commerce": {
+    "guard.hollow-limit": 1
    },
    "commonpath": {
     "guard.folder-prefix": 1
@@ -5636,6 +5871,7 @@
     "go.skipper": 4
    },
    "contract": {
+    "code.client-method": 3,
     "contract.access": 5,
     "contract.arith": 5,
     "contract.price": 5,
@@ -5668,6 +5904,9 @@
    "cost": {
     "agent.cost": 5
    },
+   "coupon": {
+    "abuse.code-guess": 3
+   },
    "coverage": {
     "validation.partial-coverage": 5
    },
@@ -5677,7 +5916,11 @@
    "cr": {
     "redirect.header-injection": 1
    },
+   "craft": {
+    "guard.hollow-limit": 1
+   },
    "create": {
+    "code.client-method": 1,
     "logic.prototype-pollution": 1
    },
    "create_function": {
@@ -5712,7 +5955,8 @@
     "xss.file-content": 1
    },
    "csrf": {
-    "config.csrf": 14
+    "config.csrf": 14,
+    "guard.optional-secret": 4
    },
    "csrf_exempt": {
     "config.csrf": 3
@@ -5749,6 +5993,9 @@
    "custom": {
     "servlet.custom-mark": 5
    },
+   "customers": {
+    "code.client-method": 1
+   },
    "cve": {
     "authn.signature": 1,
     "authn.token-verify": 1,
@@ -5759,6 +6006,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.ssti": 1,
@@ -5766,6 +6014,8 @@
     "deser.config-objects": 1,
     "deser.native": 1,
     "deser.polymorphic": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "node.next-version": 1,
     "path.symlink": 1,
     "path.traversal": 1,
@@ -5837,6 +6087,12 @@
    "debug": {
     "config.debug-exposure": 8
    },
+   "debug_": {
+    "code.client-method": 1
+   },
+   "debug_token": {
+    "guard.borrowed-token": 1
+   },
    "decanter": {
     "deser.allowlist": 1
    },
@@ -5879,6 +6135,9 @@
    },
    "defaultpolicy": {
     "dotnet.no-attribute": 4
+   },
+   "del": {
+    "code.client-method": 1
    },
    "delegatecall": {
     "contract.access": 3,
@@ -6266,6 +6525,9 @@
     "path.traversal": 1,
     "path.zip-slip": 1
    },
+   "eth_sendtransaction": {
+    "code.client-method": 1
+   },
    "eval": {
     "agent.answer-sink": 4,
     "cmdi.template-to-shell": 3,
@@ -6342,6 +6604,9 @@
    },
    "exempt": {
     "python.middleware-list": 6
+   },
+   "exempt_when": {
+    "guard.hollow-limit": 3
    },
    "exists": {
     "race.file-toctou": 3
@@ -6556,6 +6821,9 @@
    "findbyidandowner": {
     "authz.idor": 1
    },
+   "findfirst": {
+    "sqli.nosql-operator": 3
+   },
    "findone": {
     "sqli.nosql-operator": 3
    },
@@ -6596,6 +6864,9 @@
    "fluxbox": {
     "cmdi.env-and-path": 1
    },
+   "fn": {
+    "code.client-method": 4
+   },
    "folder": {
     "guard.folder-prefix": 5
    },
@@ -6607,6 +6878,7 @@
    },
    "for": {
     "authn.identity-source": 4,
+    "guard.hollow-limit": 4,
     "guard.source-ip": 4,
     "identity.client-ip": 4,
     "node.trust-proxy": 7,
@@ -6634,6 +6906,7 @@
    "forwarded": {
     "assume.identifier-origin": 1,
     "authn.identity-source": 4,
+    "guard.hollow-limit": 4,
     "guard.source-ip": 4,
     "identity.client-ip": 4,
     "identity.header": 3,
@@ -6686,6 +6959,7 @@
     "mesh-apigw.azure-level": 3
    },
    "function": {
+    "code.client-method": 1,
     "code.eval": 3,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.function-url": 5,
@@ -6729,9 +7003,11 @@
     "spring-security.filter-skip": 3
    },
    "get": {
+    "code.client-method": 4,
     "config.csrf": 4,
     "go.empty-user": 3,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
     "identity.method-skip": 1,
     "node.nest-roles": 4,
     "node.next-action": 3,
@@ -6765,6 +7041,7 @@
    },
    "getattr": {
     "agent.sandbox": 4,
+    "code.client-method": 4,
     "code.reflection": 3
    },
    "getauthentication": {
@@ -6836,6 +7113,12 @@
    },
    "getsubscribedevents": {
     "php.events": 3
+   },
+   "gettracker": {
+    "guard.hollow-limit": 3
+   },
+   "gift": {
+    "abuse.code-guess": 3
    },
    "gin": {
     "go.abort": 1,
@@ -6926,12 +7209,15 @@
     "php.laravel-group": 9
    },
    "guard": {
+    "guard.borrowed-token": 5,
     "guard.command-list": 5,
     "guard.fail-open": 5,
     "guard.fetched-binary": 5,
     "guard.folder-prefix": 5,
+    "guard.hollow-limit": 5,
     "guard.host": 5,
     "guard.logged-in-only": 5,
+    "guard.optional-secret": 5,
     "guard.source-ip": 5,
     "guard.stale-access": 5,
     "node.nest-guard": 5,
@@ -6941,6 +7227,7 @@
     "authz.mass-assignment": 3
    },
    "guess": {
+    "abuse.code-guess": 5,
     "abuse.guess-limit": 5
    },
    "guest": {
@@ -6977,6 +7264,9 @@
    },
    "hardlink": {
     "path.zip-slip": 1
+   },
+   "has": {
+    "guard.optional-secret": 3
    },
    "has_object_permission": {
     "python.drf-object": 4
@@ -7055,6 +7345,9 @@
    "hmac": {
     "authn.signature": 3,
     "crypto.timing-compare": 3
+   },
+   "hollow": {
+    "guard.hollow-limit": 5
    },
    "hook": {
     "php.wp-hook": 5
@@ -7156,6 +7449,7 @@
    },
    "https": {
     "config.cors": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 1,
     "redirect.local-check": 1,
     "xss.wrong-context": 1
@@ -7186,6 +7480,7 @@
     "cmdi.shell-string": 1,
     "config.secrets": 1,
     "crypto.weak-random": 4,
+    "guard.borrowed-token": 4,
     "logic.graphql": 1,
     "node.next-action": 1,
     "path.traversal": 1,
@@ -7219,6 +7514,7 @@
    },
    "if": {
     "authn.signature": 1,
+    "guard.optional-secret": 1,
     "identity.empty-secret": 1,
     "node.nest-roles": 1,
     "node.no-return": 1,
@@ -7499,6 +7795,7 @@
     "authn.token-verify": 4
    },
    "isset": {
+    "guard.optional-secret": 3,
     "php.include": 1
    },
    "istio": {
@@ -7577,6 +7874,7 @@
    "json": {
     "agent.generated-output": 1,
     "assume.value-meaning": 1,
+    "code.client-method": 3,
     "deser.native": 1,
     "deser.polymorphic": 6,
     "dos.unbounded-size": 1,
@@ -7628,6 +7926,12 @@
    "k": {
     "validation.type-confusion": 1
    },
+   "kakao": {
+    "guard.borrowed-token": 1
+   },
+   "kapi": {
+    "guard.borrowed-token": 1
+   },
    "karaf": {
     "deser.allowlist": 1
    },
@@ -7641,10 +7945,14 @@
     "agent.key-exposure": 8,
     "authz.body-ref": 1,
     "crypto.mode-and-key": 5,
+    "guard.optional-secret": 3,
     "identity.empty-secret": 7,
     "mesh-apigw.kong": 3,
     "race.async-state": 1,
     "wallet.key": 8
+   },
+   "keygenerator": {
+    "guard.hollow-limit": 3
    },
    "keyinfo": {
     "authn.signature": 1
@@ -7738,6 +8046,7 @@
     "abuse.guess-limit": 5,
     "agent.cost": 3,
     "dos.unbounded-size": 3,
+    "guard.hollow-limit": 11,
     "proxy.httpd-section": 4,
     "race.give-first": 1,
     "race.lost-update": 1,
@@ -7960,6 +8269,7 @@
     "authz.mass-assignment": 8
    },
    "match": {
+    "guard.optional-secret": 1,
     "shiro.first-match": 5,
     "shiro.sa-router": 1,
     "spring-security.first-match": 5,
@@ -7992,14 +8302,16 @@
    "mcp": {
     "agent.tool-arg-sink": 7,
     "agent.transport": 1,
-    "authn.token-verify": 1
+    "authn.token-verify": 1,
+    "guard.borrowed-token": 1
    },
    "md5": {
     "crypto.password-storage": 4,
     "crypto.weak-hash-integrity": 4
    },
    "me": {
-    "authn.session": 3
+    "authn.session": 3,
+    "guard.borrowed-token": 4
    },
    "meaning": {
     "assume.value-meaning": 5
@@ -8065,6 +8377,7 @@
     "agent.transport": 1
    },
    "method": {
+    "code.client-method": 11,
     "identity.method-skip": 14,
     "node.per-method": 5,
     "servlet.security-constraint": 4,
@@ -8135,7 +8448,11 @@
     "crypto.mode-and-key": 5
    },
    "model": {
+    "code.client-method": 3,
     "python.drf-object": 1
+   },
+   "models": {
+    "code.client-method": 3
    },
    "modifier": {
     "contract.access": 1
@@ -8207,6 +8524,7 @@
     "redirect.header-injection": 3
    },
    "name": {
+    "code.client-method": 6,
     "python.django-class": 1,
     "servlet.struts": 3,
     "sqli.concat": 1
@@ -8290,6 +8608,9 @@
     "proxy.boundary": 1,
     "validation.order-of-checks": 1
    },
+   "nid": {
+    "guard.borrowed-token": 1
+   },
    "nil": {
     "validation.fail-open": 1
    },
@@ -8343,6 +8664,7 @@
    "none": {
     "authn.token-verify": 4,
     "guard.fail-open": 1,
+    "guard.hollow-limit": 3,
     "mesh-apigw.function-url": 1,
     "mesh-apigw.serverless-authorizer": 1,
     "php.htaccess": 1,
@@ -8366,7 +8688,8 @@
     "validation.type-confusion": 1
    },
    "not": {
-    "node.not-a-check": 5
+    "node.not-a-check": 5,
+    "sqli.nosql-operator": 4
    },
    "notify": {
     "pay.unverified": 3
@@ -8395,6 +8718,7 @@
     "config.cors": 4,
     "guard.fail-open": 3,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 4,
     "logic.prototype-pollution": 1,
     "memory.lifetime": 1,
     "memory.unchecked-return": 4,
@@ -8574,6 +8898,7 @@
    },
    "optional": {
     "guard.logged-in-only": 3,
+    "guard.optional-secret": 5,
     "node.optional": 5,
     "python.optional-token": 9
    },
@@ -8758,7 +9083,8 @@
     "path.zip-slip": 1
    },
    "password": {
-    "crypto.password-storage": 5
+    "crypto.password-storage": 5,
+    "guard.optional-secret": 1
    },
    "patch": {
     "node.next-action": 3,
@@ -8825,6 +9151,9 @@
     "pay.self-transfer": 5,
     "pay.unverified": 5
    },
+   "payload": {
+    "code.client-method": 1
+   },
    "paymaster": {
     "wallet.oracle": 3
    },
@@ -8878,6 +9207,9 @@
    },
    "perms": {
     "shiro.first-match": 1
+   },
+   "personal_": {
+    "code.client-method": 1
    },
    "personal_sign": {
     "wallet.sign-login": 3
@@ -8941,6 +9273,7 @@
     "sqli.concat": 1
    },
    "pin": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 8
    },
    "pipeline": {
@@ -8953,6 +9286,7 @@
     "cmdi.template-to-shell": 3
    },
    "plugin": {
+    "code.client-method": 1,
     "node.fastify-scope": 4
    },
    "plugins": {
@@ -9073,6 +9407,10 @@
    "printf": {
     "memory.format-string": 4
    },
+   "prisma": {
+    "code.client-method": 3,
+    "sqli.nosql-operator": 4
+   },
    "private": {
     "contract.visible": 4,
     "identity.internal-path": 3,
@@ -9110,6 +9448,9 @@
    "production": {
     "identity.settings-list": 1
    },
+   "profile": {
+    "guard.borrowed-token": 1
+   },
    "project_id": {
     "authz.body-ref": 4
    },
@@ -9122,6 +9463,9 @@
    },
    "prototype": {
     "logic.prototype-pollution": 9
+   },
+   "provider": {
+    "code.client-method": 3
    },
    "proxy": {
     "guard.source-ip": 4,
@@ -9295,7 +9639,8 @@
     "kubernetes.ingress-annotation": 4
    },
    "rate": {
-    "agent.cost": 3
+    "agent.cost": 3,
+    "guard.hollow-limit": 3
    },
    "raw": {
     "proxy.raw-uri": 5,
@@ -9406,6 +9751,9 @@
    },
    "refund": {
     "pay.refund": 5
+   },
+   "refunds": {
+    "code.client-method": 1
    },
    "regex": {
     "kubernetes.rewrite": 3,
@@ -9620,6 +9968,10 @@
     "logic.graphql": 3,
     "ssrf.dns-rebinding": 1
    },
+   "resource": {
+    "code.client-method": 3,
+    "guard.borrowed-token": 3
+   },
    "response": {
     "authn.signature": 1,
     "php.events": 1,
@@ -9627,6 +9979,7 @@
    },
    "rest": {
     "authz.missing-check": 1,
+    "code.client-method": 1,
     "php.wp-rest": 10,
     "shiro.no-rest": 5
    },
@@ -9697,6 +10050,9 @@
    "rf": {
     "native.shell-quoting": 1
    },
+   "rfc": {
+    "guard.borrowed-token": 3
+   },
    "rfi": {
     "path.include": 3
    },
@@ -9740,6 +10096,9 @@
    "rolesguard": {
     "node.nest-roles": 3
    },
+   "room": {
+    "guard.optional-secret": 1
+   },
    "root": {
     "agent.confinement": 3,
     "native.privileged-files": 1,
@@ -9767,6 +10126,9 @@
    },
    "rpath": {
     "native.binary-hardening": 4
+   },
+   "rpc": {
+    "code.client-method": 6
    },
    "rs": {
     "servlet.jaxrs": 5
@@ -9848,7 +10210,8 @@
    },
    "samesite": {
     "authn.session": 3,
-    "config.csrf": 4
+    "config.csrf": 4,
+    "guard.optional-secret": 1
    },
    "saml": {
     "authn.signature": 4,
@@ -9919,7 +10282,8 @@
     "crypto.password-storage": 1
    },
    "sdk": {
-    "agent.transport": 1
+    "agent.transport": 1,
+    "guard.borrowed-token": 1
    },
    "search": {
     "validation.regex-anchor": 3
@@ -9935,6 +10299,7 @@
    },
    "secret": {
     "crypto.weak-hash-integrity": 1,
+    "guard.optional-secret": 5,
     "identity.empty-secret": 5,
     "validation.fail-open": 1
    },
@@ -9947,6 +10312,9 @@
    "secure": {
     "authn.session": 3,
     "xxe.partial-hardening": 3
+   },
+   "secure_key": {
+    "guard.optional-secret": 3
    },
    "secured": {
     "spring-security.method-off": 3,
@@ -10004,6 +10372,7 @@
    },
    "send": {
     "abuse.send-flood": 5,
+    "code.client-method": 3,
     "contract.reenter": 1,
     "contract.stuck": 4
    },
@@ -10164,7 +10533,8 @@
     "path.zip-slip": 1
    },
    "share": {
-    "assume.permission-implies": 3
+    "assume.permission-implies": 3,
+    "guard.optional-secret": 3
    },
    "shell": {
     "agent.tool-arg-sink": 1,
@@ -10235,6 +10605,7 @@
     "memory.bounds": 1
    },
    "skip": {
+    "guard.hollow-limit": 3,
     "identity.method-skip": 5,
     "mesh-apigw.oauth2-proxy": 6,
     "rails.skip": 5,
@@ -10254,6 +10625,12 @@
    },
    "skip_before_action": {
     "rails.skip": 4
+   },
+   "skipclientidcheck": {
+    "guard.borrowed-token": 3
+   },
+   "skipfailedrequests": {
+    "guard.hollow-limit": 3
    },
    "skippaths": {
     "spring-gateway.whitelist": 3
@@ -10487,6 +10864,9 @@
     "redirect.local-check": 1,
     "spring-gateway.other-route": 3
    },
+   "stripe": {
+    "code.client-method": 4
+   },
    "stripprefix": {
     "kubernetes.rewrite": 3,
     "spring-gateway.other-route": 9
@@ -10660,12 +11040,17 @@
    },
    "token": {
     "authn.token-verify": 8,
+    "guard.borrowed-token": 11,
+    "guard.optional-secret": 3,
     "identity.empty-secret": 3,
     "identity.only-loads": 1,
     "mesh-apigw.istio-no-token": 5,
     "python.optional-token": 5,
     "python.token-only": 5,
     "shiro.annotation": 1
+   },
+   "tokeninfo": {
+    "guard.borrowed-token": 1
    },
    "tolowercase": {
     "validation.check-use-mismatch": 1
@@ -10791,6 +11176,7 @@
     "deser.polymorphic": 3
    },
    "typeof": {
+    "code.client-method": 1,
     "validation.type-confusion": 1
    },
    "typescript": {
@@ -10960,6 +11346,7 @@
     "assume.identifier-origin": 1,
     "authn.identity-source": 3,
     "go.empty-user": 5,
+    "guard.borrowed-token": 4,
     "guard.logged-in-only": 4,
     "identity.body-user": 5,
     "identity.header": 12,
@@ -10983,12 +11370,16 @@
     "authz.idor": 4,
     "identity.body-user": 3
    },
+   "userfromtoken": {
+    "guard.borrowed-token": 3
+   },
    "userid": {
     "assume.identifier-origin": 3,
     "go.empty-user": 1,
     "identity.body-user": 3
    },
    "userinfo": {
+    "guard.borrowed-token": 4,
     "ssrf.url-parse-diff": 3
    },
    "userpassestestmixin": {
@@ -11013,10 +11404,12 @@
     "xss.raw-output": 3
    },
    "v1": {
+    "guard.borrowed-token": 1,
     "identity.other-door": 3,
     "node.order": 1
    },
    "v2": {
+    "guard.borrowed-token": 4,
     "identity.other-door": 3
    },
    "v4": {
@@ -11027,6 +11420,9 @@
    },
    "valid": {
     "proxy.httpd-section": 3
+   },
+   "validateaudience": {
+    "guard.borrowed-token": 3
    },
    "validation": {
     "validation.check-use-mismatch": 5,
@@ -11068,6 +11464,9 @@
     "config.tls-verify": 8,
     "go.verify-only": 5
    },
+   "verify_aud": {
+    "guard.borrowed-token": 3
+   },
    "verify_authorized": {
     "rails.policy": 3
    },
@@ -11078,10 +11477,14 @@
     "identity.only-loads": 4,
     "python.token-only": 1
    },
+   "verifyidtoken": {
+    "guard.borrowed-token": 3
+   },
    "verifymessage": {
     "wallet.sign-login": 3
    },
    "version": {
+    "guard.optional-secret": 1,
     "node.next-version": 5,
     "shiro.version": 5
    },
@@ -11103,6 +11506,9 @@
    "vm": {
     "agent.sandbox": 3,
     "code.eval": 4
+   },
+   "voucher": {
+    "abuse.code-guess": 3
    },
    "vue": {
     "xss.dom": 1
@@ -11247,6 +11653,7 @@
     "dotnet.path-compare": 1,
     "go.skipper": 1,
     "go.use-after": 1,
+    "guard.hollow-limit": 4,
     "guard.source-ip": 7,
     "identity.client-ip": 7,
     "identity.empty-secret": 6,
@@ -11429,6 +11836,7 @@
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
+    "code.client-method": 1,
     "code.ssti": 1,
     "crypto.mode-and-key": 1,
     "deser.allowlist": 1,
@@ -11441,6 +11849,7 @@
     "go.verify-only": 1,
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
+    "guard.optional-secret": 1,
     "identity.internal-path": 1,
     "kubernetes.ingress-annotation": 1,
     "kubernetes.rewrite": 1,
@@ -11542,7 +11951,9 @@
     "pay.amount": 1
    },
    "가고": {
-    "authz.body-ref": 1
+    "authz.body-ref": 1,
+    "code.client-method": 1,
+    "guard.borrowed-token": 1
    },
    "가까운": {
     "assume.permission-implies": 1
@@ -11592,6 +12003,7 @@
     "authz.body-ref": 1,
     "authz.mass-assignment": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.reflection": 1,
     "config.debug-exposure": 1,
@@ -11605,7 +12017,10 @@
     "crypto.weak-hash-integrity": 1,
     "deser.native": 1,
     "dos.redos": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "memory.format-string": 1,
     "native.binary-hardening": 1,
@@ -11641,6 +12056,7 @@
     "authn.identity-source": 1
    },
    "가능한": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.send-flood": 1,
     "agent.answer-sink": 1,
@@ -11740,6 +12156,7 @@
    },
    "가리는": {
     "contract.visible": 1,
+    "guard.optional-secret": 1,
     "identity.method-skip": 1
    },
    "가리는지": {
@@ -11794,6 +12211,7 @@
    },
    "가운데": {
     "agent.answer-sink": 1,
+    "code.client-method": 1,
     "contract.arith": 1,
     "contract.signature": 1,
     "contract.visible": 1,
@@ -11813,10 +12231,14 @@
    "가입하지": {
     "abuse.send-flood": 1
    },
+   "가입한": {
+    "guard.borrowed-token": 1
+   },
    "가장": {
     "agent.cost": 1,
     "assume.procedure": 1,
     "code.eval": 1,
+    "guard.borrowed-token": 1,
     "pay.overflow": 1,
     "proxy.location-pick": 1
    },
@@ -11842,9 +12264,13 @@
     "deser.allowlist": 1
    },
    "가져간다": {
+    "abuse.code-guess": 1,
     "contract.price": 1,
     "proxy.location-pick": 1,
     "wallet.slippage": 1
+   },
+   "가져다": {
+    "guard.borrowed-token": 1
    },
    "가져오기": {
     "agent.implicit-trust": 1,
@@ -11876,6 +12302,9 @@
    "가졌는지": {
     "cmdi.argument": 1
    },
+   "가졌으면": {
+    "code.client-method": 1
+   },
    "가지": {
     "assume.value-meaning": 1,
     "dos.redos": 1,
@@ -11892,6 +12321,7 @@
     "spring-gateway.identity-header": 1
    },
    "가지로": {
+    "guard.hollow-limit": 1,
     "python.drf-action": 1
    },
    "가지만": {
@@ -11904,7 +12334,9 @@
    "가진": {
     "agent.key-exposure": 5,
     "assume.scope-level": 1,
+    "code.client-method": 1,
     "deser.allowlist": 1,
+    "guard.hollow-limit": 1,
     "mesh-apigw.azure-level": 1,
     "race.give-first": 1,
     "race.lost-update": 1,
@@ -11949,6 +12381,7 @@
     "cmdi.shell-string": 1,
     "contract.signature": 1,
     "crypto.mode-and-key": 1,
+    "guard.hollow-limit": 1,
     "guard.stale-access": 1,
     "identity.only-loads": 1,
     "logic.prototype-pollution": 1,
@@ -12085,6 +12518,7 @@
     "deser.allowlist": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "logic.trust-of-client": 1,
@@ -12190,6 +12624,7 @@
     "agent.generated-output": 1,
     "assume.procedure": 1,
     "contract.arith": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "logic.trust-of-client": 1,
     "race.async-state": 1,
@@ -12225,7 +12660,9 @@
     "crypto.weak-random": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 4,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "identity.method-skip": 1,
@@ -12289,6 +12726,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 6,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.reflection": 1,
     "code.ssti": 6,
@@ -12304,7 +12742,9 @@
     "dos.unbounded-size": 1,
     "go.empty-user": 6,
     "guard.fail-open": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "identity.settings-list": 1,
     "logic.numeric-rules": 1,
     "logic.trust-of-client": 1,
@@ -12382,7 +12822,8 @@
     "servlet.raw-uri": 1
    },
    "값인가": {
-    "abuse.send-flood": 1
+    "abuse.send-flood": 1,
+    "guard.borrowed-token": 1
    },
    "값인지": {
     "contract.price": 1,
@@ -12462,6 +12903,7 @@
     "pay.self-transfer": 1
    },
    "같은": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -12487,6 +12929,7 @@
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.price": 1,
     "contract.reenter": 1,
@@ -12500,6 +12943,7 @@
     "go.use-after": 1,
     "go.verify-only": 1,
     "go.wrap": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
@@ -12640,6 +13084,7 @@
     "wallet.slippage": 1
    },
    "개인키": {
+    "code.client-method": 1,
     "wallet.key": 9
    },
    "개행": {
@@ -12651,6 +13096,7 @@
     "assume.value-meaning": 1,
     "authz.idor": 4,
     "authz.mass-assignment": 4,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
     "code.ssti": 1,
@@ -12669,6 +13115,7 @@
    "객체가": {
     "assume.value-meaning": 1,
     "authz.idor": 1,
+    "code.client-method": 1,
     "logic.info-exposure": 1,
     "memory.lifetime": 1,
     "spring-security.anonymous": 1,
@@ -12685,6 +13132,7 @@
     "agent.key-exposure": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 5,
+    "code.client-method": 1,
     "deser.allowlist": 1,
     "deser.config-objects": 6,
     "deser.polymorphic": 1,
@@ -12704,6 +13152,9 @@
     "config.secrets": 1,
     "logic.graphql": 1,
     "race.async-state": 1
+   },
+   "객체에서": {
+    "code.client-method": 1
    },
    "객체와": {
     "agent.key-exposure": 1,
@@ -12755,6 +13206,7 @@
     "pay.unverified": 1
    },
    "거기서": {
+    "guard.borrowed-token": 1,
     "php.events": 1,
     "servlet.no-return": 1,
     "spring-gateway.no-stop": 1
@@ -12813,10 +13265,14 @@
     "contract.price": 1
    },
    "거르는": {
-    "agent.roles": 1
+    "agent.roles": 1,
+    "code.client-method": 1
    },
    "거르지": {
     "agent.roles": 1
+   },
+   "거른다": {
+    "code.client-method": 1
    },
    "거부": {
     "contract.stuck": 3,
@@ -12855,6 +13311,7 @@
     "contract.signature": 1,
     "guard.fail-open": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "mesh-apigw.istio-no-token": 1
    },
    "거절되고": {
@@ -12882,10 +13339,12 @@
    },
    "거절하거나": {
     "agent.answer-sink": 1,
-    "agent.tool-arg-sink": 1
+    "agent.tool-arg-sink": 1,
+    "code.client-method": 1
    },
    "거절하고": {
-    "abuse.duplicate-benefit": 1
+    "abuse.duplicate-benefit": 1,
+    "guard.optional-secret": 1
    },
    "거절하는": {
     "agent.arg-flag": 1,
@@ -12893,9 +13352,11 @@
     "contract.stuck": 1,
     "go.abort": 1,
     "go.verify-only": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "node.no-return": 1,
     "node.not-a-check": 1,
     "pay.overflow": 1,
@@ -12953,10 +13414,12 @@
     "pay.unverified": 1
    },
    "거짓을": {
-    "guard.logged-in-only": 1
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "거짓이라": {
-    "guard.logged-in-only": 1
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "거짓일": {
     "servlet.egov": 1
@@ -12991,6 +13454,7 @@
     "authz.state-bypass": 1,
     "cmdi.template-to-shell": 1,
     "deser.allowlist": 1,
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "kubernetes.service-type": 5,
@@ -13005,6 +13469,7 @@
     "validation.check-use-mismatch": 1
    },
    "건": {
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "pay.binding": 3,
     "python.login-required-middleware": 5,
@@ -13079,6 +13544,7 @@
     "authz.mass-assignment": 1
    },
    "걸려": {
+    "guard.optional-secret": 1,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.istio-no-token": 1,
     "mesh-apigw.istio-policy": 1,
@@ -13118,6 +13584,7 @@
     "servlet.egov": 1
    },
    "걸리는지": {
+    "abuse.code-guess": 1,
     "agent.transport": 1,
     "deser.allowlist": 1,
     "python.token-only": 1,
@@ -13147,6 +13614,7 @@
    "걸린": {
     "agent.key-exposure": 1,
     "authz.missing-check": 1,
+    "guard.hollow-limit": 1,
     "mesh-apigw.istio-policy": 1,
     "node.not-a-check": 1,
     "race.once": 1
@@ -13172,6 +13640,7 @@
     "spring-security.http-method": 5
    },
    "걸어": {
+    "guard.hollow-limit": 1,
     "php.events": 5
    },
    "걸어도": {
@@ -13218,6 +13687,7 @@
     "config.cors": 6,
     "dos.unbounded-size": 1,
     "guard.fail-open": 1,
+    "guard.optional-secret": 1,
     "logic.prototype-pollution": 1,
     "memory.bounds": 1,
     "path.traversal": 1,
@@ -13452,10 +13922,14 @@
    "검출이": {
     "assume.procedure": 1
    },
+   "검토에서": {
+    "guard.hollow-limit": 1
+   },
    "검토자가": {
     "assume.procedure": 1
    },
    "것": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -13498,6 +13972,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -13528,12 +14003,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -13613,6 +14091,7 @@
    "것과": {
     "code.eval": 1,
     "go.abort": 5,
+    "guard.borrowed-token": 1,
     "wallet.oracle": 1
    },
    "것까지": {
@@ -13628,6 +14107,7 @@
    "것도": {
     "agent.answer-sink": 1,
     "agent.data-scope": 1,
+    "guard.hollow-limit": 1,
     "spring-security.two-paths": 1
    },
    "것마다": {
@@ -13636,6 +14116,7 @@
    "것만": {
     "agent.data-scope": 1,
     "agent.key-exposure": 1,
+    "code.client-method": 1,
     "python.drf-object": 1,
     "servlet.custom-mark": 1,
     "servlet.struts": 1,
@@ -13680,10 +14161,13 @@
     "authn.session": 1,
     "authz.scope-confusion": 1,
     "cmdi.argument": 1,
+    "code.client-method": 1,
     "contract.visible": 5,
     "deser.config-objects": 1,
     "go.abort": 5,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "kubernetes.inside": 1,
     "node.mount-path": 1,
@@ -13712,6 +14196,7 @@
     "authz.body-ref": 1,
     "authz.scope-confusion": 1,
     "cmdi.argument": 1,
+    "code.client-method": 5,
     "code.eval": 1,
     "contract.arith": 1,
     "contract.signature": 1,
@@ -13734,6 +14219,7 @@
     "agent.roles": 1,
     "assume.indistinguishable": 1,
     "authn.session": 1,
+    "code.client-method": 1,
     "code.ssti": 1,
     "contract.reenter": 1,
     "contract.slots": 1,
@@ -13770,15 +14256,26 @@
     "guard.fail-open": 1,
     "node.not-a-check": 1
    },
+   "것이냐": {
+    "guard.borrowed-token": 1
+   },
    "것이다": {
     "agent.implicit-trust": 1,
     "assume.permission-implies": 1,
     "assume.procedure": 1,
     "assume.scope-level": 1,
+    "guard.borrowed-token": 1,
     "guard.logged-in-only": 1
    },
    "것이라": {
     "mesh-apigw.azure-level": 1
+   },
+   "것이면": {
+    "code.client-method": 1,
+    "guard.borrowed-token": 1
+   },
+   "것이지": {
+    "code.client-method": 1
    },
    "것인가": {
     "assume.procedure": 1,
@@ -13789,6 +14286,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "contract.access": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
     "identity.body-user": 1,
@@ -13807,6 +14305,7 @@
    },
    "게이트웨이": {
     "abuse.send-flood": 1,
+    "guard.hollow-limit": 1,
     "spring-gateway.actuator": 5
    },
    "게이트웨이가": {
@@ -13827,6 +14326,9 @@
     "kubernetes.inside": 1,
     "mesh-apigw.function-url": 1
    },
+   "게임": {
+    "guard.borrowed-token": 1
+   },
    "게임에서": {
     "contract.stuck": 1
    },
@@ -13844,6 +14346,7 @@
     "agent.answer-sink": 1
    },
    "견주고": {
+    "abuse.code-guess": 1,
     "guard.logged-in-only": 1
    },
    "견주기": {
@@ -13852,10 +14355,12 @@
    "견주는": {
     "agent.confirm": 1,
     "contract.signature": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "pay.binding": 1,
     "pay.unverified": 1,
@@ -13874,15 +14379,18 @@
     "pay.unverified": 1
    },
    "견주어": {
-    "guard.folder-prefix": 1
+    "guard.folder-prefix": 1,
+    "guard.optional-secret": 1
    },
    "견주어라": {
     "race.lost-update": 1
    },
    "견주지": {
     "contract.arith": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
+    "guard.optional-secret": 1,
     "pay.binding": 1,
     "pay.refund": 1,
     "wallet.sign-login": 1
@@ -13891,12 +14399,14 @@
     "contract.arith": 1
    },
    "견준다": {
-    "contract.slots": 1
+    "contract.slots": 1,
+    "guard.borrowed-token": 1
    },
    "견줄": {
     "guard.folder-prefix": 1
    },
    "견줘": {
+    "code.client-method": 1,
     "contract.visible": 1,
     "guard.host": 1
    },
@@ -13947,6 +14457,7 @@
     "crypto.weak-random": 1,
     "deser.polymorphic": 1,
     "go.verify-only": 1,
+    "guard.hollow-limit": 1,
     "logic.trust-of-client": 5,
     "path.upload": 1,
     "pay.unverified": 5,
@@ -13990,6 +14501,7 @@
     "assume.order-state": 4,
     "assume.procedure": 1,
     "authz.state-bypass": 4,
+    "code.client-method": 5,
     "guard.host": 1,
     "pay.amount": 4,
     "pay.binding": 12,
@@ -14010,6 +14522,7 @@
     "pay.replay": 5
    },
    "결제사": {
+    "code.client-method": 1,
     "pay.binding": 1,
     "pay.unverified": 4,
     "race.state": 1
@@ -14242,6 +14755,7 @@
     "wallet.oracle": 1
    },
    "경로의": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 1,
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 1,
@@ -14301,6 +14815,9 @@
    "경우에": {
     "go.skipper": 1
    },
+   "경우의": {
+    "abuse.code-guess": 1
+   },
    "경유인지": {
     "native.ci-pipeline": 1
    },
@@ -14351,7 +14868,9 @@
     "wallet.key": 1
    },
    "계산해": {
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "kubernetes.rewrite": 1
    },
    "계속": {
@@ -14415,6 +14934,9 @@
     "logic.info-exposure": 1,
     "wallet.key": 1
    },
+   "계정마다": {
+    "guard.hollow-limit": 1
+   },
    "계정만": {
     "guard.stale-access": 1
    },
@@ -14422,9 +14944,12 @@
     "abuse.send-flood": 1
    },
    "계정에": {
-    "authn.recovery": 1
+    "abuse.code-guess": 1,
+    "authn.recovery": 1,
+    "guard.borrowed-token": 1
    },
    "계정으로": {
+    "guard.borrowed-token": 1,
     "wallet.sign-login": 1
    },
    "계정은": {
@@ -14432,12 +14957,17 @@
    },
    "계정을": {
     "abuse.guess-limit": 1,
+    "guard.borrowed-token": 1,
     "guard.stale-access": 1
    },
    "계정의": {
     "authn.recovery": 1
    },
+   "계정이": {
+    "code.client-method": 1
+   },
    "계정이나": {
+    "guard.hollow-limit": 1,
     "guard.stale-access": 1
    },
    "계정이면": {
@@ -14472,13 +15002,18 @@
     "agent.answer-sink": 1,
     "agent.confirm": 1
    },
+   "고객": {
+    "code.client-method": 1
+   },
    "고객에게": {
     "abuse.send-flood": 1
    },
    "고르는": {
-    "agent.key-exposure": 1
+    "agent.key-exposure": 1,
+    "code.client-method": 1
    },
    "고르면": {
+    "code.client-method": 1,
     "servlet.raw-uri": 1
    },
    "고른": {
@@ -14489,6 +15024,7 @@
     "sqli.identifier": 1
    },
    "고른다": {
+    "code.client-method": 5,
     "code.reflection": 1,
     "proxy.location-pick": 1,
     "servlet.raw-uri": 1,
@@ -14533,6 +15069,7 @@
     "ssrf.no-guard": 1
    },
    "고정된": {
+    "code.client-method": 1,
     "code.reflection": 1,
     "guard.command-list": 1,
     "path.include": 1,
@@ -14573,13 +15110,16 @@
     "authz.body-ref": 1
    },
    "고치는": {
-    "contract.reenter": 1
+    "code.client-method": 1,
+    "contract.reenter": 1,
+    "guard.borrowed-token": 1
    },
    "고치면": {
     "contract.arith": 1,
     "contract.reenter": 1
    },
    "고친": {
+    "guard.optional-secret": 1,
     "kubernetes.rewrite": 5,
     "node.next-version": 1
    },
@@ -14589,12 +15129,17 @@
    "고칠": {
     "authz.body-ref": 1
    },
+   "곧": {
+    "abuse.code-guess": 1,
+    "guard.hollow-limit": 1
+   },
    "곧바로": {
     "agent.confirm": 1
    },
    "골라": {
     "agent.key-exposure": 1,
     "agent.roles": 1,
+    "code.client-method": 1,
     "dotnet.path-compare": 1,
     "guard.command-list": 1,
     "node.path-compare": 1,
@@ -14700,6 +15245,7 @@
     "assume.indistinguishable": 1,
     "assume.procedure": 1,
     "authz.missing-check": 1,
+    "code.client-method": 1,
     "config.cors": 1,
     "config.secrets": 1,
     "contract.access": 1,
@@ -14778,6 +15324,9 @@
     "path.symlink": 1,
     "validation.fail-open": 1
    },
+   "공격자는": {
+    "guard.borrowed-token": 1
+   },
    "공급": {
     "validation.partial-coverage": 1
    },
@@ -14808,6 +15357,7 @@
     "assume.procedure": 1,
     "deser.native": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 4,
     "race.async-state": 9
    },
    "공유되는": {
@@ -14836,6 +15386,7 @@
     "authn.signature": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
+    "guard.hollow-limit": 1,
     "mesh-apigw.azure-level": 5,
     "php.wp-hook": 1,
     "proxy.raw-uri": 1,
@@ -14922,11 +15473,14 @@
     "rails.mount": 1
    },
    "관리자가": {
+    "code.client-method": 1,
     "pay.unverified": 1,
     "wallet.deposit": 1,
     "xss.raw-output": 1
    },
    "관리자만": {
+    "abuse.code-guess": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "contract.arith": 1,
     "dos.unbounded-size": 1,
@@ -14945,6 +15499,9 @@
    },
    "관리자의": {
     "native.download-exec": 1
+   },
+   "관리자인가": {
+    "code.client-method": 1
    },
    "관점으로": {
     "authz.idor": 1,
@@ -14985,6 +15542,12 @@
    "구간이": {
     "authn.signature": 1
    },
+   "구글": {
+    "guard.borrowed-token": 4
+   },
+   "구글에": {
+    "guard.borrowed-token": 1
+   },
    "구독자": {
     "php.wp-hook": 1
    },
@@ -15011,6 +15574,7 @@
     "assume.indistinguishable": 5
    },
    "구분": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -15053,6 +15617,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -15083,12 +15648,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -15241,7 +15809,8 @@
     "proxy.httpd-section": 1
    },
    "구조": {
-    "dos.redos": 1
+    "dos.redos": 1,
+    "guard.optional-secret": 1
    },
    "구조가": {
     "xss.sanitizer-bypass": 1
@@ -15337,6 +15906,7 @@
     "authz.missing-check": 9,
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "contract.access": 4,
     "crypto.weak-random": 1,
@@ -15375,6 +15945,9 @@
    "권한도": {
     "python.login-required-middleware": 1
    },
+   "권한만": {
+    "code.client-method": 1
+   },
    "권한만으로": {
     "assume.permission-implies": 1
    },
@@ -15389,6 +15962,7 @@
     "agent.url-prompt": 1,
     "assume.permission-implies": 1,
     "authz.scope-confusion": 1,
+    "code.client-method": 1,
     "deser.config-objects": 1,
     "memory.unchecked-return": 1,
     "native.binary-hardening": 1,
@@ -15410,6 +15984,7 @@
     "authn.identity-source": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
+    "code.client-method": 1,
     "guard.fetched-binary": 1,
     "logic.graphql": 1,
     "native.privileged-files": 1,
@@ -15430,6 +16005,7 @@
     "assume.permission-implies": 6,
     "assume.uniqueness": 1,
     "code.jndi-lookup": 1,
+    "guard.optional-secret": 1,
     "logic.info-exposure": 1,
     "memory.unchecked-return": 1,
     "native.ci-pipeline": 1,
@@ -15440,6 +16016,9 @@
    },
    "권한이면": {
     "cmdi.env-and-path": 1
+   },
+   "권한인가": {
+    "code.client-method": 1
    },
    "규칙": {
     "spring-gateway.actuator": 1,
@@ -15490,6 +16069,7 @@
     "spring-security.pattern": 5
    },
    "규칙이": {
+    "abuse.code-guess": 1,
     "agent.data-scope": 1,
     "assume.uniqueness": 1,
     "cmdi.shell-string": 1,
@@ -15512,6 +16092,7 @@
     "pay.refund": 1
    },
    "그": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -15550,6 +16131,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "code.ssti": 1,
     "config.secrets": 1,
@@ -15567,12 +16149,15 @@
     "dos.unbounded-size": 1,
     "go.empty-user": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.client-ip": 1,
@@ -15692,12 +16277,14 @@
     "agent.transport": 1,
     "assume.procedure": 1,
     "authn.session": 1,
+    "code.client-method": 1,
     "config.cors": 1,
     "config.secrets": 1,
     "contract.access": 1,
     "contract.visible": 1,
     "go.abort": 1,
     "go.wrap": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.logged-in-only": 1,
@@ -15764,6 +16351,7 @@
     "pay.replay": 1
    },
    "그러면": {
+    "guard.borrowed-token": 1,
     "race.once": 1,
     "spring-security.multi-chain": 1,
     "wallet.slippage": 1
@@ -15844,7 +16432,8 @@
    },
    "글": {
     "agent.answer-sink": 1,
-    "guard.logged-in-only": 1
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "글꼴": {
     "memory.integer": 1
@@ -16013,6 +16602,9 @@
    "기능만": {
     "xxe.partial-hardening": 3
    },
+   "기능에": {
+    "abuse.code-guess": 1
+   },
    "기능으로": {
     "servlet.filter-pattern": 1
    },
@@ -16031,6 +16623,7 @@
     "servlet.filter-pattern": 1
    },
    "기능의": {
+    "abuse.code-guess": 1,
     "wallet.slippage": 1,
     "xxe.indirect": 1,
     "xxe.partial-hardening": 1
@@ -16091,6 +16684,7 @@
    },
    "기록에": {
     "agent.roles": 1,
+    "guard.optional-secret": 1,
     "race.once": 1,
     "validation.incomplete-fix": 1,
     "wallet.key": 1
@@ -16099,6 +16693,7 @@
     "contract.stuck": 1
    },
    "기록을": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1,
     "agent.data-scope": 1,
     "agent.roles": 1,
@@ -16107,6 +16702,7 @@
     "race.once": 1
    },
    "기록의": {
+    "guard.borrowed-token": 1,
     "race.check-then-act": 1,
     "race.lost-update": 1
    },
@@ -16166,6 +16762,7 @@
     "config.tls-verify": 1,
     "dotnet.no-attribute": 5,
     "guard.fail-open": 3,
+    "guard.hollow-limit": 1,
     "identity.empty-secret": 1,
     "kubernetes.service-type": 1,
     "race.async-state": 1,
@@ -16226,7 +16823,8 @@
     "native.ci-pipeline": 1
    },
    "기존": {
-    "authn.session": 1
+    "authn.session": 1,
+    "guard.borrowed-token": 1
    },
    "기준": {
     "abuse.send-flood": 1,
@@ -16261,6 +16859,12 @@
     "path.symlink": 1,
     "path.upload": 1,
     "redirect.local-check": 1
+   },
+   "기프트카드": {
+    "abuse.code-guess": 3
+   },
+   "기호": {
+    "sqli.nosql-operator": 1
    },
    "긴": {
     "authn.recovery": 1,
@@ -16304,11 +16908,13 @@
    },
    "길을": {
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "identity.internal-path": 1,
     "spring-gateway.actuator": 1,
     "spring-gateway.discovery": 1
    },
    "길이": {
+    "abuse.code-guess": 1,
     "agent.cost": 1,
     "assume.indistinguishable": 1,
     "assume.value-meaning": 3,
@@ -16320,6 +16926,7 @@
     "dos.algorithmic": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 3,
+    "guard.hollow-limit": 1,
     "memory.bounds": 9,
     "memory.integer": 3,
     "spring-gateway.discovery": 1,
@@ -16355,7 +16962,8 @@
     "dos.redos": 5
    },
    "길이와": {
-    "crypto.weak-random": 1
+    "crypto.weak-random": 1,
+    "guard.hollow-limit": 1
    },
    "길이의": {
     "memory.bounds": 1
@@ -16376,8 +16984,12 @@
    "깊이에": {
     "dos.unbounded-size": 5
    },
+   "까닭이": {
+    "guard.optional-secret": 1
+   },
    "까지": {
     "authz.mass-assignment": 1,
+    "code.client-method": 1,
     "identity.settings-list": 1,
     "kubernetes.inside": 1
    },
@@ -16459,6 +17071,7 @@
    },
    "꼭": {
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1
    },
    "꼴": {
@@ -16486,6 +17099,7 @@
     "guard.fetched-binary": 1
    },
    "끄거나": {
+    "guard.borrowed-token": 1,
     "kubernetes.snippet": 1
    },
    "끄고": {
@@ -16569,6 +17183,7 @@
    },
    "끝난": {
     "assume.order-state": 1,
+    "guard.hollow-limit": 1,
     "pay.binding": 1,
     "php.events": 1
    },
@@ -16590,6 +17205,9 @@
    "끝내는지": {
     "race.once": 1
    },
+   "끝내라": {
+    "guard.borrowed-token": 1
+   },
    "끝내지": {
     "php.events": 1
    },
@@ -16601,6 +17219,9 @@
     "php.ci-hooks": 1,
     "php.include": 1,
     "php.wp-hook": 1
+   },
+   "끝없이": {
+    "guard.hollow-limit": 1
    },
    "끝에": {
     "guard.folder-prefix": 1
@@ -16675,6 +17296,7 @@
     "agent.key-exposure": 5,
     "agent.sandbox": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "logic.info-exposure": 1,
     "path.traversal": 5
    },
@@ -16847,8 +17469,14 @@
    "난수를": {
     "crypto.weak-random": 1
    },
+   "난수면": {
+    "abuse.code-guess": 1
+   },
    "난수의": {
     "wallet.key": 1
+   },
+   "난수인지": {
+    "abuse.code-guess": 1
    },
    "날짜": {
     "sqli.concat": 1
@@ -16906,7 +17534,11 @@
    "남았는지": {
     "race.check-then-act": 1
    },
+   "남용": {
+    "code.client-method": 1
+   },
    "남은": {
+    "abuse.code-guess": 1,
     "memory.bounds": 1,
     "pay.refund": 1,
     "race.check-then-act": 6
@@ -16927,6 +17559,7 @@
     "authz.body-ref": 1,
     "authz.idor": 5,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "identity.header": 1,
     "identity.method-skip": 1,
@@ -16970,12 +17603,14 @@
     "native.download-exec": 1
    },
    "낮춘다": {
+    "abuse.code-guess": 1,
     "abuse.send-flood": 1,
     "agent.answer-sink": 1,
     "agent.key-exposure": 1,
     "agent.sandbox": 1,
     "agent.url-prompt": 1,
     "authn.signature": 1,
+    "code.client-method": 1,
     "config.tls-verify": 1,
     "contract.arith": 1,
     "contract.price": 1,
@@ -16985,9 +17620,11 @@
     "contract.stuck": 1,
     "crypto.mode-and-key": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "native.binary-hardening": 1,
@@ -16999,6 +17636,9 @@
     "wallet.deposit": 1,
     "wallet.oracle": 1,
     "xss.raw-output": 1
+   },
+   "낱말이라": {
+    "sqli.nosql-operator": 1
    },
    "내": {
     "agent.key-exposure": 1,
@@ -17119,6 +17759,7 @@
     "contract.access": 1,
     "deser.allowlist": 1,
     "deser.native": 1,
+    "guard.optional-secret": 3,
     "identity.client-ip": 5,
     "logic.info-exposure": 4,
     "memory.integer": 1,
@@ -17215,6 +17856,9 @@
    "내장된": {
     "xxe.default-parser": 1
    },
+   "내주거나": {
+    "guard.optional-secret": 1
+   },
    "내주는": {
     "guard.logged-in-only": 1,
     "wallet.sign-login": 1
@@ -17230,6 +17874,7 @@
    },
    "내지": {
     "agent.confirm": 1,
+    "code.client-method": 1,
     "pay.overflow": 1
    },
    "내지만": {
@@ -17243,6 +17888,7 @@
     "wallet.deposit": 1
    },
    "낸다": {
+    "code.client-method": 1,
     "contract.visible": 1,
     "python.fastapi-scope": 1,
     "python.optional-token": 1,
@@ -17279,6 +17925,7 @@
    },
    "넘겨": {
     "agent.arg-flag": 1,
+    "code.client-method": 1,
     "race.check-then-act": 1
    },
    "넘겨도": {
@@ -17301,6 +17948,7 @@
     "agent.roles": 1,
     "agent.sandbox": 1,
     "assume.caller-checked": 1,
+    "code.client-method": 1,
     "code.ssti": 1,
     "memory.format-string": 1,
     "pay.unverified": 1,
@@ -17321,7 +17969,9 @@
     "agent.roles": 1
    },
    "넘긴": {
-    "agent.url-prompt": 1
+    "agent.url-prompt": 1,
+    "code.client-method": 1,
+    "guard.hollow-limit": 1
    },
    "넘긴다": {
     "assume.procedure": 1,
@@ -17346,11 +17996,15 @@
    "넘는지": {
     "pay.overflow": 1
    },
+   "넘어가기": {
+    "guard.hollow-limit": 1
+   },
    "넘어가는": {
     "contract.reenter": 1
    },
    "넘어가면": {
     "contract.stuck": 1,
+    "guard.optional-secret": 1,
     "identity.only-loads": 1
    },
    "넘어간다": {
@@ -17428,12 +18082,14 @@
     "sqli.concat": 1
    },
    "넣어": {
+    "abuse.code-guess": 1,
     "agent.cost": 1,
     "agent.roles": 1,
     "authn.identity-source": 1,
     "contract.arith": 1,
     "contract.reenter": 1,
     "go.skipper": 1,
+    "guard.hollow-limit": 1,
     "identity.method-skip": 1,
     "node.next-matcher": 1,
     "node.path-compare": 1,
@@ -17476,6 +18132,7 @@
     "agent.arg-flag": 1,
     "agent.confinement": 1,
     "agent.generated-output": 1,
+    "guard.optional-secret": 1,
     "xss.dom": 1,
     "xxe.default-parser": 1
    },
@@ -17495,6 +18152,9 @@
    },
    "넣지": {
     "cmdi.shell-string": 1
+   },
+   "네이버": {
+    "guard.borrowed-token": 4
    },
    "네임스페이스": {
     "xss.sanitizer-bypass": 1
@@ -17519,7 +18179,17 @@
     "agent.transport": 1
    },
    "노드": {
+    "code.client-method": 1,
     "logic.graphql": 3
+   },
+   "노드가": {
+    "code.client-method": 1
+   },
+   "노드에": {
+    "code.client-method": 1
+   },
+   "노드이고": {
+    "code.client-method": 1
    },
    "노릇을": {
     "contract.access": 5
@@ -17560,7 +18230,8 @@
     "path.symlink": 1
    },
    "놓고": {
-    "guard.logged-in-only": 1
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "놓였으면": {
     "php.livewire": 1
@@ -17598,13 +18269,18 @@
     "sqli.second-order": 1,
     "wallet.deposit": 1
    },
+   "누구": {
+    "guard.borrowed-token": 1
+   },
    "누구나": {
     "agent.key-exposure": 1,
     "agent.transport": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.stuck": 1,
     "contract.visible": 6,
     "dotnet.roles": 1,
+    "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
     "kubernetes.inside": 5,
     "mesh-apigw.azure-level": 1,
@@ -17614,12 +18290,20 @@
     "pay.unverified": 1,
     "php.wp-hook": 1
    },
+   "누구로": {
+    "guard.hollow-limit": 1
+   },
    "누구에게": {
+    "guard.borrowed-token": 1,
     "memory.lifetime": 1
    },
    "누구의": {
     "assume.procedure": 1,
     "rails.scope": 5
+   },
+   "누구인가": {
+    "code.client-method": 1,
+    "guard.borrowed-token": 1
    },
    "누구인지": {
     "assume.identifier-origin": 1,
@@ -17700,8 +18384,10 @@
     "go.skipper": 1,
     "go.use-after": 1,
     "go.verify-only": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "kubernetes.inside": 1,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.istio-policy": 1,
@@ -17747,6 +18433,7 @@
     "spring-security.no-rule": 1,
     "spring-security.pattern": 1,
     "sqli.identifier": 1,
+    "sqli.nosql-operator": 1,
     "validation.check-use-mismatch": 1,
     "validation.fail-open": 1,
     "validation.order-of-checks": 1,
@@ -17760,6 +18447,7 @@
     "contract.arith": 1,
     "contract.stuck": 1,
     "go.verify-only": 1,
+    "guard.hollow-limit": 1,
     "identity.client-ip": 1,
     "php.include": 1
    },
@@ -17839,13 +18527,18 @@
    "다루는지": {
     "dos.unbounded-size": 1
    },
+   "다루면": {
+    "abuse.code-guess": 1
+   },
    "다르게": {
+    "guard.borrowed-token": 1,
     "ssrf.url-parse-diff": 5
    },
    "다르다": {
     "authz.scope-confusion": 5,
     "cmdi.shell-string": 1,
     "go.abort": 5,
+    "guard.borrowed-token": 1,
     "php.wp-hook": 5,
     "proxy.httpd-section": 5,
     "proxy.raw-uri": 5,
@@ -17860,11 +18553,13 @@
    "다르면": {
     "assume.identifier-origin": 1,
     "assume.indistinguishable": 1,
+    "guard.borrowed-token": 1,
     "guard.folder-prefix": 1,
     "identity.body-user": 1,
     "spring-security.http-method": 1
    },
    "다른": {
+    "abuse.code-guess": 1,
     "abuse.send-flood": 1,
     "agent.answer-sink": 1,
     "agent.confinement": 1,
@@ -17887,6 +18582,7 @@
     "authz.scope-confusion": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.price": 1,
     "contract.reenter": 1,
@@ -17898,11 +18594,14 @@
     "deser.allowlist": 1,
     "dotnet.webconfig": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 11,
     "guard.command-list": 6,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "identity.other-door": 6,
     "kubernetes.ingress-annotation": 1,
@@ -17945,6 +18644,9 @@
     "xss.wrong-context": 1,
     "xxe.default-parser": 1,
     "xxe.partial-hardening": 1
+   },
+   "다른지": {
+    "abuse.code-guess": 1
    },
    "다섯": {
     "python.fastapi-scope": 1,
@@ -18212,6 +18914,9 @@
    "달라": {
     "spring-gateway.other-route": 1
    },
+   "달라지는": {
+    "guard.hollow-limit": 1
+   },
    "달라지는지": {
     "assume.value-meaning": 1
    },
@@ -18287,6 +18992,9 @@
     "agent.data-scope": 1,
     "contract.visible": 1
    },
+   "답에서": {
+    "guard.borrowed-token": 1
+   },
    "답은": {
     "agent.answer-sink": 1
    },
@@ -18298,6 +19006,7 @@
     "wallet.sign-login": 1
    },
    "답이": {
+    "abuse.code-guess": 1,
     "agent.answer-sink": 1,
     "agent.url-prompt": 1
    },
@@ -18309,6 +19018,7 @@
     "proxy.auth-subrequest": 5
    },
    "답하라": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.send-flood": 1,
     "abuse.unlimited-use": 1,
@@ -18326,6 +19036,7 @@
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "code.reflection": 1,
     "code.ssti": 1,
     "config.cors": 1,
@@ -18347,9 +19058,11 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -18400,7 +19113,9 @@
     "agent.url-prompt": 1
    },
    "닿기": {
-    "agent.tool-arg-sink": 1
+    "abuse.code-guess": 1,
+    "agent.tool-arg-sink": 1,
+    "guard.optional-secret": 1
    },
    "닿는": {
     "agent.tool-arg-sink": 1,
@@ -18430,7 +19145,8 @@
     "dos.redos": 1
    },
    "닿으면": {
-    "guard.logged-in-only": 1
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "닿을": {
     "dotnet.webconfig": 1,
@@ -18642,8 +19358,10 @@
     "xxe.partial-hardening": 1
    },
    "대입": {
+    "abuse.code-guess": 6,
     "abuse.guess-limit": 7,
     "authz.mass-assignment": 1,
+    "guard.hollow-limit": 9,
     "validation.check-use-mismatch": 1
    },
    "대입이": {
@@ -18652,6 +19370,9 @@
    },
    "대입하면": {
     "abuse.guess-limit": 1
+   },
+   "대입할": {
+    "abuse.code-guess": 1
    },
    "대조": {
     "guard.logged-in-only": 1,
@@ -18687,6 +19408,9 @@
    },
    "대칭": {
     "authn.token-verify": 1
+   },
+   "대표다": {
+    "guard.borrowed-token": 1
    },
    "대한": {
     "assume.order-state": 5,
@@ -18732,6 +19456,7 @@
     "memory.lifetime": 3
    },
    "더": {
+    "abuse.code-guess": 1,
     "assume.permission-implies": 1,
     "cmdi.shell-string": 1,
     "contract.price": 1,
@@ -18855,6 +19580,7 @@
     "spring-security.method-proxy": 1
    },
    "데": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 1,
     "assume.identifier-origin": 1,
     "crypto.weak-random": 1
@@ -18871,6 +19597,9 @@
    "데몬": {
     "native.privileged-files": 1
    },
+   "데서도": {
+    "guard.borrowed-token": 1
+   },
    "데이터": {
     "authz.idor": 1,
     "authz.scope-confusion": 1,
@@ -18886,6 +19615,12 @@
    "데이터만": {
     "config.cors": 1,
     "deser.native": 1
+   },
+   "데이터베이스": {
+    "code.client-method": 1
+   },
+   "데이터베이스에서": {
+    "code.client-method": 5
    },
    "데이터에": {
     "authz.idor": 5
@@ -19070,6 +19805,7 @@
     "race.lost-update": 1
    },
    "돈과": {
+    "code.client-method": 1,
     "contract.arith": 1,
     "pay.amount": 1,
     "race.lost-update": 1
@@ -19096,6 +19832,7 @@
     "contract.price": 1
    },
    "돈을": {
+    "code.client-method": 1,
     "contract.arith": 5,
     "contract.price": 1,
     "contract.reenter": 1,
@@ -19115,6 +19852,9 @@
    "돈이나": {
     "race.state": 1
    },
+   "돈이라": {
+    "abuse.code-guess": 1
+   },
    "돌고": {
     "guard.fetched-binary": 1,
     "node.nest-order": 1,
@@ -19125,6 +19865,9 @@
    },
    "돌려": {
     "contract.arith": 1
+   },
+   "돌려받은": {
+    "guard.borrowed-token": 1
    },
    "돌려받음": {
     "pay.refund": 1
@@ -19307,6 +20050,7 @@
     "agent.roles": 1,
     "assume.uniqueness": 1,
     "authz.mass-assignment": 1,
+    "code.client-method": 1,
     "guard.logged-in-only": 1,
     "guard.source-ip": 1,
     "path.zip-slip": 1,
@@ -19317,13 +20061,15 @@
    },
    "되는가": {
     "agent.confinement": 1,
-    "assume.order-state": 1
+    "assume.order-state": 1,
+    "code.client-method": 1
    },
    "되는데": {
     "validation.prefix-suffix": 1
    },
    "되는지": {
     "agent.url-prompt": 1,
+    "code.client-method": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
     "guard.stale-access": 1,
@@ -19384,6 +20130,7 @@
    },
    "되어": {
     "contract.stuck": 1,
+    "guard.hollow-limit": 1,
     "memory.integer": 1,
     "path.include": 1,
     "ssrf.no-guard": 1
@@ -19455,6 +20202,7 @@
     "contract.visible": 1,
     "dos.redos": 1,
     "dotnet.roles": 1,
+    "guard.hollow-limit": 1,
     "identity.only-loads": 1,
     "node.order": 1,
     "pay.overflow": 1,
@@ -19478,6 +20226,7 @@
     "xxe.partial-hardening": 1
    },
    "두고": {
+    "code.client-method": 1,
     "contract.arith": 1,
     "contract.signature": 1,
     "identity.settings-list": 1,
@@ -19497,11 +20246,15 @@
    "두어": {
     "agent.sandbox": 1
    },
+   "두었지만": {
+    "guard.hollow-limit": 1
+   },
    "두지": {
     "wallet.oracle": 1
    },
    "둔": {
     "agent.roles": 1,
+    "code.client-method": 1,
     "guard.fetched-binary": 1,
     "guard.stale-access": 1,
     "pay.self-transfer": 1,
@@ -19591,6 +20344,9 @@
     "python.flask-before": 1,
     "spring-security.regex": 5
    },
+   "뒤는": {
+    "guard.optional-secret": 1
+   },
    "뒤도": {
     "node.path-compare": 1
    },
@@ -19608,6 +20364,7 @@
     "agent.arg-flag": 1
    },
    "뒤에": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "assume.identifier-origin": 1,
     "authn.session": 1,
@@ -19758,6 +20515,7 @@
     "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.sandbox": 1,
+    "code.client-method": 1,
     "dotnet.path-compare": 1,
     "go.skipper": 1,
     "guard.command-list": 1,
@@ -19895,10 +20653,12 @@
     "servlet.login-param": 1
    },
    "들어온": {
+    "guard.borrowed-token": 1,
     "guard.stale-access": 1,
     "wallet.deposit": 1
    },
    "들어온다": {
+    "guard.borrowed-token": 1,
     "validation.type-confusion": 1
    },
    "들어올": {
@@ -19980,6 +20740,9 @@
    },
    "등록한다": {
     "agent.implicit-trust": 1
+   },
+   "등록할": {
+    "guard.borrowed-token": 1
    },
    "등록했다": {
     "go.wrap": 1
@@ -20072,8 +20835,10 @@
     "contract.arith": 1,
     "deser.allowlist": 1,
     "go.wrap": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.settings-list": 1,
     "kubernetes.inside": 1,
     "mesh-apigw.kong": 1,
@@ -20154,6 +20919,7 @@
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.ssti": 1,
     "config.csrf": 1,
     "config.debug-exposure": 1,
@@ -20165,9 +20931,11 @@
     "contract.slots": 1,
     "contract.stuck": 1,
     "go.empty-user": 6,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.empty-secret": 1,
@@ -20233,7 +21001,9 @@
    "때만": {
     "authn.signature": 1,
     "contract.access": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 6,
+    "guard.optional-secret": 6,
     "identity.other-door": 1,
     "path.traversal": 1,
     "php.laravel-nested": 1,
@@ -20247,6 +21017,7 @@
     "guard.host": 1
    },
    "때문에": {
+    "guard.hollow-limit": 1,
     "validation.order-of-checks": 1
    },
    "때에": {
@@ -20420,6 +21191,9 @@
     "node.order": 1,
     "node.per-method": 1
    },
+   "라우터나": {
+    "guard.optional-secret": 1
+   },
    "라우터는": {
     "node.order": 5
    },
@@ -20539,6 +21313,9 @@
    "라이브러리를": {
     "xss.sanitizer-bypass": 1
    },
+   "라이브러리에": {
+    "code.client-method": 1
+   },
    "라이브러리의": {
     "contract.access": 1,
     "ssrf.ip-encoding": 1,
@@ -20549,6 +21326,9 @@
    },
    "라이브러리인지": {
     "validation.check-use-mismatch": 1
+   },
+   "라인": {
+    "guard.borrowed-token": 1
    },
    "락": {
     "abuse.duplicate-benefit": 1
@@ -20615,10 +21395,13 @@
     "dotnet.path-compare": 1,
     "go.use-after": 1,
     "go.wrap": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 6,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.settings-list": 1,
     "logic.info-exposure": 1,
     "memory.bounds": 1,
@@ -20728,8 +21511,11 @@
     "authz.idor": 1,
     "authz.missing-check": 1,
     "crypto.password-storage": 1,
+    "guard.borrowed-token": 4,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 4,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.oauth2-proxy": 1,
@@ -20756,7 +21542,11 @@
     "wallet.sign-login": 4,
     "xss.dom": 1
    },
+   "로그인되는지": {
+    "guard.borrowed-token": 1
+   },
    "로그인만": {
+    "code.client-method": 1,
     "node.nest-roles": 1,
     "proxy.auth-subrequest": 1,
     "servlet.egov": 1,
@@ -20765,8 +21555,14 @@
    "로그인시키거나": {
     "wallet.sign-login": 1
    },
+   "로그인시키는": {
+    "guard.borrowed-token": 1
+   },
    "로그인시킨다": {
     "wallet.sign-login": 5
+   },
+   "로그인으로": {
+    "guard.optional-secret": 1
    },
    "로그인은": {
     "php.livewire": 1
@@ -20795,7 +21591,9 @@
     "agent.url-prompt": 1,
     "authz.body-ref": 1,
     "dotnet.roles": 1,
+    "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.body-user": 1,
     "pay.self-transfer": 1,
     "php.mvc-list": 1,
@@ -20892,6 +21690,7 @@
     "authz.idor": 1,
     "authz.scope-confusion": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.ssti": 1,
     "contract.access": 1,
     "contract.arith": 1,
@@ -20902,9 +21701,11 @@
     "go.abort": 1,
     "go.skipper": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "identity.method-skip": 1,
     "kubernetes.ingress-annotation": 1,
     "logic.prototype-pollution": 5,
@@ -21030,6 +21831,7 @@
     "agent.implicit-trust": 1,
     "agent.url-prompt": 3,
     "authn.recovery": 4,
+    "guard.optional-secret": 3,
     "path.symlink": 4,
     "path.zip-slip": 1,
     "race.file-toctou": 3,
@@ -21133,6 +21935,7 @@
     "spring-security.filter-skip": 5
    },
    "막는": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "agent.answer-sink": 1,
     "agent.sandbox": 1,
@@ -21140,11 +21943,13 @@
     "authz.missing-check": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "config.csrf": 1,
     "guard.command-list": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "identity.internal-path": 1,
     "kubernetes.service-type": 1,
     "mesh-apigw.istio-no-token": 1,
@@ -21211,6 +22016,9 @@
     "dotnet.path-compare": 1,
     "node.path-compare": 1
    },
+   "막으므로": {
+    "guard.optional-secret": 1
+   },
    "막은": {
     "php.htaccess": 5
    },
@@ -21236,6 +22044,7 @@
     "guard.fail-open": 1
    },
    "막혀": {
+    "guard.hollow-limit": 1,
     "proxy.boundary": 1
    },
    "막히는": {
@@ -21260,6 +22069,7 @@
     "xxe.partial-hardening": 1
    },
    "막힌다고": {
+    "guard.optional-secret": 1,
     "identity.settings-list": 1
    },
    "막힐": {
@@ -21272,6 +22082,7 @@
     "dotnet.no-attribute": 1,
     "go.abort": 1,
     "go.verify-only": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.host": 1,
     "identity.method-skip": 1,
@@ -21296,19 +22107,27 @@
     "wallet.sign-login": 1,
     "xxe.partial-hardening": 1
    },
+   "만능": {
+    "code.client-method": 3
+   },
    "만드는": {
+    "abuse.code-guess": 1,
     "agent.generated-output": 1,
     "assume.uniqueness": 1,
     "deser.polymorphic": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "path.zip-slip": 1,
     "race.check-then-act": 1,
     "redirect.host-header": 1,
     "sqli.concat": 1,
     "wallet.key": 1,
     "xxe.default-parser": 1
+   },
+   "만드는가": {
+    "guard.borrowed-token": 1
    },
    "만드는지": {
     "memory.lifetime": 1,
@@ -21321,9 +22140,12 @@
     "agent.tool-arg-sink": 1,
     "agent.url-prompt": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.price": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
+    "guard.optional-secret": 1,
     "python.middleware-list": 5,
     "race.file-toctou": 1,
     "redirect.open": 1,
@@ -21350,6 +22172,7 @@
    "만들": {
     "agent.key-exposure": 1,
     "agent.url-prompt": 1,
+    "code.client-method": 1,
     "contract.visible": 1,
     "crypto.weak-hash-integrity": 1,
     "pay.overflow": 1,
@@ -21360,6 +22183,7 @@
    "만들거나": {
     "authz.body-ref": 1,
     "code.reflection": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 1,
     "path.symlink": 1,
     "rails.halt": 1,
@@ -21369,6 +22193,7 @@
     "authn.recovery": 1
    },
    "만들기": {
+    "code.client-method": 1,
     "wallet.key": 1
    },
    "만들기에는": {
@@ -21401,6 +22226,9 @@
    "만들어야": {
     "rails.halt": 5
    },
+   "만들어졌는지": {
+    "code.client-method": 1
+   },
    "만들어지는": {
     "cmdi.template-to-shell": 1,
     "xss.raw-output": 1,
@@ -21423,7 +22251,8 @@
     "authn.recovery": 1,
     "authn.session": 8,
     "authn.token-verify": 4,
-    "contract.signature": 1
+    "contract.signature": 1,
+    "guard.hollow-limit": 1
    },
    "만료가": {
     "contract.signature": 1
@@ -21436,7 +22265,8 @@
     "wallet.sign-login": 1
    },
    "만료만": {
-    "abuse.guess-limit": 1
+    "abuse.guess-limit": 1,
+    "guard.borrowed-token": 1
    },
    "만료와": {
     "authn.recovery": 1
@@ -21468,6 +22298,8 @@
     "ssrf.ip-encoding": 1
    },
    "말고": {
+    "abuse.code-guess": 1,
+    "guard.hollow-limit": 1,
     "identity.settings-list": 1,
     "validation.fail-open": 1
    },
@@ -21482,6 +22314,9 @@
    },
    "말이": {
     "agent.answer-sink": 1
+   },
+   "말지": {
+    "guard.hollow-limit": 1
    },
    "말하면": {
     "agent.roles": 1
@@ -21513,6 +22348,7 @@
     "dotnet.roles": 1,
     "dotnet.webconfig": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "mesh-apigw.envoy": 1,
     "mesh-apigw.istio-policy": 1,
     "php.mvc-list": 1,
@@ -21541,6 +22377,7 @@
     "spring-security.multi-chain": 1
    },
    "맞는지": {
+    "guard.optional-secret": 5,
     "mesh-apigw.istio-policy": 1,
     "spring-security.multi-chain": 1
    },
@@ -21562,6 +22399,7 @@
    },
    "맞으면": {
     "assume.scope-level": 5,
+    "guard.borrowed-token": 1,
     "guard.stale-access": 1
    },
    "맞은": {
@@ -21594,6 +22432,7 @@
     "dos.redos": 1
    },
    "맞춰": {
+    "code.client-method": 1,
     "wallet.key": 1
    },
    "맞춰도": {
@@ -21602,14 +22441,22 @@
    "맞춰야": {
     "validation.order-of-checks": 1
    },
+   "맞혀": {
+    "abuse.code-guess": 5,
+    "guard.hollow-limit": 1
+   },
    "맞히기": {
     "assume.procedure": 1
    },
    "맞히는": {
+    "abuse.code-guess": 1,
     "crypto.weak-random": 1
    },
    "맞히면": {
     "contract.visible": 1
+   },
+   "맞힌": {
+    "abuse.code-guess": 1
    },
    "매개변수": {
     "code.jndi-lookup": 1,
@@ -21644,6 +22491,7 @@
     "crypto.password-storage": 1
    },
    "매기는지": {
+    "abuse.code-guess": 1,
     "guard.logged-in-only": 1
    },
    "매기면": {
@@ -21658,7 +22506,8 @@
     "wallet.slippage": 1
    },
    "매번": {
-    "contract.arith": 1
+    "contract.arith": 1,
+    "guard.hollow-limit": 1
    },
    "매우": {
     "dos.unbounded-size": 1,
@@ -21702,10 +22551,14 @@
     "guard.source-ip": 6
    },
    "머리글을": {
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1
    },
    "머리글의": {
     "guard.source-ip": 1
+   },
+   "머리글이나": {
+    "guard.hollow-limit": 1
    },
    "머리글인지": {
     "guard.host": 1
@@ -21725,6 +22578,7 @@
     "contract.visible": 1,
     "crypto.timing-compare": 1,
     "go.use-after": 1,
+    "guard.optional-secret": 1,
     "kubernetes.inside": 1,
     "mesh-apigw.istio-policy": 1,
     "mesh-apigw.traefik": 1,
@@ -21762,6 +22616,9 @@
    },
    "멀리": {
     "wallet.slippage": 1
+   },
+   "멀쩡해": {
+    "guard.optional-secret": 1
    },
    "멀티바이트": {
     "sqli.escape-insufficient": 1
@@ -21823,6 +22680,7 @@
     "wallet.slippage": 1
    },
    "메서드": {
+    "code.client-method": 4,
     "code.reflection": 9,
     "deser.polymorphic": 1,
     "dotnet.allow-anonymous": 1,
@@ -21863,6 +22721,7 @@
     "php.livewire": 5
    },
    "메서드를": {
+    "code.client-method": 1,
     "code.reflection": 1,
     "deser.polymorphic": 1,
     "php.laravel-except": 1,
@@ -22009,6 +22868,7 @@
     "cmdi.env-and-path": 4,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "guard.command-list": 4,
     "guard.fail-open": 1,
@@ -22018,6 +22878,7 @@
    },
    "명령만": {
     "agent.sandbox": 1,
+    "code.client-method": 1,
     "guard.command-list": 1
    },
    "명령에": {
@@ -22137,10 +22998,12 @@
     "php.livewire": 1
    },
    "모두": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.unlimited-use": 1,
     "authz.body-ref": 1,
+    "code.client-method": 1,
     "config.tls-verify": 1,
     "contract.slots": 1,
     "deser.allowlist": 1,
@@ -22175,6 +23038,7 @@
     "contract.stuck": 5
    },
    "모두에게": {
+    "abuse.code-guess": 1,
     "assume.uniqueness": 1
    },
    "모듈": {
@@ -22263,6 +23127,10 @@
    "모바일": {
     "identity.other-door": 1
    },
+   "모아": {
+    "abuse.code-guess": 1,
+    "guard.borrowed-token": 1
+   },
    "모양": {
     "contract.slots": 1,
     "guard.fail-open": 1,
@@ -22307,6 +23175,9 @@
    "모으고": {
     "rails.skip": 1
    },
+   "모으는": {
+    "abuse.code-guess": 1
+   },
    "모은다": {
     "contract.access": 1,
     "node.nest-guard": 5
@@ -22323,6 +23194,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
     "config.debug-exposure": 3,
@@ -22349,6 +23221,7 @@
     "agent.answer-sink": 1,
     "agent.transport": 1,
     "authz.missing-check": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "go.skipper": 1,
     "logic.graphql": 1,
@@ -22382,6 +23255,7 @@
     "logic.prototype-pollution": 1
    },
    "목록으로": {
+    "code.client-method": 1,
     "spring-gateway.identity-header": 1,
     "validation.incomplete-denylist": 1
    },
@@ -22409,6 +23283,7 @@
    },
    "목록이": {
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "contract.signature": 1,
     "contract.stuck": 1,
@@ -22548,6 +23423,7 @@
    },
    "무엇으로": {
     "authz.idor": 1,
+    "code.client-method": 1,
     "php.htaccess": 1,
     "race.state": 1
    },
@@ -22557,6 +23433,7 @@
     "contract.slots": 1,
     "contract.visible": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "memory.unchecked-return": 1,
     "php.wp-rest": 1,
@@ -22569,6 +23446,7 @@
     "assume.uniqueness": 1,
     "assume.value-meaning": 1,
     "authz.body-ref": 1,
+    "code.client-method": 1,
     "identity.empty-secret": 1,
     "path.zip-slip": 1,
     "servlet.login-param": 1,
@@ -22586,6 +23464,7 @@
     "agent.generated-output": 1,
     "crypto.timing-compare": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "mesh-apigw.function-url": 1,
     "native.ci-pipeline": 1
    },
@@ -22602,7 +23481,9 @@
     "config.tls-verify": 1
    },
    "무차별": {
-    "abuse.guess-limit": 3
+    "abuse.code-guess": 3,
+    "abuse.guess-limit": 3,
+    "guard.hollow-limit": 3
    },
    "무한": {
     "dos.algorithmic": 4
@@ -22737,6 +23618,9 @@
     "config.secrets": 1,
     "xxe.default-parser": 1,
     "xxe.indirect": 1
+   },
+   "문서가": {
+    "guard.optional-secret": 1
    },
    "문서도": {
     "agent.data-scope": 1
@@ -22916,13 +23800,19 @@
    "문제라": {
     "sqli.identifier": 1
    },
+   "문제로": {
+    "code.client-method": 1
+   },
    "묻거나": {
     "agent.url-prompt": 1
    },
    "묻는": {
+    "abuse.code-guess": 1,
     "agent.confirm": 1,
     "agent.url-prompt": 1,
     "contract.access": 1,
+    "guard.borrowed-token": 1,
+    "guard.optional-secret": 1,
     "identity.settings-list": 3
    },
    "묻는다": {
@@ -22945,6 +23835,7 @@
     "guard.stale-access": 1
    },
    "물어": {
+    "guard.borrowed-token": 1,
     "pay.unverified": 1
    },
    "물어보라": {
@@ -23080,6 +23971,7 @@
    "믿는지": {
     "contract.price": 1,
     "dos.decompression": 1,
+    "guard.hollow-limit": 1,
     "path.upload": 1
    },
    "믿은": {
@@ -23156,9 +24048,11 @@
     "agent.tool-arg-sink": 1,
     "assume.identifier-origin": 1,
     "assume.order-state": 1,
+    "code.client-method": 1,
     "config.csrf": 1,
     "contract.access": 1,
     "contract.slots": 1,
+    "guard.optional-secret": 1,
     "pay.binding": 1,
     "pay.refund": 1,
     "pay.unverified": 1,
@@ -23184,9 +24078,11 @@
    "바꾼": {
     "authn.token-verify": 1,
     "contract.price": 1,
-    "crypto.timing-compare": 1
+    "crypto.timing-compare": 1,
+    "guard.hollow-limit": 1
    },
    "바꾼다": {
+    "code.client-method": 1,
     "config.csrf": 1,
     "identity.method-skip": 1,
     "race.async-state": 1,
@@ -23197,6 +24093,7 @@
    "바꿀": {
     "contract.price": 1,
     "contract.slots": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "native.privileged-files": 1,
     "pay.amount": 1,
@@ -23208,6 +24105,7 @@
     "abuse.guess-limit": 1,
     "agent.data-scope": 1,
     "assume.identifier-origin": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "logic.trust-of-client": 1,
     "php.livewire": 1,
@@ -23267,8 +24165,10 @@
     "ssrf.dns-rebinding": 1
    },
    "바로": {
+    "abuse.code-guess": 1,
     "agent.key-exposure": 1,
     "assume.order-state": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "node.next-action": 1,
     "node.next-matcher": 1,
@@ -23278,6 +24178,9 @@
     "servlet.jsp-direct": 5,
     "servlet.no-return": 1,
     "wallet.slippage": 1
+   },
+   "바우처": {
+    "abuse.code-guess": 3
    },
    "바이너리": {
     "native.binary-hardening": 1
@@ -23485,7 +24388,9 @@
     "contract.reenter": 1,
     "contract.signature": 1,
     "contract.stuck": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "kubernetes.rewrite": 1,
     "logic.prototype-pollution": 1,
     "memory.format-string": 1,
@@ -23516,9 +24421,11 @@
     "path.symlink": 1
    },
    "받아": {
+    "abuse.code-guess": 1,
     "agent.key-exposure": 1,
     "agent.roles": 1,
     "authz.body-ref": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 6,
     "guard.stale-access": 1,
     "proxy.boundary": 1,
@@ -23527,8 +24434,12 @@
    "받아도": {
     "assume.identifier-origin": 1
    },
+   "받아들인": {
+    "guard.borrowed-token": 1
+   },
    "받아들인다": {
-    "authn.token-verify": 5
+    "authn.token-verify": 5,
+    "guard.borrowed-token": 5
    },
    "받아서": {
     "native.download-exec": 5
@@ -23550,6 +24461,7 @@
     "contract.arith": 6,
     "contract.signature": 1,
     "deser.config-objects": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "node.next-action": 1,
     "pay.amount": 1,
@@ -23654,6 +24566,9 @@
    "밤에": {
     "race.lost-update": 1
    },
+   "방": {
+    "guard.optional-secret": 3
+   },
    "방금": {
     "deser.config-objects": 1,
     "race.file-toctou": 1
@@ -23663,6 +24578,7 @@
    },
    "방법": {
     "dotnet.roles": 5,
+    "guard.optional-secret": 1,
     "spring-gateway.whitelist": 1
    },
    "방법도": {
@@ -23672,6 +24588,7 @@
     "php.events": 1
    },
    "방법은": {
+    "guard.borrowed-token": 1,
     "identity.settings-list": 1
    },
    "방법을": {
@@ -23850,6 +24767,7 @@
    },
    "버전": {
     "guard.folder-prefix": 1,
+    "guard.optional-secret": 1,
     "identity.other-door": 1,
     "native.download-exec": 1,
     "node.next-version": 5,
@@ -23963,6 +24881,7 @@
    "번째": {
     "agent.confinement": 1,
     "assume.caller-checked": 3,
+    "guard.hollow-limit": 1,
     "identity.client-ip": 1,
     "proxy.client-ip": 1,
     "race.once": 1,
@@ -23976,17 +24895,22 @@
     "validation.partial-coverage": 4
    },
    "번호": {
+    "abuse.code-guess": 10,
     "agent.confirm": 1,
     "assume.procedure": 1,
     "authz.body-ref": 1,
     "contract.signature": 4,
+    "guard.hollow-limit": 4,
+    "guard.optional-secret": 1,
     "guard.stale-access": 3,
     "pay.binding": 4,
     "pay.replay": 1,
     "php.livewire": 1
    },
    "번호가": {
+    "abuse.code-guess": 1,
     "authz.body-ref": 1,
+    "guard.hollow-limit": 1,
     "guard.stale-access": 1,
     "identity.body-user": 1,
     "pay.binding": 1,
@@ -23998,7 +24922,14 @@
    "번호는": {
     "php.livewire": 1
    },
+   "번호도": {
+    "guard.hollow-limit": 1
+   },
+   "번호라서": {
+    "guard.hollow-limit": 1
+   },
    "번호로": {
+    "abuse.code-guess": 1,
     "agent.answer-sink": 1,
     "agent.confinement": 1,
     "agent.cost": 1,
@@ -24009,6 +24940,7 @@
     "assume.identifier-origin": 1,
     "authz.idor": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
@@ -24026,12 +24958,16 @@
     "wallet.oracle": 1
    },
    "번호를": {
+    "abuse.code-guess": 6,
     "agent.confirm": 1,
     "assume.caller-checked": 1,
     "assume.procedure": 1,
     "authz.body-ref": 6,
     "contract.slots": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.body-user": 6,
     "identity.header": 1,
     "mesh-apigw.azure-level": 1,
@@ -24048,23 +24984,32 @@
     "authz.body-ref": 1
    },
    "번호만": {
+    "abuse.code-guess": 1,
     "agent.data-scope": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "wallet.deposit": 5
    },
    "번호면": {
     "contract.slots": 1
    },
+   "번호에": {
+    "guard.hollow-limit": 1
+   },
    "번호와": {
+    "abuse.code-guess": 1,
     "assume.permission-implies": 1,
     "contract.slots": 1,
+    "guard.borrowed-token": 1,
     "identity.body-user": 1,
     "pay.binding": 1,
     "spring-security.first-match": 1,
     "validation.order-of-checks": 1
    },
    "번호의": {
+    "abuse.code-guess": 1,
+    "guard.hollow-limit": 1,
     "pay.replay": 1,
     "wallet.deposit": 1
    },
@@ -24113,6 +25058,10 @@
    "범위의": {
     "assume.permission-implies": 1,
     "authz.scope-confusion": 1
+   },
+   "법": {
+    "code.client-method": 1,
+    "guard.borrowed-token": 1
    },
    "벗어나": {
     "race.async-state": 1
@@ -24315,6 +25264,7 @@
     "abuse.duplicate-benefit": 1,
     "agent.answer-sink": 1,
     "agent.implicit-trust": 1,
+    "guard.borrowed-token": 1,
     "identity.only-loads": 1,
     "mesh-apigw.istio-policy": 1,
     "pay.binding": 1,
@@ -24355,10 +25305,12 @@
     "agent.confirm": 1
    },
    "보내": {
+    "abuse.code-guess": 1,
     "agent.url-prompt": 1,
     "assume.scope-level": 1,
     "assume.value-meaning": 1,
     "contract.price": 1,
+    "guard.borrowed-token": 1,
     "pay.overflow": 1,
     "pay.replay": 1,
     "race.check-then-act": 1,
@@ -24371,6 +25323,12 @@
     "assume.order-state": 1,
     "contract.reenter": 1,
     "contract.stuck": 1
+   },
+   "보내게": {
+    "guard.optional-secret": 1
+   },
+   "보내고": {
+    "guard.borrowed-token": 1
    },
    "보내고도": {
     "node.no-return": 5,
@@ -24402,6 +25360,7 @@
     "config.csrf": 1,
     "config.tls-verify": 1,
     "contract.reenter": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.source-ip": 6,
     "pay.amount": 1,
@@ -24412,15 +25371,22 @@
     "ssrf.url-parse-diff": 5,
     "wallet.oracle": 1
    },
+   "보내는가": {
+    "code.client-method": 1
+   },
    "보내도": {
     "authn.signature": 1
    },
    "보내면": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "agent.confirm": 1,
     "assume.order-state": 1,
     "assume.scope-level": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "logic.numeric-rules": 1,
     "mesh-apigw.istio-no-token": 1,
     "pay.overflow": 5,
@@ -24434,12 +25400,15 @@
     "proxy.boundary": 1
    },
    "보낸": {
+    "abuse.code-guess": 1,
     "assume.identifier-origin": 1,
     "authn.identity-source": 5,
     "authn.signature": 1,
+    "code.client-method": 1,
     "contract.arith": 1,
     "contract.reenter": 5,
     "contract.stuck": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 1,
     "identity.body-user": 6,
     "identity.header": 1,
@@ -24460,6 +25429,7 @@
    "보낸다": {
     "abuse.send-flood": 1,
     "agent.url-prompt": 6,
+    "code.client-method": 1,
     "redirect.open": 1,
     "spring-gateway.no-stop": 5,
     "wallet.oracle": 5
@@ -24476,6 +25446,9 @@
     "assume.identifier-origin": 1,
     "pay.amount": 1
    },
+   "보냈고": {
+    "guard.optional-secret": 1
+   },
    "보냈나": {
     "wallet.deposit": 1
    },
@@ -24488,7 +25461,10 @@
     "assume.identifier-origin": 1,
     "authn.identity-source": 1,
     "authz.scope-confusion": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 6,
     "guard.source-ip": 1,
     "logic.trust-of-client": 1,
     "pay.binding": 1,
@@ -24497,14 +25473,18 @@
     "wallet.sign-login": 1
    },
    "보는": {
+    "abuse.code-guess": 1,
     "agent.data-scope": 1,
     "authz.body-ref": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.price": 1,
     "contract.visible": 1,
+    "guard.borrowed-token": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "pay.amount": 1,
     "pay.overflow": 1,
@@ -24584,10 +25564,14 @@
     "agent.generated-output": 1,
     "agent.url-prompt": 1,
     "contract.price": 1,
+    "guard.borrowed-token": 1,
     "php.livewire": 1
    },
    "보이고": {
     "validation.fail-open": 1
+   },
+   "보이기": {
+    "guard.hollow-limit": 1
    },
    "보이는": {
     "assume.order-state": 1,
@@ -24600,6 +25584,7 @@
     "agent.url-prompt": 1
    },
    "보이지": {
+    "abuse.code-guess": 1,
     "abuse.send-flood": 1,
     "guard.source-ip": 1,
     "pay.refund": 1,
@@ -24619,7 +25604,8 @@
    "보인다": {
     "agent.transport": 1,
     "assume.caller-checked": 1,
-    "assume.indistinguishable": 1
+    "assume.indistinguishable": 1,
+    "guard.optional-secret": 1
    },
    "보장": {
     "assume.procedure": 1
@@ -24643,6 +25629,7 @@
     "contract.price": 1,
     "contract.stuck": 1,
     "go.verify-only": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 5,
     "guard.stale-access": 1,
     "node.not-a-check": 1,
@@ -24756,6 +25743,7 @@
     "authn.token-verify": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "contract.visible": 5,
     "dotnet.minimal": 1,
     "dotnet.no-attribute": 1,
@@ -24766,7 +25754,9 @@
     "go.verify-only": 1,
     "go.wrap": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 5,
+    "guard.optional-secret": 5,
     "identity.client-ip": 1,
     "identity.empty-secret": 1,
     "identity.header": 1,
@@ -24966,6 +25956,9 @@
     "abuse.send-flood": 1,
     "wallet.key": 1
    },
+   "본인에게": {
+    "guard.borrowed-token": 1
+   },
    "본인에게만": {
     "guard.stale-access": 1
    },
@@ -24976,6 +25969,7 @@
     "agent.tool-arg-sink": 1
    },
    "볼": {
+    "abuse.code-guess": 6,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -25018,6 +26012,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -25048,12 +26043,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -25173,7 +26171,11 @@
    },
    "부르기": {
     "agent.confirm": 1,
+    "code.client-method": 1,
     "contract.price": 1
+   },
+   "부르기에": {
+    "guard.hollow-limit": 1
    },
    "부르는": {
     "agent.cost": 1,
@@ -25236,6 +26238,7 @@
    },
    "부른다": {
     "agent.cost": 5,
+    "code.client-method": 1,
     "kubernetes.inside": 1,
     "python.drf-object": 1,
     "rails.skip": 1,
@@ -25246,6 +26249,7 @@
    "부를": {
     "agent.confirm": 1,
     "agent.transport": 1,
+    "code.client-method": 6,
     "contract.access": 1,
     "dotnet.webconfig": 1,
     "guard.fetched-binary": 1,
@@ -25261,7 +26265,8 @@
    },
    "부름": {
     "agent.roles": 1,
-    "assume.caller-checked": 1
+    "assume.caller-checked": 1,
+    "code.client-method": 1
    },
    "부모": {
     "authz.idor": 1,
@@ -25651,8 +26656,14 @@
    "붙을": {
     "guard.stale-access": 1
    },
+   "붙이거나": {
+    "guard.hollow-limit": 1
+   },
    "붙이는": {
     "guard.stale-access": 1
+   },
+   "붙이는가": {
+    "guard.borrowed-token": 1
    },
    "붙이면": {
     "agent.generated-output": 1,
@@ -25666,6 +26677,7 @@
    "붙인": {
     "contract.visible": 1,
     "go.use-after": 5,
+    "guard.hollow-limit": 1,
     "node.mount-path": 5,
     "node.order": 5,
     "python.drf-action": 1,
@@ -25794,6 +26806,7 @@
     "contract.arith": 1,
     "contract.stuck": 1,
     "crypto.timing-compare": 7,
+    "guard.optional-secret": 1,
     "memory.integer": 1,
     "path.traversal": 1,
     "pay.overflow": 1,
@@ -25939,7 +26952,8 @@
     "contract.slots": 1,
     "crypto.timing-compare": 1,
     "crypto.weak-random": 1,
-    "guard.folder-prefix": 1
+    "guard.folder-prefix": 1,
+    "guard.optional-secret": 1
    },
    "비밀값": {
     "agent.sandbox": 1,
@@ -25975,7 +26989,8 @@
     "contract.slots": 1
    },
    "비밀로": {
-    "contract.visible": 1
+    "contract.visible": 1,
+    "guard.borrowed-token": 1
    },
    "비밀번호": {
     "abuse.guess-limit": 6,
@@ -26005,12 +27020,19 @@
     "rails.mount": 1
    },
    "비밀이": {
+    "abuse.code-guess": 1,
     "agent.roles": 1,
     "crypto.mode-and-key": 1,
     "wallet.key": 1
    },
    "비밀이어야": {
     "contract.visible": 1
+   },
+   "비밀키": {
+    "code.client-method": 1
+   },
+   "비밀키로": {
+    "code.client-method": 1
    },
    "비보안": {
     "crypto.weak-hash-integrity": 1
@@ -26043,6 +27065,7 @@
    },
    "비용": {
     "agent.cost": 3,
+    "code.client-method": 1,
     "crypto.password-storage": 1,
     "dos.unbounded-size": 1,
     "logic.graphql": 5
@@ -26092,7 +27115,8 @@
     "wallet.key": 1
    },
    "비회원": {
-    "guard.logged-in-only": 3
+    "guard.logged-in-only": 3,
+    "guard.optional-secret": 1
    },
    "비회원도": {
     "guard.logged-in-only": 1
@@ -26113,6 +27137,7 @@
     "go.empty-user": 6,
     "go.verify-only": 1,
     "guard.fail-open": 1,
+    "guard.optional-secret": 1,
     "identity.empty-secret": 1,
     "native.shell-quoting": 1,
     "path.traversal": 1,
@@ -26142,10 +27167,14 @@
    "빌린": {
     "contract.price": 1
    },
+   "빠뜨린": {
+    "guard.borrowed-token": 1
+   },
    "빠른": {
     "crypto.password-storage": 5
    },
    "빠져": {
+    "abuse.code-guess": 1,
     "assume.uniqueness": 1,
     "node.next-matcher": 1
    },
@@ -26220,7 +27249,12 @@
    "빼": {
     "php.self-path": 1
    },
+   "빼거나": {
+    "guard.hollow-limit": 1
+   },
    "빼고": {
+    "guard.hollow-limit": 1,
+    "guard.optional-secret": 4,
     "mesh-apigw.istio-no-token": 1,
     "race.check-then-act": 1
    },
@@ -26243,6 +27277,9 @@
    "빼먹는": {
     "memory.bounds": 1
    },
+   "빼면": {
+    "guard.hollow-limit": 1
+   },
    "빼므로": {
     "race.lost-update": 1
    },
@@ -26254,6 +27291,7 @@
     "spring-gateway.route-filter": 1
    },
    "뺀": {
+    "guard.hollow-limit": 1,
     "node.mount-path": 1,
     "pay.refund": 1,
     "pay.self-transfer": 1,
@@ -26274,7 +27312,8 @@
     "race.lost-update": 1
    },
    "뺐을": {
-    "assume.procedure": 1
+    "assume.procedure": 1,
+    "guard.optional-secret": 1
    },
    "뽑는": {
     "ssrf.url-parse-diff": 1
@@ -26331,6 +27370,7 @@
    "사람과": {
     "cmdi.env-and-path": 1,
     "contract.signature": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "xss.raw-output": 1
    },
@@ -26344,6 +27384,9 @@
    "사람에게도": {
     "abuse.send-flood": 1
    },
+   "사람으로": {
+    "guard.borrowed-token": 1
+   },
    "사람을": {
     "guard.logged-in-only": 1,
     "identity.client-ip": 5,
@@ -26352,8 +27395,10 @@
    "사람의": {
     "agent.sandbox": 1,
     "agent.url-prompt": 1,
+    "code.client-method": 1,
     "contract.stuck": 1,
     "contract.visible": 1,
+    "guard.borrowed-token": 1,
     "identity.body-user": 1,
     "pay.self-transfer": 1,
     "xss.raw-output": 1
@@ -26363,12 +27408,14 @@
     "agent.confirm": 6,
     "agent.data-scope": 1,
     "agent.url-prompt": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.arith": 1,
     "contract.price": 1,
     "contract.stuck": 1,
     "contract.visible": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.header": 1,
     "php.wp-hook": 5,
     "race.lost-update": 1,
@@ -26383,6 +27430,7 @@
     "contract.visible": 1
    },
    "사례": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -26425,6 +27473,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -26455,12 +27504,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -26620,7 +27672,9 @@
     "authz.missing-check": 1,
     "code.ssti": 3,
     "dos.redos": 3,
+    "guard.borrowed-token": 1,
     "guard.folder-prefix": 1,
+    "guard.optional-secret": 1,
     "identity.body-user": 6,
     "identity.only-loads": 1,
     "logic.graphql": 1,
@@ -26979,7 +28033,15 @@
     "pay.amount": 1
    },
    "상품권": {
-    "abuse.unlimited-use": 4
+    "abuse.code-guess": 9,
+    "abuse.unlimited-use": 4,
+    "guard.hollow-limit": 1
+   },
+   "상품권은": {
+    "abuse.code-guess": 1
+   },
+   "상품권이": {
+    "abuse.code-guess": 1
    },
    "상품도": {
     "pay.refund": 1
@@ -27028,6 +28090,7 @@
    "새로": {
     "agent.confinement": 1,
     "authn.session": 1,
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "path.upload": 1,
@@ -27157,6 +28220,7 @@
     "crypto.weak-hash-integrity": 4,
     "deser.config-objects": 1,
     "deser.native": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 4,
     "guard.host": 1,
     "logic.trust-of-client": 4,
@@ -27228,12 +28292,14 @@
    "서명한": {
     "contract.signature": 1,
     "deser.native": 1,
+    "guard.borrowed-token": 1,
     "wallet.sign-login": 1
    },
    "서명한다": {
     "wallet.oracle": 1
    },
    "서명할": {
+    "code.client-method": 1,
     "wallet.oracle": 1
    },
    "서명해": {
@@ -27276,8 +28342,10 @@
     "authn.identity-source": 1,
     "authz.mass-assignment": 1,
     "deser.native": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "logic.numeric-rules": 1,
     "logic.trust-of-client": 1,
@@ -27298,6 +28366,7 @@
     "agent.answer-sink": 1
    },
    "서버는": {
+    "code.client-method": 1,
     "guard.fail-open": 1,
     "php.no-exit": 1,
     "proxy.boundary": 1
@@ -27308,6 +28377,9 @@
    "서버라": {
     "identity.client-ip": 1
    },
+   "서버라면": {
+    "guard.borrowed-token": 1
+   },
    "서버로": {
     "agent.key-exposure": 1
    },
@@ -27315,6 +28387,7 @@
     "agent.confinement": 1,
     "agent.implicit-trust": 1,
     "agent.transport": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 1
    },
    "서버에": {
@@ -27332,6 +28405,7 @@
     "agent.implicit-trust": 1,
     "agent.key-exposure": 1,
     "agent.transport": 6,
+    "code.client-method": 1,
     "guard.host": 1,
     "wallet.oracle": 6
    },
@@ -27376,6 +28450,7 @@
    },
    "서비스가": {
     "authn.token-verify": 1,
+    "guard.borrowed-token": 1,
     "identity.header": 1,
     "native.privileged-files": 1,
     "pay.unverified": 1,
@@ -27408,8 +28483,12 @@
    "서비스를": {
     "kubernetes.ingress-annotation": 1
    },
+   "서비스마다": {
+    "guard.borrowed-token": 1
+   },
    "서비스에": {
     "agent.cost": 1,
+    "guard.borrowed-token": 6,
     "spring-gateway.discovery": 1
    },
    "서비스에서": {
@@ -27418,12 +28497,16 @@
    "서비스와": {
     "xss.file-content": 1
    },
+   "서비스용": {
+    "guard.borrowed-token": 1
+   },
    "서비스용으로": {
     "authn.token-verify": 1
    },
    "서비스의": {
     "authz.scope-confusion": 1,
     "config.cors": 1,
+    "guard.borrowed-token": 1,
     "race.check-then-act": 1
    },
    "서비스인": {
@@ -27696,6 +28779,9 @@
    "세": {
     "logic.prototype-pollution": 1
    },
+   "세거나": {
+    "abuse.code-guess": 1
+   },
    "세고": {
     "memory.lifetime": 1
    },
@@ -27703,14 +28789,19 @@
     "ssrf.path-injection": 1
    },
    "세는": {
-    "agent.cost": 1
+    "agent.cost": 1,
+    "guard.hollow-limit": 1
    },
    "세는가": {
     "abuse.guess-limit": 1
    },
    "세는지": {
     "contract.signature": 1,
+    "guard.hollow-limit": 1,
     "validation.fail-open": 1
+   },
+   "세면": {
+    "abuse.code-guess": 1
    },
    "세션": {
     "abuse.guess-limit": 1,
@@ -27742,6 +28833,7 @@
     "logic.trust-of-client": 1
    },
    "세션을": {
+    "guard.borrowed-token": 1,
     "guard.stale-access": 1,
     "node.next-action": 1,
     "node.next-matcher": 1,
@@ -27755,8 +28847,12 @@
    "세션이나": {
     "abuse.guess-limit": 1
    },
+   "세어": {
+    "guard.hollow-limit": 1
+   },
    "세지": {
-    "agent.answer-sink": 1
+    "agent.answer-sink": 1,
+    "guard.hollow-limit": 1
    },
    "세터": {
     "deser.polymorphic": 1
@@ -27773,6 +28869,15 @@
    },
    "센다": {
     "contract.arith": 5
+   },
+   "센다면": {
+    "guard.hollow-limit": 1
+   },
+   "셀지": {
+    "guard.hollow-limit": 1
+   },
+   "셀지를": {
+    "guard.hollow-limit": 1
    },
    "셈": {
     "contract.arith": 1
@@ -27798,6 +28903,9 @@
    "셈하더라도": {
     "race.check-then-act": 1
    },
+   "셈하라": {
+    "abuse.code-guess": 1
+   },
    "셈하지": {
     "pay.amount": 1
    },
@@ -27808,6 +28916,9 @@
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "servlet.custom-mark": 1
+   },
+   "셋을": {
+    "guard.hollow-limit": 1
    },
    "셸": {
     "agent.generated-output": 1,
@@ -27841,6 +28952,12 @@
    "소문자화": {
     "ssrf.url-parse-diff": 1
    },
+   "소셜": {
+    "guard.borrowed-token": 4
+   },
+   "소셜로": {
+    "guard.borrowed-token": 1
+   },
    "소속": {
     "authz.idor": 1
    },
@@ -27873,6 +28990,7 @@
     "memory.lifetime": 1
    },
    "소유자": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 4,
     "assume.scope-level": 3,
     "authz.idor": 4,
@@ -27896,6 +29014,7 @@
     "php.livewire": 1
    },
    "소유자를": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1,
     "assume.procedure": 1,
     "mesh-apigw.serverless-authorizer": 1,
@@ -27998,15 +29117,21 @@
    },
    "송금": {
     "agent.confirm": 4,
+    "code.client-method": 1,
     "pay.self-transfer": 3
    },
    "송금으로": {
     "pay.amount": 1
    },
+   "쇼핑몰": {
+    "abuse.code-guess": 1,
+    "guard.hollow-limit": 1
+   },
    "쇼핑몰의": {
     "race.check-then-act": 1
    },
    "수": {
+    "abuse.code-guess": 6,
     "abuse.guess-limit": 1,
     "agent.answer-sink": 1,
     "agent.arg-flag": 1,
@@ -28032,6 +29157,7 @@
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "code.reflection": 1,
     "config.debug-exposure": 1,
     "config.secrets": 1,
@@ -28050,8 +29176,10 @@
     "dos.redos": 1,
     "dos.unbounded-size": 1,
     "dotnet.webconfig": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 4,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.source-ip": 1,
     "kubernetes.inside": 6,
@@ -28169,6 +29297,7 @@
     "pay.overflow": 1
    },
    "수를": {
+    "abuse.code-guess": 1,
     "dos.decompression": 1,
     "pay.amount": 1,
     "pay.overflow": 1,
@@ -28276,6 +29405,7 @@
     "validation.order-of-checks": 1
    },
    "순서대로": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "authz.state-bypass": 1,
     "cmdi.template-to-shell": 1,
@@ -28349,6 +29479,7 @@
     "native.binary-hardening": 1
    },
    "쉽다": {
+    "guard.hollow-limit": 1,
     "sqli.identifier": 1
    },
    "스니펫에": {
@@ -28563,6 +29694,7 @@
     "crypto.weak-random": 4,
     "dos.algorithmic": 4,
     "dos.redos": 1,
+    "guard.hollow-limit": 1,
     "race.async-state": 4,
     "validation.fail-open": 4
    },
@@ -28580,12 +29712,14 @@
     "authn.signature": 1
    },
    "시도": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 8,
     "authn.recovery": 1,
     "crypto.timing-compare": 1,
     "crypto.weak-random": 1
    },
    "시도를": {
+    "guard.hollow-limit": 1,
     "logic.graphql": 1
    },
    "시도할": {
@@ -28681,6 +29815,9 @@
    "시험용": {
     "wallet.key": 1
    },
+   "시험하면": {
+    "guard.optional-secret": 1
+   },
    "식": {
     "code.eval": 4,
     "code.ssti": 3
@@ -28730,6 +29867,7 @@
     "authz.scope-confusion": 1
    },
    "식에": {
+    "guard.hollow-limit": 1,
     "node.path-compare": 1
    },
    "식을": {
@@ -29074,6 +30212,7 @@
     "abuse.send-flood": 1
    },
    "쓰거나": {
+    "abuse.code-guess": 1,
     "agent.arg-flag": 1,
     "contract.signature": 5,
     "guard.source-ip": 1,
@@ -29117,6 +30256,7 @@
     "memory.format-string": 1
    },
    "쓰는": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1,
     "agent.confirm": 1,
     "agent.cost": 1,
@@ -29127,8 +30267,10 @@
     "authn.signature": 1,
     "authz.body-ref": 1,
     "authz.state-bypass": 1,
+    "code.client-method": 1,
     "contract.reenter": 1,
     "go.abort": 5,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.logged-in-only": 1,
     "guard.source-ip": 1,
@@ -29184,6 +30326,7 @@
     "config.csrf": 1,
     "contract.arith": 1,
     "dotnet.roles": 1,
+    "guard.borrowed-token": 1,
     "guard.source-ip": 1,
     "memory.integer": 1,
     "native.download-exec": 1,
@@ -29262,6 +30405,7 @@
    },
    "쓰지": {
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "contract.slots": 1,
     "go.empty-user": 1,
     "pay.binding": 1,
@@ -29311,6 +30455,7 @@
     "xss.wrong-context": 1
    },
    "쓸": {
+    "abuse.code-guess": 1,
     "authn.recovery": 1,
     "contract.slots": 1,
     "deser.native": 1,
@@ -29341,6 +30486,7 @@
     "assume.permission-implies": 1,
     "assume.uniqueness": 1,
     "assume.value-meaning": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "config.csrf": 1,
     "contract.access": 1,
@@ -29363,6 +30509,7 @@
     "assume.permission-implies": 1,
     "assume.procedure": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.ssti": 1,
     "contract.slots": 6,
     "crypto.password-storage": 1,
@@ -29388,6 +30535,9 @@
     "pay.unverified": 1,
     "proxy.location-pick": 1
    },
+   "아니므로": {
+    "guard.optional-secret": 1
+   },
    "아니어도": {
     "race.give-first": 1
    },
@@ -29395,6 +30545,7 @@
     "dotnet.webconfig": 1
    },
    "아닌": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1,
     "crypto.mode-and-key": 1,
     "memory.format-string": 1
@@ -29432,6 +30583,7 @@
    },
    "아무": {
     "agent.sandbox": 1,
+    "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
     "python.token-only": 1,
     "spring-security.filter-skip": 1,
@@ -29458,6 +30610,7 @@
    "아예": {
     "authn.signature": 1,
     "go.empty-user": 1,
+    "guard.optional-secret": 1,
     "mesh-apigw.istio-no-token": 1,
     "spring-security.multi-chain": 1,
     "spring-security.no-rule": 1
@@ -29587,6 +30740,7 @@
    },
    "안에서는": {
     "contract.arith": 1,
+    "guard.borrowed-token": 1,
     "kubernetes.inside": 5,
     "node.mount-path": 5,
     "xss.wrong-context": 1
@@ -29687,6 +30841,7 @@
     "abuse.unlimited-use": 1,
     "agent.data-scope": 1,
     "deser.allowlist": 1,
+    "guard.hollow-limit": 1,
     "identity.empty-secret": 1,
     "identity.header": 1,
     "pay.unverified": 1,
@@ -29702,6 +30857,7 @@
     "go.verify-only": 1,
     "guard.fail-open": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "kubernetes.service-type": 5,
     "memory.bounds": 5,
@@ -29727,11 +30883,14 @@
     "authn.token-verify": 1,
     "authz.body-ref": 1,
     "authz.state-bypass": 1,
+    "code.client-method": 1,
     "contract.slots": 1,
     "contract.stuck": 1,
     "deser.allowlist": 1,
     "dos.algorithmic": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "guard.source-ip": 1,
     "identity.only-loads": 5,
@@ -29751,6 +30910,7 @@
     "xxe.partial-hardening": 1
    },
    "않는다": {
+    "abuse.code-guess": 1,
     "abuse.send-flood": 1,
     "agent.answer-sink": 1,
     "agent.confinement": 5,
@@ -29767,6 +30927,7 @@
     "authz.missing-check": 1,
     "authz.state-bypass": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "contract.arith": 1,
     "contract.signature": 1,
     "dotnet.path-compare": 1,
@@ -29774,6 +30935,7 @@
     "go.empty-user": 1,
     "go.use-after": 5,
     "go.verify-only": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 5,
     "identity.body-user": 1,
@@ -29903,6 +31065,7 @@
     "contract.access": 1,
     "contract.price": 1,
     "contract.stuck": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
@@ -29949,6 +31112,9 @@
     "validation.prefix-suffix": 1,
     "wallet.oracle": 1
    },
+   "않은가": {
+    "code.client-method": 1
+   },
    "않은지만": {
     "agent.tool-arg-sink": 1
    },
@@ -29989,6 +31155,9 @@
    "알고리즘을": {
     "authn.token-verify": 1
    },
+   "알려": {
+    "abuse.code-guess": 1
+   },
    "알려져": {
     "shiro.version": 1
    },
@@ -29996,6 +31165,9 @@
     "deser.config-objects": 1,
     "wallet.key": 1,
     "xxe.indirect": 1
+   },
+   "알리는": {
+    "abuse.code-guess": 1
    },
    "알림": {
     "code.ssti": 1,
@@ -30009,13 +31181,21 @@
     "abuse.send-flood": 3
    },
    "알면": {
-    "agent.transport": 1
+    "agent.transport": 1,
+    "guard.optional-secret": 1
    },
    "알아야": {
     "validation.check-use-mismatch": 1
    },
    "알아챌": {
     "logic.trust-of-client": 1
+   },
+   "암호": {
+    "guard.hollow-limit": 1,
+    "guard.optional-secret": 6
+   },
+   "암호가": {
+    "guard.optional-secret": 1
    },
    "암호학적": {
     "authn.recovery": 1
@@ -30071,6 +31251,7 @@
     "servlet.raw-uri": 1
    },
    "앞단": {
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
@@ -30088,6 +31269,9 @@
    "앞단만": {
     "proxy.direct-port": 1
    },
+   "앞단에": {
+    "guard.borrowed-token": 1
+   },
    "앞단에서": {
     "identity.header": 1,
     "identity.internal-path": 1
@@ -30096,15 +31280,18 @@
     "proxy.header-pass": 5
    },
    "앞단을": {
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
     "kubernetes.service-type": 5,
     "proxy.direct-port": 5
    },
    "앞단의": {
+    "abuse.code-guess": 1,
     "identity.client-ip": 1
    },
    "앞단이": {
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "guard.source-ip": 1,
     "identity.client-ip": 1,
@@ -30191,6 +31378,7 @@
     "assume.indistinguishable": 1
    },
    "앞은": {
+    "guard.optional-secret": 1,
     "proxy.client-ip": 5
    },
    "앞의": {
@@ -30214,7 +31402,8 @@
     "php.events": 1
    },
    "앞쪽이": {
-    "guard.logged-in-only": 1
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "애너테이션": {
     "authz.missing-check": 1
@@ -30241,6 +31430,12 @@
    },
    "애너테이션이나": {
     "shiro.version": 1
+   },
+   "애플": {
+    "guard.borrowed-token": 3
+   },
+   "애플의": {
+    "guard.borrowed-token": 1
    },
    "액션": {
     "native.ci-pipeline": 4,
@@ -30283,6 +31478,7 @@
     "rails.skip": 1
    },
    "앱": {
+    "guard.borrowed-token": 6,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.istio-no-token": 1,
     "proxy.direct-port": 1
@@ -30294,6 +31490,7 @@
     "proxy.auth-subrequest": 1
    },
    "앱에": {
+    "guard.borrowed-token": 1,
     "kubernetes.rewrite": 5,
     "mesh-apigw.istio-no-token": 1,
     "mesh-apigw.istio-policy": 1
@@ -30302,17 +31499,23 @@
     "proxy.raw-uri": 1,
     "python.fastapi-scope": 1
    },
+   "앱에서": {
+    "guard.borrowed-token": 1
+   },
    "앱은": {
     "proxy.boundary": 1
    },
    "앱을": {
+    "guard.borrowed-token": 1,
     "php.htaccess": 1
    },
    "앱의": {
+    "guard.borrowed-token": 1,
     "kubernetes.service-type": 1,
     "race.give-first": 1
    },
    "앱이": {
+    "guard.borrowed-token": 1,
     "kubernetes.ingress-annotation": 1,
     "kubernetes.rewrite": 1,
     "kubernetes.service-type": 1,
@@ -30391,6 +31594,7 @@
     "authn.token-verify": 1,
     "contract.signature": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.host": 1,
     "identity.other-door": 1,
@@ -30428,6 +31632,7 @@
     "assume.scope-level": 1,
     "authn.recovery": 1,
     "deser.native": 1,
+    "guard.borrowed-token": 1,
     "guard.folder-prefix": 1,
     "identity.empty-secret": 1,
     "pay.refund": 1,
@@ -30457,9 +31662,11 @@
    "어떤": {
     "agent.key-exposure": 1,
     "assume.permission-implies": 1,
+    "code.client-method": 1,
     "config.tls-verify": 1,
     "contract.slots": 1,
     "deser.polymorphic": 1,
+    "guard.hollow-limit": 1,
     "identity.client-ip": 1,
     "native.binary-hardening": 1,
     "native.ci-pipeline": 1,
@@ -30524,6 +31731,7 @@
     "php.events": 5
    },
    "얻는": {
+    "abuse.code-guess": 1,
     "assume.uniqueness": 1,
     "contract.visible": 1,
     "native.privileged-files": 1,
@@ -30542,10 +31750,14 @@
     "pay.overflow": 1,
     "race.check-then-act": 1
    },
+   "얼마나": {
+    "abuse.code-guess": 1
+   },
    "얼마를": {
     "contract.price": 1
    },
    "얼마인지": {
+    "abuse.code-guess": 1,
     "race.lost-update": 1
    },
    "엄격한": {
@@ -30607,6 +31819,7 @@
     "spring-gateway.route-filter": 1
    },
    "없는": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1,
     "agent.cost": 1,
     "agent.data-scope": 1,
@@ -30629,9 +31842,11 @@
     "deser.polymorphic": 1,
     "dos.unbounded-size": 1,
     "dotnet.no-attribute": 5,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 3,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.stale-access": 1,
     "logic.info-exposure": 1,
     "logic.prototype-pollution": 1,
@@ -30658,6 +31873,7 @@
     "spring-security.multi-chain": 1,
     "spring-security.no-rule": 1,
     "sqli.escape-insufficient": 1,
+    "sqli.nosql-operator": 1,
     "validation.fail-open": 1,
     "validation.incomplete-denylist": 1,
     "validation.incomplete-fix": 1,
@@ -30673,6 +31889,7 @@
     "validation.check-use-mismatch": 1
    },
    "없다": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 5,
     "agent.arg-flag": 1,
     "agent.confinement": 1,
@@ -30767,6 +31984,7 @@
    },
    "없어도": {
     "authz.missing-check": 1,
+    "guard.borrowed-token": 1,
     "logic.graphql": 1,
     "mesh-apigw.envoy": 1,
     "mesh-apigw.kong": 1,
@@ -30789,13 +32007,17 @@
     "assume.procedure": 1,
     "authn.signature": 1,
     "authz.body-ref": 1,
+    "code.client-method": 1,
     "contract.signature": 1,
     "contract.visible": 1,
     "dotnet.no-attribute": 1,
     "go.empty-user": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "identity.empty-secret": 1,
     "identity.only-loads": 1,
@@ -30828,6 +32050,7 @@
     "config.secrets": 1,
     "go.empty-user": 5,
     "guard.fail-open": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "identity.empty-secret": 1,
     "identity.only-loads": 1,
@@ -30849,8 +32072,10 @@
     "assume.value-meaning": 1,
     "authn.signature": 1,
     "dos.redos": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "php.laravel-except": 1,
     "race.give-first": 3,
@@ -30861,6 +32086,7 @@
     "assume.value-meaning": 1
    },
    "없이": {
+    "abuse.code-guess": 5,
     "abuse.send-flood": 6,
     "abuse.unlimited-use": 5,
     "agent.arg-flag": 1,
@@ -30882,6 +32108,7 @@
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "identity.header": 1,
     "kubernetes.ingress-annotation": 1,
@@ -30924,6 +32151,7 @@
     "agent.transport": 1,
     "authz.state-bypass": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.reflection": 1,
     "config.csrf": 1,
     "contract.access": 1,
@@ -30935,6 +32163,8 @@
     "dos.algorithmic": 1,
     "dotnet.allow-anonymous": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "kubernetes.ingress-annotation": 1,
     "logic.prototype-pollution": 1,
     "memory.bounds": 1,
@@ -31146,6 +32376,7 @@
     "contract.reenter": 1,
     "contract.signature": 1,
     "contract.stuck": 1,
+    "guard.borrowed-token": 1,
     "guard.source-ip": 1,
     "logic.graphql": 1,
     "mesh-apigw.kong": 1,
@@ -31383,6 +32614,9 @@
     "sqli.nosql-operator": 8,
     "validation.type-confusion": 1
    },
+   "연산자가": {
+    "sqli.nosql-operator": 1
+   },
    "연산자와": {
     "validation.type-confusion": 1
    },
@@ -31440,6 +32674,7 @@
     "race.file-toctou": 1
    },
    "열린다": {
+    "guard.optional-secret": 1,
     "identity.settings-list": 1,
     "php.codeigniter": 1,
     "php.htaccess": 5,
@@ -31457,36 +32692,52 @@
    "열쇠": {
     "agent.data-scope": 1,
     "agent.key-exposure": 4,
+    "code.client-method": 1,
     "contract.signature": 1,
     "guard.fetched-binary": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 6,
     "guard.stale-access": 1,
     "wallet.key": 1
    },
    "열쇠가": {
     "agent.key-exposure": 6,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "mesh-apigw.kong": 1,
     "wallet.key": 1
    },
+   "열쇠나": {
+    "guard.hollow-limit": 1
+   },
    "열쇠는": {
-    "agent.key-exposure": 1
+    "agent.key-exposure": 1,
+    "code.client-method": 1
    },
    "열쇠도": {
     "agent.key-exposure": 1
    },
    "열쇠로": {
+    "guard.borrowed-token": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "wallet.oracle": 1
    },
    "열쇠를": {
     "agent.cost": 1,
     "agent.key-exposure": 1,
+    "code.client-method": 1,
+    "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 6,
     "guard.stale-access": 1,
     "mesh-apigw.azure-level": 1,
     "php.laravel-nested": 1,
     "wallet.key": 1
+   },
+   "열쇠와": {
+    "code.client-method": 1,
+    "guard.optional-secret": 1
    },
    "열쇠의": {
     "agent.key-exposure": 1,
@@ -31536,6 +32787,7 @@
    },
    "영수증": {
     "guard.logged-in-only": 4,
+    "guard.optional-secret": 1,
     "wallet.oracle": 1
    },
    "영수증을": {
@@ -31567,6 +32819,7 @@
    },
    "예": {
     "abuse.duplicate-benefit": 1,
+    "code.client-method": 1,
     "logic.numeric-rules": 1,
     "spring-security.filter-skip": 1
    },
@@ -31773,6 +33026,7 @@
     "contract.access": 1
    },
    "오탐": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -31815,6 +33069,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -31845,12 +33100,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -31932,6 +33190,8 @@
     "agent.implicit-trust": 1,
     "authn.session": 1,
     "authz.idor": 1,
+    "code.client-method": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 5,
     "guard.host": 6,
     "identity.body-user": 1,
@@ -31991,6 +33251,7 @@
     "assume.procedure": 3
    },
    "옮겨": {
+    "code.client-method": 1,
     "contract.visible": 1,
     "php.events": 1,
     "php.no-exit": 1
@@ -31998,11 +33259,17 @@
    "옮겨도": {
     "contract.visible": 1
    },
+   "옮기거나": {
+    "code.client-method": 1
+   },
    "옮기고": {
     "guard.folder-prefix": 1
    },
    "옮긴다": {
     "wallet.key": 1
+   },
+   "옮길": {
+    "abuse.code-guess": 1
    },
    "옵션": {
     "agent.arg-flag": 1,
@@ -32050,6 +33317,7 @@
     "contract.signature": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.optional-secret": 1,
     "identity.only-loads": 1,
     "logic.numeric-rules": 1,
     "mesh-apigw.istio-policy": 1,
@@ -32109,6 +33377,9 @@
    },
    "완화": {
     "native.binary-hardening": 1
+   },
+   "왔는가": {
+    "guard.borrowed-token": 1
    },
    "왔다": {
     "assume.identifier-origin": 1
@@ -32240,6 +33511,9 @@
     "shiro.version": 1,
     "spring-security.method-off": 1
    },
+   "요금": {
+    "code.client-method": 1
+   },
    "요소": {
     "authn.signature": 1,
     "crypto.weak-random": 1,
@@ -32269,6 +33543,7 @@
     "agent.generated-output": 1
    },
    "요청": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 3,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 4,
@@ -32288,6 +33563,7 @@
     "deser.native": 1,
     "dos.unbounded-size": 1,
     "guard.fail-open": 1,
+    "guard.hollow-limit": 6,
     "guard.host": 3,
     "identity.method-skip": 5,
     "logic.graphql": 1,
@@ -32352,7 +33628,9 @@
     "agent.roles": 1,
     "assume.identifier-origin": 1,
     "authn.session": 1,
+    "code.client-method": 1,
     "guard.fail-open": 1,
+    "guard.optional-secret": 1,
     "logic.numeric-rules": 1,
     "logic.trust-of-client": 1,
     "pay.amount": 1,
@@ -32365,6 +33643,8 @@
    "요청으로": {
     "abuse.duplicate-benefit": 5,
     "agent.transport": 1,
+    "guard.borrowed-token": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "logic.numeric-rules": 1
    },
@@ -32402,6 +33682,7 @@
     "authz.idor": 1,
     "config.cors": 1,
     "dos.unbounded-size": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "identity.body-user": 1,
     "identity.method-skip": 1,
@@ -32415,6 +33696,7 @@
     "wallet.sign-login": 1
    },
    "요청이": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.send-flood": 1,
     "agent.answer-sink": 1,
@@ -32422,8 +33704,10 @@
     "agent.key-exposure": 1,
     "assume.identifier-origin": 1,
     "assume.uniqueness": 1,
+    "code.client-method": 6,
     "config.csrf": 1,
     "dos.unbounded-size": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "identity.body-user": 6,
     "pay.amount": 6,
@@ -32470,6 +33754,9 @@
    "요청자의": {
     "wallet.oracle": 1
    },
+   "요청하면": {
+    "code.client-method": 1
+   },
    "요청한": {
     "wallet.deposit": 1
    },
@@ -32501,6 +33788,12 @@
    },
    "용도의": {
     "validation.regex-anchor": 1
+   },
+   "우리": {
+    "guard.borrowed-token": 1
+   },
+   "우리가": {
+    "guard.borrowed-token": 1
    },
    "우선순위": {
     "validation.order-of-checks": 3,
@@ -32678,6 +33971,7 @@
     "contract.slots": 1,
     "dotnet.webconfig": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "pay.unverified": 1,
     "php.mvc-list": 1,
     "php.symfony": 1,
@@ -32750,6 +34044,9 @@
    "위험이": {
     "crypto.timing-compare": 1
    },
+   "위험하다": {
+    "abuse.code-guess": 1
+   },
    "위험하다고": {
     "agent.answer-sink": 1
    },
@@ -32787,6 +34084,7 @@
     "guard.stale-access": 1
    },
    "유무": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "authz.missing-check": 1,
@@ -32828,6 +34126,7 @@
     "xxe.default-parser": 1
    },
    "유형": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -32868,6 +34167,9 @@
    "유효한": {
     "native.download-exec": 1
    },
+   "유효한지": {
+    "guard.borrowed-token": 1
+   },
    "유효했던": {
     "authn.signature": 1
    },
@@ -32883,7 +34185,9 @@
     "dotnet.path-compare": 1,
     "go.skipper": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.method-skip": 1,
     "node.fastify-scope": 1,
     "node.path-compare": 1,
@@ -32917,6 +34221,7 @@
     "assume.procedure": 1,
     "authz.missing-check": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "config.tls-verify": 1,
     "contract.arith": 1,
@@ -32924,6 +34229,7 @@
     "dotnet.path-compare": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
+    "guard.optional-secret": 1,
     "mesh-apigw.azure-level": 1,
     "mesh-apigw.function-url": 1,
     "mesh-apigw.istio-no-token": 1,
@@ -32968,6 +34274,7 @@
     "race.give-first": 1
    },
    "을": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -33136,6 +34443,7 @@
     "authz.body-ref": 1,
     "authz.missing-check": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
     "config.cors": 1,
@@ -33146,6 +34454,7 @@
     "dotnet.webconfig": 5,
     "go.use-after": 1,
     "go.verify-only": 1,
+    "guard.borrowed-token": 1,
     "guard.folder-prefix": 1,
     "identity.client-ip": 1,
     "identity.only-loads": 1,
@@ -33257,6 +34566,7 @@
     "authz.state-bypass": 1,
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "config.csrf": 1,
     "config.debug-exposure": 1,
     "config.secrets": 1,
@@ -33285,8 +34595,10 @@
     "go.skipper": 1,
     "go.use-after": 1,
     "go.wrap": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 6,
     "guard.logged-in-only": 1,
     "guard.source-ip": 1,
@@ -33456,6 +34768,7 @@
     "shiro.first-match": 5
    },
    "이나": {
+    "abuse.code-guess": 1,
     "agent.roles": 1,
     "authn.token-verify": 1,
     "memory.unchecked-return": 1,
@@ -33493,6 +34806,7 @@
     "agent.confinement": 1,
     "agent.data-scope": 1,
     "assume.procedure": 1,
+    "guard.borrowed-token": 1,
     "identity.settings-list": 1
    },
    "이라는": {
@@ -33534,6 +34848,7 @@
     "assume.uniqueness": 15,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 4,
     "code.jndi-lookup": 5,
     "code.reflection": 4,
     "config.secrets": 1,
@@ -33589,7 +34904,9 @@
    },
    "이름으로": {
     "agent.answer-sink": 1,
+    "code.client-method": 6,
     "deser.polymorphic": 1,
+    "guard.hollow-limit": 1,
     "path.upload": 1,
     "php.wp-hook": 1,
     "redirect.open": 1,
@@ -33612,6 +34929,7 @@
     "assume.caller-checked": 1,
     "assume.permission-implies": 1,
     "assume.uniqueness": 1,
+    "code.client-method": 1,
     "code.reflection": 5,
     "contract.slots": 1,
     "go.empty-user": 1,
@@ -33630,6 +34948,7 @@
     "agent.key-exposure": 1,
     "authn.signature": 1,
     "cmdi.argument": 1,
+    "code.client-method": 1,
     "contract.visible": 1,
     "crypto.password-storage": 1,
     "crypto.timing-compare": 1,
@@ -33650,6 +34969,7 @@
     "deser.allowlist": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "identity.only-loads": 1,
     "identity.settings-list": 1,
     "path.upload": 1,
@@ -33667,6 +34987,9 @@
    "이름인지": {
     "code.ssti": 1
    },
+   "이름인지만": {
+    "code.client-method": 1
+   },
    "이메일": {
     "authn.recovery": 3,
     "authz.state-bypass": 3,
@@ -33674,6 +34997,9 @@
     "dos.redos": 1,
     "guard.logged-in-only": 1,
     "redirect.host-header": 1
+   },
+   "이메일만": {
+    "guard.borrowed-token": 1
    },
    "이면": {
     "agent.answer-sink": 1,
@@ -33699,6 +35025,7 @@
     "assume.order-state": 1,
     "assume.value-meaning": 1,
     "authn.token-verify": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "contract.access": 1,
     "pay.binding": 1,
@@ -33717,6 +35044,7 @@
    "이벤트": {
     "abuse.duplicate-benefit": 9,
     "contract.reenter": 1,
+    "guard.borrowed-token": 1,
     "memory.lifetime": 1,
     "mesh-apigw.serverless-authorizer": 1,
     "wallet.deposit": 4,
@@ -33744,6 +35072,9 @@
    "이상을": {
     "logic.info-exposure": 5
    },
+   "이상의": {
+    "abuse.code-guess": 1
+   },
    "이상이거나": {
     "shiro.version": 1
    },
@@ -33758,6 +35089,7 @@
     "assume.scope-level": 1
    },
    "이슈": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -33800,6 +35132,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -33830,12 +35163,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -34003,6 +35339,7 @@
     "kubernetes.inside": 1
    },
    "이전": {
+    "abuse.code-guess": 1,
     "contract.arith": 1,
     "crypto.password-storage": 1,
     "memory.unchecked-return": 1,
@@ -34078,6 +35415,7 @@
    "인가": {
     "agent.data-scope": 1,
     "authz.missing-check": 1,
+    "guard.borrowed-token": 1,
     "redirect.local-check": 5
    },
    "인데": {
@@ -34143,6 +35481,7 @@
    },
    "인자까지": {
     "agent.sandbox": 1,
+    "code.client-method": 1,
     "guard.command-list": 1
    },
    "인자까지의": {
@@ -34251,7 +35590,8 @@
    },
    "인증번호": {
     "abuse.guess-limit": 9,
-    "abuse.send-flood": 4
+    "abuse.send-flood": 4,
+    "guard.hollow-limit": 4
    },
    "인증보다": {
     "node.order": 1
@@ -34291,6 +35631,7 @@
     "crypto.weak-random": 1,
     "guard.fetched-binary": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "kubernetes.service-type": 1,
     "mesh-apigw.istio-policy": 1,
     "node.fastify-scope": 1,
@@ -34380,6 +35721,9 @@
    "일도": {
     "guard.fail-open": 1,
     "spring-security.method-off": 1
+   },
+   "일마다": {
+    "code.client-method": 1
    },
    "일반": {
     "agent.tool-arg-sink": 1,
@@ -34477,7 +35821,8 @@
     "pay.self-transfer": 1,
     "php.events": 1,
     "race.give-first": 1,
-    "race.once": 1
+    "race.once": 1,
+    "sqli.nosql-operator": 1
    },
    "일일": {
     "abuse.send-flood": 1
@@ -34513,6 +35858,7 @@
     "native.privileged-files": 1
    },
    "읽고": {
+    "code.client-method": 1,
     "guard.folder-prefix": 1,
     "identity.client-ip": 1,
     "memory.bounds": 5,
@@ -34617,6 +35963,7 @@
     "authn.identity-source": 1,
     "contract.arith": 1,
     "deser.polymorphic": 1,
+    "guard.borrowed-token": 1,
     "logic.prototype-pollution": 1,
     "native.privileged-files": 1,
     "pay.self-transfer": 1,
@@ -34817,6 +36164,7 @@
     "assume.procedure": 1,
     "authn.session": 1,
     "authz.body-ref": 1,
+    "code.client-method": 1,
     "dotnet.no-attribute": 1,
     "go.verify-only": 1,
     "guard.fetched-binary": 1,
@@ -34855,6 +36203,7 @@
     "spring-gateway.route-filter": 5
    },
    "있는": {
+    "abuse.code-guess": 1,
     "agent.confirm": 1,
     "agent.roles": 1,
     "agent.transport": 1,
@@ -34865,6 +36214,7 @@
     "authn.identity-source": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
+    "code.client-method": 1,
     "config.debug-exposure": 1,
     "config.secrets": 1,
     "contract.access": 1,
@@ -34879,6 +36229,7 @@
     "dos.redos": 1,
     "dos.unbounded-size": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.source-ip": 1,
     "kubernetes.inside": 1,
@@ -34908,11 +36259,14 @@
    },
    "있는가": {
     "abuse.guess-limit": 1,
+    "code.client-method": 1,
+    "guard.borrowed-token": 1,
     "path.symlink": 1,
     "path.traversal": 1
    },
    "있는데": {
     "dotnet.minimal": 1,
+    "guard.hollow-limit": 5,
     "identity.other-door": 1,
     "node.nest-roles": 1,
     "node.per-method": 1,
@@ -34924,6 +36278,7 @@
     "spring-gateway.route-filter": 1
    },
    "있는지": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.send-flood": 1,
     "agent.arg-flag": 1,
@@ -34938,6 +36293,7 @@
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "code.reflection": 1,
     "code.ssti": 1,
     "config.secrets": 1,
@@ -34962,8 +36318,10 @@
     "go.wrap": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "kubernetes.ingress-annotation": 1,
     "kubernetes.inside": 1,
     "kubernetes.service-type": 1,
@@ -35054,6 +36412,7 @@
     "validation.partial-coverage": 1
    },
    "있다": {
+    "abuse.code-guess": 5,
     "agent.answer-sink": 1,
     "agent.sandbox": 5,
     "agent.tool-arg-sink": 1,
@@ -35065,6 +36424,7 @@
     "authn.session": 1,
     "authn.token-verify": 1,
     "authz.state-bypass": 1,
+    "code.client-method": 1,
     "config.debug-exposure": 5,
     "config.secrets": 6,
     "contract.price": 6,
@@ -35074,7 +36434,9 @@
     "go.skipper": 1,
     "go.use-after": 1,
     "go.verify-only": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.empty-secret": 1,
     "identity.only-loads": 1,
     "identity.settings-list": 6,
@@ -35179,6 +36541,8 @@
     "sqli.second-order": 1
    },
    "있던": {
+    "abuse.code-guess": 1,
+    "guard.hollow-limit": 1,
     "rails.skip": 1
    },
    "있어": {
@@ -35194,6 +36558,7 @@
    },
    "있어도": {
     "agent.sandbox": 1,
+    "code.client-method": 1,
     "mesh-apigw.oauth2-proxy": 1,
     "race.once": 1
    },
@@ -35217,6 +36582,7 @@
     "race.give-first": 1
    },
    "있으면": {
+    "abuse.code-guess": 1,
     "abuse.send-flood": 1,
     "agent.confirm": 1,
     "agent.cost": 1,
@@ -35228,6 +36594,7 @@
     "assume.identifier-origin": 1,
     "assume.permission-implies": 1,
     "assume.scope-level": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "contract.access": 1,
     "contract.reenter": 1,
@@ -35241,6 +36608,7 @@
     "guard.fetched-binary": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.empty-secret": 6,
     "identity.only-loads": 1,
     "identity.settings-list": 1,
@@ -35287,24 +36655,30 @@
     "xss.sanitizer-bypass": 1,
     "xxe.partial-hardening": 1
    },
+   "있으므로": {
+    "guard.borrowed-token": 1
+   },
    "있을": {
     "agent.answer-sink": 1,
     "agent.key-exposure": 1,
     "authn.signature": 1,
     "contract.access": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "race.state": 1,
     "servlet.egov": 5,
     "servlet.interceptor-annotation": 1
    },
    "있음": {
-    "assume.indistinguishable": 1
+    "assume.indistinguishable": 1,
+    "guard.hollow-limit": 1
    },
    "있지": {
     "agent.tool-arg-sink": 1,
     "assume.procedure": 1,
     "assume.value-meaning": 1,
-    "authn.token-verify": 1
+    "authn.token-verify": 1,
+    "code.client-method": 1
    },
    "있지만": {
     "deser.allowlist": 1
@@ -35321,6 +36695,7 @@
     "contract.access": 1
    },
    "자기": {
+    "abuse.code-guess": 1,
     "agent.cost": 1,
     "agent.data-scope": 1,
     "agent.implicit-trust": 1,
@@ -35329,6 +36704,7 @@
     "contract.arith": 3,
     "contract.reenter": 1,
     "deser.config-objects": 1,
+    "guard.borrowed-token": 1,
     "pay.self-transfer": 4,
     "proxy.direct-port": 1,
     "race.lost-update": 1,
@@ -35352,6 +36728,7 @@
     "xss.raw-output": 4
    },
    "자동으로": {
+    "abuse.code-guess": 1,
     "config.csrf": 1
    },
    "자동화": {
@@ -35372,7 +36749,10 @@
     "agent.url-prompt": 1
    },
    "자료를": {
-    "guard.logged-in-only": 1
+    "code.client-method": 1,
+    "guard.borrowed-token": 1,
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "자료면": {
     "authz.body-ref": 1
@@ -35402,18 +36782,21 @@
     "contract.access": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "python.fastapi-scope": 1,
     "race.give-first": 1,
     "race.lost-update": 1,
     "sqli.escape-insufficient": 1
    },
    "자리가": {
+    "guard.borrowed-token": 1,
     "node.fastify-scope": 1
    },
    "자리까지": {
     "agent.answer-sink": 1
    },
    "자리로": {
+    "code.client-method": 1,
     "code.reflection": 1,
     "contract.slots": 1
    },
@@ -35422,7 +36805,8 @@
    },
    "자리마다": {
     "agent.answer-sink": 1,
-    "contract.slots": 1
+    "contract.slots": 1,
+    "guard.optional-secret": 1
    },
    "자리만": {
     "contract.visible": 1,
@@ -35445,6 +36829,7 @@
     "pay.overflow": 1
    },
    "자리와": {
+    "guard.borrowed-token": 1,
     "node.fastify-scope": 1
    },
    "자리의": {
@@ -35508,6 +36893,7 @@
    "자원": {
     "assume.scope-level": 4,
     "authz.scope-confusion": 4,
+    "code.client-method": 1,
     "validation.incomplete-fix": 1
    },
    "자원과": {
@@ -35602,6 +36988,7 @@
     "contract.price": 1
    },
    "잔액": {
+    "abuse.code-guess": 4,
     "contract.reenter": 1,
     "contract.stuck": 4,
     "pay.amount": 1,
@@ -35629,6 +37016,7 @@
     "wallet.deposit": 1
    },
    "잔액을": {
+    "abuse.code-guess": 1,
     "contract.arith": 1,
     "contract.reenter": 1,
     "pay.amount": 1,
@@ -35645,6 +37033,7 @@
     "contract.stuck": 1
    },
    "잔액이": {
+    "abuse.code-guess": 1,
     "assume.value-meaning": 1,
     "contract.stuck": 1,
     "pay.amount": 1,
@@ -35663,6 +37052,9 @@
    },
    "잠그는지": {
     "race.check-then-act": 1
+   },
+   "잠그면": {
+    "guard.hollow-limit": 1
    },
    "잠그지": {
     "pay.self-transfer": 1
@@ -35745,8 +37137,15 @@
    },
    "장바구니": {
     "abuse.unlimited-use": 1,
+    "guard.hollow-limit": 1,
     "logic.numeric-rules": 1,
     "pay.amount": 1
+   },
+   "장바구니에": {
+    "abuse.code-guess": 1
+   },
+   "장바구니처럼": {
+    "abuse.code-guess": 1
    },
    "장식이다": {
     "shiro.annotation": 1
@@ -35756,6 +37155,9 @@
    },
    "장은": {
     "abuse.duplicate-benefit": 1
+   },
+   "장치": {
+    "guard.optional-secret": 1
    },
    "재검사": {
     "path.symlink": 1
@@ -35951,6 +37353,7 @@
     "agent.cost": 1,
     "config.secrets": 1,
     "contract.visible": 1,
+    "guard.borrowed-token": 1,
     "race.once": 1
    },
    "저장소에서": {
@@ -36024,6 +37427,7 @@
     "memory.unchecked-return": 1
    },
    "적고": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "agent.confirm": 1,
     "agent.cost": 1,
@@ -36034,6 +37438,7 @@
     "assume.procedure": 5,
     "assume.value-meaning": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.arith": 1,
     "contract.signature": 1,
@@ -36041,10 +37446,13 @@
     "crypto.weak-random": 1,
     "dos.algorithmic": 1,
     "dotnet.path-compare": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "memory.unchecked-return": 1,
     "path.traversal": 1,
     "pay.amount": 1,
@@ -36107,9 +37515,11 @@
    },
    "적어": {
     "agent.roles": 1,
+    "code.client-method": 1,
     "contract.slots": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1,
     "identity.settings-list": 1,
     "node.mount-path": 1,
@@ -36120,6 +37530,7 @@
     "wallet.sign-login": 1
    },
    "적어라": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -36149,6 +37560,7 @@
     "assume.value-meaning": 1,
     "authz.body-ref": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "contract.access": 1,
     "contract.arith": 1,
@@ -36158,12 +37570,15 @@
     "contract.slots": 1,
     "contract.visible": 1,
     "crypto.password-storage": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "memory.integer": 1,
@@ -36207,6 +37622,7 @@
    },
    "적었을": {
     "agent.answer-sink": 1,
+    "guard.optional-secret": 1,
     "wallet.sign-login": 1
    },
    "적용": {
@@ -36284,8 +37700,10 @@
    "적은": {
     "agent.answer-sink": 1,
     "authz.body-ref": 5,
+    "code.client-method": 1,
     "contract.visible": 1,
     "go.use-after": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "identity.client-ip": 1,
     "mesh-apigw.envoy": 1,
@@ -36305,6 +37723,7 @@
     "spring-security.two-paths": 5
    },
    "적이": {
+    "guard.borrowed-token": 1,
     "xss.raw-output": 1
    },
    "적지": {
@@ -36324,6 +37743,7 @@
     "assume.permission-implies": 1,
     "assume.procedure": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "identity.empty-secret": 1,
     "identity.settings-list": 1,
     "mesh-apigw.kong": 1,
@@ -36345,6 +37765,7 @@
     "agent.implicit-trust": 1,
     "agent.url-prompt": 5,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "identity.header": 5,
     "identity.settings-list": 1,
     "node.order": 1,
@@ -36363,6 +37784,7 @@
     "contract.stuck": 1
    },
    "전": {
+    "code.client-method": 1,
     "code.reflection": 1,
     "crypto.password-storage": 1,
     "crypto.timing-compare": 1,
@@ -36402,6 +37824,7 @@
     "assume.scope-level": 1,
     "authz.missing-check": 1,
     "contract.signature": 1,
+    "guard.hollow-limit": 1,
     "kubernetes.ingress-annotation": 1,
     "mesh-apigw.serverless-authorizer": 1,
     "node.next-matcher": 1,
@@ -36447,6 +37870,7 @@
     "pay.refund": 1
    },
    "전에": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "agent.confirm": 1,
     "agent.tool-arg-sink": 1,
@@ -36458,6 +37882,7 @@
     "crypto.mode-and-key": 1,
     "crypto.timing-compare": 1,
     "dos.unbounded-size": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "pay.overflow": 1,
     "pay.unverified": 1,
@@ -36545,6 +37970,7 @@
     "abuse.unlimited-use": 1,
     "agent.confinement": 1,
     "assume.procedure": 1,
+    "code.client-method": 1,
     "go.wrap": 1,
     "logic.info-exposure": 3,
     "mesh-apigw.kong": 1,
@@ -36697,6 +38123,7 @@
     "validation.prefix-suffix": 4
    },
    "접속": {
+    "guard.hollow-limit": 1,
     "guard.source-ip": 6,
     "identity.client-ip": 5,
     "node.trust-proxy": 5,
@@ -36814,6 +38241,9 @@
    "정보도": {
     "spring-security.ignoring": 1
    },
+   "정보로": {
+    "guard.hollow-limit": 1
+   },
    "정보를": {
     "identity.method-skip": 1,
     "servlet.login-param": 5
@@ -36883,6 +38313,7 @@
     "cmdi.template-to-shell": 3,
     "code.ssti": 3,
     "dos.redos": 3,
+    "guard.optional-secret": 1,
     "xss.sanitizer-bypass": 1
    },
    "정의를": {
@@ -36898,6 +38329,7 @@
     "validation.incomplete-denylist": 1
    },
    "정적": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -36940,6 +38372,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -36970,12 +38403,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -37105,6 +38541,7 @@
     "agent.implicit-trust": 1,
     "assume.identifier-origin": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "contract.access": 1,
@@ -37162,6 +38599,7 @@
     "code.jndi-lookup": 5,
     "code.reflection": 5,
     "dos.redos": 1,
+    "guard.hollow-limit": 1,
     "memory.format-string": 5,
     "path.include": 5,
     "pay.amount": 5,
@@ -37306,6 +38744,7 @@
     "validation.check-use-mismatch": 1
    },
    "제외": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.send-flood": 1,
     "agent.answer-sink": 1,
@@ -37320,6 +38759,7 @@
     "authz.missing-check": 1,
     "cmdi.argument": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.reflection": 1,
     "code.ssti": 1,
@@ -37341,11 +38781,14 @@
     "dos.algorithmic": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.info-exposure": 1,
@@ -37405,6 +38848,7 @@
     "code.ssti": 1
    },
    "제한": {
+    "abuse.code-guess": 6,
     "abuse.guess-limit": 4,
     "abuse.send-flood": 6,
     "abuse.unlimited-use": 3,
@@ -37413,10 +38857,12 @@
     "agent.roles": 1,
     "agent.sandbox": 1,
     "authn.recovery": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.hollow-limit": 4,
     "guard.source-ip": 1,
     "logic.graphql": 1,
     "ssrf.no-guard": 1
@@ -37441,6 +38887,7 @@
     "wallet.oracle": 1
    },
    "제한은": {
+    "abuse.code-guess": 1,
     "dos.unbounded-size": 1,
     "pay.refund": 1
    },
@@ -37450,6 +38897,7 @@
     "agent.cost": 1,
     "authn.recovery": 1,
     "code.reflection": 1,
+    "guard.hollow-limit": 1,
     "logic.graphql": 1
    },
    "제한의": {
@@ -37457,6 +38905,7 @@
     "agent.cost": 1
    },
    "제한이": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 5,
     "abuse.send-flood": 1,
     "agent.cost": 1,
@@ -37467,6 +38916,7 @@
     "deser.native": 1,
     "deser.polymorphic": 1,
     "dos.decompression": 1,
+    "guard.hollow-limit": 6,
     "logic.graphql": 1,
     "servlet.security-constraint": 1
    },
@@ -37532,6 +38982,7 @@
     "assume.scope-level": 1,
     "authz.idor": 1,
     "authz.scope-confusion": 1,
+    "guard.hollow-limit": 1,
     "identity.method-skip": 1,
     "php.events": 1,
     "proxy.raw-uri": 1,
@@ -37563,6 +39014,7 @@
     "contract.access": 1,
     "guard.fail-open": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "logic.numeric-rules": 1,
     "pay.unverified": 1,
     "race.check-then-act": 1,
@@ -37581,6 +39033,7 @@
     "contract.access": 1,
     "contract.reenter": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "logic.numeric-rules": 1,
     "pay.replay": 1,
     "proxy.raw-uri": 1,
@@ -37649,6 +39102,7 @@
     "config.cors": 1
    },
    "조회": {
+    "abuse.code-guess": 4,
     "abuse.duplicate-benefit": 1,
     "agent.confirm": 1,
     "agent.roles": 1,
@@ -37658,6 +39112,7 @@
     "authz.idor": 1,
     "authz.missing-check": 1,
     "authz.scope-confusion": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 8,
     "guard.logged-in-only": 4,
     "logic.graphql": 1,
@@ -37673,6 +39128,9 @@
    },
    "조회는": {
     "pay.binding": 1
+   },
+   "조회만": {
+    "code.client-method": 1
    },
    "조회수": {
     "race.check-then-act": 1
@@ -37767,6 +39225,7 @@
     "agent.sandbox": 1,
     "agent.url-prompt": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "race.give-first": 5,
     "wallet.deposit": 1
    },
@@ -37778,14 +39237,17 @@
    },
    "주기만": {
     "agent.generated-output": 1,
-    "contract.price": 1
+    "contract.price": 1,
+    "guard.borrowed-token": 1
    },
    "주는": {
+    "abuse.code-guess": 1,
     "agent.generated-output": 1,
     "config.cors": 1,
     "config.debug-exposure": 1,
     "contract.visible": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "php.livewire": 1,
     "python.optional-token": 5,
     "race.once": 1,
@@ -37813,9 +39275,11 @@
     "config.cors": 1
    },
    "주문": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 1,
     "assume.order-state": 1,
     "guard.logged-in-only": 7,
+    "guard.optional-secret": 4,
     "pay.binding": 4,
     "pay.refund": 4,
     "pay.replay": 1,
@@ -37844,6 +39308,7 @@
     "pay.unverified": 1
    },
    "주문의": {
+    "guard.optional-secret": 1,
     "pay.refund": 1
    },
    "주문이나": {
@@ -37869,9 +39334,11 @@
     "agent.implicit-trust": 1,
     "agent.tool-arg-sink": 1,
     "agent.transport": 1,
+    "code.client-method": 3,
     "config.debug-exposure": 1,
     "contract.signature": 4,
     "contract.slots": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 4,
     "guard.logged-in-only": 1,
     "identity.body-user": 1,
@@ -37902,7 +39369,9 @@
     "dotnet.webconfig": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "identity.settings-list": 6,
     "kubernetes.ingress-annotation": 1,
@@ -37931,6 +39400,7 @@
     "wallet.sign-login": 5
    },
    "주소는": {
+    "code.client-method": 1,
     "dotnet.webconfig": 1,
     "go.skipper": 1,
     "guard.source-ip": 1,
@@ -37970,9 +39440,13 @@
     "wallet.deposit": 1,
     "wallet.sign-login": 1
    },
+   "주소로도": {
+    "abuse.code-guess": 1
+   },
    "주소를": {
     "agent.cost": 1,
     "agent.key-exposure": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.signature": 1,
     "dotnet.path-compare": 5,
@@ -37980,6 +39454,7 @@
     "go.skipper": 1,
     "go.wrap": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.source-ip": 6,
     "identity.client-ip": 1,
@@ -38018,9 +39493,11 @@
     "wallet.sign-login": 1
    },
    "주소마다": {
+    "abuse.code-guess": 1,
     "spring-security.two-paths": 5
    },
    "주소만": {
+    "abuse.code-guess": 1,
     "dotnet.path-compare": 1,
     "mesh-apigw.istio-policy": 1,
     "node.not-a-check": 1,
@@ -38033,7 +39510,9 @@
     "agent.transport": 1,
     "agent.url-prompt": 5,
     "dotnet.no-attribute": 1,
+    "guard.borrowed-token": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "identity.settings-list": 1,
     "kubernetes.rewrite": 1,
     "mesh-apigw.envoy": 1,
@@ -38065,6 +39544,7 @@
    },
    "주소에서": {
     "agent.url-prompt": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
     "node.next-matcher": 5,
     "xss.dom": 1
@@ -38119,6 +39599,7 @@
     "contract.slots": 1,
     "contract.stuck": 1,
     "guard.logged-in-only": 4,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "pay.refund": 1,
     "pay.self-transfer": 1
@@ -38135,6 +39616,7 @@
    "주인을": {
     "agent.data-scope": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "pay.refund": 1,
     "php.laravel-nested": 1
@@ -38198,6 +39680,7 @@
     "agent.sandbox": 1,
     "agent.tool-arg-sink": 1,
     "contract.arith": 1,
+    "guard.borrowed-token": 6,
     "race.once": 1,
     "race.state": 1,
     "wallet.oracle": 1
@@ -38237,11 +39720,14 @@
     "contract.price": 1,
     "contract.signature": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.stale-access": 1,
     "logic.prototype-pollution": 1,
     "node.not-a-check": 1,
@@ -38273,6 +39759,7 @@
     "wallet.sign-login": 1
    },
    "줄과": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.unlimited-use": 1,
@@ -38298,6 +39785,7 @@
    "줄로": {
     "abuse.unlimited-use": 1,
     "agent.answer-sink": 1,
+    "code.client-method": 1,
     "dotnet.roles": 1,
     "guard.source-ip": 1
    },
@@ -38327,18 +39815,22 @@
     "race.check-then-act": 1
    },
    "줄씩": {
-    "guard.logged-in-only": 1
+    "guard.hollow-limit": 1,
+    "guard.logged-in-only": 1,
+    "guard.optional-secret": 1
    },
    "줄어든다": {
     "memory.integer": 5
    },
    "줄에": {
+    "abuse.code-guess": 1,
     "agent.sandbox": 1,
     "assume.uniqueness": 1,
     "contract.access": 1,
     "contract.reenter": 1,
     "dotnet.roles": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "node.no-return": 1,
     "node.per-method": 1,
     "pay.unverified": 1,
@@ -38375,6 +39867,7 @@
     "spring-security.http-method": 1
    },
    "줄을": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "agent.answer-sink": 1,
@@ -38389,13 +39882,16 @@
     "assume.scope-level": 1,
     "assume.uniqueness": 1,
     "assume.value-meaning": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.reenter": 1,
     "contract.stuck": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.other-door": 1,
@@ -38426,6 +39922,7 @@
     "race.once": 1
    },
    "줄이": {
+    "abuse.code-guess": 1,
     "agent.arg-flag": 1,
     "agent.implicit-trust": 1,
     "agent.transport": 1,
@@ -38434,11 +39931,14 @@
     "assume.procedure": 1,
     "authz.body-ref": 1,
     "authz.missing-check": 1,
+    "code.client-method": 1,
     "contract.arith": 1,
     "contract.slots": 1,
     "dotnet.webconfig": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "guard.host": 1,
+    "guard.optional-secret": 1,
     "identity.internal-path": 1,
     "node.order": 1,
     "pay.amount": 1,
@@ -38522,7 +40022,11 @@
     "config.tls-verify": 1
    },
    "중계": {
-    "agent.key-exposure": 1
+    "agent.key-exposure": 1,
+    "code.client-method": 3
+   },
+   "중계는": {
+    "code.client-method": 1
    },
    "중계하는": {
     "agent.roles": 1
@@ -38581,6 +40085,9 @@
    "줘": {
     "agent.data-scope": 1
    },
+   "쥐고": {
+    "code.client-method": 1
+   },
    "즉시": {
     "memory.unchecked-return": 1
    },
@@ -38617,6 +40124,7 @@
     "config.secrets": 1
    },
    "지갑": {
+    "code.client-method": 6,
     "contract.access": 1,
     "pay.self-transfer": 1,
     "race.check-then-act": 1,
@@ -38635,6 +40143,7 @@
    },
    "지금": {
     "contract.price": 1,
+    "guard.optional-secret": 3,
     "guard.stale-access": 1,
     "php.self-path": 5
    },
@@ -38657,7 +40166,11 @@
     "abuse.duplicate-benefit": 1,
     "abuse.unlimited-use": 1
    },
+   "지나가": {
+    "guard.optional-secret": 1
+   },
    "지나가는": {
+    "guard.optional-secret": 1,
     "node.optional": 5,
     "shiro.version": 1,
     "wallet.key": 1
@@ -38698,6 +40211,7 @@
    "지나지": {
     "authz.body-ref": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "servlet.filter-pattern": 1
    },
    "지나치고": {
@@ -38722,6 +40236,7 @@
     "dos.redos": 6
    },
    "지시": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -38764,6 +40279,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -38794,12 +40310,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -38943,7 +40462,8 @@
    },
    "지운": {
     "authn.token-verify": 1,
-    "contract.slots": 1
+    "contract.slots": 1,
+    "guard.optional-secret": 1
    },
    "지운다": {
     "native.shell-quoting": 1,
@@ -39068,6 +40588,7 @@
     "contract.access": 1,
     "deser.native": 1,
     "go.use-after": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "identity.header": 1,
     "identity.only-loads": 1,
@@ -39142,6 +40663,9 @@
    "진짜": {
     "proxy.client-ip": 1
    },
+   "진짜인지만": {
+    "guard.borrowed-token": 1
+   },
    "진행": {
     "dos.algorithmic": 1
    },
@@ -39215,6 +40739,9 @@
    "짝짓고": {
     "race.once": 1
    },
+   "짧거나": {
+    "abuse.code-guess": 1
+   },
    "짧게": {
     "crypto.weak-random": 1,
     "dos.redos": 1
@@ -39232,6 +40759,7 @@
     "agent.answer-sink": 1,
     "authn.session": 1,
     "contract.reenter": 1,
+    "guard.borrowed-token": 1,
     "logic.trust-of-client": 1,
     "path.zip-slip": 1,
     "race.give-first": 1,
@@ -39253,7 +40781,8 @@
     "xss.dom": 5
    },
    "쪽을": {
-    "contract.reenter": 1
+    "contract.reenter": 1,
+    "guard.borrowed-token": 1
    },
    "쪽의": {
     "guard.stale-access": 1,
@@ -39266,6 +40795,7 @@
     "contract.signature": 1,
     "contract.stuck": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.source-ip": 6,
     "pay.self-transfer": 1,
@@ -39360,6 +40890,7 @@
    "참": {
     "contract.arith": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "pay.unverified": 1
    },
    "참여": {
@@ -39420,11 +40951,13 @@
     "agent.confinement": 1,
     "agent.transport": 1,
     "authz.mass-assignment": 1,
+    "code.client-method": 1,
     "code.jndi-lookup": 1,
     "code.ssti": 1,
     "config.csrf": 1,
     "config.debug-exposure": 1,
     "dos.redos": 1,
+    "guard.hollow-limit": 1,
     "memory.format-string": 1,
     "php.mvc-list": 1,
     "rails.scope": 1,
@@ -39438,6 +40971,7 @@
     "rails.scope": 5
    },
    "찾는": {
+    "abuse.code-guess": 1,
     "agent.confinement": 1,
     "assume.procedure": 5,
     "guard.fail-open": 1,
@@ -39467,6 +41001,7 @@
     "rails.scope": 1
    },
    "찾아": {
+    "abuse.code-guess": 1,
     "agent.arg-flag": 1,
     "agent.data-scope": 1,
     "assume.identifier-origin": 1,
@@ -39540,10 +41075,12 @@
     "pay.binding": 1
    },
    "찾은": {
+    "abuse.code-guess": 1,
     "guard.stale-access": 1,
     "identity.settings-list": 3
    },
    "찾지": {
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1
    },
    "채": {
@@ -39605,6 +41142,7 @@
    "처럼": {
     "agent.confirm": 1,
     "assume.scope-level": 1,
+    "code.client-method": 1,
     "contract.slots": 1,
     "deser.native": 1,
     "go.skipper": 1,
@@ -39634,6 +41172,7 @@
     "assume.caller-checked": 1,
     "assume.procedure": 1,
     "authn.signature": 1,
+    "code.client-method": 1,
     "contract.arith": 1,
     "crypto.password-storage": 1,
     "deser.allowlist": 1,
@@ -39694,6 +41233,9 @@
     "node.no-return": 1,
     "path.zip-slip": 1
    },
+   "처리다": {
+    "guard.optional-secret": 1
+   },
    "처리되기": {
     "contract.visible": 1
    },
@@ -39739,6 +41281,7 @@
     "spring-gateway.no-stop": 1
    },
    "처리할": {
+    "code.client-method": 1,
     "proxy.location-pick": 1
    },
    "처리함": {
@@ -39783,6 +41326,7 @@
    "첫": {
     "code.ssti": 1,
     "contract.price": 4,
+    "guard.hollow-limit": 1,
     "identity.client-ip": 1,
     "php.include": 1,
     "proxy.client-ip": 1,
@@ -39796,6 +41340,12 @@
    },
    "첫머리의": {
     "identity.method-skip": 1
+   },
+   "청구서": {
+    "guard.optional-secret": 1
+   },
+   "청구서가": {
+    "guard.optional-secret": 1
    },
    "청산": {
     "contract.access": 1,
@@ -39811,6 +41361,7 @@
     "authz.missing-check": 1
    },
    "체인": {
+    "code.client-method": 1,
     "contract.signature": 4,
     "spring-security.multi-chain": 1,
     "wallet.sign-login": 1
@@ -40015,6 +41566,7 @@
     "validation.regex-anchor": 1
    },
    "추측": {
+    "abuse.code-guess": 3,
     "authn.recovery": 4
    },
    "추측돼도": {
@@ -40256,6 +41808,12 @@
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1
    },
+   "카카오": {
+    "guard.borrowed-token": 4
+   },
+   "카카오는": {
+    "guard.borrowed-token": 1
+   },
    "칸": {
     "contract.slots": 1,
     "memory.bounds": 1,
@@ -40276,7 +41834,8 @@
    },
    "칸을": {
     "authz.body-ref": 1,
-    "contract.slots": 1
+    "contract.slots": 1,
+    "guard.borrowed-token": 1
    },
    "칸이": {
     "race.check-then-act": 1,
@@ -40454,6 +42013,7 @@
     "spring-security.method-option": 5
    },
    "코드": {
+    "abuse.code-guess": 4,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
     "abuse.unlimited-use": 4,
@@ -40515,10 +42075,12 @@
    "코드로": {
     "agent.generated-output": 1,
     "code.eval": 5,
+    "guard.borrowed-token": 1,
     "logic.numeric-rules": 1,
     "ssrf.ip-encoding": 1
    },
    "코드를": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 6,
     "agent.answer-sink": 1,
     "agent.generated-output": 1,
@@ -40530,6 +42092,7 @@
     "authz.missing-check": 1,
     "contract.reenter": 1,
     "contract.slots": 1,
+    "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "identity.header": 1,
     "logic.prototype-pollution": 1,
@@ -40571,6 +42134,7 @@
     "agent.roles": 1
    },
    "코드와": {
+    "guard.borrowed-token": 1,
     "sqli.second-order": 1
    },
    "코드의": {
@@ -40584,6 +42148,7 @@
     "agent.generated-output": 1
    },
    "코드처럼": {
+    "abuse.code-guess": 1,
     "authz.body-ref": 1
    },
    "코틀린": {
@@ -40608,8 +42173,14 @@
     "race.async-state": 3,
     "ssrf.dns-rebinding": 1
    },
+   "콜백에": {
+    "guard.hollow-limit": 1
+   },
    "콜백에서": {
     "contract.reenter": 1
+   },
+   "콜백을": {
+    "guard.hollow-limit": 1
    },
    "콜백이면": {
     "contract.access": 1
@@ -40620,6 +42191,7 @@
     "config.csrf": 4,
     "crypto.mode-and-key": 4,
     "deser.native": 4,
+    "guard.optional-secret": 1,
     "logic.trust-of-client": 4,
     "validation.partial-coverage": 1
    },
@@ -40640,9 +42212,11 @@
     "config.cors": 1
    },
    "쿠폰": {
+    "abuse.code-guess": 9,
     "abuse.duplicate-benefit": 9,
     "abuse.unlimited-use": 12,
     "assume.order-state": 1,
+    "guard.hollow-limit": 4,
     "logic.numeric-rules": 1,
     "pay.refund": 1,
     "race.check-then-act": 3,
@@ -40865,6 +42439,7 @@
     "config.secrets": 1
    },
    "키로": {
+    "code.client-method": 1,
     "crypto.mode-and-key": 1,
     "sqli.identifier": 1
    },
@@ -40892,6 +42467,9 @@
     "crypto.mode-and-key": 1,
     "native.download-exec": 1
    },
+   "키인가": {
+    "code.client-method": 1
+   },
    "키처럼": {
     "crypto.weak-random": 1
    },
@@ -40910,6 +42488,9 @@
     "sqli.concat": 1,
     "sqli.nosql-operator": 1,
     "validation.type-confusion": 9
+   },
+   "타입스크립트": {
+    "guard.borrowed-token": 1
    },
    "타입으로만": {
     "deser.polymorphic": 1
@@ -40936,6 +42517,7 @@
     "redirect.open": 1
    },
    "탐지": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -40978,6 +42560,7 @@
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.jndi-lookup": 1,
     "code.reflection": 1,
@@ -41008,12 +42591,15 @@
     "dos.decompression": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
+    "guard.borrowed-token": 1,
     "guard.command-list": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "logic.graphql": 1,
@@ -41178,7 +42764,9 @@
     "contract.reenter": 1,
     "crypto.timing-compare": 1,
     "crypto.weak-random": 4,
+    "guard.borrowed-token": 1,
     "guard.host": 1,
+    "guard.optional-secret": 3,
     "guard.stale-access": 4,
     "logic.info-exposure": 1,
     "logic.trust-of-client": 1,
@@ -41209,7 +42797,11 @@
     "identity.body-user": 1
    },
    "토큰으로": {
-    "assume.permission-implies": 1
+    "assume.permission-implies": 1,
+    "guard.borrowed-token": 1
+   },
+   "토큰은": {
+    "guard.borrowed-token": 1
    },
    "토큰을": {
     "agent.implicit-trust": 1,
@@ -41221,6 +42813,7 @@
     "contract.price": 1,
     "crypto.mode-and-key": 1,
     "go.verify-only": 6,
+    "guard.borrowed-token": 6,
     "guard.host": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
@@ -41235,6 +42828,7 @@
     "authn.recovery": 1,
     "authn.session": 1,
     "authz.scope-confusion": 1,
+    "guard.borrowed-token": 1,
     "guard.source-ip": 1,
     "identity.body-user": 1
    },
@@ -41247,6 +42841,7 @@
     "config.csrf": 1,
     "contract.arith": 1,
     "go.skipper": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "identity.only-loads": 1,
     "mesh-apigw.envoy": 1,
@@ -41258,6 +42853,8 @@
    },
    "토큰이면": {
     "authn.token-verify": 1,
+    "guard.borrowed-token": 1,
+    "guard.optional-secret": 1,
     "wallet.deposit": 1
    },
    "토큰인가": {
@@ -41376,6 +42973,7 @@
     "agent.roles": 1,
     "authz.mass-assignment": 5,
     "cmdi.env-and-path": 1,
+    "code.client-method": 1,
     "guard.logged-in-only": 1,
     "identity.method-skip": 1,
     "logic.info-exposure": 1,
@@ -41398,6 +42996,7 @@
    },
    "통한다": {
     "contract.signature": 1,
+    "guard.borrowed-token": 1,
     "guard.stale-access": 6,
     "servlet.raw-uri": 1,
     "wallet.sign-login": 1
@@ -41478,14 +43077,24 @@
     "identity.only-loads": 1,
     "pay.unverified": 1
    },
+   "틀리게": {
+    "guard.optional-secret": 1
+   },
+   "틀리면": {
+    "guard.optional-secret": 1
+   },
    "틀린": {
+    "abuse.code-guess": 1,
     "assume.indistinguishable": 1,
     "assume.procedure": 1,
     "contract.signature": 1,
+    "guard.hollow-limit": 1,
+    "guard.optional-secret": 1,
     "mesh-apigw.istio-no-token": 1,
     "pay.unverified": 1
    },
    "틀의": {
+    "guard.hollow-limit": 1,
     "guard.source-ip": 1
    },
    "파드가": {
@@ -41560,6 +43169,9 @@
    },
    "파싱한다": {
     "xxe.indirect": 1
+   },
+   "파이썬": {
+    "guard.borrowed-token": 1
    },
    "파이썬을": {
     "agent.answer-sink": 1
@@ -41823,8 +43435,15 @@
    "펌웨어의": {
     "native.binary-hardening": 1
    },
+   "페이스북": {
+    "guard.borrowed-token": 1
+   },
+   "페이스북은": {
+    "guard.borrowed-token": 1
+   },
    "페이지": {
     "dos.unbounded-size": 4,
+    "guard.borrowed-token": 1,
     "node.next-action": 1,
     "path.include": 1,
     "php.include": 5
@@ -41840,6 +43459,7 @@
     "php.self-path": 1
    },
    "편": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 1,
     "abuse.send-flood": 1,
     "agent.answer-sink": 1,
@@ -42158,10 +43778,16 @@
     "assume.uniqueness": 1,
     "assume.value-meaning": 1
    },
+   "표까지": {
+    "code.client-method": 1
+   },
    "표로": {
     "authz.state-bypass": 1,
     "validation.fail-open": 1,
     "xxe.partial-hardening": 1
+   },
+   "표를": {
+    "code.client-method": 1
    },
    "표본": {
     "crypto.weak-random": 1
@@ -42217,10 +43843,15 @@
     "logic.numeric-rules": 1
    },
    "표에": {
+    "code.client-method": 1,
     "guard.fail-open": 1
    },
    "표에서": {
+    "code.client-method": 1,
     "guard.fail-open": 1
+   },
+   "표의": {
+    "code.client-method": 1
    },
    "표준": {
     "agent.transport": 1,
@@ -42264,6 +43895,7 @@
     "race.check-then-act": 1
    },
    "풀어": {
+    "guard.hollow-limit": 1,
     "ssrf.dns-rebinding": 1,
     "ssrf.ip-encoding": 1
    },
@@ -42341,6 +43973,7 @@
     "race.lost-update": 1
    },
    "프로모션": {
+    "abuse.code-guess": 3,
     "abuse.unlimited-use": 4
    },
    "프로세스": {
@@ -42395,6 +44028,7 @@
    "프록시": {
     "agent.key-exposure": 4,
     "authn.identity-source": 4,
+    "code.client-method": 6,
     "contract.access": 1,
     "contract.slots": 3,
     "deser.allowlist": 1,
@@ -42485,8 +44119,12 @@
    "피연산자의": {
     "memory.integer": 1
    },
+   "피해자가": {
+    "guard.borrowed-token": 1
+   },
    "피해자의": {
-    "abuse.guess-limit": 1
+    "abuse.guess-limit": 1,
+    "guard.borrowed-token": 1
    },
    "피했지만": {
     "agent.arg-flag": 1
@@ -42577,6 +44215,7 @@
    "필요한": {
     "assume.uniqueness": 1,
     "authz.missing-check": 1,
+    "code.client-method": 1,
     "config.debug-exposure": 1,
     "crypto.mode-and-key": 1,
     "crypto.weak-random": 1,
@@ -42632,6 +44271,7 @@
     "python.flask-before": 1
    },
    "하고": {
+    "guard.borrowed-token": 1,
     "identity.only-loads": 6,
     "pay.replay": 1,
     "python.drf-default": 1,
@@ -42668,6 +44308,7 @@
    "하나도": {
     "authz.body-ref": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "mesh-apigw.istio-policy": 1,
     "pay.unverified": 1,
     "php.mvc-list": 1
@@ -42692,11 +44333,13 @@
    },
    "하나를": {
     "agent.confinement": 1,
+    "code.client-method": 1,
     "guard.command-list": 1,
     "path.symlink": 1,
     "wallet.deposit": 1
    },
    "하나만": {
+    "abuse.code-guess": 1,
     "agent.sandbox": 1,
     "php.symfony": 5,
     "proxy.httpd-section": 1,
@@ -42705,6 +44348,9 @@
     "race.lost-update": 1,
     "spring-security.first-match": 5,
     "spring-security.multi-chain": 5
+   },
+   "하나만이": {
+    "code.client-method": 1
    },
    "하나씩": {
     "guard.command-list": 1,
@@ -42767,6 +44413,7 @@
     "assume.indistinguishable": 1,
     "contract.visible": 1,
     "guard.folder-prefix": 1,
+    "guard.optional-secret": 1,
     "native.binary-hardening": 1,
     "node.nest-roles": 1,
     "race.file-toctou": 1,
@@ -42798,6 +44445,7 @@
    },
    "하면": {
     "agent.generated-output": 1,
+    "code.client-method": 1,
     "contract.stuck": 1,
     "go.abort": 1,
     "memory.bounds": 1,
@@ -42848,6 +44496,7 @@
     "authz.scope-confusion": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
+    "code.client-method": 1,
     "code.ssti": 1,
     "contract.arith": 6,
     "contract.price": 1,
@@ -42857,7 +44506,9 @@
     "dotnet.allow-anonymous": 1,
     "dotnet.roles": 1,
     "guard.fetched-binary": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
+    "guard.optional-secret": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 5,
     "identity.internal-path": 5,
@@ -42927,6 +44578,7 @@
    "한도": {
     "abuse.guess-limit": 1,
     "agent.roles": 1,
+    "code.client-method": 1,
     "contract.reenter": 1,
     "contract.stuck": 3,
     "guard.fail-open": 1,
@@ -42993,6 +44645,7 @@
     "pay.overflow": 1
    },
    "할인": {
+    "abuse.code-guess": 1,
     "abuse.unlimited-use": 4,
     "agent.roles": 1,
     "logic.numeric-rules": 4
@@ -43007,6 +44660,7 @@
     "contract.reenter": 1
    },
    "함께": {
+    "abuse.code-guess": 1,
     "assume.permission-implies": 1,
     "assume.scope-level": 1,
     "authn.recovery": 1,
@@ -43088,6 +44742,7 @@
     "contract.access": 1
    },
    "함수나": {
+    "guard.borrowed-token": 1,
     "node.next-action": 1
    },
    "함수는": {
@@ -43116,6 +44771,7 @@
     "assume.order-state": 1,
     "assume.procedure": 1,
     "authz.body-ref": 1,
+    "code.client-method": 1,
     "contract.access": 1,
     "contract.price": 1,
     "contract.reenter": 1,
@@ -43418,6 +45074,9 @@
     "pay.replay": 1,
     "race.check-then-act": 1
    },
+   "행사": {
+    "abuse.code-guess": 1
+   },
    "허락": {
     "contract.access": 3
    },
@@ -43438,6 +45097,7 @@
     "authz.missing-check": 1,
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
+    "code.client-method": 1,
     "code.eval": 1,
     "code.reflection": 1,
     "config.cors": 1,
@@ -43495,6 +45155,7 @@
     "validation.fail-open": 1
    },
    "허용하는": {
+    "code.client-method": 1,
     "deser.allowlist": 1
    },
    "허용하는지": {
@@ -43519,6 +45180,9 @@
    "허용했지만": {
     "agent.sandbox": 1
    },
+   "헛돈다": {
+    "guard.hollow-limit": 5
+   },
    "헤더": {
     "agent.transport": 4,
     "assume.identifier-origin": 4,
@@ -43527,6 +45191,7 @@
     "authn.recovery": 3,
     "config.csrf": 1,
     "dos.redos": 1,
+    "guard.optional-secret": 1,
     "native.binary-hardening": 1,
     "redirect.header-injection": 7,
     "redirect.host-header": 4,
@@ -43597,6 +45262,7 @@
     "assume.procedure": 1,
     "assume.value-meaning": 8,
     "deser.allowlist": 1,
+    "guard.optional-secret": 1,
     "memory.bounds": 1,
     "memory.format-string": 9,
     "memory.integer": 1,
@@ -43736,6 +45402,7 @@
     "assume.procedure": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "code.client-method": 1,
     "code.reflection": 3,
     "config.debug-exposure": 1,
     "contract.reenter": 1,
@@ -43744,6 +45411,7 @@
     "deser.config-objects": 1,
     "deser.polymorphic": 1,
     "dos.unbounded-size": 1,
+    "guard.optional-secret": 3,
     "guard.stale-access": 1,
     "logic.graphql": 1,
     "memory.format-string": 1,
@@ -43928,12 +45596,14 @@
    "화면에서": {
     "agent.answer-sink": 1,
     "agent.url-prompt": 1,
+    "guard.optional-secret": 1,
     "node.next-action": 5
    },
    "화면에서만": {
     "node.next-action": 1
    },
    "화면으로": {
+    "abuse.code-guess": 1,
     "agent.key-exposure": 1,
     "node.not-a-check": 1,
     "php.no-exit": 1,
@@ -43941,6 +45611,9 @@
    },
    "화면으로만": {
     "agent.confirm": 1
+   },
+   "화면은": {
+    "abuse.code-guess": 1
    },
    "화면을": {
     "php.self-path": 1,
@@ -43956,6 +45629,7 @@
    "화면이": {
     "agent.confirm": 1,
     "agent.url-prompt": 6,
+    "code.client-method": 1,
     "guard.logged-in-only": 1,
     "php.livewire": 1
    },
@@ -43970,7 +45644,11 @@
     "guard.source-ip": 3,
     "xss.sanitizer-bypass": 3
    },
+   "확실한": {
+    "guard.borrowed-token": 1
+   },
    "확인": {
+    "abuse.code-guess": 1,
     "abuse.duplicate-benefit": 4,
     "abuse.guess-limit": 1,
     "abuse.send-flood": 1,
@@ -44002,9 +45680,11 @@
     "crypto.mode-and-key": 1,
     "deser.native": 1,
     "dos.redos": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 4,
     "guard.fetched-binary": 4,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.logged-in-only": 4,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
@@ -44068,6 +45748,9 @@
     "abuse.guess-limit": 5,
     "authz.scope-confusion": 1
    },
+   "확인으로": {
+    "guard.optional-secret": 1
+   },
    "확인은": {
     "agent.confirm": 1,
     "agent.data-scope": 1,
@@ -44084,6 +45767,7 @@
     "authz.state-bypass": 5,
     "contract.access": 1,
     "contract.arith": 1,
+    "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.folder-prefix": 1,
     "guard.host": 1,
@@ -44107,6 +45791,7 @@
     "contract.access": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
+    "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.logged-in-only": 1,
     "identity.other-door": 1,
@@ -44179,6 +45864,7 @@
     "authz.idor": 1,
     "authz.state-bypass": 1,
     "contract.arith": 1,
+    "guard.hollow-limit": 1,
     "identity.other-door": 1,
     "memory.unchecked-return": 1,
     "path.traversal": 1,
@@ -44192,6 +45878,7 @@
     "servlet.jsp-direct": 1
    },
    "확인하는가": {
+    "guard.hollow-limit": 1,
     "path.traversal": 1
    },
    "확인하는데": {
@@ -44284,6 +45971,7 @@
     "assume.permission-implies": 1,
     "authn.identity-source": 1,
     "authz.scope-confusion": 1,
+    "guard.borrowed-token": 1,
     "identity.header": 1,
     "identity.internal-path": 1,
     "kubernetes.ingress-annotation": 1,
@@ -44299,6 +45987,7 @@
    },
    "확인할": {
     "guard.fail-open": 1,
+    "guard.hollow-limit": 1,
     "guard.stale-access": 1,
     "identity.settings-list": 1,
     "race.check-then-act": 1,
@@ -44380,6 +46069,7 @@
    },
    "환불": {
     "agent.roles": 1,
+    "code.client-method": 1,
     "contract.stuck": 3,
     "logic.numeric-rules": 1,
     "pay.refund": 10,
@@ -44407,10 +46097,18 @@
     "pay.refund": 5
    },
    "회사": {
+    "guard.borrowed-token": 1,
     "wallet.deposit": 1
    },
+   "회사가": {
+    "guard.borrowed-token": 1
+   },
+   "회사에": {
+    "guard.borrowed-token": 1
+   },
    "회사의": {
-    "agent.key-exposure": 1
+    "agent.key-exposure": 1,
+    "guard.borrowed-token": 1
    },
    "회원": {
     "abuse.send-flood": 1,
@@ -44420,6 +46118,7 @@
     "contract.price": 1
    },
    "횟수": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 9,
     "abuse.send-flood": 1,
     "agent.cost": 1,
@@ -44428,6 +46127,7 @@
     "crypto.timing-compare": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 4,
+    "guard.hollow-limit": 8,
     "logic.graphql": 1,
     "memory.lifetime": 4,
     "redirect.local-check": 1,
@@ -44437,8 +46137,10 @@
     "abuse.guess-limit": 1
    },
    "횟수를": {
+    "abuse.code-guess": 1,
     "abuse.guess-limit": 1,
     "crypto.weak-random": 1,
+    "guard.hollow-limit": 1,
     "memory.lifetime": 1
    },
    "횟수와": {
@@ -44476,6 +46178,7 @@
     "xss.sanitizer-bypass": 1
    },
    "후보로": {
+    "code.client-method": 1,
     "xxe.default-parser": 1
    },
    "후에": {
@@ -44581,6 +46284,41 @@
   }
  },
  "sections": {
+  "abuse.code-guess": {
+   "cats": [
+    "ABUSE"
+   ],
+   "cwe": [
+    "307",
+    "799",
+    "340"
+   ],
+   "file": "types/abuse.md",
+   "keywords": [
+    "쿠폰 번호 대입",
+    "상품권 번호",
+    "기프트카드 잔액 조회",
+    "바우처",
+    "프로모션 코드",
+    "coupon code",
+    "gift card",
+    "voucher",
+    "번호 추측",
+    "무차별 대입"
+   ],
+   "line": 24,
+   "rules": [],
+   "signals": [
+    "couponcode",
+    "giftcard",
+    "voucher",
+    "promocode",
+    "redeem",
+    "balance"
+   ],
+   "title": "쿠폰·상품권 번호를 제한 없이 맞혀 볼 수 있다",
+   "type": "abuse"
+  },
   "abuse.duplicate-benefit": {
    "cats": [
     "ABUSE"
@@ -44604,7 +46342,7 @@
     "유일 조건",
     "멱등"
    ],
-   "line": 24,
+   "line": 33,
    "rules": [],
    "signals": [
     "participate",
@@ -44713,7 +46451,7 @@
     "1회 제한",
     "소유자 확인"
    ],
-   "line": 33,
+   "line": 42,
    "rules": [],
    "signals": [
     "applycoupon",
@@ -46033,6 +47771,45 @@
    "title": "값이 두 번 해석된다",
    "type": "cmdi"
   },
+  "code.client-method": {
+   "cats": [
+    "REFLECT"
+   ],
+   "cwe": [
+    "470",
+    "749",
+    "863"
+   ],
+   "file": "types/code.md",
+   "keywords": [
+    "메서드 이름",
+    "stripe[resource][action]",
+    "_.get(client",
+    "method)",
+    "contract[fn](...args)",
+    "prisma[model]",
+    "models[name]",
+    "getattr(client",
+    "name)",
+    "provider.send(method)",
+    "JSON-RPC 중계",
+    "RPC 프록시",
+    "만능 프록시 주소"
+   ],
+   "line": 33,
+   "rules": [
+    "js-dyn-call",
+    "js-dyn-store",
+    "js-node-method",
+    "py-dyn-call",
+    "py-node-method",
+    "php-dyn-call",
+    "go-node-method"
+   ],
+   "signals": [],
+   "title": "결제 · 지갑 · 데이터베이스에서 부를 것을 요청이 이름으로 고른다",
+   "type": "code"
+  },
   "code.eval": {
    "cats": [
     "CODE",
@@ -46087,7 +47864,7 @@
     "JDBC URL",
     "드라이버 속성"
    ],
-   "line": 33,
+   "line": 43,
    "rules": [
     "java-jndi-lookup",
     "java-jdbc-url"
@@ -46122,10 +47899,20 @@
    "line": 24,
    "rules": [
     "java-class-forname",
+    "java-reflect",
+    "java-reflect-method",
     "php-dyn-new",
     "php-callback",
     "py-getattr-call",
-    "js-dyn-require"
+    "py-reflect",
+    "js-dyn-require",
+    "rb-send",
+    "rb-constantize",
+    "cs-reflect-type",
+    "cs-assembly-load",
+    "cs-reflect-method",
+    "go-reflect-method",
+    "go-plugin-open"
    ],
    "signals": [],
    "title": "클래스·메서드·모듈 이름을 외부가 정한다",
@@ -47279,6 +49066,56 @@
    "title": "감싸지 않은 처리기",
    "type": "gate"
   },
+  "guard.borrowed-token": {
+   "cats": [
+    "GUARD"
+   ],
+   "cwe": [
+    "287",
+    "345",
+    "863"
+   ],
+   "file": "types/guard.md",
+   "keywords": [
+    "소셜 로그인",
+    "카카오",
+    "네이버",
+    "구글",
+    "애플",
+    "access token",
+    "id token",
+    "userinfo",
+    "/v2/user/me",
+    "userFromToken",
+    "verifyIdToken",
+    "audience",
+    "aud",
+    "azp",
+    "app_id",
+    "verify_aud",
+    "SkipClientIDCheck",
+    "ValidateAudience",
+    "RFC 8707",
+    "resource"
+   ],
+   "line": 69,
+   "rules": [
+    "guard/aud"
+   ],
+   "signals": [
+    "kapi.kakao.com",
+    "nid/me",
+    "userinfo",
+    "tokeninfo",
+    "verifyidtoken",
+    "userfromtoken",
+    "verifyaud",
+    "skipclientidcheck",
+    "validateaudience"
+   ],
+   "title": "다른 앱 · 다른 서비스에 준 토큰을 받아들인다",
+   "type": "guard"
+  },
   "guard.command-list": {
    "cats": [
     "GUARD"
@@ -47371,7 +49208,7 @@
     "chmod",
     "공급망"
    ],
-   "line": 69,
+   "line": 97,
    "rules": [
     "guard/fetch"
    ],
@@ -47408,7 +49245,7 @@
     "경로 이탈",
     "구분자"
    ],
-   "line": 60,
+   "line": 88,
    "rules": [
     "guard/edge"
    ],
@@ -47419,6 +49256,44 @@
     "commonprefix"
    ],
    "title": "정한 폴더 안인지를 앞글자만으로 가린다",
+   "type": "guard"
+  },
+  "guard.hollow-limit": {
+   "cats": [
+    "GUARD"
+   ],
+   "cwe": [
+    "307",
+    "799"
+   ],
+   "file": "types/guard.md",
+   "keywords": [
+    "rate limit",
+    "횟수 제한",
+    "skip",
+    "keyGenerator",
+    "Limit::none",
+    "exempt_when",
+    "getTracker",
+    "X-Forwarded-For",
+    "skipFailedRequests",
+    "쿠폰 번호 대입",
+    "인증번호 대입",
+    "무차별 대입"
+   ],
+   "line": 60,
+   "rules": [
+    "guard/quota"
+   ],
+   "signals": [
+    "ratelimit",
+    "limiter",
+    "throttle",
+    "keygenerator",
+    "exemptwhen",
+    "skipfailedrequests"
+   ],
+   "title": "요청 횟수 제한이 있는데 헛돈다",
    "type": "guard"
   },
   "guard.host": {
@@ -47489,6 +49364,46 @@
    "title": "로그인했을 때만 주인인지 본다",
    "type": "guard"
   },
+  "guard.optional-secret": {
+   "cats": [
+    "GUARD"
+   ],
+   "cwe": [
+    "287",
+    "639",
+    "352"
+   ],
+   "file": "types/guard.md",
+   "keywords": [
+    "주문 열쇠",
+    "secure_key",
+    "access key",
+    "공유 링크",
+    "share token",
+    "방 암호",
+    "CSRF 토큰",
+    "지금 암호",
+    "값을 빼고",
+    "isset",
+    "has(",
+    "!= null &&",
+    "내부 호출 열쇠"
+   ],
+   "line": 51,
+   "rules": [
+    "guard/omit"
+   ],
+   "signals": [
+    "securekey",
+    "accesskey",
+    "sharetoken",
+    "csrf",
+    "currentpassword",
+    "x-api-key"
+   ],
+   "title": "열쇠를 보냈을 때만 맞는지 본다",
+   "type": "guard"
+  },
   "guard.source-ip": {
    "cats": [
     "GUARD"
@@ -47544,7 +49459,7 @@
     "웹소켓 재연결",
     "세션 번호"
    ],
-   "line": 51,
+   "line": 79,
    "rules": [
     "guard/state",
     "guard/seize"
@@ -50917,19 +52832,24 @@
    "file": "types/sqli.md",
    "keywords": [
     "MongoDB",
+    "Prisma",
     "$ne",
     "$gt",
     "$where",
+    "not",
     "연산자 주입",
     "req.body",
     "req.query",
     "객체 주입",
-    "findOne"
+    "findOne",
+    "findFirst"
    ],
    "line": 33,
    "rules": [
     "js-mongo-input",
     "js-mongo-where",
+    "js-nosql-operator",
+    "js-prisma-operator",
     "py-mongo-"
    ],
    "signals": [
@@ -51887,6 +53807,7 @@
    "sections": [
     "abuse.send-flood",
     "abuse.guess-limit",
+    "abuse.code-guess",
     "abuse.duplicate-benefit",
     "abuse.unlimited-use"
    ],
@@ -52072,6 +53993,7 @@
     "code.eval",
     "code.ssti",
     "code.reflection",
+    "code.client-method",
     "code.jndi-lookup"
    ],
    "summary": "외부 값이 코드·식·템플릿·클래스 이름으로 해석된다.",
@@ -52224,11 +54146,13 @@
     "183",
     "184",
     "290",
+    "307",
     "348",
     "494",
     "636",
     "639",
     "693",
+    "799",
     "863",
     "1188"
    ],
@@ -52242,6 +54166,9 @@
     "guard.fail-open",
     "guard.command-list",
     "guard.logged-in-only",
+    "guard.optional-secret",
+    "guard.hollow-limit",
+    "guard.borrowed-token",
     "guard.stale-access",
     "guard.folder-prefix",
     "guard.fetched-binary"

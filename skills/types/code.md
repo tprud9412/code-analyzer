@@ -22,13 +22,23 @@
 - **사례**: Freeform CVE-2026-73858 (제출된 필드 값이 Twig 로), xwiki CVE-2025-53837.
 
 ## code.reflection — 클래스·메서드·모듈 이름을 외부가 정한다
-> 키워드: 리플렉션, Class.forName, 동적 호출, call_user_func, getattr, new $class, require(변수), 플러그인 로딩, 메서드 이름 · CWE: 470, 913 · 분류: REFLECT · 규칙: java-class-forname, php-dyn-new, php-callback, py-getattr-call, js-dyn-require
+> 키워드: 리플렉션, Class.forName, 동적 호출, call_user_func, getattr, new $class, require(변수), 플러그인 로딩, 메서드 이름 · CWE: 470, 913 · 분류: REFLECT · 규칙: java-class-forname, java-reflect, java-reflect-method, php-dyn-new, php-callback, py-getattr-call, py-reflect, js-dyn-require, rb-send, rb-constantize, cs-reflect-type, cs-assembly-load, cs-reflect-method, go-reflect-method, go-plugin-open
 - **이슈**: 외부 값으로 클래스를 만들거나 메서드를 고른다. 생성자·정적 초기화·매직 메서드가 부작용을 일으키거나, 의도하지 않은 내부 메서드가 호출된다.
 - **정적 탐지**: 가능. 외부 값이 동적 생성·호출의 이름 자리로 가는 흐름.
 - **볼 것**: 이름에 대한 허용 목록·접두어 고정, 인터페이스·상위 타입 확인 시점(생성 전인가 후인가), 인자도 외부가 정하는지.
 - **AI 지시**: "동적으로 정해지는 이름(클래스·메서드·모듈)의 출처와 제한을 확인하라. 제한이 타입 검사라면 그것이 인스턴스 생성 **전**에 이뤄지는지 보라. 클래스패스·자동 로딩 범위에서 생성만으로 위험한 클래스나 호출만으로 위험한 메서드를 고를 수 있는지 답하라."
 - **오탐 구분**: 이름이 고정된 맵의 키로만 쓰이면 제외.
 - **사례**: TYPO3 `makeInstance` 유형, PHP 객체 주입과 결합되는 경우 다수.
+
+## code.client-method — 결제 · 지갑 · 데이터베이스에서 부를 것을 요청이 이름으로 고른다
+> 키워드: 메서드 이름, stripe[resource][action], _.get(client, method), contract[fn](...args), prisma[model], models[name], getattr(client, name), provider.send(method), JSON-RPC 중계, RPC 프록시, 만능 프록시 주소 · CWE: 470, 749, 863 · 분류: REFLECT · 규칙: js-dyn-call, js-dyn-store, js-node-method, py-dyn-call, py-node-method, php-dyn-call, go-node-method
+- **이슈**: 서버는 결제사 비밀키 · 지갑 개인키 · 데이터베이스 권한을 쥐고 있다. 그 객체에서 부를 메서드를 요청이 이름으로 고르면, 화면이 쓰는 조회 하나만이 아니라 환불 · 송금 · 고객 목록 · 다른 표까지 서버의 권한으로 부를 수 있다. 체인 노드에 명령 이름을 그대로 넘기는 주소는 `personal_` · `admin_` · `debug_` · `eth_sendTransaction` 까지 보낸다.
+- **정적 탐지**: 가능. 보낸 값이 `객체[이름](…)` · `_.get(객체, 이름)` · `getattr` 의 이름 자리로 가고, 그 객체가 라이브러리에 열쇠를 넘겨 만든 것이면 후보로 낸다. 처리할 함수를 적어 둔 표에서 고르는 것은 내지 않는다.
+- **볼 것**: 그 객체를 만들 때 넘긴 열쇠와 권한(비밀키 전체 권한인가, 조회만 되는 제한 키인가). 이름을 허용 목록과 맞춰 보는 줄이 부르기 **전**에 있는가. 목록이 있어도 `customers.del` · `refunds.create` 처럼 돈과 자료를 바꾸는 것이 들어 있지 않은가. 인자까지 통째로 보내는가. 이 주소를 부를 수 있는 사람이 누구인가(로그인만 하면 되는가, 관리자인가).
+- **AI 지시**: "요청에서 온 값이 메서드 · 자원 · 표의 이름을 정하는 줄을 찾고, 그 객체가 무엇으로 만들어졌는지(어떤 열쇠)를 적어라. 이름을 거르는 줄이 있으면 허용하는 이름을 모두 옮겨 적고, 그 가운데 돈을 옮기거나 다른 사람의 자료를 읽고 바꾸는 것이 있는지 답하라. 거르는 줄이 없으면 화면이 쓰지 않는 메서드 하나를 골라(예: 환불 만들기, 고객 목록) 그 이름으로 요청하면 무엇이 되는지 한 줄로 적어라. `typeof fn === 'function'` 은 있는 이름인지만 보는 것이지 막는 것이 아니다."
+- **오탐 구분**: 이름을 고정된 목록과 견줘 거절하거나 처리 함수를 적어 둔 표에서 고르면 제외. 관리자만 부를 수 있고 관리자가 이미 같은 권한을 가졌으면 낮춘다. 체인 노드가 누구나 쓰는 공개 노드이고 서명할 계정이 없으면 비용 남용(요금 · 호출 한도) 문제로 본다.
+- **고치는 법**: 화면이 쓰는 일마다 이름을 적은 표를 두고 그 표에 있는 것만 부른다. 결제사 열쇠는 필요한 권한만 가진 제한 키로 바꾼다. 노드 중계는 조회 명령만 적어 둔 목록으로 거른다.
+- **사례**: Payload `plugin-stripe` CVE-2026-105848 (`/stripe/rest` 가 보낸 이름의 Stripe 메서드를 서버의 비밀키로 부름).
 
 ## code.jndi-lookup — 조회 이름·URL 을 외부가 정한다
 > 키워드: JNDI, lookup, ldap://, rmi://, InitialContext, 로그 메시지 조회, JDBC URL, 드라이버 속성 · CWE: 74, 917 · 분류: JNDI · 규칙: java-jndi-lookup, java-jdbc-url · 신호: validatejdbcurl, checkjdbc

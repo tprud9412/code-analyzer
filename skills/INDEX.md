@@ -2,23 +2,23 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 26개 · 인증 안내 14개 스택 · 섹션 280개
+유형 26개 · 인증 안내 14개 스택 · 섹션 285개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
-| [남용 · 횟수 제한 · 혜택 중복](types/abuse.md) | ABUSE | 4 |
+| [남용 · 횟수 제한 · 혜택 중복](types/abuse.md) | ABUSE | 5 |
 | [AI 챗봇 · 에이전트 · MCP 도구 서버](types/agent.md) | AGENT, LLM | 14 |
 | [개발자 가정 (코드가 참이라고 믿고 쓰는 것)](types/assume.md) | ASSUME | 9 |
 | [인증 (신원 확인 · 세션 · 토큰 · 서명)](types/authn.md) | AUTH, TRUST, CONFIG | 5 |
 | [인가 (권한·소유자 확인)](types/authz.md) | AUTHZ, AUTH, IDOR, MASS_ASSIGN | 6 |
 | [명령 주입](types/cmdi.md) | CMDI | 4 |
-| [코드 실행 (eval · 템플릿 · 리플렉션 · JNDI)](types/code.md) | CODE, SSTI, REFLECT, JNDI | 4 |
+| [코드 실행 (eval · 템플릿 · 리플렉션 · JNDI)](types/code.md) | CODE, SSTI, REFLECT, JNDI | 5 |
 | [보안 설정 (CSRF · CORS · TLS · 디버그 · 비밀값)](types/config.md) | CONFIG, LOG | 5 |
 | [스마트 컨트랙트 (Solidity)](types/contract.md) | CONTRACT | 8 |
 | [암호 사용](types/crypto.md) | CONFIG, AUTH | 5 |
 | [역직렬화](types/deser.md) | DESER | 4 |
 | [서비스 거부 (자원 고갈)](types/dos.md) | DOS, REDOS | 4 |
-| [지나갈 수 있는 확인](types/guard.md) | GUARD | 8 |
+| [지나갈 수 있는 확인](types/guard.md) | GUARD | 11 |
 | [업무 로직 · 프로토타입 오염 · 정보 노출](types/logic.md) | LOGIC, PROTO, INFO, GRAPHQL | 5 |
 | [메모리 안전 (C/C++)](types/memory.md) | MEMORY, FORMAT | 5 |
 | [셸 스크립트 · 바이너리 · 빌드 산출물](types/native.md) | CMDI, CONFIG, MEMORY | 5 |
@@ -39,8 +39,9 @@
 
 - `abuse.send-flood` — 문자·메일·푸시·인증 요청을 제한 없이 반복 발송한다  (types/abuse.md:6)
 - `abuse.guess-limit` — 인증번호·PIN·비밀번호 확인에 시도 횟수 제한이 없다  (types/abuse.md:15)
-- `abuse.duplicate-benefit` — 쿠폰·이벤트·포인트를 동시 요청으로 여러 번 받는다  (types/abuse.md:24)
-- `abuse.unlimited-use` — 쿠폰·코드를 사용 처리 없이 적용한다  (types/abuse.md:33)
+- `abuse.code-guess` — 쿠폰·상품권 번호를 제한 없이 맞혀 볼 수 있다  (types/abuse.md:24)
+- `abuse.duplicate-benefit` — 쿠폰·이벤트·포인트를 동시 요청으로 여러 번 받는다  (types/abuse.md:33)
+- `abuse.unlimited-use` — 쿠폰·코드를 사용 처리 없이 적용한다  (types/abuse.md:42)
 
 ## AI 챗봇 · 에이전트 · MCP 도구 서버
 
@@ -112,7 +113,8 @@
 - `code.eval` — 문자열을 코드로 실행한다  (types/code.md:6)
 - `code.ssti` — 값이 템플릿 원문이 된다  (types/code.md:15)
 - `code.reflection` — 클래스·메서드·모듈 이름을 외부가 정한다  (types/code.md:24)
-- `code.jndi-lookup` — 조회 이름·URL 을 외부가 정한다  (types/code.md:33)
+- `code.client-method` — 결제 · 지갑 · 데이터베이스에서 부를 것을 요청이 이름으로 고른다  (types/code.md:33)
+- `code.jndi-lookup` — 조회 이름·URL 을 외부가 정한다  (types/code.md:43)
 
 ## 보안 설정 (CSRF · CORS · TLS · 디버그 · 비밀값)
 
@@ -174,9 +176,12 @@
 - `guard.fail-open` — 모르거나 꺼져 있으면 지나간다  (types/guard.md:24)
 - `guard.command-list` — 허용한 프로그램이 다른 명령을 돌린다  (types/guard.md:33)
 - `guard.logged-in-only` — 로그인했을 때만 주인인지 본다  (types/guard.md:42)
-- `guard.stale-access` — 한 번 내준 접근이 계속 통한다  (types/guard.md:51)
-- `guard.folder-prefix` — 정한 폴더 안인지를 앞글자만으로 가린다  (types/guard.md:60)
-- `guard.fetched-binary` — 받아 온 실행 파일이 바뀌었는지 보지 않는다  (types/guard.md:69)
+- `guard.optional-secret` — 열쇠를 보냈을 때만 맞는지 본다  (types/guard.md:51)
+- `guard.hollow-limit` — 요청 횟수 제한이 있는데 헛돈다  (types/guard.md:60)
+- `guard.borrowed-token` — 다른 앱 · 다른 서비스에 준 토큰을 받아들인다  (types/guard.md:69)
+- `guard.stale-access` — 한 번 내준 접근이 계속 통한다  (types/guard.md:79)
+- `guard.folder-prefix` — 정한 폴더 안인지를 앞글자만으로 가린다  (types/guard.md:88)
+- `guard.fetched-binary` — 받아 온 실행 파일이 바뀌었는지 보지 않는다  (types/guard.md:97)
 
 ## 업무 로직 · 프로토타입 오염 · 정보 노출
 

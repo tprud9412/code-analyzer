@@ -44,6 +44,15 @@ _MINE = {"getservername()", "getserverport()", "getscheme()", "host", "hostname"
          "buildabsoluteuri()", "getrequesturl()", "nexturl", "nexturl.clone()"}
 
 
+# 보내는 쪽이 Host 머리글에 적은 것을 그대로 돌려주는 말
+_HOST_SAID = ("headers.host", "headers['host']", "get('host')", "header('host')", "http_host", "request.host", "req.host", "r.host", "r.url.host", "getservername()", "get_host()", "x-forwarded-host", "headers.get(host")
+
+
+def by_host(texts: list) -> bool:
+    """이동할 주소를 Host 머리글로 만드는가: 'https://' + req.headers.host + req.url"""
+    return any(w in "".join(t.split()).lower().replace('"', "'").replace("`", "'") for t in texts for w in _HOST_SAID)
+
+
 HOST_NOTE = " · 호스트 고정 (경로/쿼리만 조작 가능: 내부 API 경로 조작)"          # 이 말이 붙은 요청은 경로를 통째로 고르게 하는지 다시 본다 (trace.py)
 
 

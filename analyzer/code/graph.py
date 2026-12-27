@@ -31,10 +31,13 @@ from .benign import html_literal
 from .configs import scan_configs, scan_deploy_env
 from .extract import extract_file, lang_of
 from .handlers import Handlers
+from .dyncalls import DynCalls
 from .imported import FOLLOW
 from .includes import Includes
 from .livewire import live_of
 from .libs import Libs
+from .queries import direct
+from .reqread import has
 from .modules import node_files, services
 from .mounts import Mounts
 from . import outputs
@@ -43,7 +46,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "284"
+CACHE_VERSION = "293"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1403,6 +1406,8 @@ class Graph:
                     fn = self.funcs.get(mid)
                     if fn and fn["lang"] == "php" and mid not in self.entries and re.match(r"^action(_\w+|[A-Z]\w*)$", fn["name"]):
                         act = re.sub(r"^action_?", "", fn["name"])
+                        if "yii\\" in "\n".join(self._file_lines(fn["repo"], fn["file"])[:40]):                # Yii 2: actionCreateOrder → create-order
+                            act = re.sub(r"(?<=[a-z0-9])([A-Z])", r"-\1", act).lower()
                         self._add_entry(mid, "ANY", f"/{re.sub(r'(?i)controller$', '', c['name']).lower()}/{act[:1].lower() + act[1:]}",
                                         "php-mvc", fn["file"], fn["line"], f"{c['name']}::{fn['name']}", confidence="medium")
                         n += 1
@@ -2179,7 +2184,8 @@ class Graph:
     def _php_file_entry(self, fid: str, fn: dict) -> None:
         """레거시 PHP: 파일 최상위 코드가 있으면 URL로 직접 접근 가능한 진입점으로 본다."""
         has_code = any(e for e in self.fwd.get(fid, [])) or any(
-            c["caller"] == fid for c in self._calls_by_caller.get(fid, []))
+            c["name"] not in ("defined", "define", "die", "exit") or c["name"] in ("die", "exit") and any(not a.get("literal") for a in c["args"])
+            for c in self._calls_by_caller.get(fid, []))     # defined('X') || die(); 뒤에 값만 적은 파일은 할 일이 없다. die("없는 화면: " . $_GET['q']) 는 받은 것을 내보낸다
         if not has_code:
             return
         low = "/" + fn["file"].lower()        # 레포 최상위의 routes/web.php 도 /routes/ 로 걸리도록
@@ -2744,6 +2750,26 @@ class Graph:
         return call["name"]
 
     @staticmethod
+    def _one_record(fn: dict, recv: str) -> bool:
+        """받는 쪽이 이 함수가 찾아 온 기록 하나인가: const user = await User.findOne(…); user.update({ … })"""
+        heads = [(a.get("text") or "").strip().removeprefix("await ").split("(")[0].rpartition(".")[2] for a in (fn.get("assigns") or {}).get(recv) or () if not a.get("part") and not a.get("acc")] \
+            if recv.isidentifier() else []
+        return bool(heads) and all(h in ("findOne", "findByPk", "findById", "findOneOrFail", "findOneBy", "findUnique", "findFirst", "create", "build", "getOne") for h in heads)
+
+    def _washed(self, libs, fn: dict) -> str:
+        """같은 꾸러미가 몽고 연산자를 지우고 요청을 받는가 → 그 자리: app.use(mongoSanitize()) · mongoose.set('sanitizeFilter', true)"""
+        repo = fn["repo"]
+        if repo not in self._washes:
+            got = self._washes[repo] = {}
+            for f in self.funcs_in_repo(repo):
+                for c in self._calls_by_caller.get(f["id"], ()) if f["lang"] in ("javascript", "typescript", "tsx") else ():
+                    said = [a.get("text") or "" for a in c["args"]]
+                    if c["name"] == "set" and len(said) > 1 and "sanitizeFilter" in said[0] and said[1].strip() == "true" or c["name"] == "use" and any("anitize" in x and "(" in x for x in said) and any(
+                            "mongo-sanitize" in l for l in self._file_lines(repo, f["file"])[:120]):
+                        got.setdefault(libs.home(repo, f["file"]), f"{f['file']}:{c['line']}")
+        return self._washes[repo].get(libs.home(repo, fn["file"]), "") if self._washes[repo] else ""
+
+    @staticmethod
     def _drop_rec(s: dict, stage: str, reason: str, **extra) -> dict:
         """탈락 기록 한 건 (다시 찾아보기용): 어느 단계에서 왜 빠졌는지 + 위치"""
         return {"stage": stage, "reason": reason, "repo": s.get("repo"), "file": s.get("file"), "line": s.get("line"),
@@ -2805,6 +2831,7 @@ class Graph:
     def find_sinks(self) -> None:
         with spared("printf 식 래퍼"):
             self._c_format_wrapper_calls()
+        self._washes = {}
         self.dropped = []      # 후보에서 빠진 sink (단계·사유와 함께 dropped.jsonl 로 보관)
         bodies, libs = Bodies(self), Libs(self.root)
         seen_line: set = set()
@@ -2913,8 +2940,19 @@ class Graph:
                         sev, cat2 = "low", "REQ_PATH"
                         detail += outgoing.HOST_NOTE
                     why = bodies.plain(fn, call, args) if cat2 == "XSS" else ""
+                    if r["id"] == "js-prisma-operator":      # where 칸에 그대로 놓인 값만 본다
+                        kept = direct(args[0].get("text") or "") if libs.prisma(fn["repo"]) else []
+                        args = [{**args[0], **{k: [x for x in args[0].get(k) or () if any(has(v, x) for v in kept)] for k in ("idents", "sources", "free")}}] if kept else []
+                        if not args or not (args[0]["idents"] or args[0]["sources"]):
+                            continue
                     if r["id"] in ("js-mongo-input", "js-nosql-operator") and (sql := libs.only_sql(fn["repo"])):
                         why = f"이 저장소는 SQL 라이브러리({sql})만 쓰고 몽고DB 계열은 쓰지 않는다: 조건에 넣은 글자가 몽고 연산자로 읽히지 않는다"
+                    elif r["id"] in ("js-mongo-input", "js-nosql-operator") and args and (sql := libs.by_where(fn["repo"], args[0].get("text") or "")):
+                        why = f"조건을 where 칸에 담는 {sql} 조회다: SQL 에 값으로 묶여 들어가고 몽고 연산자로 읽히지 않는다"
+                    elif r["id"] in ("js-mongo-input", "js-nosql-operator") and call["name"].rpartition(".")[2] in ("update", "set", "updateOne", "replaceOne") and self._one_record(fn, call.get("recv") or ""):
+                        why = "찾아 온 기록 하나를 고치는 부르기다: 인자는 찾을 조건이 아니라 적을 값이다"
+                    elif r["id"] in ("js-mongo-input", "js-nosql-operator") and (at := self._washed(libs, fn)):
+                        why = f"요청에서 $ 로 시작하는 이름을 지우고 받는다 ({at})"
                     if r["id"] == "java-url" and outgoing.only_read(self._file_lines(fn["repo"], fn["file"]), fn, call):
                         why = "주소 객체를 만들어 이름 · 경로만 읽고 접속하지 않는다"
                     if r["id"] == "php-callback" and S.fixed_method(call, fn):
@@ -2959,7 +2997,7 @@ class Graph:
         for _f in self.funcs.values():
             _f.pop("_ctxidx", None)
         for step, *args in (
-                (self._return_sinks, seen_line), (self._output_sinks, bodies, seen_line), (self._extra_sinks, seen_line), (self._php_html_accum_sinks, seen_line), (self._html_build_sinks, seen_line),
+                (self._dyn_call_sinks, seen_line), (self._return_sinks, seen_line), (self._output_sinks, bodies, seen_line), (self._extra_sinks, seen_line), (self._php_html_accum_sinks, seen_line), (self._html_build_sinks, seen_line),
                 (self._config_decl_sinks,), (self._stored_xss_sinks,), (self._const_token_sinks,), (self._proto_key_auth_sinks,), (self._stapler_perm_sinks,), (self._jenkins_tool_perm_sinks,),
                 (self._unawaited_auth_sinks,), (self._optional_sig_sinks,), (self._weak_check_sinks,), (self._optional_authz_sinks,), (self._fail_open_secret_sinks,), (self._wp_missing_capability_sinks,),
                 (self._deviant_unchecked_sinks,), (self._c_archive_extract_sinks,), (self._c_shell_quote_deviation,), (self._php_owner_check_sinks,), (self._clone_known_vuln_sinks,),
@@ -5010,6 +5048,12 @@ class Graph:
                     pass
             cache[(repo, mod)] = "\n".join(txt)
         return bool(re.search(pat, cache[(repo, mod)]))
+
+    def _dyn_call_sinks(self, seen_line: set) -> None:
+        """부를 함수를 보낸 이름으로 고르는 자리 (dyncalls.py)"""
+        got, cut = DynCalls(self).sinks(seen_line)
+        self.sinks += got
+        self.dropped += [self._drop_rec(s, "sink", why) for s, why in cut]
 
     def _return_sinks(self, seen_line: set) -> None:
         """반환값 sink: Spring "redirect:"+x / 뷰 이름 조립, HTML 문자열을 직접 반환하는 핸들러 (XSS)"""

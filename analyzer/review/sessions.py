@@ -122,15 +122,21 @@ def norm(a: dict, ref: dict) -> dict:
     if not why[0] and isinstance(a.get("steps"), dict):
         why[0] = " / ".join(f"{k}) {_s(x, 400)}" for k, x in a["steps"].items())
     cat = _s(f.get("category") or f.get("cat") or a.get("category") or a.get("cat") or (ref.get("cats") or [ref.get("kind", "")] if ref else [""])[0], 30)
+    app = APP.get(str(ref.get("kind") or ""), "")
+    extra = {"no": _s(ref["no"], 40)} if ref.get("no") else {}            # 점검표의 항목 번호
     if a.get("steps") and why[0] and isinstance(a["steps"], dict):
         why.append("확인한 순서: " + " / ".join(f"{k}) {_s(x, 300)}" for k, x in a["steps"].items()))
     how = a.get("how") if a.get("how") in settle.HOW else ""             # skills/cross_check.py 가 여러 답을 맞춘 결론
     if how in ("independent", "judge") and v == "LIKELY":               # 혼자 본 것이 아니라 두 번 이상 확인했다
         v = "CONFIRMED"
     cs = {"consensus": {"how": how, "how_label": settle.HOW[how], "agree": how in ("independent", "judge"), "talk": a["talk"][:6]}} if how and isinstance(a.get("talk"), list) else {}
-    return {**plain.fields(a, f), **cs, "id": _s(a.get("packet") or a.get("id"), 40), "answer": raw, "verdict": v, "keys": keys, "file": file,
-            "line": ln or int(ref.get("start") or ref.get("line") or 0), "cat": cat.upper(), "fn": _s(ref.get("name") or ref.get("fn"), 200),
-            "title": _s(a.get("title") or f.get("title"), 200), "reason": "\n".join(x for x in why if x)}
+    return {**plain.fields(a, f), **cs, **extra, "id": _s(a.get("packet") or a.get("id"), 40), "answer": raw, "verdict": v, "keys": keys, "file": file,
+            "line": ln or int(ref.get("start") or ref.get("line") or 0), "cat": "MOBILE" if app else cat.upper(), "fn": _s(ref.get("name") or ref.get("fn"), 200),
+            "title": _s(a.get("title") or f.get("title") or (f"{app}: {ref.get('fn')}" if app else ref.get("fn") if extra else ""), 200), "reason": "\n".join(x for x in why if x)}
+
+
+# 앱에서 볼 자리(skills/feature_pack.py --kinds app)의 갈래 → 화면에 쓰는 말
+APP = {"link": "밖에서 열리는 화면", "web": "웹뷰 · 내준 기능", "key": "암호 · 열쇠", "bio": "생체 인증 · 앱 잠금", "store": "저장 · 로그아웃", "net": "인증서 · 토큰", "act": "중요한 기능", "guard": "변조 대응"}
 
 
 def _files(pack: Path) -> list[Path]:
@@ -265,13 +271,13 @@ def sync(state) -> str:
                 keys = [c["key"] for c in state.code_candidates if (c["repo"], c["file"]) == files.get(x["file"]) and c.get("cat") == x["cat"]
                         and abs((c.get("line") or 0) - x["line"]) <= 1][:1]
             extra = {"sid": f"{rec['id']}#{x['id'] or i}#{hashlib.sha1((x['verdict'] + x['reason']).encode()).hexdigest()[:8]}", "session": rec["id"], **{k: x[k] for k in ("summary", "locations", "access", "request", "consensus") if x.get(k)}}
-            if not keys and same and x["verdict"] in BAD and x["file"] and extra["sid"] not in done:
+            if not keys and same and x["verdict"] in BAD and x["file"] and not x.get("no") and extra["sid"] not in done:      # 점검표의 답은 점검표에 보인다 (checklist)
                 files = files if files is not None else _known(state)
                 at = files.get(x["file"])
                 if not at:
                     continue
                 title = x["title"] or f"{x['cat'] or 'AI'} {x['fn'] or at[1].rsplit('/', 1)[-1]}:{x['line']}"
-                c = RV.add_ai_candidate({"type": "INJECTION" if x["cat"] in _INJ else "OTHER", "cat": x["cat"] or "OTHER", "title": title, "repo": at[0],
+                c = RV.add_ai_candidate({"type": "INJECTION" if x["cat"] in _INJ else "MOBILE" if x["cat"] == "MOBILE" else "OTHER", "cat": x["cat"] or "OTHER", "title": title, "repo": at[0],
                                          "file": at[1], "line": x["line"], "reason": x["reason"], "priority": "P1" if x["verdict"] == "CONFIRMED" else "P2",
                                          "sid": rec["id"], "summary": x.get("summary", ""), "access": x.get("access"), "request_template": x.get("request", "")}, by=d["model"] or "AI 스킬")
                 keys, added = [c["key"]], added + 1
@@ -292,6 +298,17 @@ def sync(state) -> str:
 
 _INJ = {"SQLI", "NOSQLI", "CMDI", "CODE", "SSRF", "PATH", "LFI", "DESER", "XSS", "SSTI", "XXE", "REDIRECT", "PROTO", "LDAP", "XPATH", "REFLECT", "UPLOAD"}
 KIND = {"review": "검토 팩", "features": "기능 점검 팩", "direct": "직접 분석", "llm": "대시보드 AI 검증", "chat": "AI 채팅", "import": "파일로 받은 판정"}
+
+
+def checklist(state) -> dict:
+    """지금 불러온 소스의 앱 점검표에 AI 가 답한 것: 항목 번호 → 결론"""
+    out = {}
+    for rec in reversed(records()):                       # 새 기록이 앞의 것을 대신한다
+        if _same_source(rec, state):
+            for x in read(rec)["items"]:
+                if x.get("no"):
+                    out[x["no"]] = {"verdict": x["verdict"], "answer": x["answer"], "reason": x["reason"][:1500], "summary": x.get("summary", ""), "session": rec["id"], "how": (x.get("consensus") or {}).get("how_label", "")}
+    return out
 
 
 def _head(r: dict, d: dict) -> dict:

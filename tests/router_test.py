@@ -538,6 +538,83 @@ WANT["echo"] = {
     "GET /open/boats/{id}": (U, "server/routes.go Server.oneBoat"),
 }
 
+# Go echo: 주소 없이 검사만 거는 묶음 · 다른 이름을 붙인 검사 함수 · 상수로 적은 묶음 주소
+SRC["echo2"] = r'''
+=== go.mod
+module lists
+go 1.22
+require github.com/labstack/echo/v4 v1.0.0
+=== main.go
+package main
+
+import (
+	"net/http"
+
+	"github.com/labstack/echo/v4"
+)
+
+const apiPrefix = "/api"
+
+type Auth struct{ db *DB }
+
+func (a *Auth) Middleware(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if a.db.Session(c.Request()) == nil {
+			return echo.NewHTTPError(http.StatusUnauthorized)
+		}
+		return next(c)
+	}
+}
+
+func (a *Auth) Perm(next echo.HandlerFunc, name string) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if !a.db.Session(c.Request()).Has(name) {
+			return echo.NewHTTPError(http.StatusForbidden)
+		}
+		return next(c)
+	}
+}
+
+type App struct {
+	auth *Auth
+	db   *DB
+}
+
+func routes(e *echo.Echo, a *App) {
+	{
+		g := e.Group("", a.auth.Middleware)
+		g.GET("/lists", a.lists)
+	}
+	{
+		pm := a.auth.Perm
+		g := e.Group("")
+		g.DELETE("/lists/:id", pm(a.drop, "lists:manage"))
+		g.GET("/health", a.health)
+	}
+	{
+		g := e.Group(apiPrefix, a.auth.Middleware)
+		g.GET("/subs", a.subs)
+	}
+}
+
+func (a *App) lists(c echo.Context) error  { return c.JSON(200, a.db.Lists()) }
+func (a *App) drop(c echo.Context) error   { return a.db.Drop(c.Param("id")) }
+func (a *App) subs(c echo.Context) error   { return c.JSON(200, a.db.Subs()) }
+func (a *App) health(c echo.Context) error { return c.JSON(200, a.db.Ping()) }
+
+func main() {
+	e := echo.New()
+	routes(e, newApp())
+	e.Start(":80")
+}
+'''
+WANT["echo2"] = {
+    "GET /lists": (R, "main.go App.lists"),
+    "DELETE /lists/{id}": (R, "main.go App.drop"),
+    "GET /health": (U, "main.go App.health"),
+    "GET /api/subs": (R, "main.go App.subs"),
+}
+
 # Go fiber: 적은 순서대로 걸린다
 SRC["fiber"] = r'''
 === go.mod

@@ -165,7 +165,8 @@ def register(rule, sanitizer) -> None:
     # rule('sg-go-deser-2', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^xml$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
     # src: go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface
     # 근사 변환 (표현 못한 조건): 여러 문장 패턴(마지막 호출만)
-    rule('sg-go-deser-3', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^yaml$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
+    # 뺌: Go 의 yaml 은 받는 쪽이 정한 형에만 담고 코드를 부르지 않는다 (CVE 세트 일곱에서 15건 중 정답 0)
+    # rule('sg-go-deser-3', 'DESER', 'medium', 'go', ['Unmarshal'], recv=r'^yaml$', kind='call', args=(0,), require_source=True, sg_src='go/lang/security/deserialization/unsafe-deserialization-interface.yaml#go-unsafe-deserialization-interface')
     # src: go/lang/security/decompression_bomb.yaml#potential-dos-via-decompression-bomb
     rule('sg-go-dos-1', 'DOS', 'medium', 'go', ['Copy', 'CopyBuffer'], recv=r'^io$', kind='call', args='all', require_source=True, sg_src='go/lang/security/decompression_bomb.yaml#potential-dos-via-decompression-bomb')
     # src: go/lang/security/filepath-clean-misuse.yaml#filepath-clean-misuse

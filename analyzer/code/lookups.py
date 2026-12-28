@@ -167,6 +167,8 @@ class Lookups:
             r = r[1:-1].split(" as ")[0].strip()
         r = r.rstrip("?!").replace("$", "")
         repo, file, g = fn["repo"], fn["file"], self.g
+        if fn["lang"] == "php" and (r == "GLOBALS" or r.startswith("GLOBALS[")):          # $GLOBALS["cfg"][$k]: 담아 둔 것 가운데 하나다. 무엇을 담았는지는 $GLOBALS 로 따라간다
+            return 1
         if len(r) < 400 and r[-1:] in ("}", "]", ")") and _filled(r):          # ({ a: "x" })[k]: 그 자리에 적은 표
             return 1 + _plain(r)
         for own in ("this.", "self.", "this->", "this?->", "self::", "static::", "@@", "@", "cls."):

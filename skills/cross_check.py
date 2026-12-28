@@ -18,26 +18,31 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 
 import review_pack as RP  # noqa: E402
+from app_questions import APP  # noqa: E402
 from analyzer.review import plain, sessions, settle  # noqa: E402
 
 WORDS = {"A": ("TP", "FP", "UNSURE"), "B": ("FINDING", "OK", "UNSURE")}          # 그 밖(기능 점검)은 MISSING · LIMITED · UNSURE
+# 기능 점검 자료는 결론을 적는 낱말이 다르다: 함께 쓰는 안내의 낱말을 그 자료의 것으로 바꾼다
+SAYS = (("`FP`(B 묶음은 `OK`)", "`LIMITED`"), ("`TP`(B 묶음은 `FINDING`)", "`MISSING`"), ("`FP`·`OK` 이고", "`N/A` 이고"))
+WHO = ("누가(로그인 안 한 사람 / 일반 회원 / 다른 조직 사람)", "누가(같은 기기의 다른 앱 / 링크를 보낸 사람 / 같은 와이파이의 사람 / 기기를 손에 넣은 사람 / 앱을 풀어 본 사람)")
 STEPS = {
     "second": """## 할 일 (번호 순서대로, `steps` 의 1~4 에 답을 적는다)
 1. 공격 하나: 누가, 무엇을 보내서, 무엇을 얻는가. 보낼 요청이나 값을 그대로 적는다.
 2. 그것을 막을 수 있는 줄 전부 (`파일:줄`).
 3. 2번의 줄마다 1번의 공격을 넣어 `걸림 / 안 걸림`. 메서드·경로·역할이 맞는가, 순서가 앞서는가, 조건이 거짓이면 지나가는가, 정말 멈추는가.
-4. 하나라도 실제로 멈추면 `{safe}` 와 그 줄. 전부 지나가면 `{vuln}`. 저장소에 없는 값이 정하면 `UNSURE` 와 확인할 것.""",
+4. 하나라도 실제로 멈추면 `{safe}` 와 그 줄. 전부 지나가면 `{vuln}`. 저장소에 없는 값이 정하면 `UNSURE` 와 확인할 것.{none}""",
     "settle": """## 할 일 (번호 순서대로, `steps` 의 1~4 에 답을 적는다)
 1. 두 의견이 갈린 지점 한 문장.
 2. 그 지점의 코드를 직접 읽고 사실을 적는다 (`파일:줄`).
 3. 막는다고 한 줄마다 공격을 넣어 `걸림 / 안 걸림`.
-4. 실제로 멈추는 줄이 있으면 `{safe}` 와 그 줄. 전부 지나가면 `{vuln}` 과 지나가는 요청이나 값. 저장소에 없는 값이 정하면 `UNSURE` 와 확인할 것.""",
+4. 실제로 멈추는 줄이 있으면 `{safe}` 와 그 줄. 전부 지나가면 `{vuln}` 과 지나가는 요청이나 값. 저장소에 없는 값이 정하면 `UNSURE` 와 확인할 것.{none}""",
     "doors": """## 할 일 (번호 순서대로, `steps` 의 1~4 에 답을 적는다)
 두 의견 모두 뚫린다고 했지만 **지나가는 주소가 다르다**. 위 `한쪽만 적은 주소` 를 하나씩 정한다.
 1. 주소마다 그 요청이 지나는 문의 줄을 바깥부터 대 본다: `메서드 주소 · 처음 맞는 줄(파일:줄) · 지나감/멈춤`.
@@ -152,13 +157,18 @@ class Pack:
         for old in [*d.glob("batch_[0-9][0-9].md"), *d.glob("answers_*.json")]:
             old.unlink()
         guide = (settle.SECOND if sub == "second" else settle.SETTLE) + ANSWER + plain.RULES
+        app = any(x.get("kind") in APP for x in self.refs.values())
+        for a, b in (SAYS if self.ix.get("kinds") else ()) + ((WHO,) if app else ()):
+            guide = guide.replace(a, b)
+        guide += plain.APP_RULES if app else ""
         out, cur, size, was = [], [], 0, None
         for i in ids:
             group, text = self.text[i]
             kind = group if group in self.head else ""
             vuln, safe, _u = words_of(self.refs[i])
+            none = " 공격할 것이 아예 없으면(앱에 없는 기능, 쓰이지 않는 코드) `N/A`." if safe == "LIMITED" else ""
             keys = self.refs[i].get("keys") or []
-            body = (text.split("\n## 할 일", 1)[0].rstrip() + ("\n\n" + extra(i) if extra(i) else "") + "\n\n" + STEPS[step(i) or sub].format(vuln=vuln, safe=safe)
+            body = (text.split("\n## 할 일", 1)[0].rstrip() + ("\n\n" + extra(i) if extra(i) else "") + "\n\n" + STEPS[step(i) or sub].format(vuln=vuln, safe=safe, none=none)
                     + ("\n판정할 후보 key: " + ", ".join(f"`{k}`" for k in keys) if keys else "") + "\n")
             n = body.count("\n")
             if cur and (size + n > batch_lines or kind != was):
@@ -169,7 +179,7 @@ class Pack:
         if cur:
             out.append((was, cur))
         for n, (kind, bodies) in enumerate(out, 1):
-            top = self.head.get(kind, "")
+            top = re.sub(r"\n답은 이 폴더의 `answers_[^#]*", "\n", self.head.get(kind, ""))          # 첫 검토의 답 쓰는 법은 뺀다 (여기의 것과 다르다)
             io.open(d / f"batch_{n:02d}.md", "w", encoding="utf-8", newline="\n").write(
                 guide + (f"\n---\n\n아래는 이 종류의 묶음을 볼 때 쓰는 자료다. 묻는 것은 참고만 하고, 답은 위에 적힌 방법으로 한다.\n\n{top}\n" if top else "") + "\n---\n\n" + "\n---\n\n".join(bodies))
         return len(out)

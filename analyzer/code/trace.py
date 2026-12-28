@@ -902,7 +902,8 @@ def _effective(fn: dict, a: dict, cat: str, line=None) -> tuple[list, list, list
         # COLS[입력]: 나오는 값은 입력이 아니라 표에 적힌 것이다. 표가 고정됐을 때만 키를 뺀다
         got = [(x, _looks().known(fn, x[0])) for x in p["of"]]          # [표, 키의 이름들, 키의 외부입력, 표의 이름들, 표의 외부입력]
         if any(k for _x, k in got):
-            left, left_src = (set(p["rest"][i]).union(*(x[i + 1] for x, k in got if not k), *(x[i + 3] for x, k in got if k < 2)) for i in (0, 1))
+            held = [x[0] + "[" for x, k in got if k]         # $GLOBALS["cfg"][$a]["x"][$b]: 바깥 표에 적힌 $a 는 안쪽 표의 키다
+            left, left_src = (set(p["rest"][i]).union(*(x[i + 1] for x, k in got if not k), *(x[i + 3] for x, k in got if k < 2 and not (k and x[0].startswith(tuple(held))))) for i in (0, 1))
             ids2, srcs2 = [i for i in ids if i in left], [s for s in srcs if s in left_src]
             if (ids2, srcs2) != (ids, srcs):
                 san = san + [{"name": "고정된 표에서 고름", "rule": "table", "text": next(x[0] for x, k in got if k), "idents": [i for i in ids if i not in left]}]

@@ -498,6 +498,7 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
   <button class="tab" data-v="review" title="검토 대상"><svg class="ic"><use href="#i-list"/></svg><span>검토 대상</span><span class="n" id="nReview"></span></button>
   <button class="tab" data-v="findings" data-group="findings explore" title="경로 그래프"><svg class="ic"><use href="#i-path"/></svg><span>경로 그래프</span><span class="n" id="nFind"></span></button>
   <button class="tab live-only" data-v="code" id="tab-code" title="소스"><svg class="ic"><use href="#i-code"/></svg><span>소스</span></button>
+  <button class="tab" data-v="apps" id="tab-apps" title="앱 점검표" style="display:none"><svg class="ic"><use href="#i-phone"/></svg><span>앱 점검표</span></button>
   <button class="tab" data-v="services" title="서비스 맵"><svg class="ic"><use href="#i-map"/></svg><span>서비스 맵</span></button>
   <button class="tab live-only" data-v="aiwork" title="AI 분석 기록"><svg class="ic"><use href="#i-find"/></svg><span>AI 분석 기록</span><span class="n" id="nAi"></span></button>
   <div class="navt">진단</div>
@@ -597,6 +598,12 @@ dialog::backdrop{background:rgba(10,14,24,.45)}
     </div>
     <div class="col center"><div class="evidence" id="rdetail"><div class="empty">왼쪽에서 후보를 선택하세요.<br><br>코드는 <b>놓치지 않도록 넓게</b> 후보를 모았습니다.<br>우선순위는 정렬용이고, 판정은 AI/사람이 근거를 따라가며 내립니다.</div></div></div>
     <div class="col"><div class="evidence" id="rside"><div class="empty">검증 기록과 AI 실행은 여기에 표시됩니다</div></div></div>
+  </section>
+
+  <!-- 앱 점검표 -->
+  <section class="view scroll-view" id="v-apps">
+    <div class="note small">푼 앱의 코드와 설정을 <a class="lnk" href="https://mas.owasp.org/MASWE/" target="_blank" rel="noreferrer">OWASP MASWE</a>(모바일 앱에서 생기는 약점 목록)의 항목마다 맞춰 보았습니다. <b>방어 있음</b>은 막는 코드가 보인다는 뜻입니다. 실제로 막는지는 앱을 실행해 보아야 압니다.</div>
+    <div id="apbody"></div>
   </section>
 
   <!-- 사각지대 -->
@@ -979,6 +986,7 @@ const S = STATIC && (() => {
       const det = c._d != null ? ((await part("cdetail_" + c._d)) || {})[k] || {} : {};
       return {...c, ...det, snippets:[], history:[], corrections:[]}; },
     blind: async () => D.blind || {},
+    apps: async () => D.apps || [],
   };
 })();
 function filterCands(cl, p){
@@ -1016,6 +1024,7 @@ const API = S || {
   candidates: p => jget("/api/candidates", p),
   candidate: k => jget("/api/candidates/" + k),
   blind: () => jget("/api/blind"),
+  apps: () => jget("/api/apps"),
 };
 
 /* ================================================================ 공통 UI */
@@ -1051,7 +1060,7 @@ function show(v, isBack){
   if (["review", "findings", "services"].includes(v)) refreshAIState();
   if ($("#chat").classList.contains("open")) setTimeout(renderChatCtx, 0);
   ({home:initHome, analyze:initAnalyze, runs:drawRuns, aiwork:drawAiWork, tools:initTools, findings:initFindings, services:initServices, entries:renderEntries, wrappers:renderWrappers, unresolved:renderUnresolved, coverage:renderCoverage,
-    review:initReview, blind:renderBlind, ai:initAI, explore:initExplore, code:initCode})[v]?.();
+    review:initReview, apps:renderApps, blind:renderBlind, ai:initAI, explore:initExplore, code:initCode})[v]?.();
   fitGraphs();
 }
 function fitGraphs(){ setTimeout(() => [cyF, cyS, cyX].forEach(c => c && c.resize()), 40); }
@@ -2035,7 +2044,7 @@ async function renderUnresolved(){
 }
 
 /* ================================================================ 검토 대상 */
-const TL = {ABUSE:"남용 (횟수 · 중복)", PAY:"결제·지갑", CONTRACT:"스마트 컨트랙트", LLM:"AI 챗봇·도구", GUARD:"지나갈 수 있는 확인", RACE:"경쟁 조건 / 트랜잭션", OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
+const TL = {ABUSE:"남용 (횟수 · 중복)", PAY:"결제·지갑", CONTRACT:"스마트 컨트랙트", LLM:"AI 챗봇·도구", GUARD:"지나갈 수 있는 확인", MOBILE:"모바일 앱", RACE:"경쟁 조건 / 트랜잭션", OTHER:"기타", INJECTION:"주입/위험 함수", TEMPLATE:"템플릿 출력", AUTHZ:"인증·인가", MASS_ASSIGN:"필드 추가 요청", CLIENT_STATE:"클라이언트 상태값", STATE_SKIP:"단계 우회", STATE_FLOW:"단계 흐름"};
 const RVL = {CONFIRMED:"취약 확인", LIKELY:"가능성 높음", NEEDS_DYNAMIC:"동적 확인 필요", FALSE_POSITIVE:"취약 아님", UNSURE:"판단 보류"};
 const EVK = {"auth:":"인증 근거", authz:"권한 검사", principal:"로그인 사용자", owner:"소유자 비교", sibling:"다른 진입점 비교", binding:"요청 바인딩", dto:"DTO", flow:"값 전달",
   "frontend-request":"프론트 요청", input:"입력", condition:"조건", "state-action":"상태 변경", "session-write":"세션 저장", "session-read":"세션 읽기", sink:"SINK", template:"템플릿", ai:"AI 근거"};
@@ -2158,7 +2167,7 @@ function factsHtml(c){
   return h;
 }
 /* 기록을 읽는 순서대로: 쉬운 요약 → 들어가는 길 → 보낼 요청 → 코드 위치 → 자세한 설명 */
-const AUTO_SUM = {"PAY": "돈을 내지 않거나 덜 내고 처리되게 하거나, 잔액이나 지갑의 주인을 속이는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CONTRACT": "아무나 컨트랙트의 돈이나 권한을 가져가거나 멈추게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "LLM": "AI 도구나 대화를 이용해 허용되지 않은 일을 시키거나 열쇠를 빼내는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "GUARD": "막는 확인이 있지만 보내는 값을 바꾸거나 빠뜨려 그냥 지나가는 것이 가능합니다.", "SQLI": "보내는 값에 데이터베이스 명령을 끼워 넣어 다른 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "NOSQLI": "보내는 값으로 데이터 조회 조건을 바꿔 허용되지 않은 데이터를 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CMDI": "보내는 값에 서버 명령을 끼워 넣어 서버에서 실행시키는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CODE": "보내는 값이 서버에서 프로그램 코드로 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SSRF": "서버가 공격자가 고른 주소로 대신 접속하게 만들어 내부 시스템에 닿는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "PATH": "파일 이름을 바꿔 허용되지 않은 파일을 읽거나 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XSS": "다른 사용자의 화면에서 공격자의 스크립트가 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "REDIRECT": "정상 주소처럼 보이는 링크로 사용자를 다른 사이트에 보내는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "IDOR": "번호만 바꿔 다른 사용자의 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "AUTHZ": "권한이 없는 사용자가 이 기능을 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "DESER": "조작한 데이터를 보내 서버가 원하지 않는 동작을 하게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XXE": "조작한 XML 을 보내 서버의 파일을 읽는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SEND": "문자나 메일을 제한 없이 계속 보내게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "GUESS": "비밀번호나 인증번호를 제한 없이 계속 넣어 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "ONCE": "한 번만 되어야 하는 처리를 여러 번 되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "STEP": "앞 단계를 거치지 않고 뒷 단계를 바로 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "TRUST": "요청에 적은 값만으로 다른 사용자인 것처럼 처리되는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "MASS_ASSIGN": "화면에 없는 값을 더 보내 권한이나 금액을 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다."};
+const AUTO_SUM = {"MOBILE": "앱을 풀어 보거나 기기를 손에 넣은 사람, 같은 기기의 다른 앱이 앱이 지키려던 값을 읽거나 확인을 건너뛰는 것이 가능합니다.", "PAY": "돈을 내지 않거나 덜 내고 처리되게 하거나, 잔액이나 지갑의 주인을 속이는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CONTRACT": "아무나 컨트랙트의 돈이나 권한을 가져가거나 멈추게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "LLM": "AI 도구나 대화를 이용해 허용되지 않은 일을 시키거나 열쇠를 빼내는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "GUARD": "막는 확인이 있지만 보내는 값을 바꾸거나 빠뜨려 그냥 지나가는 것이 가능합니다.", "SQLI": "보내는 값에 데이터베이스 명령을 끼워 넣어 다른 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "NOSQLI": "보내는 값으로 데이터 조회 조건을 바꿔 허용되지 않은 데이터를 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CMDI": "보내는 값에 서버 명령을 끼워 넣어 서버에서 실행시키는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "CODE": "보내는 값이 서버에서 프로그램 코드로 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SSRF": "서버가 공격자가 고른 주소로 대신 접속하게 만들어 내부 시스템에 닿는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "PATH": "파일 이름을 바꿔 허용되지 않은 파일을 읽거나 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XSS": "다른 사용자의 화면에서 공격자의 스크립트가 실행되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "REDIRECT": "정상 주소처럼 보이는 링크로 사용자를 다른 사이트에 보내는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "IDOR": "번호만 바꿔 다른 사용자의 데이터를 보거나 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "AUTHZ": "권한이 없는 사용자가 이 기능을 쓰는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "DESER": "조작한 데이터를 보내 서버가 원하지 않는 동작을 하게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "XXE": "조작한 XML 을 보내 서버의 파일을 읽는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "SEND": "문자나 메일을 제한 없이 계속 보내게 만드는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "GUESS": "비밀번호나 인증번호를 제한 없이 계속 넣어 보는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "ONCE": "한 번만 되어야 하는 처리를 여러 번 되게 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "STEP": "앞 단계를 거치지 않고 뒷 단계를 바로 하는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "TRUST": "요청에 적은 값만으로 다른 사용자인 것처럼 처리되는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다.", "MASS_ASSIGN": "화면에 없는 값을 더 보내 권한이나 금액을 바꾸는 것이 가능합니다. 막는 처리가 코드에서 보이지 않습니다."};
 const accSay = a => !a ? "" : a.text || [a.menu && (Array.isArray(a.menu) ? a.menu.join(" > ") : a.menu), a.url && `(${a.url})`, a.action].filter(Boolean).join(" ");
 function accessHtml(a, open){
   if (!a) return "";
@@ -2170,11 +2179,12 @@ function accessHtml(a, open){
   if ((a.where || []).length) h += `<details${open ? " open" : ""}><summary>어디서 확인했나</summary>` + a.where.map(w => `<div class="small">${esc(w.what)}</div>${locLine(w.repo, w.file, w.line)}`).join("") + `</details>`;
   return h + `</div>`;
 }
+const isCmd = raw => /^\s*adb\s/.test(raw || "");          // 앱: 요청 원문이 아니라 명령 한 줄로 재현한다
 function requestHtml(raw, notes, title){
   if (!raw) return "";
   const need = ["{{HOST}}", "{{SESSION}}", "{{TOKEN}}", "{{CSRF}}", "{{SNAPSHOT}}"].filter(x => raw.includes(x)), lab = {"{{HOST}}":"대상 주소", "{{SESSION}}":"세션 쿠키 값", "{{TOKEN}}":"로그인 토큰", "{{CSRF}}":"CSRF 토큰", "{{SNAPSHOT}}":"화면의 wire:snapshot 값"};
   const vals = reqVals(), done = need.reduce((t, k) => vals[k] ? t.split(k).join(reqPut(k, vals[k])) : t, raw);
-  return `<div class="reqbox"><div class="row"><b>${esc(title || "Burp 요청")}</b><button class="btn primary" style="margin-left:auto" data-reqcopy="${esc(raw)}">복사</button></div>
+  return `<div class="reqbox"><div class="row"><b>${esc(isCmd(raw) ? (title ? "AI 가 적은 재현 명령" : "재현 명령") : title || "Burp 요청")}</b><button class="btn primary" style="margin-left:auto" data-reqcopy="${esc(raw)}">복사</button></div>
     ${need.length ? `<div class="row rv">${need.map(k => `<label>${lab[k]}<input class="f" data-rv="${k}" value="${esc(vals[k] || "")}" placeholder="${k}" autocomplete="off"></label>`).join("")}</div>` : ""}
     <pre class="snip" data-raw="${esc(raw)}">${esc(done)}</pre>${(notes || []).map(n => `<div class="flag">${esc(n)}</div>`).join("")}</div>`;
 }
@@ -2182,13 +2192,13 @@ function requestHtml(raw, notes, title){
 const REQV = {}; const reqVals = () => REQV;
 /* wire:snapshot 은 그 자체가 JSON 이라 본문의 따옴표 안에 넣으려면 따옴표를 바꿔 적어야 한다 */
 const reqPut = (k, v) => k === "{{SNAPSHOT}}" && /^\s*\{\s*"/.test(v) ? JSON.stringify(v.trim()).slice(1, -1) : v;
-const reqFill = raw => { let t = Object.entries(REQV).reduce((t, [k, v]) => v ? t.split(k).join(reqPut(k, v)) : t, raw), i = t.indexOf("\n\n");   // 머리글만 CRLF 로. 본문은 그대로 둔다
+const reqFill = raw => { if (isCmd(raw)) return raw; let t = Object.entries(REQV).reduce((t, [k, v]) => v ? t.split(k).join(reqPut(k, v)) : t, raw), i = t.indexOf("\n\n");   // 머리글만 CRLF 로. 본문은 그대로 둔다
   if (i >= 0 && /\{\{\w+\}\}/.test(raw.slice(raw.indexOf("\n\n")))) { const n = new TextEncoder().encode(t.slice(i + 2)).length; t = t.slice(0, i).replace(/^Content-Length: \d+$/m, "Content-Length: " + n) + t.slice(i); i = t.indexOf("\n\n"); }   // 본문의 표시를 바꿨으면 길이도 맞춘다
   return i < 0 ? t.replace(/\r?\n/g, "\r\n") + "\r\n\r\n" : t.slice(0, i).replace(/\r?\n/g, "\r\n") + "\r\n\r\n" + t.slice(i + 2); };
 document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.rv; if (!k) return; REQV[k] = e.target.value.trim();
   document.querySelectorAll("pre[data-raw]").forEach(p => p.textContent = reqFill(p.dataset.raw).replace(/\r/g, ""));
   document.querySelectorAll(`[data-rv="${k}"]`).forEach(i => { if (i !== e.target) i.value = REQV[k]; }); });
-document.addEventListener("click", e => { const b = e.target.closest("[data-reqcopy]"); if (b) copyText(reqFill(b.dataset.reqcopy)).then(ok => copied(ok, "복사했습니다. Burp Repeater 에 붙여 넣으세요")); });
+document.addEventListener("click", e => { const b = e.target.closest("[data-reqcopy]"); if (b) copyText(reqFill(b.dataset.reqcopy)).then(ok => copied(ok, isCmd(b.dataset.reqcopy) ? "복사했습니다. 명령 창에 붙여 넣으세요" : "복사했습니다. Burp Repeater 에 붙여 넣으세요")); });
 function locsHtml(ls){
   ls = (ls || []).filter(x => x && x.file); if (!ls.length) return "";
   return `<p class="sec-title" style="margin-top:10px">코드 위치</p><div class="locs">` + ls.map(x => `<div>${x.repo ? locLine(x.repo, x.file, x.line) : `<span class="mono small">${esc(x.file)}${x.line ? ":" + x.line : ""}</span>`}${x.what || x.note ? `<div class="small">${esc(x.what || x.note)}</div>` : ""}</div>`).join("") + `</div>`;
@@ -2480,7 +2490,7 @@ async function openAiWork(id){
     (rows.slice(0, 400).map(i => `<div class="card" style="margin-bottom:10px"><div class="row"><span class="badge r-${i.verdict}" title="${RVD[i.verdict]}">${RVL[i.verdict]}</span>${i.cat ? `<span class="badge b-cat">${esc(i.cat)}</span>` : ""}<b>${esc(i.title || i.fn || i.id || "")}</b>${i.key ? `<button class="btn" style="margin-left:auto" data-aicand="${esc(i.key)}">검토 대상에서 보기</button>` : ""}</div>
       ${whyHtml(i, i.cat)}${talkHtml(i.consensus)}${accSay(i.access) ? `<p class="sec-title" style="margin-top:10px">들어가는 길</p>${accessHtml(i.access)}` : ""}
       <details style="margin-top:6px"${sumHtml(i, i.cat) ? "" : " open"}><summary>코드 위치</summary>${locsHtml([...(i.file && !(i.locations || []).some(l => l.line === i.line && i.file.endsWith(l.file)) ? [{...(i.at ? {repo:i.at[0], file:i.at[1]} : {file:i.file}), line:i.line, what:i.fn}] : []), ...(i.locations || [])]).replace(/<p class="sec-title".*?<\/p>/, "")}</details>
-      ${i.request ? `<details style="margin-top:6px"><summary>Burp 요청</summary>${requestHtml(i.request, i.request_note)}</details>` : ""}
+      ${i.request ? `<details style="margin-top:6px"><summary>${isCmd(i.request) ? "재현 명령" : "Burp 요청"}</summary>${requestHtml(i.request, i.request_note)}</details>` : ""}
       ${i.code ? `<details style="margin-top:6px"><summary>코드 보기</summary><pre class="snip">${i.code.map(([n, t]) => (n === i.line ? "▶" : " ") + String(n).padStart(5) + "  " + esc(t)).join("\n")}</pre></details>` : ""}</div>`).join("") || `<div class="empty">${x.items.length ? "이 판정의 항목이 없습니다" : "아직 답이 없습니다. AI 가 팩 폴더에 답을 쓰면 나타납니다."}</div>`) + (rows.length > 400 ? `<div class="small">앞의 400건만 보입니다</div>` : "");
 }
 $("#aiw").onclick = e => {
@@ -2537,6 +2547,36 @@ document.addEventListener("click", async e => {
     toast(`${name} 내려받기`);
   } catch(err) { toast("내보내기 실패: " + err.message, 4000); }
 });
+
+/* ================================================================ 앱 점검표 */
+const APS = {"문제":"b-low", "방어 없음":"b-medium", "확인":"b-medium", "직접 확인":"b-cat", "판단 불가":"b-cat", "방어 있음":"b-high", "양호":"b-high", "나온 것 없음":"b-cat"},
+  APT = {"문제":"취약해 보이는 코드나 설정을 찾았습니다", "방어 없음":"막는 코드를 찾지 못했습니다", "확인":"약한 신호만 있습니다", "직접 확인":"코드만으로는 정할 수 없습니다", "판단 불가":"보호 솔루션이나 글자 암호화 때문에, 또는 로직이 Flutter 처럼 읽지 못하는 파일에 있어 보이지 않습니다", "방어 있음":"막는 코드가 보입니다", "양호":"설정을 읽어 괜찮은 것을 보았습니다", "나온 것 없음":"규칙으로 보았고 걸린 것이 없습니다"},
+  APA = {MISSING:["문제 있음", "b-low"], LIMITED:["막고 있음", "b-high"], UNSURE:["확인 필요", "b-medium"], "N/A":["해당 없음", "b-cat"]};
+const apF = {at:0, state:"", ai:false, q:""};
+async function renderApps(){
+  let l; try { l = await API.apps(); } catch(e) { $("#apbody").innerHTML = `<div class="note warn">${esc(e.message)}</div>`; return; }
+  if (!l.length) { $("#apbody").innerHTML = `<div class="empty">푼 앱이 없는 분석입니다</div>`; return; }
+  const a = l[apF.at = Math.min(apF.at, l.length - 1)], n = {}, u = LIVE && lastRun ? `/runs/${encodeURIComponent(lastRun)}/APP_CHECKLIST.md` : ""; a.rows.forEach(r => n[r.state] = (n[r.state] || 0) + 1);
+  const told = a.rows.filter(r => r.ai).length;
+  $("#apbody").innerHTML = `<div class="phead" style="margin:12px 0 8px"><div><h2 style="font-size:16px">${esc(a.package || a.repo)}</h2><p>${a.platform === "ios" ? "iOS" : "Android"} · 항목 ${a.rows.length}개${told ? ` · AI 가 본 항목 ${told}개` : ""}</p></div>
+      <div class="r">${l.length > 1 ? `<select class="f" id="apsel">${l.map((x, i) => `<option value="${i}"${i === apF.at ? " selected" : ""}>${esc(x.package || x.repo)}</option>`).join("")}</select>` : ""}<input class="f" id="apq" style="width:180px" placeholder="항목 찾기" value="${esc(apF.q)}">
+      ${LIVE ? `<button class="btn" data-go="tools" data-tool="app_pack" title="정하지 못한 항목을 볼 코드와 함께 묶습니다">AI 에게 줄 자료</button>` : ""}${u ? `<a class="btn" href="${u}" download>내려받기</a>` : ""}</div></div>
+    <div class="seg" id="apst" style="flex-wrap:wrap;margin-bottom:10px"><button data-s=""${apF.state ? "" : ' class="on"'}>전체 <small>${a.rows.length}</small></button>${Object.keys(APS).filter(s => n[s]).map(s => `<button data-s="${s}" title="${APT[s]}"${apF.state === s ? ' class="on"' : ""}>${s} <small>${n[s]}</small></button>`).join("")}</div>
+    <div class="card" style="padding:0;overflow:auto"><table id="aptable"></table></div>`;
+  const draw = () => {
+    const q = apF.q.toLowerCase(), rows = a.rows.filter(r => (!apF.state || r.state === apF.state) && (!q || [r.no, r.group, r.title, r.why, r.todo, ...(r.places || []).map(p => p.file + " " + (p.title || ""))].join(" ").toLowerCase().includes(q)));
+    let g = "";
+    $("#aptable").innerHTML = `<tr><th style="width:96px">상태</th><th style="width:22%;min-width:150px">항목</th><th>근거</th><th style="width:20%">직접 볼 것</th></tr>` + (rows.map(r => {
+      const h = r.group !== g ? `<tr><td colspan="4" style="background:var(--panel2);font-weight:600">${esc(g = r.group)}</td></tr>` : "", at = (r.places || []).map(p => `<div class="small" style="margin-top:3px">${p.key ? `<a class="lnk" data-cand="${esc(p.key)}">${esc(p.title || short(p.file))}</a> ` : p.title ? esc(p.title) + " " : ""}<a class="lnk mono" data-open="${esc(JSON.stringify([a.repo, p.file, p.line || 1]))}">${esc(short(p.file))}:${p.line}</a></div>`);
+      const ai = r.ai ? `<div class="note small" style="margin:6px 0 0"><span class="badge ${(APA[r.ai.answer] || APA.UNSURE)[1]}">AI · ${(APA[r.ai.answer] || APA.UNSURE)[0]}</span>${r.ai.how ? ` <span class="small">${esc(r.ai.how)}</span>` : ""}<div style="margin-top:4px">${esc(r.ai.summary || r.ai.reason)}</div></div>` : "";
+      return h + `<tr><td><span class="badge ${APS[r.state] || "b-cat"}" title="${APT[r.state] || ""}">${esc(r.state)}</span></td><td>${esc(r.title)}<div class="small mono">MASWE-${esc(r.no)}</div></td><td style="overflow-wrap:anywhere">${esc(r.why || "")}${at.slice(0, 4).join("")}${at.length > 4 ? `<details><summary class="small">외 ${at.length - 4}곳</summary>${at.slice(4).join("")}</details>` : ""}${ai}</td><td class="small">${esc(r.todo || "")}</td></tr>`;
+    }).join("") || `<tr><td colspan="4" class="small">맞는 항목이 없습니다</td></tr>`);
+  };
+  draw();
+  $("#apst").onclick = e => { const b = e.target.closest("[data-s]"); if (!b) return; apF.state = b.dataset.s; document.querySelectorAll("#apst button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
+  $("#apq").oninput = e => { apF.q = e.target.value.trim(); draw(); };
+  if ($("#apsel")) $("#apsel").onchange = e => { apF.at = +e.target.value; apF.state = ""; renderApps(); };
+}
 
 /* ================================================================ 사각지대 */
 async function renderBlind(){
@@ -2684,6 +2724,7 @@ let lastStats = null;
 function setStats(s){
   lastStats = s && s.functions ? s : null;
   $("#nReview").textContent = lastStats && lastStats.candidates != null ? num(lastStats.candidates) : ""; $("#nFind").textContent = lastStats ? num(lastStats.findings) : "";
+  $("#tab-apps").style.display = lastStats && lastStats.apps ? "" : "none";
   const m = runMeta && runMeta.id === lastRun ? runMeta : null;
   $("#runname").textContent = !LIVE ? "정적 보고서" : lastRun ? (m && m.name || baseName(runDir(m)) || lastRun) : "불러온 분석 없음";
   $("#mode").textContent = !LIVE ? "" : lastRun && m ? when(m.created) : "";
@@ -2904,6 +2945,7 @@ if (LIVE) setInterval(() => { if (["runs", "home"].includes(curView) && !documen
 
 /* ================================================================ 도구 */
 const KINDS = [["guess", "인증값 확인"], ["send", "발송"], ["once", "한 번만 처리"], ["step", "이어지는 단계"], ["trust", "헤더 · 클라이언트 값 신뢰"]];
+const AKINDS = [["link", "밖에서 열리는 화면"], ["web", "웹뷰"], ["key", "암호 · 열쇠"], ["bio", "생체 인증 · 앱 잠금"], ["store", "저장 · 로그아웃"], ["net", "인증서 · 토큰"], ["act", "중요한 기능"], ["guard", "변조 대응"], ["check", "점검표의 남은 항목"]];
 const RUNF = {k:"run", t:"run", l:"분석 회차"}, REPOF = {k:"repo", t:"repo", l:"레포", h:"레포 하나를 고르면 훨씬 빠르고 자료도 짧아집니다."}, DIRF = {k:"folder", t:"folder", l:"다른 폴더에서 찾기 (선택)", h:"비워 두면 위에서 고른 레포를 봅니다."},
   WORKF = {k:"workers", t:"num", l:"동시 작업 수", c:"--workers", v:() => (toolInfo || {}).workers || 4}, ALIASF = {k:"aliases", t:"file", m:"yml", l:"서비스 별칭 파일", c:"--aliases", ph:"(선택) aliases.yml"},
   OUTF = {k:"out", t:"folder", l:"결과를 둘 폴더", c:"--out", ph:"(선택) 비워 두면 대시보드의 결과 폴더"};         // c = 명령줄에서 같은 일을 하는 옵션
@@ -2912,6 +2954,7 @@ const TOOLS = [
   {id:"trace", n:"위치 역추적", d:"그 줄까지 외부 입력이 오는지", go:"추적", f:[{k:"loc", t:"area", l:"위치", ph:"레포/경로/파일:줄번호  (한 줄에 하나)\n예: group/order/src/main/java/x/OrderDao.java:42"}, {k:"root", t:"folder", l:"다른 폴더에서 찾기 (선택)", c:"--root", h:"비워 두면 지금 열어 둔 분석에서 바로 찾습니다. 폴더를 고르면 그 폴더를 새로 읽어 찾고, 아래 옵션도 그때 쓰입니다."}, WORKF, ALIASF, OUTF], p:"적은 줄을 위험 지점으로 보고 외부 입력까지 거슬러 올라갑니다."},
   {g:"AI 에게 줄 자료", id:"review_pack", n:"검토 팩", d:"후보 판정 + 놓친 것 찾기", go:"만들기", f:[RUNF, REPOF, {k:"model", t:"sel", l:"읽을 모델", c:"--model", o:[["small", "작은 모델 (묶음을 짧게)"], ["large", "큰 모델 (묶음을 크게)"]]}, {k:"only", t:"sel", l:"담을 것", c:"--only", o:[["", "모두"], ["A", "분석기 후보 판정만"], ["B", "놓친 것 찾기만"]]}, {k:"max_a", t:"num", l:"후보 최대 수", c:"--max-a", v:300}, {k:"budget", t:"num", l:"놓친 것 찾기에 쓸 줄 수", c:"--budget", v:6000}, {k:"max_lines", t:"num", l:"함수 하나에서 보일 최대 줄 수", c:"--max-lines", v:110}, {k:"batch_lines", t:"num", l:"파일 하나에 담을 줄 수", c:"--batch-lines", ph:"비우면 모델에 맞춤"}, {k:"without", t:"cks", off:1, l:"빼고 만들 것", c:"--without", o:[["B0", "문 점검"], ["B1", "값을 끼워 넣는 위험 동작"], ["B2", "검증 함수"], ["B3", "입력 경로가 안 보여 뺀 자리"], ["GATES", "인증 안내"]]}, {k:"memory", t:"ck", l:"C/C++ 메모리 자리도 넣기", c:"--memory"}, {k:"wide", t:"ck", l:"근거가 약한 자리도 넣기", c:"--wide", h:"양이 많이 늘어납니다"}, OUTF], p:"AI 가 저장소 전체를 읽지 않도록 볼 함수만 잘라 지시와 함께 묶습니다. batch 파일 하나를 AI 하나에 주세요."},
   {id:"feature_pack", n:"남용 · 업무 흐름", d:"쿠폰 · 문자 발송 · 단계 건너뛰기", go:"만들기", f:[RUNF, REPOF, {k:"kinds", t:"cks", l:"종류", c:"--kinds", o:KINDS}, {k:"top", t:"num", l:"종류마다 담을 기능 수", c:"--top", v:15}, {k:"batch_lines", t:"num", l:"파일 하나에 담을 줄 수", c:"--batch-lines", v:700}, OUTF], p:"반복 요청, 앞 단계 건너뛰기, 헤더·거래번호 조작으로 뚫릴 수 있는 기능을 모아 AI 에게 묻는 자료입니다. 취약점 목록이 아닙니다."},
+  {id:"app_pack", n:"모바일 앱", d:"딥링크 · 열쇠 · 생체 인증 · 저장", go:"만들기", f:[RUNF, REPOF, {k:"kinds", t:"cks", l:"종류", c:"--kinds", o:AKINDS}, {k:"top", t:"num", l:"종류마다 담을 자리 수", c:"--top", v:6}, {k:"batch_lines", t:"num", l:"파일 하나에 담을 줄 수", c:"--batch-lines", v:700}, OUTF], p:"앱 파일을 푼 분석에서, 코드를 따라 읽어야 정해지는 것을 모아 AI 에게 묻는 자료입니다. 점검표에서 정하지 못한 항목도 함께 담고, AI 의 답은 앱 점검표에 채워집니다."},
   {id:"cross_check", n:"AI 답 맞춰 보기", d:"다시 묻고 갈린 것은 합의", go:"다음 단계", f:[{k:"pack", t:"folder", l:"팩 폴더", h:"검토 팩을 만든 폴더. AI 의 답(answers_*.json)이 들어 있어야 합니다."}, {k:"again", t:"sel", l:"다시 물을 것", c:"--again", o:[["p1", "취약 · 모름 · 중요한 기각"], ["all", "전부"], ["vuln", "취약 · 모름만"]]}, {k:"batch_lines", t:"num", l:"파일 하나에 담을 줄 수", c:"--batch-lines", v:700}, {k:"skip_missing", t:"ck", l:"답이 없는 묶음은 건너뛰기", c:"--skip-missing"}], p:"첫 답을 모르는 다른 AI 에게 한 번 더 묻고, 결론이 갈린 것만 합의로 정합니다. 단계마다 한 번씩 누르면 다음에 할 일을 알려 줍니다."},
   {id:"save_review", n:"AI 결과 넣기", d:"소스를 직접 읽은 AI 의 결과", go:"넣기", f:[{k:"file", t:"file", m:"json", l:"결과 파일 (JSON)"}, {k:"folder", t:"folder", l:"소스 폴더", c:"--src"}, {...RUNF, none:"(없음)", c:"--analysis"}, {k:"model", t:"text", l:"모델 이름", c:"--model", ph:"(선택)"}, {k:"name", t:"text", l:"제목", c:"--name", ph:"(선택)"}, {k:"summary", t:"text", l:"요약", c:"--summary", ph:"(선택) 한두 문장"}, {k:"session", t:"text", l:"이어서 더할 기록 id", c:"--session", ph:"(선택)"}], p:"검토 팩 없이 소스를 읽은 AI 의 결과를 'AI 분석 기록' 에 남깁니다. 팩으로 분석했으면 넣지 않아도 됩니다."},
   {id:"search", n:"점검 지식", d:"우회 방법과 확인 순서 찾기", go:"찾기", f:[{k:"by", t:"sel", l:"찾는 방법", o:[["", "단어"], ["cat", "분류 (예: SSRF)"], ["cwe", "CWE 번호 (예: 601)"], ["rule", "규칙 id"], ["id", "섹션 id (본문 보기)"]]}, {k:"q", t:"text", l:"찾을 말", ph:"예: IPv6 사설 대역"}, {k:"top", t:"num", l:"최대 개수", c:"--top", v:20}, {k:"show", t:"ck", l:"본문까지 모두 보기", c:"--show"}], p:""},
@@ -2962,7 +3005,7 @@ const toolDesc = j => { const p = j.params || {}; return j.kind === "diff" ? `${
 document.addEventListener("click", e => { const j = e.target.closest("[data-tj]"); if (j) openResult(j.dataset.tj); });
 async function runTool(t){
   const b = {tool:t.id}; t.f.forEach(f => { const el = $("#t_" + f.k); b[f.k] = f.t === "ck" ? el.checked : f.t === "cks" ? [...el.querySelectorAll("input:checked")].map(x => x.value) : el.value.trim(); });
-  if (t.id === "feature_pack" && !b.kinds.length) { toast("종류를 하나 이상 고르세요"); return; }
+  if (b.kinds && !b.kinds.length) { toast("종류를 하나 이상 고르세요"); return; }
   if (t.id === "search") return findSkill(b);
   if (t.id === "trace" && !b.root) return traceMany(b.loc);
   runJob("/api/tools/run", b);

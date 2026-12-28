@@ -62,6 +62,7 @@ def main():
         (d / "inventory.json").write_text('[{"repo": "shop"}]', encoding="utf-8")
         (d / "candidates.json").write_text("[]", encoding="utf-8")
         (d / "ai" / "features.json").write_text("{}", encoding="utf-8")
+        (d / "app_checklist.json").write_text("[]", encoding="utf-8")
     al, app, names, pem, rows = (td / x for x in ("aliases.yml", "a.ipa", "mapping.txt", "ca.pem", "rows.json"))
     import certifi
     for f in (al, app, names, rows):
@@ -129,13 +130,13 @@ def main():
     al.write_text("[]", encoding="utf-8")
     more = {
         "review_pack": {"model": "large", "only": "A", "max_a": 9, "budget": 900, "max_lines": 50, "batch_lines": 800, "without": ["B0", "GATES"], "memory": True, "wide": True},
-        "feature_pack": {"kinds": ["send"], "top": 3, "batch_lines": 900}, "find_sinks": {"cats": ["SQLI", "PATH"], "skip_known": True}, "find_validators": {}, "find_memory": {"min": 2},
+        "feature_pack": {"kinds": ["send"], "top": 3, "batch_lines": 900}, "app_pack": {"kinds": ["key"], "top": 3, "batch_lines": 900}, "find_sinks": {"cats": ["SQLI", "PATH"], "skip_known": True}, "find_validators": {}, "find_memory": {"min": 2},
         "cross_check": {"pack": str(src), "again": "all", "batch_lines": 900, "skip_missing": True},
         "save_review": {"file": str(rows), "folder": str(src), "model": "m", "name": "제목", "summary": "한 문장", "session": "s1"},
     }
     for kind, form in more.items():
         argv = WT.build(st, kind, {**full, **form})["argv"]
-        doc = (HOME / "skills" / f"{kind}.py").read_text(encoding="utf-8").split('"""')[1]
+        doc = (HOME / "skills" / ("feature_pack.py" if kind == "app_pack" else f"{kind}.py")).read_text(encoding="utf-8").split('"""')[1]
         usage = doc[doc.index("python skills/"):].split("\n\n")[0]
         opts = set(re.findall(r"--[a-z][a-z-]*", usage)) - AUTO
         assert opts <= set(argv), (kind, opts - set(argv))

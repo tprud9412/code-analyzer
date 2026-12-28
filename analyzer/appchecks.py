@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -241,6 +242,95 @@ def secret_inputs(dest: Path, strings: dict) -> list[dict]:
     return out
 
 
+# ----------------------------------------------------------------------------- 자바 · 스위프트가 아닌 것으로 만든 앱
+UNREAD = ("읽을 수 없음)", "디컴파일하지 않음)")            # 이렇게 끝나면 로직이 이 도구가 읽지 못하는 파일에 있다
+
+
+def frameworks(dest: Path) -> list[str]:
+    """푼 앱이 쓰는 틀. 로직이 든 파일을 읽지 못하는 것이면 그렇게 적는다"""
+    out = []
+    apks, ipas = [d for d in (dest, *sorted(p for p in dest.iterdir() if p.is_dir())) if (d / "resources").is_dir()], sorted((dest / "Payload").glob("*.app"))
+    for home, bundle, webs, said in [(d / "resources" / "assets", "index.android.bundle", ("www",), "assets/www") for d in apks] + [(a, "main.jsbundle", ("www", "public"), "www") for a in ipas]:
+        if (home / bundle).is_file():
+            with open(home / bundle, "rb") as f:
+                out.append("React Native" + (" (Hermes 바이트코드 — JS 로 읽을 수 없음)" if f.read(4) == b"\xc6\x1f\xbc\x03" else ""))
+        if any((home / w).exists() for w in webs):
+            out.append(f"Cordova/Capacitor ({said})")
+        if (home / "flutter_assets").exists():
+            out.append("Flutter (Dart 코드는 libapp.so 안 — 디컴파일하지 않음)")
+        if (home / "Frameworks" / "Flutter.framework").exists():
+            out.append("Flutter (Dart 코드는 App.framework 안 — 디컴파일하지 않음)")
+    if any(next((d / "resources").rglob("libmonodroid.so"), None) for d in apks):
+        out.append("Xamarin/.NET (assemblies 는 디컴파일하지 않음)")
+    return list(dict.fromkeys(out))
+
+
+# ----------------------------------------------------------------------------- 앱에 넣어 둔 개인 열쇠
+_KEY_FILES = (".p12", ".pfx", ".jks", ".bks", ".keystore", ".ks", ".pem", ".key", ".der", ".p8", ".pk8")
+_KEY_BAGS = (b"\x2a\x86\x48\x86\xf7\x0d\x01\x0c\x0a\x01\x01", b"\x2a\x86\x48\x86\xf7\x0d\x01\x0c\x0a\x01\x02")      # PKCS#12 안의 개인 열쇠
+_KEY_OIDS = (b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01", b"\x2a\x86\x48\xce\x3d\x02\x01")                              # RSA · 타원곡선
+
+
+def private_key(data: bytes) -> str:
+    """개인 열쇠가 든 파일이면 그 꼴의 이름. 서버를 확인하려고 넣은 인증서만 있으면 빈 글"""
+    if b"-----BEGIN " in data and b"PRIVATE KEY-----" in data:
+        return "PEM"
+    if data[:1] == b"\x30" and any(x in data for x in _KEY_BAGS):
+        return "PKCS#12"
+    if data[:1] == b"\x30" and b"\x02\x01\x00\x30" in data[:12] and any(x in data[:40] for x in _KEY_OIDS):
+        return "PKCS#8"
+    java = data[:4] in (b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce")
+    i = 12
+
+    def num(size: int = 4) -> int:
+        nonlocal i
+        i += size
+        if i > len(data):
+            raise ValueError
+        return int.from_bytes(data[i - size:i], "big")
+
+    def skip(size: int) -> None:                             # 길이가 앞에 적힌 토막
+        nonlocal i
+        n = num(size)
+        i += n
+    try:
+        if java:                                             # 1 개인 열쇠 · 2 인증서 · 3 비밀 열쇠
+            for _ in range(int.from_bytes(data[8:12], "big")):
+                if num() != 2:
+                    return "JKS"
+                skip(2), num(8), skip(2), skip(4)
+        elif data[:4] in (b"\0\0\0\1", b"\0\0\0\2") and int.from_bytes(data[4:8], "big") == 20:
+            i = 32                                           # BKS: 1 인증서 · 2 개인 열쇠 · 3 비밀 열쇠 · 4 잠근 열쇠
+            while (kind := num(1)):
+                if kind != 1:
+                    return "BKS"
+                skip(2), num(8)
+                for _ in range(num() + 1):
+                    skip(2), skip(4)
+    except ValueError:
+        pass
+    return ""
+
+
+def key_files(dest: Path) -> list[dict]:
+    """앱에 함께 넣은 파일 가운데 개인 열쇠가 든 것 → [{file, kind}]"""
+    out = []
+    for at, dirs, files in os.walk(dest):
+        here = Path(at)
+        res = here.name == "res" and here.parent.name == "resources"      # 화면 · 그림은 보지 않는다
+        dirs[:] = sorted(d for d in dirs if not ("resources" in dirs and d in ("sources", "vendor")) and (not res or d.startswith("raw")))
+        for n in sorted(files):
+            if n.lower().endswith(_KEY_FILES):
+                p = here / n
+                try:
+                    kind = private_key(p.read_bytes()) if p.stat().st_size < 2_000_000 else ""
+                except OSError:
+                    continue
+                if kind:
+                    out.append({"file": p.relative_to(dest).as_posix(), "kind": kind})
+    return out[:50]
+
+
 # ----------------------------------------------------------------------------- 서명
 def signing(apk: Path) -> dict:
     """apk 의 서명 방식 (v1 = META-INF, v2/v3 = 서명 블록). 읽지 못하면 {}"""
@@ -284,9 +374,22 @@ PROTECTIONS = (
     ("keystore", "안전한 키 보관 (AndroidKeyStore)", ("AndroidKeyStore", "EncryptedSharedPreferences")),
 )
 
+# 점검표(appreview.py)가 더 보는 것. 여기에는 제목이 없다
+MORE = (
+    ("lock", "", ("isDeviceSecure", "isKeyguardSecure", "setUnlockedDeviceRequired")),
+    ("a11y", "", ("getEnabledAccessibilityServiceList", "enabled_accessibility_services", "isAccessibilityDataSensitive")),
+    ("update", "", ("AppUpdateManager", "forceUpdate", "ForceUpdate", "FORCE_UPDATE", "강제 업데이트", "업데이트가 필요", "필수 업데이트")),
+    ("attest", "", ("setAttestationChallenge", "IntegrityManager", "requestIntegrityToken", "SafetyNet")),
+    ("antidebug", "", ("isDebuggerConnected", "TracerPid", "waitingForDebugger")),
+    ("hook", "", ("frida", "XposedBridge", "de.robv.android.xposed", "com.saurik.substrate")),
+    ("ids", "", ("getDeviceId(", "getImei(", "getSubscriberId(", "AdvertisingIdClient", "\"android_id\"", "getMacAddress(")),
+)
+
 
 def note_protections(rel: str, text: str, seen: dict) -> None:
-    for key, _t, toks in PROTECTIONS:
+    for key, _t, toks in (*PROTECTIONS, *MORE):
+        if key == "integrity" and rel.startswith("vendor/") and ("getPackageName(" not in text or "com.google.android.gms" in text):
+            continue                    # 글꼴 · 구글 서비스 라이브러리가 상대 앱의 서명을 보는 코드다. 자기 앱의 서명을 보는 것이 아니다
         if key not in seen:
             t = next((t for t in toks if t in text), None)
             if t:
@@ -304,7 +407,7 @@ def finish(man: dict, dest: Path, found: list[dict], seen: dict, strings: dict) 
     hidden = bool(man.get("string_encryption"))
     # 이름이 바뀌어 라이브러리로 갈라 둔 코드에도 탐지 코드가 들어갈 수 있다
     obf = dest / "vendor" / "java" / "_obf"
-    if len(seen) < len(PROTECTIONS) and obf.is_dir():
+    if any(k not in seen for k, *_ in PROTECTIONS) and obf.is_dir():
         for p in sorted(obf.rglob("*.java")):
             note_protections(p.relative_to(dest).as_posix(), p.read_text(encoding="utf-8", errors="replace"), seen)
     cached = [f for f in fields if not f["nosuggest"]]
@@ -326,7 +429,7 @@ def finish(man: dict, dest: Path, found: list[dict], seen: dict, strings: dict) 
                       "desc": "옛 서명 방식(v1)만 사용 — Android 5.0~8.0 에서 서명을 유지한 채 코드를 덧붙일 수 있음 (Janus, CVE-2017-13156)", "code": f"v1 only, minSdk {minsdk}"})
     man["static_checks"] = found
     man["secret_inputs"] = fields
-    man["protections"] = seen
+    man["protections"], man["guards_read"] = seen, len(MORE)          # 목록이 늘면 예전에 푼 앱은 점검표를 만들 때 다시 읽는다
     man["protections_hidden"] = hidden
 
 

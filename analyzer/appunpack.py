@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -20,8 +21,9 @@ import sys
 import urllib.request
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
-from . import appnames, dexcalc, dxshield, iosapp
+from . import appchecks, appnames, dexcalc, dxshield, iosapp
 
 TOOLS = Path.home() / ".code-analyzer" / "tools"
 JADX_RELEASE_API = "https://api.github.com/repos/skylot/jadx/releases/latest"
@@ -865,6 +867,33 @@ def show_texts(apk: Path, dest: Path, log=print) -> tuple[Path, dict]:
     return to, got
 
 
+_RESNUM = re.compile(rb"\b21[34]\d{7}\b")
+
+
+def name_resources(dest: Path) -> int:
+    """코드에 숫자로 남은 리소스 번호를 이름으로: setContentView(2131558428) → setContentView(R.layout.activity_login). 이름은 앱의 리소스 목록(public.xml)에 적혀 있다"""
+    try:
+        table = ET.parse(dest / "resources" / "res" / "values" / "public.xml").getroot()
+    except (OSError, ET.ParseError):
+        return 0
+    names = {str(int(p.get("id"), 16)).encode(): f"R.{p.get('type')}.{p.get('name').replace('.', '_')}".encode() for p in table.iter("public") if p.get("id", "").startswith("0x7f") and (p.get("name") or "").replace(".", "_").isidentifier()}
+    done = 0
+
+    def say(m):
+        nonlocal done
+        got = names.get(m.group())
+        done += got is not None
+        return got or m.group()
+
+    for p in (dest / "sources").rglob("*.java") if names else ():
+        raw = p.read_bytes()
+        if (b"213" in raw or b"214" in raw) and raw.count(b"static final int ") < 40:          # 번호를 적어 둔 표(R) 자체는 그대로 둔다
+            new = _RESNUM.sub(say, raw)
+            if new != raw:
+                p.write_bytes(new)
+    return done
+
+
 def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given: Path | None = None) -> dict:
     dest.mkdir(parents=True, exist_ok=True)
     original, given = apk, given or appnames.find(apk)
@@ -937,30 +966,21 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
         info["obf_library_files"] = moved
         info["library_files"] += moved
         info["java_files"] -= moved
+    if named := name_resources(dest):
+        info["named_resources"] = named
+        log(f"[app]   숫자로 남은 리소스 번호 {named:,}곳을 이름으로 바꿨습니다")
     info["packers"] = detect_packer(original)
     if shield:
         info["shield"] = shield
     if hid:
         info["hidden_texts"] = hid
     (dest / "_plain.apk").unlink(missing_ok=True)
-    from .appchecks import signing
-    info["signing"] = signing(original)
+    info["signing"] = appchecks.signing(original)
     info["hidden_dex"] = len(hidden)
     info["encrypted_dex"] = odd
     shutil.rmtree(dest / "_hidden", ignore_errors=True)
     split_locale_resources(dest)
-    hybrid = []
-    assets = dest / "resources" / "assets"
-    if (assets / "index.android.bundle").exists():
-        head = (assets / "index.android.bundle").read_bytes()[:8]
-        hybrid.append("React Native" + (" (Hermes 바이트코드 — JS 로 읽을 수 없음)" if head[:4] == b"\xc6\x1f\xbc\x03" else ""))
-    if (assets / "www").exists():
-        hybrid.append("Cordova/Capacitor (assets/www)")
-    if (assets / "flutter_assets").exists():
-        hybrid.append("Flutter (Dart 코드는 libapp.so 안 — 디컴파일하지 않음)")
-    if any((dest / "resources").rglob("libmonodroid.so")) if (dest / "resources").exists() else False:
-        hybrid.append("Xamarin/.NET (assemblies 는 디컴파일하지 않음)")
-    info["frameworks"] = hybrid
+    info["frameworks"] = appchecks.frameworks(dest)
     return info
 
 
@@ -1102,13 +1122,7 @@ def unpack_ipa(ipa: Path, dest: Path, workers: int = 4, log=print, names: Path |
             info["code"] = iosapp.restore(app, dest, exe_name, names or ipa, workers, log)
         except Exception as e:                                  # 코드를 되짚지 못해도 나머지는 본다
             info["code"] = {"why": f"{type(e).__name__}: {e}"}
-    if (app / "main.jsbundle").exists():
-        head = (app / "main.jsbundle").read_bytes()[:4]
-        info["frameworks"].append("React Native" + (" (Hermes 바이트코드 — JS 로 읽을 수 없음)" if head == b"\xc6\x1f\xbc\x03" else ""))
-    if (app / "www").exists() or (app / "public").exists():
-        info["frameworks"].append("Cordova/Capacitor (www)")
-    if (app / "Frameworks" / "Flutter.framework").exists():
-        info["frameworks"].append("Flutter (Dart 코드는 App.framework 안 — 디컴파일하지 않음)")
+    info["frameworks"] = appchecks.frameworks(dest)
     return info
 
 

@@ -1226,6 +1226,38 @@ def g_git(g: Group) -> None:
         p.wait("document.querySelector('#ctree')?.textContent.length > 5")
         return (400,)
 
+    def checklist():
+        go(p, "apps", "document.querySelectorAll('#aptable tr').length > 40")
+        p.sees("#apbody", "com.x.my", "iOS")
+        p.click("#apst [data-s='직접 확인']")
+        p.wait("(x => x.length > 3 && x.every(b => b.textContent === '직접 확인'))([...document.querySelectorAll('#aptable tr > td:first-child > .badge')])", why="고른 상태만 보이기")
+        p.click("#apst [data-s='']")
+        p.type("#apq", "0028")
+        p.wait("document.querySelectorAll('#aptable tr > td:first-child > .badge').length === 1")
+        p.sees("#aptable", "인증서를 고정한다")
+        p.type("#apq", "")
+        p.click("#themeBtn")
+        p.pump(0.2)
+        low = p.js(CONTRAST)
+        assert not low, f"어두운 화면에서 읽기 어려운 글자 {low[:5]}"
+        p.click("#themeBtn")
+        p.resize(760, 900)
+        p.pump(0.2)
+        over = p.js(OVERFLOW)
+        assert not over, f"화면 밖으로 넘친 것 {over[:5]}"
+        p.resize(1600, 1000)
+        p.click("#v-apps .btn", "AI 에게 줄 자료")
+        p.wait("document.querySelector('#v-tools.on') && document.querySelector('#toollist .on')?.dataset.tid === 'app_pack'")
+        p.wait("document.querySelector('#t_run').options.length > 0")
+        p.click("#tform button.big", "만들기")
+        p.wait("document.querySelector('#tres .res')", sec=40, why="앱 자료가 만들어지기")
+        p.click("#tres .fl button", "features_check_01.md")
+        p.sees("#pvb", "점검표의 남은 항목")
+        rep = next((d.out / "runs").glob("*/app_checklist.json")).parent / "report.html"          # 정적 보고서에도 같은 화면이 있다
+        q = g.br.page(rep.as_uri())
+        go(q, "apps", "document.querySelectorAll('#aptable tr').length > 40")
+        assert not q.count("#v-apps a[download]") and not q.errors, q.errors
+
     def unpack():
         go(p, "analyze")
         p.click("#akind [data-k=app]")
@@ -1243,7 +1275,7 @@ def g_git(g: Group) -> None:
         p.sees("#ascanres", "레포")
         assert "app_src" in p.value("#aroot")
 
-    g.steps([("첫 자료가 늦게 올 때", slow), ("GitLab 연결 확인", connect), ("받기만 → 이 폴더 분석하기", fetch_only), ("받는 중 멈추고 다시", stop), ("받아서 분석", fetch_analyze), ("토큰이 남지 않는다", no_token), ("앱 끌어다 놓고 분석", app), ("앱 풀기만", unpack)], must=0)
+    g.steps([("첫 자료가 늦게 올 때", slow), ("GitLab 연결 확인", connect), ("받기만 → 이 폴더 분석하기", fetch_only), ("받는 중 멈추고 다시", stop), ("받아서 분석", fetch_analyze), ("토큰이 남지 않는다", no_token), ("앱 끌어다 놓고 분석", app), ("앱 점검표", checklist), ("앱 풀기만", unpack)], must=0)
 
 
 # ================================================================ 도구

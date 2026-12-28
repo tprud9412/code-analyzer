@@ -262,6 +262,13 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     except Exception as e:  # noqa: BLE001
         print(f"[dast] 생성 실패: {e}")
     write_json(out_dir / "blindspots.json", blind)
+    try:
+        from .. import appreview
+        apps = appreview.write(g, cands, cands_low, out_dir)
+    except Exception as e:  # noqa: BLE001
+        apps = []
+        print(f"[app] 점검표 생성 실패: {e}")
+    stats["apps"] = len(apps)
     with open(out_dir / "candidates.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["priority", "score", "type", "category", "title", "repo", "file", "line", "function", "method", "path",
@@ -284,7 +291,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
             "explorer": {"nodes": ex_nodes, "edges": ex_edges},
             "entries": entries_list[:20000], "unresolved": g.unresolved[:3000], "wrappers": wrappers[:500],
             "coverage": getattr(g, "coverage", None),
-            "candidates": cands[:20000], "blind": {k: v for k, v in blind.items() if k != "unresolved_sample"}}
+            "candidates": cands[:20000], "blind": {k: v for k, v in blind.items() if k != "unresolved_sample"}, "apps": apps}
     if getattr(g, "coverage", None):
         from . import coverage as cov_mod
         cov_mod.write(g.coverage, out_dir)
@@ -348,7 +355,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     parts = _split_parts(data)
     single = os.environ.get("CA_REPORT_SINGLE", "0") == "1"
     token = hashlib.sha1(f"{out_dir.resolve()}|{time.time()}".encode()).hexdigest()[:16]
-    core = {k: data[k] for k in ("stats", "services", "coverage", "blind")}
+    core = {k: data[k] for k in ("stats", "services", "coverage", "blind", "apps")}
     core.update({"token": token, "split": not single, "part_dir": PART_DIR + "/"})
     pd = out_dir / PART_DIR
     if pd.exists():

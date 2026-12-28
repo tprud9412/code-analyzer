@@ -32,7 +32,7 @@ _SAY = {"===": "==", "!==": "!=", "<>": "!=", "is": "==", "is not": "!=", "eq": 
 _CMP = frozenset(("==", "===", "!=", "!==", "<", ">", "<=", ">=", "<=>", "<>", "in", "not in", "is", "is not"))
 # 견주는 부르기 → 무엇으로 읽는가. "" 은 크기 비교인지 같은지 모른다
 _CMP_CALL = {**dict.fromkeys(("equals", "equalsignorecase", "isequal", "isequalto", "equal", "eql?", "hash_equals", "compare_digest", "secure_compare", "timingsafeequal", "constanttimecompare", "fixedtimeequals", "strcmp", "strcasecmp", "assertequals", "same", "eq", "issame",
-                              "isequalbycomparingto", "contentequals"), "=="),
+                              "isequalbycomparingto", "contentequals", "areequal"), "=="),
              **dict.fromkeys(("ne", "neq", "notequal", "notequals", "assertnotequals"), "!="), **dict.fromkeys(("compareto", "compare", "cmp", "bccomp", "comparedto", "bigcmp"), ""),          # 0 과 견주는 자리는 _binary 가 a < b 로 푼다
              **dict.fromkeys(("lt", "islessthan", "lessthan", "less", "isbefore"), "<"), **dict.fromkeys(("gt", "isgreaterthan", "greaterthan", "greater", "isafter"), ">"),
              **dict.fromkeys(("lte", "islessthanorequalto", "lessthanorequal", "lessorequal"), "<="), **dict.fromkeys(("gte", "isgreaterthanorequalto", "greaterthanorequal", "greaterorequal", "covers", "isgreaterorequal"), ">=")}
@@ -195,6 +195,8 @@ class Body:
         self.calls.append(c)
         self.by[n.id] = c
         low = name.lower()
+        if low.endswith("$default"):                         # 되짚은 코틀린의 기본 인자: equals$default(a, b, false, 2, null)
+            low, nodes = low[:-8], nodes[:-2]
         if low in _CMP_CALL and recv != "new":
             if recv and len(nodes) == 1:
                 self.cmps.append(Cmp(recv, _CMP_CALL[low], c.args[0], c.line, n))

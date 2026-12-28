@@ -32,7 +32,8 @@ skills/
                        서버 여는 자리, 옵션 뒤에 값을 넣는 인자 목록, XML 파서 설정 …) — find_sinks 가 불러 쓴다
   save_review.py       AI 가 소스를 직접 읽고 분석한 결과를 대시보드 'AI 분석 기록' 에 남긴다 (팩으로 분석하면 자동)
   review_pack.py       볼 함수만 잘라 묶은 검토 팩 (batch_NN.md + 00_GUIDE.md) — AI 에게 저장소 대신 이것을 준다
-  feature_pack.py      인증값 확인·발송·한 번만 처리·이어지는 단계·헤더 신뢰를 종류별로 모아 묻는 자료 (features_<종류>_NN.md)
+  feature_pack.py      인증값 확인·발송·한 번만 처리·이어지는 단계·헤더 신뢰를 종류별로 모아 묻는 자료 (features_<종류>_NN.md). `--kinds app` 이면 모바일 앱의 갈래
+  app_questions.py     모바일 앱의 갈래마다 묻는 지시문 (링크·웹뷰·열쇠·생체 인증·저장·통신·중요한 기능·변조 대응·점검표) — feature_pack 이 싣는다
   cross_check.py       받은 답을 맞춰 본다: 첫 답을 숨기고 다시 묻고, 갈린 것만 두 의견과 확인된 근거 줄을 붙여 합의로 정한다 (final.json)
   REVIEW.md            AI 에게 그대로 주는 두 지시문 (놓친 부분 점검 · 후보 오탐 걸러내기)
 ```
@@ -84,6 +85,7 @@ python skills/find_sinks.py <소스 폴더> --candidates output/<run>/candidates
 python skills/review_pack.py <소스 폴더> --analysis output/<run> --out <팩 폴더>     # 검토 팩 (AI 한 번에 batch 하나)
 python skills/cross_check.py <팩 폴더>             # 답을 다 받은 뒤: 다시 묻기 → 합의 → final.json (끝날 때까지 같은 명령)
 python skills/feature_pack.py <소스 폴더> --analysis output/<run> --out <자료 폴더> [--top 15] [--kinds step,trust]   # 남용·업무 흐름 검토 자료 (AI 하나에 features_<종류>_NN.md 하나)
+python skills/feature_pack.py <푼 앱 폴더> --analysis output/<run> --out <자료 폴더> --kinds app      # 모바일 앱 검토 자료 (갈래 하나만: --kinds bio)
 ```
 
 검토 순서: (1) `ca` 후보를 본다 → 후보의 `cat`/`rule` 로 섹션을 찾아 `오탐 구분` 과 `볼 것` 으로 판정.

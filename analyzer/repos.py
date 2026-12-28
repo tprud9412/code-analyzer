@@ -53,9 +53,16 @@ def _builds_here(p: Path, names: set[str]) -> bool:
     return False
 
 
-def _is_repo(names: set[str]) -> str:
+def unpacked(p: Path, names: set[str]) -> bool:
+    """다른 도구(jadx · 압축 풀기)로 푼 앱 폴더: 안의 sources 와 resources 를 레포 둘로 나누지 않는다"""
+    return {"sources", "resources"} <= names and (p / "resources" / "AndroidManifest.xml").is_file() or "Payload" in names and any((p / "Payload").glob("*.app"))
+
+
+def _is_repo(p: Path, names: set[str]) -> str:
     if ".git" in names:
         return "git"
+    if unpacked(p, names):
+        return "marker"
     if names & MARKERS:
         return "marker"
     if any(n.endswith((".csproj", ".sln", ".fsproj", ".vbproj")) for n in names):     # .NET 프로젝트
@@ -75,7 +82,7 @@ def find_repos(root: Path, with_kind: bool = False):
         if "analyzer.db" in names and p != root:            # 우리가 만든 결과 폴더
             dirnames[:] = []
             continue
-        kind = _is_repo(names)
+        kind = _is_repo(p, names)
         if kind == "git" or kind and p != root:
             out[p] = kind
             dirnames[:] = []

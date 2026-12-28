@@ -147,6 +147,7 @@ sh run.sh ~/work/repos        # 시작하면서 바로 분석
 | **검토 대상** | 코드가 뽑은 후보 전체 + AI 가 추가로 찾은 후보. P1~P3 로 나눠 보기, AI 검증·재검증·추가 후보 찾기, CSV·JSON·SARIF 내보내기, 직접 판정 |
 | 경로 그래프 | `외부 → 라우트 → 진입점 → … → SINK` 체인 + 그래프 + 근거 코드 |
 | 소스 | 폴더 전체를 편집기처럼 보기, 정의·사용처, "이 줄 역추적" |
+| **앱 점검표** | 모바일 앱을 분석했을 때만 나온다. 점검 항목마다 상태 · 근거 · 직접 볼 것 (아래 2-1) |
 | 서비스 맵 | 레포 간 라우팅 / HTTP / 메시지 연결, 시스템 묶음, AI 구조 분석과 연결 보정 |
 | 진단 | 진입점·인증 / 사각지대 / 해석률 / 미해결 호출 / 룰 후보 |
 | **도구** | 아래 표 |
@@ -166,7 +167,7 @@ sh run.sh ~/work/repos        # 시작하면서 바로 분석
 | `trace` | 도구 → 위치 역추적, 소스 → 이 줄 역추적 |
 | `inventory` · `gateway` | 도구 → 레포 목록 · 라우트 목록 |
 | `serve` | 설정 → 대시보드 켜기 (다음에 켤 때부터) |
-| `skills/review_pack.py` · `feature_pack.py` · `search.py` | 도구 → 검토 팩 · 남용·업무 흐름 · 점검 지식 |
+| `skills/review_pack.py` · `feature_pack.py` · `search.py` | 도구 → 검토 팩 · 남용·업무 흐름 · 모바일 앱(`--kinds app`) · 점검 지식 |
 | `skills/cross_check.py` · `save_review.py` | 도구 → AI 답 맞춰 보기 · AI 결과 넣기 |
 | `skills/find_sinks.py` · `find_validators.py` · `find_memory.py` | 도구 → 위험 동작 자리 · 검증 함수 · C/C++ 메모리 자리 |
 
@@ -210,6 +211,40 @@ python cli.py app 앱.ipa --names 앱.app.dSYM.zip  # iOS 는 dSYM 이 대응표
 | iOS | 압축 풀기, 바이너리 plist → XML, 코드 서명에서 entitlements 추출, Info.plist(ATS·URL 스킴·유니버설 링크) 점검, Mach-O 보호 기법, 실행 파일의 문자열·셀렉터에서 입력 처리 메서드·위험 함수·평문 주소·내장 키 추출, 내장 웹 번들 분석. **기계어(arm64)를 Swift 꼴의 코드로 되짚어** 클래스마다 한 파일로 적고(`sources/`), 그 코드를 Swift 규칙으로 분석한다. 공개 라이브러리는 `vendor/ios/` 로 빼 둔다 | 되짚은 코드는 원본 소스가 아니다: 지역 변수 이름은 새로 짓고, 배포용 빌드에서 지워진 Swift 함수 이름은 `sub_주소` 로 적는다(Objective-C 이름은 남는다. dSYM 이 있으면 모두 되찾는다). **App Store 에서 받은 앱은 암호화돼 있어 읽지 못한다** — 푸는 열쇠가 기기 안에 있으므로 앱을 만든 쪽이 빌드한 ipa 가 필요하다 |
 
 명령줄로 돌린 작업(`app` · `analyze` · `all`)도 대시보드 **지난 분석** 에 나온다. `--out` 이 대시보드와 달라도 된다. 진행 중·실패·중단도 표시하고, 화면 출력은 `로그` 링크로 본다.
+
+**앱에서 찾는 것** — 앱 코드에만 보는 규칙이다. 앱에 함께 든 외부 라이브러리의 코드는 뺀다.
+
+| 갈래 | 찾는 문제 |
+|---|---|
+| 암호 열쇠 | 앱에 적힌 열쇠, 기기 번호처럼 누구나 아는 값으로 만든 열쇠, 암호화하지 않고 저장한 열쇠, 매번 같은 IV, 짧은 열쇠, 비밀번호로 열쇠를 만드는 약한 방법, 예측되는 난수, 앱에 함께 넣은 개인 열쇠 파일(`.p12` · `.jks` · `.bks` · `.pem`) |
+| 생체 인증 · 앱 잠금 | 성공 신호만 믿고 넘어가는 지문 · 얼굴 인증, 인증하지 않아도 쓸 수 있는 열쇠, 약한 생체 인증 허용, 비밀번호나 코드가 맞는지 앱 혼자 정하는 것 |
+| 저장 · 유출 | 토큰 · 비밀번호 · 카드 번호를 설정 파일이나 데이터베이스(SQLite · Room · Realm · CoreData · Couchbase Lite)에 그대로 저장, 다른 앱이 읽는 곳에 저장, 느슨한 키체인 · 파일 보호, 로그 · 오류 수집 도구 · 알림 · 클립보드 · 문자 · 주소로 나가는 비밀값 |
+| 딥링크 · 다른 앱 | 링크나 다른 앱이 보낸 값으로 여는 화면 · 주소 · 파일, 보호 없이 공개한 화면 · 서비스 · 리시버 · 프로바이더, 서비스가 다른 앱에 내주는 메서드(AIDL · Messenger), 건네받은 파일의 이름을 그대로 쓰는 저장 |
+| 웹뷰 | 어느 페이지든 부를 수 있는 앱 기능, 묻지 않고 내주는 권한, 파일 접근, 안전 브라우징 끄기 |
+| 통신 | 서버의 인증서나 이름을 확인하지 않는 코드 |
+| 배포판에 남은 것 | 개발 · 검증 서버 주소, 디버그 · 백업 설정 |
+
+**앱 점검표** — [OWASP MASWE](https://mas.owasp.org/MASWE/)(모바일 앱에서 생기는 약점 목록, 78가지)의 항목마다 상태를 적는다. 대시보드 메뉴 **앱 점검표**와 정적 리포트에 나오고, 결과 폴더의 `APP_CHECKLIST.md` · `app_checklist.json` 도 같은 내용이다.
+jadx 같은 다른 도구로 이미 푼 폴더(`sources/` 와 `resources/AndroidManifest.xml`, 또는 `Payload/*.app`)를 `analyze` 로 분석해도 나온다.
+
+| 상태 | 뜻 |
+|---|---|
+| 문제 | 코드에서 문제를 찾았다. 근거를 누르면 그 후보와 소스로 간다 |
+| 방어 없음 | 있어야 할 방어(화면 캡처 막기 · 인증서 고정 · 루팅 확인 …)가 앱 코드에 보이지 않는다 |
+| 확인 | 약한 신호만 있거나, 방어가 외부 라이브러리에만 있다 |
+| 직접 확인 | 코드 모양만으로 정할 수 없다. 무엇을 볼지 적혀 있다 |
+| 판단 불가 | 보호 솔루션 때문에, 또는 앱의 로직이 Flutter · Hermes · .NET 파일에 있어 코드를 읽지 못했다 |
+| 방어 있음 | 막는 코드가 보인다. 정말 막는지는 앱을 실행해 보아야 안다 |
+| 양호 | 지켜야 할 설정이 지켜져 있다 |
+| 나온 것 없음 | 찾지 못했다. 문제가 없다는 증명은 아니다 |
+
+**AI 로 마저 보기** — 규칙으로 정할 수 없는 것(이 링크로 송금 화면까지 가는지, 지문을 건너뛸 수 있는지 …)은 볼 코드를 갈래별로 묶어 AI 에게 묻는다.
+
+- Claude Code: `/ca-mobile 앱.apk` 한 번으로 풀기 → 분석 → 묶기 → 따로 검토 → 다시 검토 → 갈린 것 합의까지 한다(`.claude/skills/ca-mobile/`).
+- 다른 AI 도구: 대시보드 **도구 → 모바일 앱** 이나 `python skills/feature_pack.py <푼 소스> --analysis <결과> --out <폴더> --kinds app` 으로 자료를 만들고, 파일 하나를 AI 하나에 준다. 답을 받은 뒤는 `skills/REVIEW.md`.
+- 정하지 못했던 항목의 답은 점검표의 그 줄에, 나머지는 검토 대상과 **AI 분석 기록** 에 나타난다.
+
+앱을 실행해야 아는 것(탐지를 정말 막는지, 서버가 다시 확인하는지)은 여기서 정하지 않고 `직접 확인` 으로 남긴다.
 
 **소스 메뉴** — 분석한 폴더 전체를 편집기처럼 본다(디컴파일한 앱도 같다). 분석에서 뺀 라이브러리·리소스·설정 파일까지 나온다.
 
@@ -473,7 +508,7 @@ AI 가 "리플렉션/DI 로 호출되는데 엣지가 없음", "엉뚱한 클래
 
 같은 내용은 `output/analyzer.db` 에도 있다 (아래 "저장소").
 
-Claude Code 에서는 `/ca-review <소스 폴더>` 한 번으로 분석 → 검토 팩 → 묶음마다 독립 검토 → 두 번째 검토 → 갈린 것 합의까지 한다(`.claude/skills/ca-review/`).
+Claude Code 에서는 `/ca-review <소스 폴더>` 한 번으로 분석 → 검토 팩 → 묶음마다 독립 검토 → 두 번째 검토 → 갈린 것 합의까지 한다(`.claude/skills/ca-review/`). 모바일 앱은 `/ca-mobile <앱 파일>`.
 다른 AI 도구를 쓰면 `skills/review_pack.py` 로 팩을 만들고 답을 받은 뒤 `python skills/cross_check.py <팩>` 을 끝날 때까지 다시 부른다(`skills/REVIEW.md`).
 
 스킬(`skills/`)로 한 AI 분석은 대시보드 밖에서 해도 **AI 분석 기록** 화면에 저절로 나타난다: 검토 팩 폴더에 AI 가 쓴 `answers_*.json`(합의까지 했으면 `final.json`)을 대시보드가 읽고,
@@ -616,7 +651,8 @@ tree-sitter 로 구문 트리를 만들고, 그 위의 해석은 직접 구현�
 - **보안 설정**: CSRF 끄기, CORS `*`, TLS 검증 끄기, 약한 해시/암호/난수, 쿠키 Secure/HttpOnly, 하드코딩 비밀, JWT 검증 누락·alg none, 디버그 모드, 신뢰 경계(세션에 외부 값)
 - **모바일 / 기타 언어**: Kotlin(Spring Kotlin, Android), Swift(iOS, Vapor).
   Android Intent/딥링크·iOS URL 스킴/유니버설 링크/WebView 메시지 핸들러를 외부 입력 진입점으로 보고,
-  WebView(loadUrl/loadHTMLString/evaluateJavaScript/addJavascriptInterface), SQLite(rawQuery/sqlite3_exec), 파일, URLSession, NSKeyedUnarchiver, Keychain/UserDefaults 비밀 저장 등을 점검
+  WebView(loadUrl/loadHTMLString/evaluateJavaScript/addJavascriptInterface), SQLite(rawQuery/sqlite3_exec), 파일, URLSession, NSKeyedUnarchiver, Keychain/UserDefaults 비밀 저장 등을 점검.
+  앱 코드에는 암호 열쇠 · 생체 인증 · 앱 잠금 · 저장 · 웹뷰 · 인증서 · 파일 공유 규칙 29가지를 더 본다 (2-1 의 표)
 - **빌드·설정 파일**: Makefile(원격 스크립트 실행, `$(shell)` 변수 주입), Gradle(.kts)(평문 저장소, TLS 끄기, 릴리스 디버그), AndroidManifest(exported, cleartext, backup, 딥링크),
   Info.plist(ATS 해제, URL 스킴), 하드코딩 비밀값
 - **OpenAPI/Swagger**: 스펙 파일을 자동 수집해 코드 진입점과 비교 (스펙에만 있는 API = 사각지대, 코드에만 있는 API = 문서 없는 API). AI 분석 범위 참고로도 사용

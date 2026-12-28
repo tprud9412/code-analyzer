@@ -11,12 +11,15 @@
 """
 from __future__ import annotations
 
+import copy
+import functools
 import json
+import os
 import plistlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from . import appchecks
+from . import appchecks, repos
 
 A = "{http://schemas.android.com/apk/res/android}"
 APPNS = "{http://schemas.android.com/apk/res-auto}"
@@ -1023,10 +1026,11 @@ def ios_findings(s: dict) -> list[dict]:
 
 
 def findings(s: dict) -> list[dict]:
+    keys = [_f(k["file"], 1, "app-key-file", f"앱 안에 개인 열쇠 파일이 들어 있다 ({k['kind']}) — 앱을 풀면 누구나 꺼내고, 여는 비밀번호도 앱 안에 있다", k["file"].rsplit("/", 1)[-1]) for k in s.get("key_files") or []]
     if s.get("platform") == "android":
-        return android_findings(s)
+        return android_findings(s) + keys
     if s.get("platform") == "ios":
-        return ios_findings(s)
+        return ios_findings(s) + keys
     return []
 
 
@@ -1127,9 +1131,8 @@ def to_markdown(s: dict, unpack: dict | None = None) -> str:
     return "\n".join(L) + "\n"
 
 
-def build(dest: Path, unpack: dict | None = None) -> dict:
-    """푼 앱 폴더에서 표면 목록을 만들어 APP_SURFACE.json / .md 로 쓴다. → 목록 (없으면 {})"""
-    dest = Path(dest)
+def make(dest: Path, unpack: dict | None = None) -> dict:
+    """푼 앱 폴더에서 표면 목록을 만든다 (없으면 {})"""
     parts = []
     if (dest / "resources" / "AndroidManifest.xml").exists():
         parts.append(android_surface(dest, (unpack or {}).get("signing")))
@@ -1150,23 +1153,46 @@ def build(dest: Path, unpack: dict | None = None) -> dict:
                     if s.get("network"):
                         s["network"]["file"] = pre + s["network"]["file"]
                     parts.append(s)
-    parts = [p for p in parts if p]
-    if not parts:
+    s = next((p for p in parts if p), {})
+    if s:
+        s["key_files"], s["frameworks"] = appchecks.key_files(dest), appchecks.frameworks(dest)
+    return s
+
+
+def build(dest: Path, unpack: dict | None = None) -> dict:
+    """표면 목록을 만들어 APP_SURFACE.json / .md 로 쓴다"""
+    dest = Path(dest)
+    s = make(dest, unpack)
+    if not s:
         return {}
-    s = parts[0]
     (dest / "APP_SURFACE.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
     (dest / "APP_SURFACE.md").write_text(to_markdown(s, unpack), encoding="utf-8")
     return s
 
 
+@functools.lru_cache(maxsize=8)
+def _made(repo_dir: str) -> dict:
+    d = Path(repo_dir)
+    try:
+        if d.is_dir() and repos.unpacked(d, set(os.listdir(d))):
+            return make(d)
+    except Exception as e:                              # 처음 보는 꼴의 폴더 때문에 분석이 멈추지 않게
+        print(f"[app] {d.name}: 앱 설정을 읽지 못함 ({type(e).__name__}: {str(e)[:120]})")
+    return {}
+
+
 def load(repo_dir: Path) -> dict:
+    """푼 앱의 표면 목록. 다른 도구(jadx)로 풀어 목록 파일이 없는 폴더는 여기서 읽는다 (그 폴더에는 쓰지 않는다)"""
     p = Path(repo_dir) / "APP_SURFACE.json"
     if not p.exists():
-        return {}
+        return copy.deepcopy(_made(str(repo_dir)))
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        s = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if s and "key_files" not in s:                      # 이 점검이 생기기 전에 푼 앱
+        s["key_files"], s["frameworks"] = appchecks.key_files(Path(repo_dir)), appchecks.frameworks(Path(repo_dir))
+    return s
 
 
 def summary_lines(s: dict) -> list[str]:

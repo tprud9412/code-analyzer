@@ -29,7 +29,7 @@ FAMILY = {
     "injection": {"SQLI", "NOSQLI", "CMDI", "PATH", "SSRF", "XSS", "SSTI", "XXE", "DESER", "CODE", "LDAP", "XPATH", "PROTO",
                   "REDIRECT", "HEADER", "JNDI", "REFLECT", "INJECTION", "TEMPLATE"},
     "authz": {"AUTHZ", "IDOR", "MASS_ASSIGN", "AUTH", "CLIENT_STATE", "BOLA", "BFLA", "GUARD"},
-    "config": {"CONFIG", "CRYPTO", "JWT", "COOKIE", "CORS", "CSRF", "SECRET"},
+    "config": {"CONFIG", "CRYPTO", "JWT", "COOKIE", "CORS", "CSRF", "SECRET", "MOBILE"},
     "logic": {"STATE", "STATE_SKIP", "STATE_FLOW", "RACE", "ABUSE", "DOS", "LOGIC", "BUSINESS", "PAY", "CONTRACT", "LLM"},
 }
 SPECIALIST_LABEL = {"injection": "인젝션", "authz": "인증·인가", "config": "설정·암호", "logic": "로직·동시성·DoS"}
@@ -161,6 +161,8 @@ CHECKLIST = {
             "대화·문서 기록을 남의 번호로 볼 수 있는가", "열쇠(API key)가 브라우저나 로그로 나가는가"],
     "GUARD": ["확인이 보는 값을 보내는 쪽이 정하는가 (Host · X-Forwarded-For · 세션 번호)", "값을 알아내지 못하거나 설정이 비었을 때 막는가 지나가는가", "그 확인이 꺼진 채로 시작하는가 (기본값)",
               "허용 목록에 다른 명령을 돌릴 수 있는 프로그램이 있는가", "정지 · 삭제된 계정의 토큰이 계속 통하는가", "이 확인 뒤에 다른 확인이 또 있는가"],
+    "MOBILE": ["그 열쇠 · 토큰 · 잠금으로 무엇을 지키는가 (로그인 정보 · 거래 서명 · 화면)", "값이 어디서 오는가 (코드 · 설정 파일 · 기기 번호면 취약, Keystore · Keychain 이면 안전)", "생체 인증이 풀어 주는 열쇠가 있는가, 성공 신호만 받는가",
+               "다른 앱 · 링크 · 웹 페이지가 이 화면이나 기능을 부를 수 있는가 (exported · 딥링크 · JavascriptInterface)", "서버가 같은 확인을 다시 하는가", "배포판에서도 도는 코드인가 (디버그 전용이면 제외)"],
     "RACE": ["읽기-계산-쓰기 사이 잠금/조건부 UPDATE/원자 연산", "트랜잭션 격리 수준", "중복 요청 방지 키"],
     "DOS": ["외부 값이 크기/반복/정규식/대기에 쓰이는가", "상한 검사"],
     "CONFIG": ["운영 경로에서 쓰이는 설정인가 (테스트/로컬 전용이면 제외)", "실제 영향 (TLS 검증 끄기, 디버그, 약한 암호)"],
@@ -168,7 +170,7 @@ CHECKLIST = {
 
 SEV_BASE = {"critical": {"SQLI", "CMDI", "CODE", "DESER", "SSTI", "JNDI", "NOSQLI"},
             "high": {"PATH", "SSRF", "XXE", "AUTHZ", "IDOR", "AUTH", "PROTO", "BOLA", "BFLA", "REFLECT", "MASS_ASSIGN", "PAY", "CONTRACT", "LLM", "GUARD"},
-            "medium": {"XSS", "REDIRECT", "LDAP", "XPATH", "RACE", "HEADER", "STATE", "STATE_SKIP", "STATE_FLOW", "CLIENT_STATE", "JWT"},
+            "medium": {"MOBILE", "XSS", "REDIRECT", "LDAP", "XPATH", "RACE", "HEADER", "STATE", "STATE_SKIP", "STATE_FLOW", "CLIENT_STATE", "JWT"},
             "low": {"CONFIG", "DOS", "CRYPTO", "COOKIE", "CORS", "CSRF"}}
 SEV_ORDER = ["info", "low", "medium", "high", "critical"]
 

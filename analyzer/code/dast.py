@@ -28,7 +28,7 @@ CANARY = "dast-canary.invalid"    # 외부 리다이렉트 확인용 (예약 TLD
 _CWE = {"SQLI": 89, "NOSQLI": 943, "GRAPHQL": 943, "CMDI": 78, "PATH": 22, "LFI": 98, "SSRF": 918, "XSS": 79, "SSTI": 1336,
         "XXE": 611, "DESER": 502, "CODE": 94, "LDAP": 90, "XPATH": 643, "PROTO": 1321, "REDIRECT": 601, "HEADER": 113,
         "JNDI": 917, "REFLECT": 470, "AUTHZ": 285, "IDOR": 639, "MASS_ASSIGN": 915, "AUTH": 287, "DOS": 400, "RACE": 362, "ABUSE": 799,
-        "PAY": 345, "CONTRACT": 284, "LLM": 1426, "GUARD": 693, "UPLOAD": 434, "TRUST": 501, "STATE_SKIP": 841}
+        "PAY": 345, "CONTRACT": 284, "LLM": 1426, "GUARD": 693, "MOBILE": 919, "UPLOAD": 434, "TRUST": 501, "STATE_SKIP": 841}
 
 _SQL_ERR = (r"(?i)(SQL syntax|mysql_fetch|ORA-\d{5}|PostgreSQL.*ERROR|psycopg2?\.|pg_query|SQLite(3)?::|sqlite3\.|"
             r"OperationalError|ProgrammingError|unrecognized token|syntax error at or near|Unclosed quotation mark|"

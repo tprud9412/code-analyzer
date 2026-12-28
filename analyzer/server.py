@@ -89,6 +89,7 @@ class State:
         self.candidates: list[dict] = []
         self.cand_by_key: dict[str, dict] = {}
         self.blind: dict = {}
+        self.apps: list | None = None                     # 앱 점검표 (처음 볼 때 읽는다)
         self.run_dir: Path | None = None
         self.only: str | None = None
         self.aliases: str | None = None      # 지금 회차에 쓴 서비스 별칭 파일 (재분석 때 그대로 쓴다)
@@ -395,6 +396,8 @@ class State:
         for c in cands:
             stats["candidate_types"][c["type"]] = stats["candidate_types"].get(c["type"], 0) + 1
         stats["blind"] = blind["summary"]
+        self.apps = self._read_apps()
+        stats["apps"] = len(getattr(g, "app_surface", None) or {} if self.apps is None else self.apps)
         for v in [g.exposure[fid] for fid in g.doors() if fid in g.exposure]:
             stats["exposure"][v["status"]] = stats["exposure"].get(v["status"], 0) + 1
         with self.lock:
@@ -406,6 +409,21 @@ class State:
             self.key_by_finding = {c["finding_idx"]: c["key"] for c in cands
                                    if c["type"] == "INJECTION" and c.get("finding_idx") is not None}
             self._merge_ai_candidates()
+
+    def _read_apps(self) -> list | None:
+        try:
+            return json.loads((self.run_dir / "app_checklist.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return None
+
+    def app_list(self) -> list:
+        """앱 점검표. 분석할 때 적어 둔 것을 읽고, 예전 분석이면 한 번 만든다. AI 가 점검표를 보았으면 그 답을 붙인다"""
+        from .review import sessions
+        if self.apps is None:
+            from . import appreview
+            self.apps = appreview.build(self.g, self.code_candidates) if getattr(self.g, "app_surface", None) else []
+        ai = sessions.checklist(self) if self.apps else {}
+        return [{**a, "rows": [{**r, "ai": ai[r["no"]]} if r["no"] in ai else r for r in a["rows"]]} for a in self.apps]
 
     # ------------------------------------------------------------------ AI 작업
     # 순서: 코드로 전부 추출 → (AI) 추가 후보 찾기 → (AI) 후보 검증·정제 → (AI) 취약 sink 재검증
@@ -705,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
             html = html.replace("/*__VENDOR__*/", vendor.replace("</script", "<\\/script")).replace("__STATIC_DATA__", "")
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         m = re.match(r"^/runs/([\w\-]+)/(report\.html|report_data/[\w\-]+\.js|findings\.csv|entries\.csv|unresolved_calls\.csv|inventory\.csv|"
-                     r"candidates\.csv|projects\.csv|results\.sarif|dast_targets\.json|delta/(?:new_candidates\.json|gone_candidates\.json|delta\.json|new\.csv|new\.sarif)|"
+                     r"candidates\.csv|projects\.csv|results\.sarif|dast_targets\.json|app_checklist\.json|APP_CHECKLIST\.md|delta/(?:new_candidates\.json|gone_candidates\.json|delta\.json|new\.csv|new\.sarif)|"
                      r"ai/features\.json|ai/(?:candidates|entries|functions|edges|unresolved)\.jsonl|ai/blindspots\.json|ai/AI_GUIDE\.md)$", path)
         if m:
             f = (st.run_path(m.group(1)) or st.out / "runs" / m.group(1)) / m.group(2)
@@ -919,6 +937,8 @@ class Handler(BaseHTTPRequestHandler):
                                "ai_dir": str((st.run_dir / "ai").resolve()) if st.run_dir else ""})
         if path == "/api/blind":
             return self._json(st.blind or {})
+        if path == "/api/apps":
+            return self._json(st.app_list())
         return self._err("not found", 404)
 
     # ---------------------------------------------------------- POST
@@ -1423,7 +1443,7 @@ _PAYLOAD_CLASS = {"SQLI": "sqli (boolean/time/error)", "NOSQLI": "nosqli ($ne/$g
                   "CODE": "code-injection", "LDAP": "ldap-injection", "XPATH": "xpath-injection", "PROTO": "prototype-pollution (__proto__)",
                   "REDIRECT": "open-redirect", "HEADER": "crlf/header-injection", "AUTHZ": "authz (다른 사용자/역할로 재요청)",
                   "IDOR": "idor (식별자 변경)", "MASS_ASSIGN": "mass-assignment (추가 필드)", "RACE": "race (동시 요청)", "PAY": "payment (금액·수량 바꾸기, 통지 위조, 같은 번호 다시 쓰기)", "LLM": "prompt/tool (대화로 도구 부르기, Host·Origin 바꾸기)", "GUARD": "bypass (Host·X-Forwarded-For 바꾸기, 알아보지 못하는 모양으로 보내기)",
-                  "DOS": "dos (큰 값/긴 입력)", "STATE_SKIP": "workflow-skip (단계 건너뛰기)"}
+                  "MOBILE": "mobile (앱 데이터 폴더 읽기, 다른 앱에서 화면 부르기, 인증 결과 바꾸기)", "DOS": "dos (큰 값/긴 입력)", "STATE_SKIP": "workflow-skip (단계 건너뛰기)"}
 
 
 def _dast_detail(st, c: dict, cur: dict) -> dict:

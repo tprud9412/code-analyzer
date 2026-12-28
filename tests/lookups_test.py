@@ -40,6 +40,23 @@ $allowed = ['a' => 'strtolower', 'b' => 'trim'];
 $h = $allowed[$_GET['k']] ?? 'trim';
 echo htmlspecialchars($h($_GET['z']));
 """,
+        "help.php": """<?php
+class Help {
+    function run() {
+        $set = $GLOBALS['TL_DCA'][$_GET['table']]['fields'][$_GET['field']];
+        $cls = $set['options_callback'][0];
+        $m = $set['options_callback'][1];
+        $obj = new $cls();
+        echo htmlspecialchars($obj->$m());
+    }
+    function direct() { $m = $_GET['m']; $this->$m(); }  //! REFLECT
+    function pair() { $pair = $_GET['pair']; $m = $pair[0]; $this->$m(); }  //! REFLECT
+}
+$h = new Help();
+$h->run();
+$h->direct();
+$h->pair();
+""",
         "view.php": """<p><?php $_($_GET['name']); ?></p>
 <p><?php $_($order->status); ?></p>
 """,
@@ -375,7 +392,7 @@ def main() -> int:
         return 1
     found = json.loads((root / "out" / "findings.json").read_text(encoding="utf-8"))
     found = found if isinstance(found, list) else found["findings"]
-    got = {(x["sink"]["repo"], x["sink"]["file"], x["sink"]["line"], x["sink"]["cat"]) for x in found if x["sink"]["cat"] in ("SQLI", "CODE", "LFI") and x["verdict"] != "SANITIZED"}
+    got = {(x["sink"]["repo"], x["sink"]["file"], x["sink"]["line"], x["sink"]["cat"]) for x in found if x["sink"]["cat"] in ("SQLI", "CODE", "LFI", "REFLECT") and x["verdict"] != "SANITIZED"}
     want, left, safe = set(), set(), 0
     for repo, files in SRC.items():
         for f, text in files.items():

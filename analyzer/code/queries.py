@@ -18,6 +18,28 @@ _NESTS = frozenset(("$and", "$or", "$nor", "$not", "$match", "$elemMatch", "$fac
 _QUOTES = "'\"`"
 
 
+def key_name(text: str) -> bool:
+    """질의문이 아니라 열쇠를 적은 글인가: `pad:${id}` · "user:" + id. SQL 은 낱말 사이에 빈칸이 있다"""
+    said, i, n = [], 0, len(text)
+    while i < n:
+        q = text[i]
+        i += 1
+        if q not in "\"'`":
+            continue
+        while i < n and text[i] != q:
+            if q == "`" and text[i:i + 2] == "${":
+                i = close(text, i + 1)
+            elif text[i] == "\\":
+                i += 1
+                said.append(" ")
+            else:
+                said.append(text[i])
+            i += 1
+        i += 1
+    s = "".join(said)
+    return bool(s) and any(c in s for c in ":/_|#-") and all(c.isalnum() or c in ":/_|#-.@" for c in s)
+
+
 def cells(text: str) -> list:
     """객체를 적은 글의 칸들 [(이름, 값의 글)]. { token } 은 값도 그 이름이다. 펼친 것(...x)과 계산한 이름([k]: v)은 이름이 빈 글이다. 객체를 적은 글이 아니면 빈 목록"""
     s = text.strip()

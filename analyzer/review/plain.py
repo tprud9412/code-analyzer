@@ -21,6 +21,12 @@ RULES = """## 기록하는 법 (읽는 사람은 이 코드를 처음 보는 담
   첫 줄 `POST /실제/경로 HTTP/1.1`, 다음 줄부터 머리글, 빈 줄, 본문 순서다. 코드가 실제로 읽는 필드와 머리글을 빠짐없이 넣고, `Content-Type` 은 코드가 받는 형식에 맞춘다.
   바꿀 곳은 이 표시로만 적는다: `{{HOST}}` 주소, `{{SESSION}}` 세션 쿠키 값, `{{TOKEN}}` 로그인 토큰, `{{CSRF}}` CSRF 토큰, `{{SNAPSHOT}}` Livewire 화면의 wire:snapshot 값. `...` 로 줄이거나 설명을 섞지 않는다.
 """
+APP_RULES = """
+앱이면 이렇게 적는다:
+- `access` — 화면 이름을 순서대로 적는다: `{"menu": "더보기 > 보안 설정 > 앱 잠금", "url": "", "action": "PIN 을 다섯 번 틀린다"}`. 딥링크로 열리면 `url` 에 `scheme://host/path?값` 을 적는다.
+- `request` — 재현할 때 그대로 쓸 한 줄. 링크나 다른 앱으로 여는 문제면 `adb shell am start -a android.intent.action.VIEW -d "scheme://host/path?url=https://attacker.example"` 처럼 적고,
+  서버로 직접 보내는 문제면 위의 요청 원문으로 적는다. 기기를 만지거나 파일을 열어야 하는 문제면 비우고 방법을 `why` 에 적는다.
+"""
 SHORT = """
 [기록하는 법] reason 은 자세한 설명이고, summary 는 이 코드를 처음 보는 담당자가 읽는 글이다.
 - summary: 쉬운 말로 두세 문장. 누가 무엇을 하면 무슨 일이 생기고 어떤 피해가 있는지. 파일 이름·줄 번호·함수 이름·코드 조각은 넣지 않고 전문 용어는 풀어 쓴다.
@@ -183,11 +189,13 @@ def _access(v) -> dict:
 
 
 def raw_request(v) -> str:
-    """요청 원문만 남긴다. 첫 줄이 '메서드 경로' 가 아니면 요청이 아니다"""
+    """요청 원문만 남긴다. 첫 줄이 '메서드 경로' 가 아니면 요청이 아니다 (앱을 여는 adb 명령은 그대로 둔다)"""
     t = _s(v, 8000).strip("\n ")
     if t.startswith("```"):
         t = t.split("\n", 1)[-1].rsplit("```", 1)[0].strip("\n")
     w = t.split("\n", 1)[0].split()
+    if w[:2] == ["adb", "shell"]:
+        return t
     if len(w) < 2 or not (w[0].isupper() and w[0].isalpha()) or not w[1].startswith(("/", "http")):
         return ""
     if len(w) == 2:
@@ -216,7 +224,7 @@ def problems(a: dict) -> list[str]:
         out.append("summary 에 코드 위치가 있다 (locations 로 옮긴다)")
     r = f.get("request") or a.get("request")
     if r and not raw_request(r):
-        out.append("request 의 첫 줄이 'POST /경로 HTTP/1.1' 꼴이 아니다")
+        out.append("request 의 첫 줄이 'POST /경로 HTTP/1.1' 이나 'adb shell …' 꼴이 아니다")
     return out
 
 

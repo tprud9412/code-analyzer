@@ -53,6 +53,22 @@ def by_host(texts: list) -> bool:
     return any(w in "".join(t.split()).lower().replace('"', "'").replace("`", "'") for t in texts for w in _HOST_SAID)
 
 
+# 머리글로 직접 적는 Location. 브라우저는 3xx 일 때만 따라간다
+_HEADER = frozenset(("java-location", "java-location-hdr", "java-location-map", "java-location-entity", "py-send-header-location", "py-location-header", "php-header-location", "js-location-header", "js-location-sethdr",
+                     "go-header-location"))
+_MADE = ("statuscreated", "statusaccepted", "status.created", "status.accepted", "201created", "202accepted", "sccreated", "scaccepted")
+_MOVED = ("statusfound", "status.found", "scfound", "302found", "seeother", "movedper", "movedtemp", "temporaryredirect", "permanentredirect", "redirect(")
+_NUM = re.compile(r"(?<![\w.\"'/-])(\d{3})(?![\w.\"'/-])")
+
+
+def made(rule: str, src: str) -> bool:
+    """새로 만든 것의 주소를 알려 주는 Location 인가 (201 Created · 202 Accepted). 같은 함수에 3xx 로 답하는 갈래가 있으면 아니다"""
+    if rule not in _HEADER:
+        return False
+    t, nums = src.lower().replace("_", "").replace(" ", ""), set(_NUM.findall(src))
+    return ("201" in nums or "202" in nums or any(w in t for w in _MADE)) and not nums & {"300", "301", "302", "303", "307", "308"} and not any(w in t for w in _MOVED)
+
+
 HOST_NOTE = " · 호스트 고정 (경로/쿼리만 조작 가능: 내부 API 경로 조작)"          # 이 말이 붙은 요청은 경로를 통째로 고르게 하는지 다시 본다 (trace.py)
 
 

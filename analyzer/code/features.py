@@ -10,13 +10,16 @@ abuse.py 는 "제한이 안 보인다" 까지 코드로 판정하려다 처음 �
   trust  요청 헤더·클라이언트 값으로 사용자·거래를 정하는 함수 (flows.py)
   once   잔액·재고·쿠폰·용량을 바꾸거나, 있는지 확인하고 만들거나, 한 번 쓰는 토큰·코드를 찾은 뒤 지우는(사용 처리하는) 함수
 
+모바일 앱의 코드는 요청을 보내는 쪽이라 위의 물음이 맞지 않는다: 대신 앱에서 볼 자리를 낸다 (appareas.py — link web key bio store net act guard).
+
 정규식을 쓰지 않는다 (낱말 집합과 문자열 검사만).
 """
 from __future__ import annotations
 
 from ..common import is_test_file as _is_test, trial
-from . import flows
+from . import appareas, flows
 from .abuse import GUESS_TOKENS, LIMIT_TOKENS, LOOSE_TOKENS, ONCE_GUARD, OTHER_CODE, _assign, _has, code_only, lost_update, send_call, use_counter, words_of
+from .mobile import AppCode
 from .tries import told
 
 SECRET = frozenset(("password", "passwd", "pwd", "passwort", "otp", "totp", "hotp", "pin", "pincode", "passcode", "mfa", "2fa", "twofactor", "tfa",
@@ -227,13 +230,13 @@ def _is_ui(f: str) -> bool:
 
 
 def feature_list(L) -> list[dict]:
-    g, out, inner, keys = L.g, [], {}, {}
+    g, out, inner, keys, app = L.g, [], {}, {}, AppCode(L.g)
     for fn in g.funcs.values():
         if fn["file"].endswith(".php") and fn["name"] != "<file>":
             inner.setdefault((fn["repo"], fn["file"]), []).append((fn["line"], fn.get("end_line") or fn["line"]))
     for fid, fn in g.funcs.items():
         if fn.get("kind") == "mybatis" or fn["name"] == "<file>" and not fn["file"].endswith(".php") or _is_ui(fn["file"]) or _is_test(fn["file"]) or \
-                trial(fn["file"].replace("\\", "/")):
+                trial(fn["file"].replace("\\", "/")) or app.has(fn):
             continue
         calls, body = g._calls_by_caller.get(fid, []), L.src.body(fn)
         if fn["name"] == "<file>":                         # 함수 밖의 코드만 (함수는 따로 본다)
@@ -315,4 +318,4 @@ def feature_list(L) -> list[dict]:
     lanes, mixed = [[r for r in out if r["kind"] == k] for k in ("guess", "once", "send", "step", "trust")], []
     for i in range(max((len(x) for x in lanes), default=0)):
         mixed += [x[i] for x in lanes if i < len(x)]
-    return mixed
+    return mixed + appareas.areas(L, app)

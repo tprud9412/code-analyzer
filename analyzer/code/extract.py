@@ -2031,10 +2031,16 @@ class FileExtractor:
             body = next((c for c in node.children if c.type == "class_body"), None)
             if body is not None:
                 # 익명 클래스(new Runnable(){ run(){...} }) 본문은 감싸는 함수 소속으로 본다
+                kind = _t(node.child_by_field_name("type"), self.src)
+                remote = kind.endswith(".Stub") or kind.rsplit(".", 1)[-1].startswith("AbstractBinder")          # 앱끼리 부르는 메서드(AIDL): 밖에서 바로 불리므로 따로 둔다
                 for c in node.children:
                     if c is body:
                         for m in body.named_children:
-                            if m.type == "method_declaration":
+                            if m.type == "method_declaration" and remote:
+                                at = len(self.functions)
+                                self.visit_java(m)
+                                self.functions[at]["via"] = "binder"
+                            elif m.type == "method_declaration":
                                 b = m.child_by_field_name("body")
                                 if b is not None:
                                     self.visit_children(b, self.visit_java)

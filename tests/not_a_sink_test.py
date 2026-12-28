@@ -8,6 +8,7 @@
   · res.send 에 넘긴 객체 · 목록은 JSON 이 되고, 화면 폴더에 넣어 둔 라이브러리 사본은 서비스 코드가 아니다
   · 편집기가 만들어 둔 도움 파일(_ide_helper.php)은 서비스 코드가 아니다
   · 쇼핑몰 틀의 DB 함수(Db::getInstance()->executeS · fetchRow)에 이어 붙인 글은 잡고, 숫자로 바꾼 값 · 따옴표 안의 pSQL · 값을 따로 넘기는 execute([$x]) 는 두지 않는다
+  · 201 · 202 로 답하며 알려 주는 Location 은 브라우저가 따라가지 않고, db.get(`pad:${id}`) 의 글은 SQL 이 아니라 열쇠고, Go 의 yaml.Unmarshal 은 정해진 형에만 담는다
 표본은 이 시험을 위해 지어낸 것이다.
 
   python tests/not_a_sink_test.py
@@ -213,8 +214,59 @@ $('#grid').html(location.hash.slice(1));
  */
 $('#name').html(location.hash.slice(1));          // XSS
 """}
+SRC["made"] = {"go.mod": "module made\ngo 1.22\nrequire gopkg.in/yaml.v3 v3.0.1\n", "main.go": """package main
+
+import (
+	"io"
+	"net/http"
+
+	"gopkg.in/yaml.v3"
+)
+
+type note struct{ Title string }
+
+func add(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Location", "/notes/"+r.FormValue("name"))          // ok
+	w.WriteHeader(http.StatusCreated)
+}
+
+func move(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Location", r.FormValue("next"))          // REDIRECT
+	w.WriteHeader(http.StatusFound)
+}
+
+func both(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Location", r.FormValue("next"))          // REDIRECT
+	if r.Method == "POST" {
+		w.WriteHeader(201)
+		return
+	}
+	w.WriteHeader(303)
+}
+
+func read(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	var n note
+	yaml.Unmarshal(b, &n)          // ok
+}
+
+func main() {
+	http.HandleFunc("/add", add)
+	http.HandleFunc("/move", move)
+	http.HandleFunc("/both", both)
+	http.HandleFunc("/read", read)
+	http.ListenAndServe(":80", nil)
+}
+"""}
+SRC["keys"] = {"package.json": '{"name":"keys","dependencies":{"express":"4.19.2","sqlite3":"5.1.7","ueberdb2":"5.0.0"}}', "index.js": """const express = require('express');
+const db = require('./db');
+const app = express();
+app.get('/pad', async (req, res) => { res.json(await db.get(`pad:${req.query.id}`)); });          // ok
+app.get('/row', (req, res) => { db.get(`SELECT * FROM pads WHERE id = '${req.query.id}'`, (e, row) => res.json(row)); });          // SQLI
+app.listen(3000);
+""", "db.js": "const sqlite3 = require('sqlite3');\nmodule.exports = new sqlite3.Database('x.db');\n"}
 NOSQL = {"sqlonly": 0, "oldsql": 1, "mongo": 1}
-KINDS = {"XSS", "PATH", "SSRF", "CMDI", "NOSQLI", "SQLI", "HEADER", "CODE"}
+KINDS = {"XSS", "PATH", "SSRF", "CMDI", "NOSQLI", "SQLI", "HEADER", "CODE", "REDIRECT", "DESER"}
 
 
 def main() -> int:

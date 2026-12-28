@@ -25,7 +25,7 @@ from analyzer.review import gates, store  # noqa: E402
 from analyzer.review.agent import packet_text  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")
-MODULES = {"pay": ("PAY", "pay.py", "wallet.py"), "contract": ("CONTRACT", "contracts.py"), "llm": ("LLM", "llm.py"), "guard": ("GUARD", "guards.py", "limits.py", "issued.py", "inner.py", "hops.py"), "race": ("RACE", "races.py")}
+MODULES = {"pay": ("PAY", "pay.py", "wallet.py"), "contract": ("CONTRACT", "contracts.py"), "llm": ("LLM", "llm.py"), "guard": ("GUARD", "guards.py", "limits.py", "issued.py", "inner.py", "hops.py"), "mobile": ("MOBILE", "mobile.py"), "race": ("RACE", "races.py")}
 SOL = """// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
@@ -57,7 +57,7 @@ def rules_in(name: str) -> set:
     """x.add("규칙", …) 의 첫 글자열. 규칙 이름을 변수로 넘기면 규칙마다의 CWE 표에서 읽는다"""
     tree = ast.parse((ROOT / "analyzer" / "code" / name).read_text(encoding="utf-8"))
     out = set()
-    if name == "races.py":
+    if name in ("races.py", "mobile.py"):
         return {k.value for n in ast.walk(tree) if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "CWE" for k in n.value.keys}
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "add" and len(n.args) >= 6:

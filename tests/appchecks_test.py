@@ -137,6 +137,30 @@ def main():
         s["protections_hidden"] = True                  # 문자열이 암호화된 앱은 '없음' 이라고 단정하지 않는다
         assert {r[0]: r[1] for r in C.checklist(s, info)}["루팅 탐지"] == "판단 불가"
 
+        # 앱에 넣어 둔 개인 열쇠 파일. 서버를 확인하려고 넣은 인증서만 든 저장소는 아니다
+        def cut(b, n=2):
+            return len(b).to_bytes(n, "big") + b
+        cert, when = cut(b"X.509") + cut(b"c" * 700, 4), bytes(8)
+        jks = lambda *es: b"\xfe\xed\xfe\xed" + (2).to_bytes(4, "big") + len(es).to_bytes(4, "big") + b"".join(es)
+        trust, own = (2).to_bytes(4, "big") + cut(b"ca") + when + cert, (1).to_bytes(4, "big") + cut(b"me") + when + cut(b"k" * 900, 4)
+        bks = lambda *es: (1).to_bytes(4, "big") + cut(b"s" * 20, 4) + (1024).to_bytes(4, "big") + b"".join(es) + b"\0"
+        btrust, bown = b"\1" + cut(b"ca") + when + bytes(4) + cert, b"\4" + cut(b"me") + when + (1).to_bytes(4, "big") + cert + cut(b"k" * 900, 4)
+        der = b"\x30\x82\x04\xbd\x02\x01\x00\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00\x04\x82" + bytes(900)
+        pem = lambda what: f"-----BEGIN {what}-----\nMIIB\n-----END {what}-----\n".encode()
+        box = {"assets/client.p12": b"\x30\x82" + bytes(60) + b"\x2a\x86\x48\x86\xf7\x0d\x01\x0c\x0a\x01\x02" + bytes(40), "assets/www/vendor/app.key": pem("PRIVATE KEY"), "assets/a.der": der,
+               "res/raw/own.jks": jks(own), "res/raw/both.jks": jks(trust, own), "res/raw/own.bks": bks(btrust, bown)}
+        clean = {"assets/ca.pem": pem("CERTIFICATE"), "assets/ca.p12": b"\x30\x82" + bytes(90), "assets/pub.key": pem("PUBLIC KEY"), "res/raw/trust.jks": jks(trust, trust), "res/raw/trust.bks": bks(btrust, btrust),
+                 "res/raw/cut.jks": jks(trust)[:300], "res/raw/note.key": b"hello", "res/drawable/x.p12": box["assets/client.p12"]}
+        k = d / "keys"
+        for rel, data in {**box, **clean}.items():
+            (k / "resources" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (k / "resources" / rel).write_bytes(data)
+        (k / "vendor" / "java").mkdir(parents=True)
+        (k / "vendor" / "java" / "lib.p12").write_bytes(box["assets/client.p12"])
+        assert {x["file"].removeprefix("resources/") for x in C.key_files(k)} == set(box), C.key_files(k)
+        rows = [f for f in S.findings({"platform": "ios", "key_files": C.key_files(k)}) if f["rule"] == "app-key-file"]
+        assert len(rows) == len(box) and "개인 열쇠" in rows[0]["desc"]
+
         # 전체 경로로 부르는 호출(jadx 출력)이 콜백 → 합성 메서드 → 다른 패키지까지 이어진다
         r = d / "src" / "grp" / "app"
         (r / "com/x/app/data").mkdir(parents=True)

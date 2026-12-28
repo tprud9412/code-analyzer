@@ -16,7 +16,7 @@ from ..common import write_json
 
 CWE = {"SQLI": 89, "NOSQLI": 943, "GRAPHQL": 943, "CMDI": 78, "PATH": 22, "LFI": 98, "SSRF": 918, "XSS": 79, "SSTI": 1336, "XXE": 611,
        "DESER": 502, "CODE": 94, "LDAP": 90, "XPATH": 643, "PROTO": 1321, "REDIRECT": 601, "HEADER": 113, "JNDI": 917,
-       "REFLECT": 470, "AUTHZ": 285, "IDOR": 639, "MASS_ASSIGN": 915, "AUTH": 287, "CONFIG": 16, "DOS": 400, "RACE": 362, "ABUSE": 799, "PAY": 345, "CONTRACT": 284, "LLM": 1426, "GUARD": 693,
+       "REFLECT": 470, "AUTHZ": 285, "IDOR": 639, "MASS_ASSIGN": 915, "AUTH": 287, "CONFIG": 16, "DOS": 400, "RACE": 362, "ABUSE": 799, "PAY": 345, "CONTRACT": 284, "LLM": 1426, "GUARD": 693, "MOBILE": 919,
        "STATE": 841, "STATE_SKIP": 841, "STATE_FLOW": 841, "CLIENT_STATE": 602, "CRYPTO": 327, "TRUST": 501}
 SEV_SCORE = {"critical": 9.5, "high": 8.0, "medium": 5.5, "low": 3.0}
 LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
@@ -131,7 +131,7 @@ def build_sarif(findings: list[dict], candidates: list[dict] | None = None, verd
     for c in candidates or []:
         if c.get("type") == "INJECTION":
             continue
-        own = c["type"] in ("PAY", "LLM", "CONTRACT", "GUARD") and (c.get("facts") or {}).get("rule")          # 세부 규칙마다 다른 결함이다
+        own = c["type"] in ("PAY", "LLM", "CONTRACT", "GUARD", "MOBILE") and (c.get("facts") or {}).get("rule")          # 세부 규칙마다 다른 결함이다
         rid = f"{c['type'].lower()}/{own or c['cat'].lower()}"
         sev = {"P1": "high", "P2": "medium", "P3": "low"}.get(c.get("priority"), "medium")
         if c.get("facts", {}).get("baseline"):

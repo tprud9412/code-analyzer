@@ -273,6 +273,18 @@ def _written(ks: dict, clash: list) -> tuple[dict, dict]:
     return {x: o for x, o in got.items() if used[o] == 1}, fns
 
 
+_HELPER = "kotlin.jvm.internal.Intrinsics"
+_HELPS = frozenset(("(Ljava/lang/Object;Ljava/lang/Object;)Z", "(Ljava/lang/Object;Ljava/lang/String;)V", "(Ljava/lang/Throwable;Ljava/lang/String;)Ljava/lang/Throwable;"))
+
+
+def _kotlin(ks: dict, have: dict) -> dict:
+    """Kotlin 컴파일러가 어디에나 끼워 넣는 도구(두 값이 같은가 · null 이 아닌가). 쓰지 않는 메서드가 잘려 나가 사전과 어긋나도 메서드의 꼴은 남는다"""
+    if _HELPER in ks or _HELPER in have.values():
+        return {}
+    got = [n for n, c in ks.items() if n not in have and len(c.meths) < 60 and gone_class(n.rpartition(".")[2]) and _HELPS <= {d for _n, d, fl in c.meths if fl & STATIC}]
+    return {got[0]: _HELPER} if len(got) == 1 else {}
+
+
 def _file_base(src: str) -> str:
     base = src.rsplit(".", 1)[0] if src.endswith((".kt", ".java")) else ""
     return base if base and " " not in base and "/" not in base and "@" not in base else ""
@@ -733,6 +745,7 @@ def solve(app: Path | None, ks: dict | None = None) -> Names:
     ks = gather(app) if ks is None else ks
     first, names, clash, how = Names(), Names(), [], {}
     have, fns = _written(ks, clash)
+    have.update(_kotlin(ks, have))
     names.clash = len(clash)
     packs = _packages(ks, have)
     _classes(ks, first, have, how, packs)

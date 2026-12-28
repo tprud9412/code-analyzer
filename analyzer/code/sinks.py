@@ -1113,7 +1113,7 @@ rule("android-pendingintent-mutable", "CONFIG", "medium", "java", ["getActivity"
 # ---- 디컴파일된 앱(apk → jadx): 플랫폼 상수가 숫자로 나온다 (MODE_WORLD_READABLE=1, WRITEABLE=2, MIXED_CONTENT_ALWAYS_ALLOW=0,
 #      CONTEXT_INCLUDE_CODE|CONTEXT_IGNORE_SECURITY=3). 이름으로 쓴 소스에는 위의 규칙이, 숫자에는 아래 규칙이 맞는다.
 rule("android-world-mode-num", "CONFIG", "medium", "java", ["openFileOutput", "getSharedPreferences", "openOrCreateDatabase"],
-     code=r",\s*[123]\s*[,)]", always=True)
+     code=r"(getSharedPreferences|openFileOutput|openOrCreateDatabase)\([^,()]{1,60}(\([^,()]{0,60}\))?, ?[123] ?[,)]", always=True)
 rule("android-mixed-content-num", "CONFIG", "medium", "java", ["setMixedContentMode"], code=r"\(\s*0\s*\)", always=True)
 rule("android-pkg-context-code", "CODE", "high", "java", ["createPackageContext"], code=r",\s*[13]\s*\)|CONTEXT_INCLUDE_CODE", always=True, local_proof=True,
      detail="다른 앱 패키지의 코드를 불러와 실행 (createPackageContext + INCLUDE_CODE) — 패키지 이름·서명 확인이 없으면 같은 이름 규칙을 만족하는 아무 앱의 코드가 이 앱 권한으로 돈다")

@@ -2,7 +2,7 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 26개 · 인증 안내 14개 스택 · 섹션 287개
+유형 27개 · 인증 안내 14개 스택 · 섹션 299개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
@@ -21,6 +21,7 @@
 | [지나갈 수 있는 확인](types/guard.md) | GUARD | 13 |
 | [업무 로직 · 프로토타입 오염 · 정보 노출](types/logic.md) | LOGIC, PROTO, INFO, GRAPHQL | 5 |
 | [메모리 안전 (C/C++)](types/memory.md) | MEMORY, FORMAT | 5 |
+| [모바일 앱](types/mobile.md) | MOBILE | 12 |
 | [셸 스크립트 · 바이너리 · 빌드 산출물](types/native.md) | CMDI, CONFIG, MEMORY | 5 |
 | [경로 조작 · 파일 접근](types/path.md) | PATH, LFI, UPLOAD | 5 |
 | [결제 · 잔액 · 환불](types/pay.md) | PAY | 7 |
@@ -204,6 +205,23 @@
 - `memory.lifetime` — 해제 후 사용 · 이중 해제 · 초기화 안 됨  (types/memory.md:24)
 - `memory.format-string` — 형식 문자열을 외부가 정한다  (types/memory.md:33)
 - `memory.unchecked-return` — 실패를 확인하지 않고 진행한다  (types/memory.md:42)
+
+## 모바일 앱
+
+앱 파일은 누구나 풀어 볼 수 있고, 기기는 잃어버리거나 루팅될 수 있고, 다른 앱과 웹 페이지가 말을 걸어 온다. 앱 안에 숨긴 것은 숨긴 것이 아니고, 앱 혼자 내린 판단은 바꿀 수 있다.
+
+- `mobile.fixed-key` — 암호 열쇠가 앱에 적혀 있거나 누구나 만들 수 있다  (types/mobile.md:6)
+- `mobile.weak-crypto` — 암호를 쓰는 방법이 약하다  (types/mobile.md:15)
+- `mobile.bio` — 생체 인증을 참 · 거짓으로만 쓴다  (types/mobile.md:24)
+- `mobile.local-check` — 비밀번호 · 코드가 맞는지 앱 혼자 정한다  (types/mobile.md:33)
+- `mobile.store` — 비밀값을 그대로 저장한다  (types/mobile.md:42)
+- `mobile.leak` — 비밀값이 로그 · 알림 · 클립보드 · 문자 · 주소로 나간다  (types/mobile.md:51)
+- `mobile.webview` — 웹뷰와 웹 페이지에 내준 기능  (types/mobile.md:60)
+- `mobile.tls` — 서버의 인증서를 확인하지 않는다  (types/mobile.md:69)
+- `mobile.deeplink` — 딥링크로 들어온 값을 믿는다  (types/mobile.md:78)
+- `mobile.shared-file` — 다른 앱이 건네준 파일의 이름을 믿는다  (types/mobile.md:87)
+- `mobile.exported` — 다른 앱이 부를 수 있는 화면 · 기능  (types/mobile.md:96)
+- `mobile.dev-left` — 시험용 설정과 주소가 배포판에 남아 있다  (types/mobile.md:105)
 
 ## 셸 스크립트 · 바이너리 · 빌드 산출물
 

@@ -20,7 +20,7 @@ from .stores import MONEY, SPARE
 
 PRIO_BY_VERDICT = {"STORED": "P1", "CONFIG": "P3", "CLIENT_SIDE": "P2", "EXTERNAL": "P1", "FRONTEND_CALLED": "P1", "DIRECT_FILE": "P1", "EXPOSURE_UNKNOWN": "P1", "INTERNAL_ENTRY": "P2",
                    "NOT_ROUTED": "P2", "LIMIT": "P2", "NO_CALLER": "P3", "SANITIZED": "P3"}
-TYPE_LABEL = {"ABUSE": "남용 (횟수 제한 · 중복 처리)", "PAY": "결제·지갑 (금액 · 서명 · 중복 처리)", "CONTRACT": "스마트 컨트랙트", "LLM": "AI 챗봇·도구", "GUARD": "지나갈 수 있는 확인", "RACE": "경쟁 조건 / 트랜잭션", "INJECTION": "주입/위험 함수", "TEMPLATE": "템플릿 출력", "AUTHZ": "인증·인가", "MASS_ASSIGN": "필드 추가 요청",
+TYPE_LABEL = {"ABUSE": "남용 (횟수 제한 · 중복 처리)", "PAY": "결제·지갑 (금액 · 서명 · 중복 처리)", "CONTRACT": "스마트 컨트랙트", "LLM": "AI 챗봇·도구", "GUARD": "지나갈 수 있는 확인", "MOBILE": "모바일 앱 (열쇠 · 생체 인증 · 저장)", "RACE": "경쟁 조건 / 트랜잭션", "INJECTION": "주입/위험 함수", "TEMPLATE": "템플릿 출력", "AUTHZ": "인증·인가", "MASS_ASSIGN": "필드 추가 요청",
               "CLIENT_STATE": "클라이언트 상태값", "STATE_SKIP": "단계 우회", "STATE_FLOW": "단계 흐름"}
 QUESTIONS = {
     "INJECTION": ["경로의 각 단계가 실제 호출 관계인가? (특히 confidence medium/low 엣지)",
@@ -505,6 +505,21 @@ def _review_order(cands: list[dict]) -> list[dict]:
     return out
 
 
+# 모바일 규칙이 값의 출처까지 따라가 적은 자리를 글자만 보고 적은 옛 규칙들
+_MOBILE_OLD = {
+    "store-plain": ("android-prefs-secret", "swift-defaults-secret", "swift-plaintext-store", "android-sql-secret"), "store-shared": ("android-temp-external",), "key-fixed": ("java-hardcoded-key", "java-static-iv", "java-hardcoded-cred"), "iv-fixed": ("java-static-iv",),
+    "bio-bool": ("android-biometric-no-crypto",), "bio-key-free": ("android-biometric-no-crypto",), "tls-any": ("android-trust-all", "android-handler-proceed", "java-trust-all", "java-trust-all-mgr", "swift-trust-all", "android-hostname-verify-true"),
+    "leak-log": ("android-log-secret", "android-log-secret2", "android-log-secret-var", "swift-log-secret"), "secret-local": ("android-client-compare", "android-client-const-compare", "java-hardcoded-compare"),
+    "pin-local": ("android-client-compare",), "keychain-open": ("swift-keychain-always",), "seed-fixed": ("java-weak-random",)}
+
+
+def _without_mobile_twins(cands: list[dict]) -> list[dict]:
+    """같은 함수(또는 두 줄 안)를 두 규칙이 함께 적었으면 자세한 쪽만 남긴다"""
+    told = {(c["repo"], c["file"], old, k) for c in cands if c["type"] == "MOBILE" for old in _MOBILE_OLD.get(c["facts"]["rule"], ())
+            for at in [c["line"], *(e["line"] for e in c["evidence"] if c["facts"]["rule"] == "store-plain" and e["file"] == c["file"])] for k in (c["fid"], *range(at - 2, at + 3))}
+    return [c for c in cands if c["type"] == "MOBILE" or not told & {(c["repo"], c["file"], (c.get("facts") or {}).get("rule"), k) for k in (c.get("fid") or "-", c["line"])}] if told else cands
+
+
 def _is_inventory(c: dict) -> bool:
     return c.get("type") == "AUTHZ" and bool((c.get("facts") or {}).get("baseline"))
 
@@ -526,6 +541,7 @@ def build_candidates(g, findings, ckpt_dir=None) -> list[dict]:
     skips = {(c["repo"], c["file"], k) for c in logic if c["type"] == "PAY" and c["facts"].get("rule") == "skip" for k in (c["line"], c["fid"]) if k}
     again = ("optional-signature-check", "unset-secret-skips-verify")
     cands = [c for c in cands if (c.get("facts") or {}).get("rule") not in again and c["type"] != "GUARD" or not skips & {(c["repo"], c["file"], c["line"]), (c["repo"], c["file"], c.get("fid"))}]
+    cands = _without_mobile_twins(cands)
     rank = {"P1": 0, "P2": 1, "P3": 2}
     seen, out = {}, []
     for c in sorted(cands, key=lambda c: (rank.get(c["priority"], 3), -float(c.get("score") or 0), c["repo"], c["file"], c["line"])):

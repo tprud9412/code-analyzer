@@ -29,6 +29,7 @@ class GoRouters(Routers):
         self.serving = any(w in imp["pkg"] for imp in self.packages.values() for w in _WEB if w != "net/http")
         self.chains: dict[tuple, list] = {}                  # alice.New(log, auth) 을 담은 변수
         self.born: dict[tuple, str] = {}                     # (함수, 변수) → 그것을 만든 호출
+        self.alias: dict[tuple, str] = {}                    # (함수, 변수) → 거기에 담아 둔 메서드의 이름: pm := a.auth.Perm
 
     # ------------------------------------------------------------ 글
     def text(self, n) -> str:
@@ -56,7 +57,8 @@ class GoRouters(Routers):
             return self.text(n.child_by_field_name("type")) + "{}"
         if n.type in ("parenthesized_expression", "unary_expression", "index_expression"):
             return self.callee(next(iter(named(n)), None))
-        return self.text(n).split("[")[0] if n.type in ("identifier", "generic_type", "type_identifier") else ""
+        name = self.text(n).split("[")[0] if n.type in ("identifier", "generic_type", "type_identifier") else ""
+        return next((self.alias[k] for f in reversed(self.ex._fn_stack) if (k := (f["id"], name)) in self.alias), "") or name
 
     def names(self, args) -> list:
         """미들웨어로 적은 것들의 이름"""
@@ -97,7 +99,7 @@ class GoRouters(Routers):
         on = self.value(recv, 2 if name in _GROUPS and (first or "").startswith("/") else 1) if recv is not None and not pkg and (name in _GROUPS or name in _SAME or name in ("With", "Subrouter", "Methods", "Use")) else None
         if on is not None:
             if name in _GROUPS:
-                return self._group(on, name, args, first or "")
+                return self._group(on, name, args, first)
             if name == "Use":
                 self.use(on, args, n.start_point[0] + 1)
             got = on if name in _SAME or name == "Use" else Router(on, "", self.names(args) if name == "With" else (), live=live)
@@ -111,13 +113,16 @@ class GoRouters(Routers):
             return Router(root=["call", key, self.fn["id"]], sure=False, inner=(inner, wraps, first or "" if strip else ""))
         return Router(root=["call", key, self.fn["id"]], sure=False) if asked == 2 else None
 
-    def _group(self, on: Router, name: str, args: list, prefix: str) -> Router:
+    def _group(self, on: Router, name: str, args: list, first: str | None) -> Router:
+        prefix = first or ""
         inside = next((a for a in args if a.type == "func_literal" and self._takes_router(a)), None)
         rest = [a for a in args if a is not inside and lit(self.ex, a) is None and name not in ("Path", "PathPrefix")]          # 주소만 받는다
-        if name in ("Path", "PathPrefix") and not prefix and args:
-            prefix = (self.ex.__dict__.get("_go_consts") or {}).get(self.text(args[0]))
-            prefix = prefix if isinstance(prefix, str) and prefix.startswith("/") else ""
-        given = rest if name in ("Route", "PartyFunc") or name == "Group" and not prefix and inside is None else []         # r.Route("/boats", h.Routes)
+        if first is None and args and inside is not args[0]:             # r.Group(apiPrefix, auth): 주소를 이름으로 적었다
+            said = (self.ex.__dict__.get("_go_consts") or {}).get(self.text(args[0]))
+            prefix = said if isinstance(said, str) and said.startswith("/") else ""
+            if prefix or name in ("Group", "Party") and len(args) > 1:
+                rest = [a for a in rest if a is not args[0]]
+        given = rest if name in ("Route", "PartyFunc") or name == "Group" and first is None and len(args) == 1 and inside is None else []         # r.Route("/boats", h.Routes) · r.Group(h.Routes)
         got = Router(on, prefix, self.names([a for a in rest if a not in given]), live=self.mode == "live")
         if inside is not None:
             self.handed[self.ex.cid(inside)] = got
@@ -152,6 +157,8 @@ class GoRouters(Routers):
             return
         self.scope[fid].pop(name, None)
         self.born.pop((fid, name), None)
+        if v.type == "selector_expression" or (fid, name) in self.alias:
+            self.alias[(fid, name)] = self.callee(v) if (fid, name) not in self.alias else ""           # 두 번 담으면 어느 것인지 모른다
         if name.endswith(".Handler") and (got := self.value(v, 2)) is not None:                 # srv.Handler = auth(mux)
             self.mount(got)
             return

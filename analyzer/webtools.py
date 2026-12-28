@@ -30,11 +30,12 @@ CLI, SKILLS = HOME / "cli.py", HOME / "skills"
 APP_EXT = (".apk", ".xapk", ".apks", ".aab", ".ipa")
 FILE_EXT = {"app": APP_EXT, "yml": (".yml", ".yaml"), "pem": (".pem", ".crt", ".cer"), "txt": (".txt", ".map", ".zip"), "json": (".json",)}
 FEATURE_KINDS = ("guess", "send", "once", "step", "trust")
+APP_KINDS = ("link", "web", "key", "bio", "store", "net", "act", "guard", "check")
 PACK_KINDS = ("B0", "B1", "B2", "B3", "GATES")
 SINK_KINDS = ("SQLI", "CMDI", "CODE", "REDIRECT", "PATH", "PROTO")
 TEXT_ONLY = ("trace", "cross_check", "save_review")            # 결과를 글로만 내는 명령: 화면 출력을 result.txt 로 남긴다
 LABEL = {"app": "앱 분석", "fetch": "GitLab 받기", "all": "GitLab 받아서 분석", "inventory": "레포 목록", "gateway": "라우트 목록", "diff": "회차 비교",
-         "review_pack": "AI 검토 팩", "feature_pack": "남용·업무 흐름 자료", "find_validators": "검증 함수 찾기", "find_sinks": "위험 동작 자리 찾기",
+         "review_pack": "AI 검토 팩", "feature_pack": "남용·업무 흐름 자료", "app_pack": "모바일 앱 자료", "find_validators": "검증 함수 찾기", "find_sinks": "위험 동작 자리 찾기",
          "find_memory": "C/C++ 메모리 자리 찾기", "trace": "위치 역추적", "cross_check": "AI 답 맞춰 보기", "save_review": "AI 결과 넣기"}
 PREVIEW_MAX = 2_000_000
 
@@ -247,7 +248,7 @@ def build(st, kind: str, b: dict) -> dict:
         src, rd = (folder_arg(b["folder"]), None) if b.get("folder") and kind.startswith("find_") else run_source(st, b)
         rid = new_id(tools, kind)
         out = place(b.get("out"), tools / rid)
-        argv = [py, str(SKILLS / f"{kind}.py"), str(src)]
+        argv = [py, str(SKILLS / ("feature_pack.py" if kind == "app_pack" else f"{kind}.py")), str(src)]
         params = {"source": str(src), "run": (b.get("run") or st.run_id) if rd else None, "repo": b.get("repo") or "" if not b.get("folder") else None}
         if kind == "review_pack":
             argv += ["--analysis", str(rd), "--out", str(out), "--max-a", str(int_arg(b.get("max_a"), 300, 1, 5000)),
@@ -256,11 +257,14 @@ def build(st, kind: str, b: dict) -> dict:
             argv += ["--wide"] * bool(b.get("wide")) + ["--memory"] * bool(b.get("memory")) + ["--max-lines", str(int_arg(b.get("max_lines"), 110, 20, 2000))]
             argv += ["--batch-lines", str(int_arg(b["batch_lines"], 700, 100, 10_000))] if b.get("batch_lines") else []       # 비우면 모델에 맞춘다
             argv += ["--without", ",".join(picked(b["without"], PACK_KINDS))] if picked(b.get("without"), PACK_KINDS) else []
-        elif kind == "feature_pack":
+        elif kind in ("feature_pack", "app_pack"):
             if not (rd / "ai" / "features.json").exists():
                 raise ValueError("이 회차에는 기능 목록(ai/features.json)이 없습니다 — 지금 버전으로 다시 분석하세요")
-            kinds = [k for k in FEATURE_KINDS if k in (b.get("kinds") or FEATURE_KINDS)]
-            argv += ["--analysis", str(rd), "--out", str(out), "--top", str(int_arg(b.get("top"), 15, 1, 500)), "--kinds", ",".join(kinds or FEATURE_KINDS),
+            if kind == "app_pack" and not (rd / "app_checklist.json").exists():
+                raise ValueError("이 회차에는 앱 점검표가 없습니다 — 앱 파일을 분석한 회차를 고르거나, 예전 분석이면 지금 버전으로 다시 분석하세요")
+            every, top = (APP_KINDS, 6) if kind == "app_pack" else (FEATURE_KINDS, 15)
+            kinds = [k for k in every if k in (b.get("kinds") or every)]
+            argv += ["--analysis", str(rd), "--out", str(out), "--top", str(int_arg(b.get("top"), top, 1, 500)), "--kinds", ",".join(kinds or every),
                      "--batch-lines", str(int_arg(b.get("batch_lines"), 700, 100, 10_000))]
         elif kind == "find_sinks":
             argv += ["--cat", ",".join(picked(b["cats"], SINK_KINDS))] if picked(b.get("cats"), SINK_KINDS) else []

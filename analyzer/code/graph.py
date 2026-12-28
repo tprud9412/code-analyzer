@@ -37,7 +37,7 @@ from .imported import FOLLOW
 from .includes import Includes
 from .livewire import live_of
 from .libs import Libs
-from .queries import direct
+from .queries import direct, key_name
 from .reqread import has
 from .modules import node_files, services
 from .mounts import Mounts
@@ -47,7 +47,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "297"
+CACHE_VERSION = "299"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1051,10 +1051,16 @@ class Graph:
                             seen.add(b)
                             todo.append(b)
             open_anc[repo] = seen
+        remote = self._remote_calls()
         for fid, fn in self.funcs.items():
             if fid in self.entries or fn["kind"] == "file":
                 continue
             c = cls_of.get(fid)
+            if fid in remote:
+                self._add_entry(fid, "INTENT", f"(android) {c['name'] if c else ''}.{fn['name']} ← 다른 앱이 서비스에 연결", "android", fn["file"], fn["line"], f"{remote[fid]} 가 내주는 {fn['name']}()", "high",
+                                note=f"AndroidManifest: exported — 다른 앱이 bindService 로 {remote[fid]} 에 연결해 직접 부르고, 인자도 그 앱이 정한다")
+                n += 1
+                continue
             comp = (self.app_surface.get(fn["repo"]) or {}).get(fn["file"])
             if comp and c and c["name"] in (comp["name"].rsplit(".", 1)[-1].rsplit("$", 1)[-1], fn["file"].rsplit("/", 1)[-1].rsplit(".", 1)[0]):
                 # 매니페스트에 선언된 컴포넌트: 부모 클래스 이름이 난독화돼 있어도(extends b.b.k.h) 시스템이 부르는 메서드는 그대로다
@@ -1106,6 +1112,30 @@ class Graph:
                 n += 1
         if n:
             print(f"[graph] 모바일 외부 입력 진입점 {n}개")
+
+    def _remote_calls(self) -> dict:
+        """공개된 서비스가 연결한 앱에 내주는 메서드(AIDL 의 Stub, Messenger 의 handleMessage) → {함수: 서비스 이름}"""
+        out = {}
+        for repo, comps in self.app_surface.items():
+            for file, comp in comps.items():
+                if comp["type"] != "service" or not comp["exported"] or comp["strength"] == "strong":
+                    continue
+                name, here = comp["name"].rsplit(".", 1)[-1], self.funcs_in_file(repo, file)
+                own = [c for n in {f["cls"] for f in here if f["cls"]} for c in self.classes.get((repo, n), ()) if c["file"] == file]
+                made = {x["name"].rsplit(".", 1)[-1] for x in self.calls_in_file(repo, file) if x["kind"] == "new"} | {t for c in own for t in c["fields"].values()}      # 만드는 것 · 담아 두는 것
+                out.update((f["id"], name) for f in here if f.get("via") == "binder")
+                for c in own + [c for n in sorted(made) for c in self.classes.get((repo, n), ()) if c["file"] != file]:
+                    stub, msg = self._stub(repo, c), "Messenger" in made and any((b or "").rsplit(".", 1)[-1] == "Handler" for b in c.get("bases") or ())
+                    out.update((m, name) for m in c["methods"] if (f := self.funcs.get(m)) and (stub and f["params"] and f["name"] not in ("onTransact", c["name"], "<init>") or msg and f["name"] == "handleMessage"))
+        return out
+
+    def _stub(self, repo: str, c: dict, depth: int = 3) -> bool:
+        """AIDL 이 만든 Stub 을 잇는 클래스인가. 난독화돼 이름이 바뀌었으면 조상에 onTransact 가 있는지로 안다 (같은 앱 안에서만 쓰는 LocalBinder 는 그것이 없다)"""
+        for b in c.get("bases") or ():
+            b = (b or "").split("<")[0].rsplit(".", 1)[-1]
+            if b == "Stub" or depth and any(any(self.funcs[m]["name"] == "onTransact" for m in p["methods"] if m in self.funcs) or self._stub(repo, p, depth - 1) for p in self.classes.get((repo, b), ())):
+                return True
+        return False
 
     def _factory_returned(self, fid: str) -> str | None:
         """핸들러 팩토리(function login() { return (req, res) => {...} })가 반환하는 함수"""
@@ -2954,6 +2984,10 @@ class Graph:
                         why = "찾아 온 기록 하나를 고치는 부르기다: 인자는 찾을 조건이 아니라 적을 값이다"
                     elif r["id"] in ("js-mongo-input", "js-nosql-operator") and (at := self._washed(libs, fn)):
                         why = f"요청에서 $ 로 시작하는 이름을 지우고 받는다 ({at})"
+                    if cat2 == "REDIRECT" and outgoing.made(r["id"], "\n".join(self._file_lines(fn["repo"], fn["file"])[max(0, fn["line"] - 4):fn.get("end_line") or fn["line"]])):          # 데코레이터의 status_code=202 까지
+                        why = "새로 만든 것의 주소를 알려 주는 응답(201 · 202)이다: 브라우저는 3xx 가 아닌 Location 을 따라가지 않는다"
+                    if r["id"] == "js-sqlite" and args and key_name(args[0].get("text") or ""):
+                        why = "SQL 문이 아니라 열쇠-값 저장소의 열쇠다: 글자로 적힌 부분에 빈칸도 SQL 낱말도 없다"
                     if r["id"] == "java-url" and outgoing.only_read(self._file_lines(fn["repo"], fn["file"]), fn, call):
                         why = "주소 객체를 만들어 이름 · 경로만 읽고 접속하지 않는다"
                     if r["id"] == "php-callback" and S.fixed_method(call, fn):

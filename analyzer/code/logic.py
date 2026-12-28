@@ -1823,11 +1823,12 @@ class LogicAnalyzer:
         from . import abuse as _abuse, contracts
         from .guards import Guards
         from .llm import Llm
+        from .mobile import Mobile
         from .pay import SAYS, Pay
         from .races import Races
         from .rulebase import sweep
         from .wallet import Wallet
-        flows = sweep(self, profiles, [Pay, Wallet, Llm, Guards, Races])
+        flows = sweep(self, profiles, [Pay, Wallet, Llm, Guards, Races, Mobile])
         for c in flows:                                      # 결제 규칙이 까닭까지 적은 주소: 같은 까닭의 일반 후보는 내지 않는다
             if c["type"] == "PAY" and c["facts"]["rule"] in SAYS and (p := profiles.get(c["facts"].get("entry_fid"))):
                 p.setdefault("paid", {})[c["facts"]["rule"]] = c["facts"].get("keys") or []

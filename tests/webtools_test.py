@@ -169,6 +169,14 @@ def main():
     rid, j = tool(tool="app", files=[str(up)], name="내 앱", src=str(td / "푼 소스"))
     assert (td / "푼 소스").is_dir() and any((td / "푼 소스").iterdir()) and not (out / "runs" / rid / "app_src").exists(), "".join(j["log"])[-800:]
     assert j["status"] == "done" and st.run_id == rid, "".join(j["log"])[-1200:]
+    # 앱 점검표 화면과 앱 자료: 앱을 분석한 회차에만 있다
+    c, apps = get("/api/apps")
+    assert c == 200 and len(apps) == 1 and apps[0]["platform"] == "ios" and len(apps[0]["rows"]) > 50, apps
+    c, b = raw(f"/runs/{urllib.parse.quote(rid)}/APP_CHECKLIST.md")
+    assert c == 200 and "MASWE" in b.decode("utf-8")
+    assert post("/api/tools/run", tool="app_pack", run=second)[0] == 400, "앱이 아닌 분석에서는 만들 수 없다"
+    tid, k = tool(tool="app_pack", run=rid, kinds=["check"])
+    assert k["status"] == "done" and "features_check_01.md" in files(tid), "".join(k["log"])[-800:]
     row = [x for x in get("/api/runs")[1] if x["out"] == str(out / "runs" / rid)]
     assert len(row) == 1 and row[0]["kind"] == "app" and row[0]["id"] == rid, "앱 분석은 목록에 한 번만"
     ls = get("/api/ls", path=str(td), files="app")[1]

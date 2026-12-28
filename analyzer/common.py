@@ -58,6 +58,9 @@ SKIP_DIRS = {
     "bower_components", "jspm_packages", ".terraform", ".tox", ".mypy_cache", ".pytest_cache", "site-packages",
     "__MACOSX",          # 맥에서 만든 zip 에 딸려 오는 찌꺼기
 }
+# 여기 안쪽의 폴더는 자바 패키지나 화면 묶음이다: vendor(판매자) · target(대상) · coverage(보장)도 업무 이름이다
+_PACKAGE = re.compile(r"(^|/)src/(main|test)/(java|kotlin|scala|groovy)/|(^|/)(src|sources?|JavaSource)/(com|org|net|kr|co|io|egovframework)/|/WEB-INF/")
+_CODE = (".ts", ".js", ".py", ".java", ".kt", ".go", ".rb", ".php", ".cs")
 MAC = sys.platform == "darwin"
 
 
@@ -74,16 +77,62 @@ _SRC_MARK = re.compile(r"(^|/)(src/(main|test)/(java|kotlin|resources|webapp)|ap
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 
-_TEST_FILE = ("_test.go", "_test.py", "_test.rb", "_spec.rb", "test.java", "tests.java", "test.kt", "test.php", "tests.cs", "test.cs", ".test.ts", ".test.js", ".spec.ts",
-             ".spec.js", ".test.mjs", ".cy.ts", ".cy.js")
+_TEST_FILE = ("_test.go", "_test.py", "_tests.py", "_test.rb", "_spec.rb", ".test.ts", ".test.js", ".spec.ts", ".spec.js", ".test.mjs", ".cy.ts", ".cy.js")
+_TEST_CLASS = ("Test.java", "Tests.java", "Test.kt", "Tests.kt", "Test.cs", "Tests.cs")          # 클래스 이름이라 대문자다: Contest.java · Latest.java 는 아니다
+_PAGE = (".jsp", ".jspx", ".php", ".asp", ".aspx", ".ashx")                                       # 파일 자리가 곧 주소인 것
+_WEB_ROOT = ("/webcontent/", "/webroot/", "/webapp/", "/webapps/", "/htdocs/", "/public_html/", "/wwwroot/")
+_TRIAL = frozenset(("test", "tests", "__tests__", "spec", "specs", "e2e", "cypress", "playwright", "fixture", "fixtures", "__mocks__", "testdata", "test_data"))
+_SHOWN = frozenset(("benchmark", "benchmarks", "bench", "perf", "example", "examples", "demo", "demos", "sample", "samples", "doc", "docs", "coverage"))
+_ASIDE_NAME = re.compile(r"(?i)(?:^|/)(?:tests?|benchmark|bench|perf|example)\.(?:js|ts|mjs|cjs)$|(?:^|/)conftest\.py$|\.(?:test|spec|e2e|cy|bench)\.(?:js|ts|mjs|cjs|jsx|tsx)$|_tests?\.py$")
 
 
 @functools.lru_cache(maxsize=65536)
 def is_test_file(f: str) -> bool:
-    """파일 이름으로 본 테스트 코드"""
+    """파일 이름으로 본 테스트 코드. 웹 페이지(test_upload.jsp · mailtest.php)는 이름이 그래도 주소로 열린다"""
     n = f.replace("\\", "/").rsplit("/", 1)[-1]
     low = n.lower()
-    return low.startswith(("test_", "conftest.")) or low.endswith(_TEST_FILE) and not n.endswith(("atest.php", "atest.java", "atest.cs", "atest.kt", "ntest.php"))
+    if low.endswith(_PAGE):
+        return n.endswith("Test.php") and n != "Test.php"                  # PHPUnit 의 클래스
+    return low.startswith(("test_", "conftest.")) or low.endswith(_TEST_FILE) or n.endswith(_TEST_CLASS)
+
+
+@functools.lru_cache(maxsize=65536)
+def folders(f: str) -> tuple:
+    """(실려 나가는 것이 분명한 자리인가, 그 앞까지의 폴더 이름들). 폴더 이름이 시험 · 예제라는 뜻이 아닌 자리가 둘 있다.
+    - 메이븐의 운영 소스(src/main/) 아래는 패키지 이름이다: com/insure/coverage(보장), com/bank/test, com/example/demo
+    - 웹 폴더에 든 페이지는 파일 자리가 곧 주소다: WebContent/test/run.jsp 는 함께 올라가 누구나 연다"""
+    p = "/" + f.replace("\\", "/").lstrip("/")
+    low = p.lower()
+    cut = min((i for i in (p.find("/src/main/"), *(low.find(m) for m in (_WEB_ROOT if low.endswith(_PAGE) else ()))) if i >= 0), default=-1)      # PHP 의 src/Main/ 은 모듈 이름이다
+    return cut >= 0, tuple((low[:cut] if cut >= 0 else low.rpartition("/")[0]).split("/")[1:])
+
+
+def in_dirs(f: str, names) -> bool:
+    """이런 이름의 폴더에 든 코드인가 (실려 나가는 것이 분명한 자리면 아니다)"""
+    sure, ds = folders(f)
+    return not sure and not frozenset(names).isdisjoint(ds)
+
+
+def sample_dir(f: str) -> bool:
+    """예제 · 문서 · 측정 코드를 모아 둔 폴더인가: 저장소의 맨 위나 packages/x/ 바로 아래. 예제로 넣어 둔 앱(examples/shop/src/main/java/…)도 그렇다"""
+    ds = folders(f)[1]
+    return next(iter(ds[2:3] if ds[:1] == ("packages",) else ds[:1]), "") in _SHOWN
+
+
+@functools.lru_cache(maxsize=65536)
+def trial(f: str) -> bool:
+    """시험 코드의 자리인가: 시험 폴더(어디에 있든), 시험을 돕는 모듈(order-test/src/main/java/…), 맨 위의 시험 결과 폴더, x.spec.ts 꼴의 이름"""
+    sure, ds = folders(f)
+    return in_dirs(f, _TRIAL) or any(x in f.lower() for x in (".test.", ".spec.", ".e2e.", ".cy.")) or \
+        (bool(ds) and "/src/main/" in "/" + f and re.split(r"[-_.]", ds[-1])[-1] in ("test", "tests") if sure else ds[:1] == ("coverage",))
+
+
+@functools.lru_cache(maxsize=65536)
+def unshipped(f: str) -> bool:
+    """운영 코드가 아닌 자리인가 (시험 · 벤치마크 · 예제 · 문서 · 압축본). Semgrep · CodeQL 의 기본 제외 경로와 같은 취지다"""
+    low = f.lower()
+    return in_dirs(f, _TRIAL) or bool(_ASIDE_NAME.search(f)) or low.rsplit("/", 1)[-1].startswith("test_") and low.endswith(".py") or \
+        not folders(f)[0] and (sample_dir(f) or low.endswith((".min.js", "-bundle.js", ".bundle.js")))
 
 
 @functools.lru_cache(maxsize=65536)
@@ -162,12 +211,31 @@ def by_name(name: str) -> tuple:
     return name.upper(), name
 
 
+def in_package(rel: str) -> bool:
+    return bool(_PACKAGE.search(rel.replace("\\", "/") + "/"))
+
+
+def left_out(rel: str, d: str, name: str) -> bool:
+    """들어가 보지 않을 의존성 · 도구 · 빌드 결과 폴더인가 (rel: 저장소 안에서의 자리, d: 실제 폴더, name: 그 안의 폴더 이름).
+    vendor · target · coverage 는 판매자 · 대상 · 보장이라는 기능일 수도 있다: 자바 패키지의 안쪽이거나, 그 이름의 컨트롤러가 바로 들어 있다
+    (src/vendor/vendor.controller.ts · shop/coverage/views.py)"""
+    if name != "vendor" and name not in BUILD_DIRS:
+        return name in SKIP_DIRS
+    if in_package(rel) or name != "vendor" and _SRC_MARK.search(rel + "/"):
+        return False
+    try:
+        inside = [n.lower() for n in os.listdir(os.path.join(d, name))]
+    except OSError:
+        return True
+    own = tuple(name + x + w for x in ("", ".", "-", "_", "s", "s.") for w in ("controller", "service", "router", "routes", "resolver"))
+    return not any(n in ("views.py", "urls.py") or n.startswith(own) and n.endswith(_CODE) or name == "vendor" and n in ("controller", "controllers", "dto") for n in inside)
+
+
 def walk_files(root: Path) -> Iterator[Path]:
     root = Path(root)
     for dirpath, dirnames, filenames in walk(root):
         rel = Path(dirpath).relative_to(root).as_posix() if Path(dirpath) != root else ""
-        in_src = bool(_SRC_MARK.search(rel + "/")) if rel else False
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and (in_src or d not in BUILD_DIRS)]
+        dirnames[:] = [d for d in dirnames if not left_out(rel, dirpath, d)]
         for name in filenames:
             if not name.startswith(("_ide_helper", ".phpstorm.meta")):              # 편집기의 자동 완성용 가짜 함수들: 실행되지 않는다
                 yield Path(dirpath) / name

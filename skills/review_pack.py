@@ -46,6 +46,7 @@ import find_sinks as FS  # noqa: E402
 import find_validators as FV  # noqa: E402
 import search as SR  # noqa: E402
 import skilllib as L  # noqa: E402
+from analyzer.common import folders, in_dirs, trial  # noqa: E402
 from analyzer.review import gates, plain  # noqa: E402
 
 MEM_CATS = ("MEMORY", "FORMAT")                              # 탈락 자리 중 --memory 일 때만 싣는 분류
@@ -576,7 +577,7 @@ def entries_in(src: Src, analysis: Path) -> list:
         return f"{f}:{n}" if f else ""
     for r in rows:
         f = src.resolve(str(r.get("file") or ""), str(r.get("repo") or ""))
-        if f and str(r.get("path") or "") and not is_dev_path(f) and not is_test_file(f):
+        if f and str(r.get("path") or "") and not is_dev_path(str(r["file"]).replace(chr(92), "/")) and not is_test_file(f):      # 저장소 폴더의 이름이 demo 일 수 있다
             out.append({**r, "file": f, "line": int(r["line"]) if str(r.get("line") or "").isdigit() else 0, "at": at(r.get("at")),
                         "ways": [{**w, "at": at(w.get("at"))} for w in r.get("ways") or []], "off": [{**x, "at": at(x.get("at"))} for x in r.get("off") or []]})
     return out
@@ -704,8 +705,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                 b3s = STAGES.setdefault("B3", {})
                 b3s[not_sink] = b3s.get(not_sink, 0) + 1
                 continue
-            low_f = f.lower()
-            if any(("/" + x + "/") in ("/" + low_f) for x in FV.SKIP_DIR) or (f, int(d.get("line") or 0)) in taken:
+            if in_dirs(f, FV.SKIP_DIR) or (f, int(d.get("line") or 0)) in taken:
                 continue
             drops[(f, int(d.get("line") or 0), d.get("cat"))] = d
     for (f, line, cat), d in drops.items():
@@ -740,7 +740,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
             if str(row.get("line") or "").isdigit() and int(row["line"]) > 1:
                 entry.add((str(row.get("file") or "").replace("\\", "/"), int(row["line"])))
     for rel in all_files(src.root):
-        if FV.is_test_path(rel) if hasattr(FV, "is_test_path") else any(w in rel.lower() for w in ("test", "spec.", "example", "fixture", "mock")):
+        if is_dev_path(rel) or is_test_file(rel) or trial(rel):
             continue
         ls = src.lines(rel)
         for s0, e0, nm in src.spans(rel):
@@ -762,8 +762,8 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
     return items
 
 
-DEV_DIR = (".github/", "scripts/", "hack/", "ci/", "benchmarks/", "benchmark/", "examples/", "example/", "docs/", "demo/", "demos/",
-           "fixtures/", "samples/", "sample/", "tools/dev/", "devtools/", "e2e/", "playground/")
+DEV_DIR = frozenset((".github", "scripts", "hack", "ci", "benchmarks", "benchmark", "examples", "example", "docs", "demo", "demos",
+                     "fixtures", "samples", "sample", "devtools", "e2e", "playground"))
 
 
 TEST_END = ("_test", ".test", ".spec", "_spec", "tests", ".e2e", "_bench")
@@ -774,6 +774,8 @@ BUILD_FILE = ("conftest.py", "setup.py", "gulpfile.js", "gruntfile.js", "webpack
 def is_test_file(rel: str) -> bool:
     """파일 이름이 테스트·빌드 스크립트인가 (`x_test.go`, `x.spec.ts`, `test_x.py`, `XTest.java`). 폴더 이름으로는 안 걸리는 것들."""
     base = rel.rsplit("/", 1)[-1]
+    if base.lower().endswith((".jsp", ".jspx", ".php", ".asp", ".aspx", ".ashx")):      # 웹 페이지는 이름이 test_ 여도 주소로 열린다
+        return is_test_code(rel)
     stem = base.rsplit(".", 1)[0]
     low = stem.lower()
     return low.endswith(TEST_END) or low.startswith(TEST_START) or stem.endswith("Test") or base.lower() in BUILD_FILE
@@ -876,9 +878,9 @@ def is_test_code(rel: str) -> bool:
 
 
 def is_dev_path(rel: str) -> bool:
-    """제품에 실려 나가지 않는 개발·빌드·예제 폴더인가. 여기 코드는 운영자 본인이 돌리는 것이라 외부 입력 경계가 없다."""
-    low = "/" + rel.lower()
-    return any(("/" + d) in low for d in DEV_DIR)
+    """제품에 실려 나가지 않는 개발·빌드·예제 폴더인가. 여기 코드는 운영자 본인이 돌리는 것이라 외부 입력 경계가 없다.
+    운영 소스의 패키지 이름(src/main/java/com/example/demo)과 웹 폴더에 든 페이지(WebContent/sample/x.jsp)는 폴더 뜻으로 보지 않는다."""
+    return not DEV_DIR.isdisjoint(folders(rel)[1]) or "/tools/dev/" in "/" + rel.lower()
 
 
 # 한 줄만 보면 판정되는 후보 — 함수 하나씩 묶음으로 만들지 않고 목록 묶음 하나에 LIST_SIZE 개씩 싣는다 (묶음 수 = AI 비용).
@@ -1538,7 +1540,7 @@ def batch_body(src: Src, mine: list, call: dict, idx: dict, share: bool = False)
 def all_files(root: Path) -> list:
     out = []
     for d, dirs, files in L.walk(root):
-        dirs[:] = [x for x in dirs if x.lower() not in FV.SKIP_DIR and not x.startswith(".")]
+        dirs[:] = FV.into(root, d, dirs)
         for f in files:
             if os.path.splitext(f)[1].lower() in FV.EXT and not f.lower().endswith((".min.js", ".d.ts")):
                 out.append(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/"))

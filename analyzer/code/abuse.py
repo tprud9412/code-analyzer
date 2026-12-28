@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import functools
 
-from ..common import CHANGING, main_verb
+from ..common import CHANGING, main_verb, trial
 from .keys import _words as _name_words
 
 # 경로·이름에 나오는 낱말 (소문자, 경로는 / - _ . 과 대소문자 경계로 나눈다)
@@ -283,7 +283,7 @@ def limiter_names(L, repo: str) -> set:
     if repo not in got:
         out = got[repo] = set()
         for f in L.g.repo_files.get(repo) or []:
-            if not f.endswith((".js", ".ts", ".mjs", ".cjs", ".tsx", ".go", ".py")) or L._TESTPATH.search("/" + f):
+            if not f.endswith((".js", ".ts", ".mjs", ".cjs", ".tsx", ".go", ".py")) or trial("/" + f):
                 continue
             for l in L.src.lines(repo, f) or []:
                 if "=" not in l and ":" not in l or len(l) > 400:
@@ -584,7 +584,7 @@ def repo_candidates(L, known=()) -> list[dict]:
                 told.setdefault((c.get("repo"), v.get("file")), set()).add(v.get("line") or 0)
     spots = set()
     for fid, fn in sorted(g.funcs.items(), key=lambda x: x[1].get("kind") == "file"):          # 파일 전체는 맨 나중에: 안쪽 함수에서 이미 적은 줄을 되풀이하지 않는다
-        if fn.get("kind") == "mybatis" or L._TESTPATH.search((fn["file"] or "").replace("\\", "/")) or fid in L.races.pairs or fid in L.races.calm:          # 확인과 바꾸기를 짝지어 이미 판정했다
+        if fn.get("kind") == "mybatis" or trial((fn["file"] or "").replace("\\", "/")) or fid in L.races.pairs or fid in L.races.calm:          # 확인과 바꾸기를 짝지어 이미 판정했다
             continue
         body = L.src.body(fn)
         joined = "\n".join(l for _n, l in body)

@@ -1215,7 +1215,7 @@ class Places:
     def bots(self) -> None:
         for (repo, file), fns in list(self.F.by_file.items()):
             calls = self.F.calls_by_file.get((repo, file), [])
-            t = self.F.text(repo, file)
+            t = self.F.text(repo, file) if file.endswith((".py", ".js", ".ts", ".mjs", ".cjs")) else ""
             if file.endswith(".py"):
                 kinds = [k for k, ws in (("slack", ("slack_bolt",)), ("discord", ("import discord", "from discord", "nextcord", "disnake")), ("telegram", ("telegram.ext", "telebot", "aiogram", "pyrogram", "telethon")),
                                          ("chainlit", ("import chainlit",)), ("line", ("linebot",))) if any(w in t for w in ws)]

@@ -21,7 +21,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import appnames, dxshield, iosapp
+from . import appnames, dexcalc, dxshield, iosapp
 
 TOOLS = Path.home() / ".code-analyzer" / "tools"
 JADX_RELEASE_API = "https://api.github.com/repos/skylot/jadx/releases/latest"
@@ -203,7 +203,7 @@ PACKERS = (
     ("libbaiduprotect", "Baidu"), ("libnqshield", "NQ Shield"), ("libmobisec", "Alibaba"), ("libsgmain", "Alibaba"), ("libprotectclass", "Qihoo"),
     ("libdexprotector", "DexProtector"), ("libdpboot", "DexProtector"), ("libcovault", "AppSealing"), ("libappsealing", "AppSealing"),
     ("libappsuit", "AppSuit (Stealien)"), ("libliapp", "LIAPP (Lockin)"), ("liblockincomp", "LIAPP (Lockin)"), ("libnsaferonly", "NSHC"),
-    ("libdroidx", "Droid-X (NSHC)"), ("libdxbase", "DxShield (NSHC)"), ("libdxshield", "DxShield (NSHC)"), ("libixshield", "IxShield (NSHC)"), ("libarxan", "Arxan"), ("libshield.so", "Promon Shield"),
+    ("libdroidx", "Droid-X (NSHC)"), ("libdxbase", dxshield.FAMILY + " (NSHC)"), ("libdxshield", "DxShield (NSHC)"), ("libixshield", "IxShield (NSHC)"), ("libarxan", "Arxan"), ("libshield.so", "Promon Shield"),
     ("libpromon", "Promon Shield"), ("libmfsec", "Fasoo/mVaccine"), ("libexsecure", "Everspin"), ("libeversafe", "Everspin Eversafe"),
     ("libapkprotect", "APKProtect"), ("libkonyjsvm", "Kony"), ("libtosprotection", "Tencent"), ("libnesec", "NetEase"), ("libkwscmm", "Kiwi"),
     ("libcodeguard", "CodeGuard"), ("libvguard", "V-Guard"), ("libaegis", "Aegis"), ("libnprotect", "nProtect"),
@@ -844,17 +844,32 @@ def unshield(apk: Path, dest: Path, log=print) -> tuple[Path, dict]:
     except Exception as e:                                    # 판이 다르거나 파일이 어긋나도 앱은 보이는 대로 푼다
         got = {"why": f"{type(e).__name__}: {e}"}
         to.unlink(missing_ok=True)
-        log(f"[app]   보호 솔루션 DxShield 를 벗기지 못했습니다 ({got['why']})")
+        log(f"[app]   보호 솔루션 {dxshield.FAMILY} 를 벗기지 못했습니다 ({got['why']})")
     if got and "why" not in got:
-        log(f"[app]   보호 솔루션 DxShield {got['version']} 을 벗겼습니다: 글자·숫자 {got['texts']:,}곳, 숨긴 클래스 {got['classes']:,}개")
+        log(f"[app]   보호 솔루션 {got['product']} {got['version']} 을 벗겼습니다: 글자·숫자 {got['texts']:,}곳, 숨긴 클래스 {got['classes']:,}개")
         return to, got
     return apk, got or {}
+
+
+def show_texts(apk: Path, dest: Path, log=print) -> tuple[Path, dict]:
+    """앱이 스스로 가려 둔 글자(쓸 때마다 작은 메서드로 푸는 것)를 되돌린다 → (디컴파일할 파일, 요약)"""
+    to = dest / "_plain.apk"
+    try:
+        got = dexcalc.reveal(apk, to)
+    except Exception as e:                                    # 어긋난 dex 라도 앱은 보이는 대로 푼다
+        log(f"[app]   가려 둔 글자를 되돌리지 못했습니다 ({type(e).__name__}: {e})")
+        return apk, {}
+    if not got:
+        return apk, {}
+    log(f"[app]   앱이 가려 둔 글자 {got['texts']:,}곳을 되돌렸습니다 (푸는 메서드 {got['helpers']:,}개를 그대로 셈함)")
+    return to, got
 
 
 def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given: Path | None = None) -> dict:
     dest.mkdir(parents=True, exist_ok=True)
     original, given = apk, given or appnames.find(apk)
     apk, shield = unshield(apk, dest, log)
+    apk, hid = show_texts(apk, dest, log)
     extra, odd, hidden = hidden_dex(apk, dest / "_hidden")
     if hidden:
         log(f"[app]   classes*.dex 밖에 넣어 둔 dex {len(hidden)}개를 함께 풉니다 (실행 중에 따로 불러오는 코드): {', '.join(hidden[:4])}")
@@ -925,7 +940,9 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
     info["packers"] = detect_packer(original)
     if shield:
         info["shield"] = shield
-        (dest / "_plain.apk").unlink(missing_ok=True)
+    if hid:
+        info["hidden_texts"] = hid
+    (dest / "_plain.apk").unlink(missing_ok=True)
     from .appchecks import signing
     info["signing"] = signing(original)
     info["hidden_dex"] = len(hidden)
@@ -1170,11 +1187,17 @@ def describe(info: dict) -> list[str]:
             out.append(("  나머지 이름은" if nc else "  원래 이름은") + " 앱 안에 없습니다. 앱을 만든 쪽의 mapping.txt 를 앱 파일 옆에 두고 다시 돌리면 모두 원래 이름으로 풀립니다")
         sh = info.get("shield") or {}
         if sh.get("why"):
-            out.append(f"  ⚠ 보호 솔루션 DxShield 를 벗기지 못했습니다({sh['why']}) — 풀 줄 아는 판(6.9.10)과 다릅니다. 암호로 바뀐 글자는 com.xshield.dc.…(번호) 로 남습니다")
+            out.append(f"  ⚠ 보호 솔루션 {dxshield.FAMILY} 를 벗기지 못했습니다({sh['why']}) — 풀 줄 아는 판(6.9.10 · 6.9.19)과 다릅니다. 암호로 바뀐 글자는 com.xshield.dc.…(번호) 로 남습니다")
         elif sh:
-            out.append(f"  보호 솔루션 DxShield {sh['version']} 을 벗겼습니다: 암호로 바뀌어 있던 글자·숫자 {sh['texts']:,}곳을 원래 값으로 되돌리고, 숨겨 둔 클래스 {sh['classes']:,}개를 되찾았습니다"
+            out.append(f"  보호 솔루션 {sh.get('product') or 'DxShield'} {sh['version']} 을 벗겼습니다: 암호로 바뀌어 있던 글자·숫자 {sh['texts']:,}곳을 원래 값으로 되돌리고, 숨겨 둔 클래스 {sh['classes']:,}개를 되찾았습니다"
                        + (f" (되돌리지 못한 곳 {sh['left']:,})" if sh.get("left") else ""))
-        for pk in [x for x in info.get("packers") or [] if not (sh.get("texts") and x.startswith("DxShield"))]:
+            if sh.get("other"):
+                out.append(f"  ⚠ 처음 보는 보호 기능({sh['other']})이 켜져 있습니다 — 그 기능이 잠근 부분은 풀리지 않았을 수 있습니다. 깨진 글자나 빈 클래스가 있는지 보세요")
+        ht = info.get("hidden_texts") or {}
+        if ht:
+            out.append(f"  앱이 가려 둔 글자 {ht['texts']:,}곳을 원래 글자로 되돌렸습니다: 글자를 뒤섞어 두고 쓸 때마다 푸는 메서드 {ht['helpers']:,}개를 찾아 앱을 실행하지 않고 셈했습니다"
+                       + (f" (넣는 값이 실행 중에 정해져 되돌리지 못한 곳 {ht['left']:,})" if ht.get("left") else ""))
+        for pk in [x for x in info.get("packers") or [] if not (sh.get("texts") and "DxShield" in x)]:
             out.append(f"  패커/보호 솔루션 흔적: {pk} — dex 가 암호화돼 있으면 보이는 코드는 껍데기뿐입니다(실행 중 메모리에서 꺼낸 dex 가 필요)")
         ab = info.get("absent_classes") or []
         if ab:

@@ -104,6 +104,11 @@ class Resolver:
         self.imported = Imported(self)
         self.golang = GoNames(self)
         self._base_memo: dict[tuple, bool] = {}
+        self._impls: dict[int, tuple] = {}                   # 아래 다섯: 만들어 낸 코드에는 이름이 같은 클래스 · 함수가 수천 개라 같은 것을 두 번 고르지 않는다
+        self._spread: dict[int, tuple] = {}
+        self._could: dict[tuple, tuple] = {}
+        self._reach: dict[tuple, tuple] = {}
+        self._fit: dict[tuple, list] = {}
         self._here: set | None = None
 
     # ============================================================ 공통
@@ -191,16 +196,23 @@ class Resolver:
         return []
 
     # ------------------------------------------------------------ 타입 해석
-    def closest(self, hit: list[dict], ctx: dict) -> list[dict]:
+    def closest(self, hit: list[dict], ctx: dict, once: bool = False) -> list[dict]:
         """전체 이름까지 같은 클래스가 여러 곳에 있으면 같은 저장소, 그 안에서는 같은 모듈의 것만.
         서비스마다 com.회사.common.JwtUtil 을 복사해 두는 일이 흔하다: 다른 서비스의 복사본은 이 코드가 부르는 것이 아니다"""
         if len(hit) < 2:
             return hit
-        mine = [c for c in hit if c["repo"] == ctx["repo"]]
+        near, box = services(self.g).near, None if once else self._spread.get(id(hit))
+        if box is None or box[0] is not hit or box[1] != len(hit):
+            by = defaultdict(list)
+            for c in hit:
+                by[c["repo"]].append(c)
+                by[c["repo"], near(c["repo"], c["file"])].append(c)
+            box = (hit, len(hit), by)
+            if not once:                                     # once: 이번에만 쓰는 목록
+                self._spread[id(hit)] = box
+        mine = box[2].get(ctx["repo"], [])
         if len(mine) > 1 and ctx.get("file"):
-            sv = services(self.g)
-            here = sv.near(ctx["repo"], ctx["file"])
-            mine = [c for c in mine if sv.near(c["repo"], c["file"]) == here] or mine
+            mine = box[2].get((ctx["repo"], near(ctx["repo"], ctx["file"]))) or mine
         return mine or hit
 
     def extends(self, impl: dict, cls: dict) -> bool:
@@ -214,7 +226,11 @@ class Resolver:
 
     def impls(self, cls: dict) -> list[dict]:
         """이 클래스를 바로 상속·구현한 클래스"""
-        return [i for i in self.g.implementers.get(cls["name"], []) if i is not cls and self.extends(i, cls)]
+        lst = self.g.implementers.get(cls["name"], [])
+        hit = self._impls.get(id(cls))
+        if hit is None or hit[0] != len(lst):
+            hit = self._impls[id(cls)] = (len(lst), [i for i in lst if i is not cls and self.extends(i, cls)], cls)      # 객체를 함께 들고 있어야 그 번호(id)가 다른 것에 다시 쓰이지 않는다
+        return hit[1]
 
     def resolve_type(self, name: str, ctx: dict) -> list[dict]:
         """ctx 함수가 있는 파일 기준으로 타입 이름 → 클래스."""
@@ -284,7 +300,7 @@ class Resolver:
         outer, name = full.rsplit(".", 1)
         hit = self.by_fqcn.get(full, [])
         if hit:
-            return self.closest([c for c in hit if c["file"].rsplit("/", 1)[-1].split(".")[0] == name] or hit, ctx)[:3]
+            return self.closest([c for c in hit if c["file"].rsplit("/", 1)[-1].split(".")[0] == name] or hit, ctx, once=True)[:3]
         while "." in outer:                                  # 안쪽 클래스(com.x.Outer.a)는 색인에 com.x.a 로 있다: 바깥 클래스의 파일에서 찾는다
             own = [c for o in self.closest(self.by_fqcn.get(outer, []), ctx) for c in self.classes_in_file.get((o["repo"], o["file"]), []) if c["name"] == name]
             if own:
@@ -333,6 +349,9 @@ class Resolver:
     def methods_of(self, classes: list[dict], mname: str) -> list[str]:
         if classes and classes[0]["file"].endswith(".go"):
             return self.golang.methods(classes, mname)[0]
+        key = (*map(id, classes), mname, len(self.g.funcs))
+        if key in self._reach:
+            return self._reach[key][0][:]
         out = []
         for cls in classes:
             for c in self._chain(cls):
@@ -350,7 +369,9 @@ class Resolver:
                     seen.add(k)
                     out += self._own_methods(impl, mname)
                     stack.append(impl)
-        return list(dict.fromkeys(out))
+        out = list(dict.fromkeys(out))
+        self._reach[key] = (out, classes)
+        return out[:]
 
     def field_type(self, classes: list[dict], field: str) -> list[dict]:
         if classes and classes[0]["file"].endswith(".go"):
@@ -593,12 +614,12 @@ class Resolver:
         own = self.own_class(fn)
         if not own:
             return True                                      # 코틀린 확장 함수
-        for c in self._chain(own[0]):
-            for b in c["bases"]:
-                b = b.split("<", 1)[0].replace("\\", ".").rsplit(".", 1)[-1]
-                if b == t or b not in ("Object", "Serializable", "Cloneable", "Comparable") and not self.resolve_type(b, {"repo": c["repo"], "file": c["file"], "lang": self._lang_of(c)}):
-                    return True
-        return False
+        key = (id(own[0]), t)
+        if key not in self._could:
+            bases = ((c, b.split("<", 1)[0].replace("\\", ".").rsplit(".", 1)[-1]) for c in self._chain(own[0]) for b in c["bases"])
+            self._could[key] = any(b == t or b not in ("Object", "Serializable", "Cloneable", "Comparable") and
+                                   not self.resolve_type(b, {"repo": c["repo"], "file": c["file"], "lang": self._lang_of(c)}) for c, b in bases), own[0]
+        return self._could[key][0]
 
     def _hung(self, fn: dict, name: str) -> bool:
         """req.getUser = function … · Request.prototype.getUser = … 처럼 서버의 요청 객체에 붙여 둔 함수인가"""
@@ -803,7 +824,6 @@ class Resolver:
                     return tops, "medium", f"최상위 함수 '{name}' 유일 일치 (흔한 이름)", "name_unique"
             return [], "", "", ""
         fam = _FAMILY.get(caller["lang"], caller["lang"])        # 자바 코드가 이름이 같다고 자바스크립트 함수를 부르지는 않는다
-        lib = False
         recv = call.get("recv") or ""
         by_kind = caller["lang"] in ("php", "python", "go") and not recv or caller["lang"] == "php"
         testing = is_test_code(caller["file"]) or _aside(caller["file"])
@@ -811,19 +831,27 @@ class Resolver:
         def fits(f):
             """수신자 없이 부르면 최상위 함수이지 어느 클래스의 메서드가 아니다. PHP 의 $x->f() 는 반대로 메서드다. 운영 코드가 테스트 코드의 함수를 부르지도 않는다"""
             d = g.funcs[f]
-            return f != caller["id"] and _FAMILY.get(d["lang"], d["lang"]) == fam and (not by_kind or bool(d["cls"]) == bool(recv)) and (testing or not is_test_code(d["file"]) and not _aside(d["file"]))
-        cands = [f for f in g.by_name.get((repo, name), []) if fits(f)]
+            return _FAMILY.get(d["lang"], d["lang"]) == fam and (not by_kind or bool(d["cls"]) == bool(recv)) and (testing or not is_test_code(d["file"]) and not _aside(d["file"]))
+        pool = g.by_name.get((repo, name), [])
+        key = (repo, name, len(pool), fam, by_kind, bool(recv), testing)
+        if key not in self._fit:
+            self._fit[key] = [f for f in pool if fits(f)]
+        cands = [f for f in self._fit[key] if f != caller["id"]]
+        lib = False
         near = str(((self.file_scope(caller).get("imports") or {}).get(name) or {}).get("mod") or "").startswith(".")           # ./auth 에서 가져온 것은 파일이 빠졌어도 이 저장소 것이다
         if not cands and not near and not (recv[:1].isupper() or "objects" in recv or "::" in recv):
             for r, rr in g.inventory.items():
                 if rr.get("role") == "library":
-                    cands += [f for f in g.by_name.get((r, name), []) if fits(f)]
+                    cands += [f for f in g.by_name.get((r, name), []) if f != caller["id"] and fits(f)]
             lib = bool(cands)
         if cands and recv:
             t = self.outer_recv(idx)
             if t is not None:                                # 라이브러리 객체의 메서드다: 그 타입을 저장소에서 구현한 것만 남긴다
-                cands = [f for f in cands if t and self._could_be(g.funcs[f], t) or not g.funcs[f]["cls"] and g.funcs[f]["lang"] == "kotlin" or
-                         recv.split(".")[0] in _WEB and self._hung(g.funcs[f], name)]
+                web = recv.split(".")[0] in _WEB
+                if (*key, lib, t, web) not in self._fit:
+                    self._fit[(*key, lib, t, web)] = [f for f in (cands if lib else self._fit[key]) if t and self._could_be(g.funcs[f], t) or
+                                                      not g.funcs[f]["cls"] and g.funcs[f]["lang"] == "kotlin" or web and self._hung(g.funcs[f], name)]
+                cands = [f for f in self._fit[(*key, lib, t, web)] if f != caller["id"]]
                 if not cands:
                     return [], "", "", "typed_external"
         if len(cands) == 1:

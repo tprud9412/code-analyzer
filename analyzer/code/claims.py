@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from ..common import trial
 from .keys import _SECRET, _words, kind
 from .reqread import at as _at, chains, family, has, named, pulled, wire_header
 
@@ -175,7 +176,7 @@ class Claims:
                 spots[(g.funcs[fid]["repo"], c["where"], wire_header(c["name"]).lower())].append((fid, c, [fid], True))
         repos = {g.funcs[f]["repo"] for f in live}
         for fid, fn in g.funcs.items():
-            if fid in profiles or fn["repo"] not in repos or fn.get("kind") in ("mybatis", "procedure") or la._TESTPATH.search(fn["file"]) or not (users.get(fid) or _hook(fn, g._calls_by_caller.get(fid, []))):
+            if fid in profiles or fn["repo"] not in repos or fn.get("kind") in ("mybatis", "procedure") or trial(fn["file"]) or not (users.get(fid) or _hook(fn, g._calls_by_caller.get(fid, []))):
                 continue
             k = (fn["repo"], fn["file"])
             if k not in hot:

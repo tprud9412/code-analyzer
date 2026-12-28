@@ -94,6 +94,9 @@ def helpers() -> None:
     assert RP.names_in("$t_path = a.b(c1, 2x)") == {"t_path", "a", "b", "c1"}
     assert RP.is_test_file("pkg/api_test.go") and RP.is_test_file("src/UserTest.java") and RP.is_test_file("web/a.spec.ts")
     assert RP.is_test_file("test_x.py") and RP.is_test_file("conftest.py")
+    assert not RP.is_dev_path("src/main/java/com/example/demo/Pay.java") and not RP.is_dev_path("WebContent/sample/pay.jsp")      # 패키지 이름 · 주소
+    assert RP.is_dev_path("examples/shop/src/main/java/A.java") and RP.is_dev_path("pkg/demo/a.go") and RP.is_dev_path("tools/dev/x.py") and not RP.is_dev_path("app/democracy/a.py")
+    assert not RP.is_test_file("htdocs/test_upload.php") and RP.is_test_file("lib/UserTest.php")
     assert not RP.is_test_file("src/latest.py") and not RP.is_test_file("src/contest.go") and not RP.is_test_file("src/Attest.java")
     assert RP.list_kind({"kind": "A", "cat": "CONFIG", "title": "하드코딩된 비밀번호"}) == "SECRET"
     assert RP.list_kind({"kind": "A", "cat": "XSS", "title": "Jinja |safe 출력"}) == "RAWOUT"

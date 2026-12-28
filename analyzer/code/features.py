@@ -14,7 +14,7 @@ abuse.py 는 "제한이 안 보인다" 까지 코드로 판정하려다 처음 �
 """
 from __future__ import annotations
 
-from ..common import is_test_file as _is_test
+from ..common import is_test_file as _is_test, trial
 from . import flows
 from .abuse import GUESS_TOKENS, LIMIT_TOKENS, LOOSE_TOKENS, ONCE_GUARD, OTHER_CODE, _assign, _has, code_only, lost_update, send_call, use_counter, words_of
 from .tries import told
@@ -233,7 +233,7 @@ def feature_list(L) -> list[dict]:
             inner.setdefault((fn["repo"], fn["file"]), []).append((fn["line"], fn.get("end_line") or fn["line"]))
     for fid, fn in g.funcs.items():
         if fn.get("kind") == "mybatis" or fn["name"] == "<file>" and not fn["file"].endswith(".php") or _is_ui(fn["file"]) or _is_test(fn["file"]) or \
-                L._TESTPATH.search(fn["file"].replace("\\", "/")):
+                trial(fn["file"].replace("\\", "/")):
             continue
         calls, body = g._calls_by_caller.get(fid, []), L.src.body(fn)
         if fn["name"] == "<file>":                         # 함수 밖의 코드만 (함수는 따로 본다)

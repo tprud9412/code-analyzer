@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 
-from ..common import FAULTS, fault, is_test_file, spared
+from ..common import FAULTS, fault, is_test_file, spared, trial, unshipped
 from .abuse import words_of
 from .anon import _BINARY, _CASE, _IF, _NOT
 from .conds import _ELIF, _in, Body, picks_of
@@ -53,7 +53,7 @@ class Base:
         k = (fn["repo"], fn["file"])
         if k not in self.aside:
             f = "/" + (fn["file"] or "").replace("\\", "/")
-            self.aside[k] = f.endswith((".min.js", ".sql", ".xml")) or bool(self.L._TESTPATH.search(f)) or bool(self.g._NONPROD_PATH.search(f[1:]) or self.g._NONPROD_DIR2.search(f[1:])) or is_test_file(f) or any(d in f.lower() for d in _ASIDE) or f.rsplit("/", 1)[-1].split(".")[0].endswith(("Mock", "Mocks", "Stub", "Fake", "_mock", "_stub", "_fake"))
+            self.aside[k] = f.endswith((".min.js", ".sql", ".xml")) or bool(trial(f)) or bool(unshipped(f[1:]) or self.g._NONPROD_DIR2.search(f[1:])) or is_test_file(f) or any(d in f.lower() for d in _ASIDE) or f.rsplit("/", 1)[-1].split(".")[0].endswith(("Mock", "Mocks", "Stub", "Fake", "_mock", "_stub", "_fake"))
             if not self.aside[k] and f.endswith((".js", ".mjs", ".cjs")):          # 한 줄로 합쳐 놓은 화면 코드
                 ls = self.L.src.lines(*k) or [""]
                 self.aside[k] = sum(map(len, ls)) > 20_000 and sum(map(len, ls)) / len(ls) > 300

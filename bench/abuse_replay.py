@@ -22,6 +22,7 @@ def one(src: str, dst: str) -> None:
     sys.path.insert(0, str(CA))
     from analyzer.code import abuse, gsnap
     from analyzer.code.logic import LogicAnalyzer
+    from analyzer.common import trial
     g = gsnap.load(Path(src), None)
     if g is None:
         sys.exit("그래프 없음")
@@ -34,7 +35,7 @@ def one(src: str, dst: str) -> None:
         out += abuse.abuse_candidates(L, fid, p)
     if hasattr(abuse, "repo_candidates"):
         out += abuse.repo_candidates(L, out)
-    out = [c for c in out if not L._TESTPATH.search((c.get("file") or "").replace("\\", "/"))]
+    out = [c for c in out if not trial(c.get("file") or "")]
     Path(dst).mkdir(parents=True, exist_ok=True)
     # 전체 분석과 같게: RACE 는 뒤로 미룬 목록으로 간다
     for name, part in (("candidates.json", [c for c in out if c["type"] != "RACE"]), ("candidates_low.json", [c for c in out if c["type"] == "RACE"])):

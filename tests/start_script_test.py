@@ -27,12 +27,12 @@ def powershell(d: Path) -> int:
     run = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(d / "run.ps1")]
     n = 0
     for args, want in (
-            ([], ["serve", "--port", "8800"]),
-            (["D:\\work\\repos"], ["serve", "--port", "8800", "D:\\work\\repos"]),
+            ([], ["serve"]),                          # 적지 않은 값은 cli.py 가 설정에서 채운다
+            (["D:\\work\\repos"], ["serve", "D:\\work\\repos"]),
             (["-Port", "8900", "D:\\repos"], ["serve", "--port", "8900", "D:\\repos"]),
             (["D:\\업무 자료\\레포", "-Port", "8900"], ["serve", "--port", "8900", "D:\\업무 자료\\레포"]),
-            (["--token"], ["serve", "--port", "8800", "--token"]),
-            (["--load", "20261224-101010", "--no-browser"], ["serve", "--port", "8800", "--load", "20261224-101010", "--no-browser"])):
+            (["--token"], ["serve", "--token"]),
+            (["--load", "20261224-101010", "--no-browser"], ["serve", "--load", "20261224-101010", "--no-browser"])):
         assert got(run + args, d) == want, (args, got(run + args, d))
         n += 1
     return n

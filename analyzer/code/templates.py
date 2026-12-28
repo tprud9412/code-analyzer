@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ..common import read_source
+from ..common import in_dirs, is_test_file, read_source, trial
 from .benign import dev_only_path, label_not_secret, wordy_key
 
 SFC_EXT = {".vue", ".svelte"}
@@ -227,8 +227,11 @@ def _i18n_bundle(rel: str) -> bool:
         return True                                        # x_pt_BR
     return len(seg) >= 2 and seg[-1] in _LANGS             # x_da
 
-_TEST_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|mocks?|__mocks__|testdata|test_data)/|"
-                        r"\.(test|spec|e2e|cy)\.(js|ts|mjs|cjs|jsx|tsx)$|(^|/)test_\w+\.py$|_tests?\.py$|(^|/)conftest\.py$")
+
+
+def _for_test(rel: str) -> bool:
+    return trial(rel) or is_test_file(rel) or in_dirs(rel, ("mock", "mocks"))
+
 
 TEMPLATE_RULES = [
     ({".kt", ".java", ".swift"}, "XSS", "embedded-html-dom-sink",
@@ -823,7 +826,7 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
     out = []
     if ext in _SHELL_SCAN_EXT:
         from .shscan import scan_shell
-        if not _TEST_PATH.search(rel):
+        if not _for_test(rel):
             out += scan_shell(repo, rel, text, ext)
     if ext == ".json" and not _JSON_CFG.search(rel):
         return out
@@ -842,7 +845,7 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
                     continue
                 out.append({"repo": repo, "file": rel, "line": text.count("\n", 0, at) + 1, "cat": cat, "rule": rid,
                             "desc": desc, "code": m.group(0)[:300]})
-    if ext in SRC_SCAN_EXT and _TEST_PATH.search(rel):
+    if ext in SRC_SCAN_EXT and _for_test(rel):
         return out                      # 테스트/목업 코드의 계정·비밀값은 실제 설정이 아님
     if ext in SRC_SCAN_EXT:
         for no, line in enumerate(text.splitlines(), 1):

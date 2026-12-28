@@ -111,7 +111,7 @@ class Handlers:
         same = [c for c in same if c["repo"] == r["repo"]] or same
         names = [(c, [*filter(None, (c.get("package") or "").split("\\")), c["name"]]) for c in same]
         if full:
-            return self.res.closest([c for c, n in names if n == segs], top)[:1]
+            return self.res.closest([c for c, n in names if n == segs], top, once=True)[:1]
         tails = [(c, n) for c, n in names if n[-len(segs):] == segs]
         least = min((len(n) for _c, n in tails), default=0)  # 'BoatController' 는 하위 폴더의 것이 아니라 기본 네임스페이스에 바로 있는 것이다
         hit = [c for c, n in tails if len(n) == least]

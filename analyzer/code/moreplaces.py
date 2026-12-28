@@ -335,7 +335,7 @@ class MorePlaces:
                 for m in self.P.shown(c):
                     if m["name"].startswith("on") and m["name"][2:3].isupper():
                         self.put(m, "POST", f"/PAGE#{m['name']}", "october", code=f"{name}::{m['name']} (X-OCTOBER-REQUEST-HANDLER)")
-            elif self.P.marked(c, "Backend\\Classes\\Controller") and "Controller" in b:
+            elif "Controller" in b and self.P.marked(c, "Backend\\Classes\\Controller"):          # 싼 확인부터: marked 는 파일을 연다
                 segs = [x.lower() for x in (c.get("package") or "").split("\\")] if c.get("package") else ("/" + c["file"].lower()).partition("/plugins/")[2].split("/")
                 free = self.P.prop(c, "publicActions")
                 for m in self.P.shown(c):
@@ -421,8 +421,8 @@ class MorePlaces:
     def php_calls(self) -> None:
         """$f3->route('POST /pay/@id', 'Pay->create') · Flight::route('GET /list', ['Pay', 'index']) · $r->addRoute('POST', '/pay/{id:\\d+}', 'Pay@create')"""
         for (repo, file), calls in list(self.F.calls_by_file.items()):
-            if not file.endswith((".php", ".inc")):
-                continue
+            if not file.endswith((".php", ".inc")) or not any(c["name"] in ("route", "get", "post", "put", "patch", "delete", "addRoute") for c in calls):
+                continue                                     # 주소를 적는 호출이 없으면 파일을 열지 않는다
             t = self.F.text(repo, file)
             f3, fl = "Base::instance" in t or "f3" in t and "->route(" in t, "Flight::" in t
             for c in calls:

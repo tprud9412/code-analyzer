@@ -45,7 +45,7 @@ def recorded(run, fn) -> None:
     run.finish("done")
 
 
-def main() -> None:
+def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="멀티 레포 서비스 연결/보안 분석기")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -83,14 +83,14 @@ def main() -> None:
     p.add_argument("--mode", default="new", choices=["new", "new_only", "changed", "all"],
                    help="new=신규+코드가 바뀐 것(기본), new_only=완전 신규만, changed=코드가 바뀐 것만, all=전체에 상태 표시")
     p = sub.add_parser("serve", help="로컬 웹 대시보드 (127.0.0.1 전용)")
+    p.description = "적지 않은 옵션은 대시보드의 '설정 > 대시보드 켜기' 에 저장해 둔 값을 쓴다 (없으면 괄호 안의 기본값)"
     p.add_argument("folder", nargs="?", type=Path, help="시작하면서 바로 분석할 폴더 (선택)")
-    p.add_argument("--out", default="./output", type=Path)
-    p.add_argument("--port", default=8800, type=int)
-    p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
+    p.add_argument("--out", type=Path, help="결과를 둘 폴더 (./output)")
+    p.add_argument("--port", type=int, help="포트 (8800)")
+    p.add_argument("--workers", type=int, help="동시 작업 수 (CPU 수 - 1)")
     p.add_argument("--load", help="시작하면서 불러올 지난 분석 id")
-    p.add_argument("--no-browser", action="store_true", help="브라우저 자동 열기 안 함")
-    p.add_argument("--token", action="store_true", help="접근 토큰이 든 주소로만 열리게 한다 (이 PC 에 다른 사람도 함께 로그인할 때)")
-    p.add_argument("--no-token", action="store_true", help=argparse.SUPPRESS)          # 예전 이름. 지금은 이것이 기본이다
+    p.add_argument("--browser", action=argparse.BooleanOptionalAction, help="브라우저를 자동으로 연다 (연다)")
+    p.add_argument("--token", action=argparse.BooleanOptionalAction, help="접근 토큰이 든 주소로만 열리게 한다. 이 PC 에 다른 사람도 함께 로그인할 때 (쓰지 않음)")
     p.add_argument("--aliases", type=Path, help="서비스 이름 → 레포 수동 매핑 YAML")
     p = sub.add_parser("trace", help="지정 위치(repo/file:line)를 sink로 보고 역추적")
     add_scan(p)
@@ -109,7 +109,15 @@ def main() -> None:
     add_scan(p, root_arg=False)
     p.add_argument("--name", default="", help="지난 분석 목록에 보일 이름 (기본: 그룹 이름)")
 
+    return ap
+
+
+def main() -> None:
+    ap = parser()
     args = ap.parse_args()
+    if args.cmd == "serve":
+        from analyzer import startup
+        startup.fill(args)
     if getattr(args, "aliases", None):
         from analyzer.code import run as run_mod
         if not args.aliases.exists():
@@ -159,7 +167,7 @@ def main() -> None:
         return
     if args.cmd == "serve":
         from analyzer.server import serve
-        serve(args.out, args.port, args.workers, not args.no_browser, args.folder, args.load, args.token and not args.no_token)
+        serve(args.out, args.port, args.workers, args.browser, args.folder, args.load, args.token)
         return
     root = (args.dest if args.cmd == "all" else (getattr(args, "folder", None) or getattr(args, "root", None)))
     only, picked = getattr(args, "only", None), None

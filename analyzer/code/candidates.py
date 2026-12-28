@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from ..common import FAULTS, dumps_line, spared, write_json
+from ..common import FAULTS, dumps_line, in_dirs, spared, write_json
 from .before import ON_ERROR
 from .carried import only_ours
 from .claims import logged
@@ -212,8 +212,11 @@ def _mcp_inventory_noise(c: dict) -> bool:
     """인가 경계가 아닌 진입점에 HTTP 기준으로 붙는 업무 로직 후보를 뺀다. 값 추적(INJECTION) 후보는 건드리지 않는다.
     - MCP 도구/리소스 핸들러: 인증은 전송 계층에서 한 번 하고 경로마다 인가를 붙이는 구조가 아니다. '인증 미확인'·'webhook 서명 없음'
       같은 HTTP 문구는 근거가 못 된다 → 같은 서버의 다른 도구에는 권한 검사가 있는데 여기만 없다는 사실(siblings)이 있을 때만 남긴다.
+    - grpc-gateway 가 만든 전달 코드(*.pb.gw.go): 요청을 그대로 gRPC 서비스로 넘긴다. 확인은 그 서비스가 하고, 서비스의 메서드는 따로 진입점이 된다.
     - 수명주기·DOM 이벤트 리스너: 프로세스 안에서 불리는 콜백이라 호출자를 가릴 대상이 없다."""
     e = c.get("entry") or {}
+    if c.get("type") in ("AUTHZ", "STATE_SKIP", "MASS_ASSIGN", "RACE") and str(c.get("file")).endswith(".pb.gw.go"):
+        return True
     if e.get("method") == "EVENT" and c.get("type") in ("AUTHZ", "RACE", "STATE_SKIP"):
         p = e.get("path") or ""
         return p.startswith("emit:") and p[5:] in _LIFECYCLE_EVENTS
@@ -315,10 +318,9 @@ _TEST_STEM_END = ("_test", ".test", ".spec", "_spec", ".e2e", "_bench")
 
 def _test_code(path: str) -> bool:
     """테스트 코드 파일인가: 테스트 폴더 안이거나 이름이 `x_test.go`, `x.spec.ts`, `test_x.py`, `XTest.java`, `XTests.cs` 꼴."""
-    parts = str(path or "").replace(chr(92), "/").split("/")
-    if any(d.lower() in _TEST_DIRS for d in parts[:-1]):
+    if in_dirs(str(path or ""), _TEST_DIRS):
         return True
-    stem = parts[-1].rsplit(".", 1)[0]
+    stem = str(path or "").replace(chr(92), "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
     return stem.lower().endswith(_TEST_STEM_END) or stem.lower().startswith("test_") or stem.endswith(("Test", "Tests")) and stem[:1].isupper()
 
 
@@ -338,6 +340,15 @@ def _typed_only(f: dict) -> bool:
     """입력원이 화면의 입력 칸뿐인가"""
     said = [x.strip() for st in f.get("path") or () for x in (st.get("flow") or "").split(" / ") if x.strip().startswith("외부입력")]
     return bool(said) and all(all(".getText" in y or y.strip().endswith(".text") for y in x[4:].split(", ")) for x in said)
+
+
+def _no_door(c: dict) -> str:
+    """로그인을 요구할 자리가 아니면 그 까닭 (auth._not_applicable 이 적은 것). 밖에서 직접 부르는 웹소켓 · 챗봇 · 앱의 화면은 물을 자리다"""
+    x = next((x for x in c.get("evidence") or () if x.get("kind") in ("auth:test-code", "auth:php-direct-guard", "auth:php-mvc-file", "auth:non-http")), None)
+    e = c.get("entry") or {}
+    if x is None or x["kind"] == "auth:non-http" and (e.get("framework") not in ("message", "cli") or str(e.get("path")).startswith("emit:")):
+        return ""
+    return x["detail"]
 
 
 def _low_tier(c: dict, g=None) -> str:
@@ -390,6 +401,8 @@ def _low_tier(c: dict, g=None) -> str:
             return "호출자 없는 함수가 이름부터 명령·코드·템플릿인 매개변수를 실행 — 그렇게 쓰라고 만든 API (CodeQL 라이브러리 입력 예외, Fluffy)"
     if t == "GUARD" and f.get("rule") == "inner" and set(f.get("gaps") or ("",)) <= {"wrap", "link6"}:
         return "안쪽 주소를 막는 확인에서 빠진 것이 NAT64 · 6to4 로 감싼 꼴과 같은 망 안의 IPv6 주소뿐이다 — 그런 변환기가 있는 망에서만 통한다"
+    if t == "AUTHZ" and (why := _no_door(c)):
+        return why
     if t == "AUTHZ" and not f.get("baseline"):
         fl = c.get("flags") or []
         if fl and all(x.startswith(_WEAK_AUTHZ_FLAGS) for x in fl):

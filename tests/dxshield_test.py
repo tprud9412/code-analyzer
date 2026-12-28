@@ -1,4 +1,4 @@
-"""DxShield 벗기기 (analyzer/dxshield.py). 실제 앱의 것은 넣지 않는다: 같은 방식으로 잠근 작은 앱을 여기서 만들어 푼다."""
+"""FxShield · DxShield 벗기기 (analyzer/dxshield.py). 실제 앱의 것은 넣지 않는다: 같은 방식으로 잠근 작은 앱을 여기서 만들어 푼다."""
 import io, struct, sys, tempfile, zipfile, zlib
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent.parent), str(Path(__file__).resolve().parent)]
@@ -24,7 +24,7 @@ def forge(body: bytes, want: int) -> bytes:
     return body + struct.pack("<I", x ^ zlib.crc32(body) ^ 0xFFFFFFFF)
 
 
-def protected(path: Path, a: int, b: int) -> None:
+def protected(path: Path, a: int, b: int, server: bytes = b"", options: bytes = b"") -> None:
     """앱 하나를 잠근다: 글자와 숫자를 번호로 바꾼 dex, 클래스 하나를 뺀 jar, 글자표"""
     assets = {"assets/www/index.html": b"<html></html>", "assets/dexopt/baseline.prof": b"x"}
     c = X.SALT[6] ^ X.SALT[7] ^ zlib.crc32(b"<html></html>") ^ 13
@@ -45,9 +45,9 @@ def protected(path: Path, a: int, b: int) -> None:
     jar = io.BytesIO()
     with zipfile.ZipFile(jar, "w") as z:
         z.writestr("classes.dex", M.build([M.cls("com.shop.Hidden", up="android.app.Activity")]))
-    dex, jar, conf = M.build([main, door]), jar.getvalue(), struct.pack("<4I", a, b, c, a ^ b ^ c) + b"com.shop,com.shop.App,com.shop.Main,Empty,0,"
+    dex, jar, conf = M.build([main, door]), jar.getvalue(), struct.pack("<4I", a, b, c, a ^ b ^ c) + b"com.shop,com.shop.App,com.shop.Main,Empty,0," + server
     part = lambda key, own, raw: X._xor(key, struct.pack("<I", len(raw))) + (X._xor(own, raw) if own is not None else raw)
-    link = b"\0" * 0x74 + part(a, b, conf) + part(a, c, jar) + part(b, a, b"") + part(b, a, b"sums") + part(b, None, bytes(table)) + b"\0" * 128 + b"[System]\nengine_version=6.9.10.18\n"
+    link = b"\0" * 0x74 + part(a, b, conf) + part(a, c, jar) + part(b, a, b"") + part(b, a, b"sums") + part(b, None, bytes(table)) + b"\0" * 128 + b"[System]\nengine_version=6.9.10.18\n" + options
     n = len(link) + 4
     link = forge(link, a ^ zlib.crc32(dex) ^ len(dex) ^ n)
     head = b"dex\n035\0" + bytes(0x24) + struct.pack("<2I", n, 428)
@@ -82,10 +82,11 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         app, to = t / "shop.apk", t / "plain.apk"
-        for a, b in ((0x9A3C5511, 0x2B000123), (0x01020304, 0xF0004567)):
-            protected(app, a, b)
+        for a, b, *more, product, other in ((0x9A3C5511, 0x2B000123, b"xo.fxshield.co.kr", b"options=VTZCYF -a7n\n", "FxShield", ""), (0x01020304, 0xF0004567, b"", b"options=VTZQ -a1n\n", X.FAMILY, "Q")):
+            protected(app, a, b, *more)
             got = X.restore(app, to)
-            assert got == {"version": "6.9.10.18", "texts": 6, "left": 1, "classes": 1}, got
+            assert got == {"product": product, "version": "6.9.10.18", "other": other, "texts": 6, "left": 1, "classes": 1}, got
+            assert ("처음 보는 보호 기능(Q)" in "\n".join(appunpack.describe({"kind": "apk", "shield": got}))) == bool(other)
             with zipfile.ZipFile(to) as z:
                 names = z.namelist()
                 got = values(z.read("classes.dex"))
@@ -107,10 +108,10 @@ def main():
             z.writestr("assets/more.txt", "x")
         same, why = appunpack.unshield(app, t, lambda s: None)
         assert same == app and "6.9.10.18" in why["why"] and not (t / "_plain.apk").exists(), why
-        assert any("벗기지 못했습니다" in x for x in appunpack.describe({"kind": "apk", "shield": why, "packers": ["DxShield (NSHC)"]}))
-        text = "\n".join(appunpack.describe({"kind": "apk", "shield": {"version": "6.9.10.18", "texts": 6, "left": 1, "classes": 1}, "packers": ["DxShield (NSHC)", "Arxan"]}))
-        assert "벗겼습니다" in text and "되돌리지 못한 곳 1" in text and "흔적: Arxan" in text and "흔적: DxShield" not in text, text
-    print("DxShield 벗기기 OK")
+        assert any("벗기지 못했습니다" in x for x in appunpack.describe({"kind": "apk", "shield": why, "packers": [X.FAMILY + " (NSHC)"]}))
+        text = "\n".join(appunpack.describe({"kind": "apk", "shield": {"product": "FxShield", "version": "6.9.10.18", "texts": 6, "left": 1, "classes": 1}, "packers": [X.FAMILY + " (NSHC)", "Arxan"]}))
+        assert "FxShield 6.9.10.18 을 벗겼습니다" in text and "되돌리지 못한 곳 1" in text and "흔적: Arxan" in text and "흔적: FxShield" not in text, text
+    print("FxShield · DxShield 벗기기 OK")
 
 
 if __name__ == "__main__":

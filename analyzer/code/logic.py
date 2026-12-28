@@ -15,7 +15,7 @@ import re
 from collections import defaultdict, deque
 from pathlib import Path
 
-from ..common import CHANGING, FAULTS, main_verb, read_source, spared
+from ..common import CHANGING, FAULTS, main_verb, read_source, spared, trial
 from . import sinks as S
 from .abuse import words_of as _words_of
 from .benign import not_state_change
@@ -1769,7 +1769,6 @@ class LogicAnalyzer:
     # 경로 범위 자원에 대한 인가 의존성 (require_workspace_member 류) — 객체 수준 인가로 본다
     _DEP_AUTHZ_RE = re.compile(r"(?i)require|ensure|verify|check|assert|current|authoriz|member|access")
     _DEP_WORD_RE = re.compile(r"[a-z]{4,}")
-    _TESTPATH = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|__mocks__|testdata|test_data|coverage)/|\.(?:test|spec|e2e|cy)\.")
 
     def run(self, ckpt_dir=None) -> list[dict]:
         """ckpt_dir 를 주면 진입점 프로파일을 500개 단위로, 최종 후보는 끝난 뒤 한 번 logic_ckpt.sqlite 에 저장 —
@@ -1854,7 +1853,7 @@ class LogicAnalyzer:
         cands.extend(flows)
         with spared("contracts.candidates"):
             cands.extend(contracts.candidates(self))
-        cands = [c for c in cands if c and not self._TESTPATH.search((c.get("file") or "").replace("\\", "/"))]
+        cands = [c for c in cands if c and not trial((c.get("file") or "").replace("\\", "/"))]
         same_cause(cands)
         g.entry_profiles = profiles
         if ck is not None and len(FAULTS) > failed:          # 실패한 곳이 있으면 최종본으로 남기지 않는다: 다음에 다시 본다

@@ -13,7 +13,7 @@ import json
 import re
 from collections import defaultdict, deque
 
-from ..common import fault, is_test_code
+from ..common import fault, is_test_code, unshipped
 from . import charset, checks, each, outgoing, queries, reach, reqread, turned
 from . import sinks as S
 from .bound import bound_of
@@ -2592,7 +2592,7 @@ def _lib_parser_param(g, sink: dict) -> bool:
     if sink.get("rule") not in _LIB_PARSER_RULES:
         return False
     fn = g.funcs.get(sink.get("fid"))
-    if not fn or fn.get("kind") == "file" or g._NONPROD_PATH.search(fn["file"]):
+    if not fn or fn.get("kind") == "file" or unshipped(fn["file"]):
         return False
     params = set(fn.get("params") or [])
     ids = {i for a in (sink.get("args") or []) for i in (a.get("idents") or [])}

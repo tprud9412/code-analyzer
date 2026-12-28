@@ -1,10 +1,11 @@
-"""DxShield(NSHC)로 보호한 안드로이드 앱에서 보호를 벗긴다. 파일만 읽는다: 앱을 실행하지 않고, 설치할 수 있는 앱으로 다시 묶지도 않는다.
+"""FxShield · DxShield(NSHC)로 보호한 안드로이드 앱에서 보호를 벗긴다. 파일만 읽는다: 앱을 실행하지 않고, 설치할 수 있는 앱으로 다시 묶지도 않는다.
 
-보호 방식 (엔진 6.9.10 의 libdxbase.so 를 읽어 알아냈다)
+보호 방식 (엔진 6.9.10 의 libdxbase.so 를 읽어 알아냈고, 6.9.19 도 같다)
   - 앱의 글자와 숫자 상수를 com.xshield.dc.<이름>(번호) 부름으로 바꾼다. 번호가 가리키는 글자는 숨긴 파일의 표에 있다.
   - 매니페스트에 적힌 클래스와 거기 딸린 클래스 몇백 개를 dex 에서 빼서 숨긴 파일의 jar 에 넣는다.
   - 숨긴 파일은 assets/.<패키지 이름의 MD5>.dex. 빈 dex 뒤에 [설정 글자 · jar · 표 셋] 이 암호로 붙어 있다.
   - 열쇠는 앱 파일의 목록에서 나온다: CRC 와 크기를 모두 XOR 한 값이 a(classes*.dex), b(lib/*), c(assets/*) 셋.
+  - 이 회사의 제품들은 엔진(libdxbase.so)이 같다. 어느 제품인지는 설정 글자에 적힌 서버 주소(xo.fxshield.co.kr)로 안다.
 
   restore(앱 파일, 쓸 자리) → 요약 | None(이 보호 솔루션이 아님)
       보호를 벗긴 dex 로 바꿔 넣은 작업용 파일을 만든다. 디컴파일러에 넣고 지울 것이라 서명이 없다."""
@@ -12,18 +13,19 @@ from __future__ import annotations
 
 import io
 import re
-import shutil
 import struct
 import zipfile
 import zlib
 from pathlib import Path
 
-from . import appnames
-from .dexread import Dex
+from .dexcalc import more_text, swap
+from .dexread import Dex, is_dex
 
 GATE = "Lcom/xshield/dc;"                       # 앱이 글자·숫자를 받으러 부르는 클래스
 SALT = (0, 0, 0, 0x11308681, 0xD6162568, 0xC5292045, 0xB3167321, 0xA6038691)     # 번호의 아래 세 비트가 열쇠를 고른다
 WORD, LOW = 0xFFFFFFFF, 0xFFFFFF
+FAMILY = "FxShield · DxShield"                    # 어느 제품인지 모를 때 부르는 이름
+SEEN = set("VTZCYF")                            # 풀어 본 앱에 켜져 있던 보호 기능 (options= 의 글자)
 
 
 class Unknown(ValueError):
@@ -82,14 +84,18 @@ class Shield:
         data, rows = z.read(item), z.infolist()
         got = re.search(rb"engine_version=([\d.]{1,20})", data)
         self.version = got[1].decode() if got else ""
+        got = re.search(rb"\noptions=([A-Za-z]{1,40})", data)
+        self.other = "".join(sorted(set(got[1].decode()) - SEEN)) if got else ""
         size, at = struct.unpack_from("<2I", data, 0x2C)            # 빈 dex 머리의 link 칸이 암호문의 크기와 자리다
         if at + size > len(data) or size < 0x100:
             raise Unknown(self.version)
-        self.a = mixed(i for i in rows if appnames.is_dex(i.filename)) ^ zlib.crc32(data[at:at + size]) ^ size
+        self.a = mixed(i for i in rows if is_dex(i.filename)) ^ zlib.crc32(data[at:at + size]) ^ size
         self.c = SALT[6] ^ SALT[7] ^ mixed(i for i in rows if i.filename.startswith("assets/") and not i.filename.startswith("assets/dexopt/") and i is not item)
         self.data, self.at = data, at + 0x74
         conf = self._part(self.a)
         self.b = self._third(conf)
+        got = re.search(rb"([dfg])xshield", _xor(self.b, conf)[16:].lower())
+        self.product = got[1].decode().upper() + "xShield" if got else FAMILY
         self.dexes = self._dexes(_xor(self.c, self._part(self.a)))
         self._part(self.b)
         self._part(self.b)
@@ -125,7 +131,7 @@ class Shield:
     def _dexes(self, jar: bytes) -> list[bytes]:
         try:
             with zipfile.ZipFile(io.BytesIO(jar)) as z:
-                return [z.read(i) for i in z.infolist() if appnames.is_dex(i.filename)]
+                return [z.read(i) for i in z.infolist() if is_dex(i.filename)]
         except (zipfile.BadZipFile, zlib.error):
             raise Unknown(self.version)
 
@@ -160,7 +166,7 @@ class Shield:
                             struct.pack_into("<4H", out, m.code + 16 + 2 * at, word[0] | take & 0xFF00, word[1] & 0xFFFF, word[1] >> 16, 0)
                             done += 1
                     before = _constant(ins, at, op)
-        return (_more_text(out, d, list(new)) if done else d.d), done, left
+        return (more_text(out, d, list(new)) if done else d.d), done, left
 
     def _word(self, num: int, pick: int | None, new: dict, base: int) -> tuple[int, int] | None:
         """(명령 번호, 넣을 값): 숫자면 const, 글자면 const-string/jumbo"""
@@ -185,26 +191,6 @@ def _constant(ins: tuple, at: int, op: int) -> tuple[int, int] | None:
     return (ins[at + 1] << 16, u >> 8) if op == 0x15 else None
 
 
-def _more_text(out: bytearray, d: Dex, new: list) -> bytes:
-    """글자표를 파일 끝으로 옮기고 새 글자를 뒤에 붙인다. 번호로 가리키는 다른 표는 그대로 맞는다"""
-    out += b"\0" * (-len(out) % 4)
-    head, out = len(out), out + b"\0" * (4 * (d.n_str + len(new)))
-    struct.pack_into(f"<{d.n_str}I", out, head, *d._at)
-    for i, s in enumerate(new):
-        struct.pack_into("<I", out, head + 4 * (d.n_str + i), len(out))
-        half = memoryview(s.encode("utf-16-le", "surrogatepass")).cast("H")       # 이모지는 반쪽 둘로 나눠 적는 것이 dex 의 방식이다
-        n = len(half)
-        while n > 127:
-            out.append(n & 127 | 128)
-            n >>= 7
-        out.append(n)
-        out += b"".join(chr(u).encode("utf-8", "surrogatepass") for u in half).replace(b"\0", b"\xc0\x80") + b"\0"
-    struct.pack_into("<2I", out, 0x38, d.n_str + len(new), head)
-    struct.pack_into("<I", out, 0x20, len(out))
-    struct.pack_into("<I", out, 8, zlib.adler32(memoryview(out)[12:]))
-    return bytes(out)
-
-
 def _picks(d: Dex) -> dict:
     """숫자를 돌려주는 메서드마다 쓰는 열쇠: 본문의 첫 숫자다"""
     out = {}
@@ -226,7 +212,7 @@ def restore(apk: Path, to: Path) -> dict | None:
         item = next((i for i in rows if re.fullmatch(r"assets/\.[0-9a-f]{32}\.dex", i.filename)), None)
         if item is None:
             return None
-        dexes = {i.filename: Dex(z.read(i)) for i in rows if appnames.is_dex(i.filename)}
+        dexes = {i.filename: Dex(z.read(i)) for i in rows if is_dex(i.filename)}
         if not any(GATE in d.types for d in dexes.values()):
             return None
         s = Shield(z, item)
@@ -235,15 +221,11 @@ def restore(apk: Path, to: Path) -> dict | None:
     picks = {}
     for d in dexes.values():
         picks.update(_picks(d))
-    info = {"version": s.version, "texts": 0, "left": 0, "classes": sum(d.n_cls for d in more)}
-    shutil.copyfile(apk, to)
-    with zipfile.ZipFile(to, "a") as z:
-        for i in [i for i in z.infolist() if i.filename in dexes or i.filename == item.filename or i.filename.startswith("META-INF/")]:
-            z.infolist().remove(i)                              # 목록에서만 뺀다: 큰 파일을 통째로 다시 쓰지 않아도 된다
-            z.NameToInfo.pop(i.filename, None)
-        for name, d in dexes.items():
-            raw, done, left = s.plain(d, picks)
-            info["texts"] += done
-            info["left"] += left
-            z.writestr(zipfile.ZipInfo(name), raw)
+    info = {"product": s.product, "version": s.version, "other": s.other, "texts": 0, "left": 0, "classes": sum(d.n_cls for d in more)}
+    new = {}
+    for name, d in dexes.items():
+        new[name], done, left = s.plain(d, picks)
+        info["texts"] += done
+        info["left"] += left
+    swap(apk, to, new, drop=(item.filename,))
     return info

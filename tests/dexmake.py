@@ -2,10 +2,17 @@
 
   build([cls("com.x.a", src="Wallet.kt", fields=[("b", "I")], meths=[("c", "()I", 1, getter("com.x.a", "b", "I"))], notes=[("Lkotlin/Metadata;", {...})])]) → bytes
   apk(쓸 곳, dex, …)
+  Body(명령들, 칸 수, 받는 칸 수, [(첫 자리, 길이, 받는 자리)])   칸 수나 try 를 정해야 하는 메서드
 
 주석의 값: 글 · 수 · None · [여럿] · ("type", "Lx;") · ("method", 클래스, 이름, 꼴)
 명령: 수(한 칸) 또는 ("f", 클래스, 이름, 종류) · ("m", 클래스, 이름, 꼴) · ("s", 글) · ("t", 종류): 번호 한 칸으로 바뀐다"""
 import hashlib, struct, zipfile, zlib
+
+
+class Body(list):
+    def __init__(self, code, regs, ins, tries=()):
+        super().__init__(code)
+        self.regs, self.ins, self.tries = regs, ins, tries
 
 
 def cls(name, src="", up="java.lang.Object", ifaces=(), fields=(), meths=(), notes=(), flags=0x11, mnotes=(), fnotes=()):
@@ -124,7 +131,13 @@ def build(classes):
         for n, d, _, code in c["meths"]:
             if code:
                 ins = [x if isinstance(x, int) else {"f": lambda: fi[(slash(x[1]), x[2], x[3])], "m": lambda: mi[(slash(x[1]), x[2], x[3])], "s": lambda: si[x[1]], "t": lambda: ti[x[1]]}[x[0]]() for x in code]
-                codes[(n, d)] = put(struct.pack("<4H2I", 3 + len(parts(d)[0]), 1 + len(parts(d)[0]), 4, 0, 0, len(ins)) + struct.pack(f"<{len(ins)}H", *ins), 4)
+                n_in = 1 + len(parts(d)[0])
+                body = Body(code, n_in + 2, n_in) if not isinstance(code, Body) else code
+                raw = struct.pack("<4H2I", body.regs, body.ins, 4, len(body.tries), 0, len(ins)) + struct.pack(f"<{len(ins)}H", *ins)
+                if body.tries:                                # try 표와 받는 자리들 (모두 받는 것 하나씩)
+                    raw += b"\0" * (-len(raw) % 4) + b"".join(struct.pack("<I2H", a, k, 1 + 2 * i) for i, (a, k, _) in enumerate(body.tries))
+                    raw += leb(len(body.tries)) + b"".join(b"\0" + leb(to) for *_, to in body.tries)
+                codes[(n, d)] = put(raw, 4)
         fs = sorted((fi[(own, n, t)], fl) for n, t, fl in c["fields"]); ms = sorted((mi[(own, n, d)], fl, codes.get((n, d), 0)) for n, d, fl, _ in c["meths"])
         st, ins_ = [f for f in fs if f[1] & 8], [f for f in fs if not f[1] & 8]
         direct, virt = [m for m in ms if m[1] & 0x1000A], [m for m in ms if not m[1] & 0x1000A]

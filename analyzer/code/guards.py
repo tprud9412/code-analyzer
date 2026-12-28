@@ -22,6 +22,7 @@
 정규식을 쓰지 않는다."""
 from __future__ import annotations
 
+from ..common import trial
 from .abuse import _screen_file, words_of
 from .anon import _BINARY, _CALL, _IF, _LAMBDA, _LOOP as _LOOP_NODES, _NOT, _RETURN, _THROWS, _TRY
 from .conds import Body, Cmp, Need, _in, _STOPS, literal, terms
@@ -457,7 +458,7 @@ class Guards(Base):
         if repo not in self.wide:
             got = ""
             for f in list(self.g.repo_files.get(repo) or [])[:3000]:
-                if self.L._TESTPATH.search("/" + f) or _screen_file(f):
+                if trial("/" + f) or _screen_file(f):
                     continue
                 for i, l in enumerate(self.L.src.lines(repo, f) or []):
                     if "0.0.0.0" in l and "0.0.0.0/" not in l and not l.lstrip().startswith(("#", "//", "*", "<!--")) and any(x in l.lower() for x in ("host", "bind", "listen", "addr", "serve", "run(")) and "==" not in l and " in " not in l:
@@ -986,7 +987,7 @@ class Guards(Base):
         if k not in self.flags:
             got = None
             for f in list(self.g.repo_files.get(repo) or [])[:3000]:
-                if self.L._TESTPATH.search("/" + f) or _screen_file(f):
+                if trial("/" + f) or _screen_file(f):
                     continue
                 for i, l in enumerate(self.L.src.lines(repo, f) or []):
                     low = l.lower().replace("_", "")

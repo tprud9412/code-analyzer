@@ -172,7 +172,6 @@ def g_base(g: Group) -> None:
         return (400,)
 
     def analyze():
-        p.click("#v-analyze summary", "자세한 옵션")
         p.type("#aname", "1차 점검")
         p.click("#astart")
         p.wait("document.querySelector('#jobbox').classList.contains('open')")
@@ -488,9 +487,7 @@ def g_base(g: Group) -> None:
         f.write_text(f.read_text(encoding="utf-8") + "\nexport const more = (req: any, db: any) => db.query(`SELECT * FROM t WHERE n = '${req.query.n}'`);\n", encoding="utf-8")
         go(p, "analyze")
         p.type("#aroot", str(src), tab=True)
-        if not p.js("document.querySelector('#v-analyze details.adv').open"):
-            p.click("#v-analyze summary", "자세한 옵션")
-        p.type("#aname", "2차 점검")
+        p.type("#aname", "2차 점검")          # 옵션은 펼쳐져 있다
         p.select("#abase", run["first"])
         p.click("#astart")
         p.wait("document.querySelector('#v-review.on') && document.querySelector('#rcount').textContent.includes('신규')", sec=60, why="이전 회차와 비교한 결과가 열리기")
@@ -547,7 +544,6 @@ def g_runs(g: Group) -> None:
         go(p, "analyze")
         p.type("#aroot", str(big), tab=True)
         p.sees("#ascanres", "레포", sec=20)
-        p.click("#v-analyze summary", "자세한 옵션")
         p.type("#aname", "큰 것")
         p.click("#astart")
         p.wait("document.querySelector('#jobstate').textContent.includes('진행 중')")
@@ -1083,6 +1079,20 @@ def g_git(g: Group) -> None:
     p = g.p = g.br.page(d.url)
     dest = d.dir / "받은 소스"
 
+    def slow():
+        """첫 자료가 늦게 와도, 그 사이에 누른 메뉴와 적은 값은 그대로다"""
+        q = g.br.page()
+        q.cmd("Page.addScriptToEvaluateOnNewDocument", source="const real = window.fetch; window.come = 0; window.fetch = async (...a) => { if (!String(a[0]).includes('/api/status')) await new Promise(r => setTimeout(r, 1200)); const x = await real(...a); window.come++; return x; };")
+        q.open(d.url)
+        q.wait("window.come > 0")
+        go(q, "analyze")
+        q.click("#akind [data-k=gitlab]")
+        q.type("#gurl", "https://git.example.com")
+        q.wait("window.come > 2 && document.querySelector('#awork').value", sec=20, why="늦게 오는 자료")
+        q.js("new Promise(r => setTimeout(r, 300))")
+        assert q.js("document.querySelector('.view.on').id") == "v-analyze" and q.value("#gurl") == "https://git.example.com", (q.js("location.href"), q.value("#gurl"))
+        q.cmd("Page.close")
+
     def connect():
         """틀린 값마다 무엇이 틀렸는지 알려 준다"""
         go(p, "analyze")
@@ -1112,7 +1122,6 @@ def g_git(g: Group) -> None:
         p.click("#gtest")
         p.wait("!document.querySelector('#gtestres').textContent.includes('확인 중')")
         p.sees("#gtestres", "연결 정상")
-        p.click("#v-analyze summary", "자세한 옵션")
         p.click("#garch")
         p.click("#gtest")
         p.sees("#gtestres", "프로젝트 5개")
@@ -1197,8 +1206,10 @@ def g_git(g: Group) -> None:
         assert not p.count("#afiles .fchip")
         p.drop_files("#adrop", ipa)
         p.sees("#afiles", "내_앱.ipa")
-        p.click("#v-analyze summary", "자세한 옵션")
+        shown = p.js("[...document.querySelectorAll('#v-analyze [title^=\"명령줄의\"]')].filter(x => x.checkVisibility()).map(x => x.title.split(' ').pop())")
+        assert set(shown) == {"--unpack-only", "--get-tools", "--name", "--workers", "--names", "--src", "--out"}, shown
         p.type("#aname", "앱 점검")
+        p.type("#asrc", str(d.dir / "푼 소스"))
         p.type("#amap", str(d.dir / "없는 파일.txt"))
         p.click("#astart")
         p.sees("#toast", "이름 대응표 파일이 없습니다")
@@ -1210,6 +1221,7 @@ def g_git(g: Group) -> None:
         p.wait("document.querySelector('#amap').value.endsWith('mapping.txt')")
         p.click("#astart")
         p.sees("#runname", "앱 점검", sec=60)
+        assert any((d.dir / "푼 소스").iterdir()), "고른 폴더에 푼다"
         p.click(".tab[data-v=code]")
         p.wait("document.querySelector('#ctree')?.textContent.length > 5")
         return (400,)
@@ -1222,6 +1234,7 @@ def g_git(g: Group) -> None:
         p.click("#aunpack")
         p.sees("#astart", "앱 풀기")
         p.type("#aname", "풀기만")
+        p.type("#asrc", "")
         p.click("#astart")
         p.sees("#toast", "풀었습니다", sec=30)
         p.sees("#runs", "풀기만", "풀기만 함")
@@ -1230,7 +1243,7 @@ def g_git(g: Group) -> None:
         p.sees("#ascanres", "레포")
         assert "app_src" in p.value("#aroot")
 
-    g.steps([("GitLab 연결 확인", connect), ("받기만 → 이 폴더 분석하기", fetch_only), ("받는 중 멈추고 다시", stop), ("받아서 분석", fetch_analyze), ("토큰이 남지 않는다", no_token), ("앱 끌어다 놓고 분석", app), ("앱 풀기만", unpack)], must=0)
+    g.steps([("첫 자료가 늦게 올 때", slow), ("GitLab 연결 확인", connect), ("받기만 → 이 폴더 분석하기", fetch_only), ("받는 중 멈추고 다시", stop), ("받아서 분석", fetch_analyze), ("토큰이 남지 않는다", no_token), ("앱 끌어다 놓고 분석", app), ("앱 풀기만", unpack)], must=0)
 
 
 # ================================================================ 도구
@@ -1249,7 +1262,6 @@ def g_tools(g: Group) -> None:
         assert p.js("document.querySelector('#tform button.big').disabled")
         p.sees("#toolpage", "두 번 이상")
         go(p, "analyze")
-        p.click("#v-analyze summary", "자세한 옵션")
         p.type("#aname", "1차")
         p.type("#aroot", str(src))
         p.click("#astart")          # 폴더를 적고 칸을 벗어나지 않은 채 바로 누른다
@@ -1302,6 +1314,13 @@ def g_tools(g: Group) -> None:
         assert p.count("#tres [data-tr]") == 2, p.text("#tres")
         p.click("#tres [data-tr]", "NewDao")
         p.wait("document.querySelector('#v-findings.on') && document.querySelector('#cyF')._cyreg?.cy.nodes().length > 1")
+        go(p, "tools")          # 분석하지 않은 폴더에서: 명령줄의 trace 를 돌린다
+        p.type("#t_loc", f"{java}NewDao.java:7")
+        p.type("#t_root", str(src))
+        p.type("#t_workers", "1")
+        p.click("#tform button.big")
+        p.wait("document.querySelector('#pvb')?.textContent.includes('NewDao.java:7')", sec=60, why="폴더에서 역추적")
+        assert p.text("#pvb").startswith("[trace]"), p.text("#pvb")[:200]
         return (400,)
 
     def packs():
@@ -1360,6 +1379,32 @@ def g_tools(g: Group) -> None:
         p.wait("getComputedStyle(document.querySelector('#toast')).display === 'block'")
         return (400,)
 
+    def own_folder():
+        """결과를 둘 폴더를 따로 정한다 · 켜기 설정을 저장하면 다음에 켤 때 쓰인다"""
+        p.click("#toollist [data-tid=inventory]")
+        p.type("#t_out", str(d.dir / "내 결과"))
+        n = p.count("#tpast .pjob")
+        p.click("#tform button.big", "조사")
+        p.wait("n => document.querySelectorAll('#tpast .pjob').length > n && document.querySelector('#pvb table')", n, sec=30, why="고른 폴더의 결과가 나오기")
+        assert (d.dir / "내 결과" / "inventory.csv").exists() and "order-service" in p.text("#pvb")
+        go(p, "ai")
+        p.wait("document.querySelector('#b_port').value === '8800' && document.querySelector('#b_load').options.length > 2")
+        p.sees("#b_state", "기본값")
+        p.type("#b_port", "80")
+        p.click("#b_save")
+        p.sees("#toast", "포트")
+        p.type("#b_port", "8911")
+        p.click("#b_browser")
+        p.select("#b_load", p.js("document.querySelector('#b_load').options[1].value"))
+        p.click("#b_save")
+        p.sees("#b_state", "저장됨")
+        kept = json.loads((d.dir / "serve.json").read_text(encoding="utf-8"))
+        assert kept["port"] == 8911 and kept["browser"] is False and kept["load"], kept
+        p.reload()
+        p.wait("document.querySelector('#b_port')?.value === '8911' && !document.querySelector('#b_browser').checked")
+        go(p, "tools")
+        return (400,)
+
     def past():
         """지난 결과는 새로 고쳐도 남고, 눌러서 다시 볼 수 있다"""
         p.reload()
@@ -1369,7 +1414,7 @@ def g_tools(g: Group) -> None:
         p.click("#tpast .pjob")
         p.sees("#pvb", "NewDao.java")
 
-    g.steps([("분석이 하나도 없을 때", one_run), ("다시 분석", two_runs), ("회차 비교", diff), ("위치 역추적", trace), ("AI 에게 줄 자료", packs), ("코드에서 찾기", finders), ("분석 없이 보기", folders), ("점검 지식", search), ("지난 결과", past)], must=2)
+    g.steps([("분석이 하나도 없을 때", one_run), ("다시 분석", two_runs), ("회차 비교", diff), ("위치 역추적", trace), ("AI 에게 줄 자료", packs), ("코드에서 찾기", finders), ("분석 없이 보기", folders), ("점검 지식", search), ("결과 폴더 · 켜기 설정", own_folder), ("지난 결과", past)], must=2)
 
 
 # ================================================================ 서버 없이 여는 보고서 (report.html)

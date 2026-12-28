@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
-from ..common import FAULTS, expand_dotted, fault, load_yaml_docs, parse_properties, pool as common_pool, read_source, read_text, spared, walk_files
+from ..common import FAULTS, expand_dotted, fault, load_yaml_docs, parse_properties, pool as common_pool, read_source, read_text, spared, trial, unshipped, walk_files, in_dirs
 from ..gateway import outer_path, scan_repo_routes, served
 from ..inventory import scan_repo
 from . import redos as _redos
@@ -47,7 +47,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "296"
+CACHE_VERSION = "297"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2192,7 +2192,7 @@ class Graph:
         low = "/" + fn["file"].lower()        # 레포 최상위의 routes/web.php 도 /routes/ 로 걸리도록
         if self._laravel_repo(fn["repo"]) and not low.startswith("/public/"):
             return                             # Laravel: 웹 루트는 public/ 뿐, 나머지 PHP 는 프레임워크가 로드
-        if any(s in low for s in ("/vendor/", "/tests/", "/test/", "config", "/migrations/", "/database/",
+        if trial(fn["file"]) or any(s in low for s in ("/vendor/", "config", "/migrations/", "/database/",
                                   "/resources/views/", "/routes/")) or low.endswith(".blade.php"):
             return
         if self._php_needs_object(fn):
@@ -2858,8 +2858,8 @@ class Graph:
             with spared("위험 호출 찾기", fn, call["line"]):
                 role = self.role(fn["repo"], fn["file"])
                 client_file = role == "frontend" and not self._SERVER_FILE.search(fn["file"])
-                if fn["file"].endswith((".test.ts", ".test.js", ".spec.ts", ".spec.js")) or "/src/test/" in "/" + fn["file"] \
-                        or re.search(r"(^|/)tests?/", fn["file"]) and fn["lang"] != "php":
+                if fn["file"].endswith((".test.ts", ".test.js", ".spec.ts", ".spec.js")) or \
+                        in_dirs(fn["file"], ("test", "tests")) and fn["lang"] != "php":
                     continue
                 name = self._canon_name(call, fn)
                 c2 = {**call, "name": name} if name != call["name"] else call
@@ -3010,8 +3010,8 @@ class Graph:
                 step(*args)
         before = len(self.sinks)
         self.dropped += [self._drop_rec(s, "sink", "테스트/벤치마크/예제 경로") for s in self.sinks
-                         if self._NONPROD_PATH.search(s.get("file") or "")]
-        self.sinks = [s for s in self.sinks if not self._NONPROD_PATH.search(s.get("file") or "")]
+                         if unshipped(s.get("file") or "")]
+        self.sinks = [s for s in self.sinks if not unshipped(s.get("file") or "")]
         # 이름은 같지만 그 동작이 아닌 호출 (줄의 첫 인자 모양으로 판단, 문자열 로직)
         #  - Go `x.Get(ctx, …)`: net/http 의 Get/Post/Head 는 첫 인자가 주소다. 첫 인자가 context 면 저장소·RPC 클라이언트의 조회
         #  - JS `setTimeout(fn, ms)`: 문자열을 넘길 때만 코드 실행. 첫 인자에 따옴표·백틱이 없으면 함수를 넘기는 것
@@ -3101,7 +3101,7 @@ class Graph:
             if not self._LOG_CFG_NAME.match(f.name):
                 continue
             rel = f.relative_to(self.root / repo).as_posix()
-            if self._NONPROD_PATH.search(rel) or re.search(r"(?i)-test\.|/test/", "/" + rel):
+            if unshipped(rel) or re.search(r"(?i)-test\.|/test/", "/" + rel):
                 continue
             txt = read_text(f) or ""
             if f.name.lower().startswith("application") and "logging" not in txt:
@@ -3136,14 +3136,6 @@ class Graph:
                            r"\)(?:[+*]|\{\d+,\d*\})\??(?:\\.|[^()\\]){0,3}\)(?:[+*]|\{\d*,\d*\})|"
                            r"(?:[+*]|\{\d+,\d*\})\)\)+(?:[+*]|\{\d*,\d*\})")
 
-    # 운영 코드가 아닌 경로 (테스트·벤치마크·예제·문서·압축본). 소스 탐지 일관 제외 — Semgrep/CodeQL 기본 제외 경로와 같은 취지
-    # src/main/ (Java·Kotlin 운영 소스) 아래의 패키지 이름(spec, coverage …)은 테스트 폴더가 아님 → 제외하지 않음
-    _NONPROD_PATH = re.compile(r"(?i)^(?!(?:.*/)?src/main/).*?(?:"
-                               r"(^|/)(tests?|__tests__|spec|specs|e2e|cypress|playwright|fixtures?|__mocks__|testdata|test_data)/|"
-                               r"(^|^packages/[^/]+/)(benchmarks?|bench|perf|examples?|demos?|samples?|docs?|coverage)/|"
-                               r"(^|/)(test|tests|benchmark|bench|perf|example)\.(js|ts|mjs|cjs)$|"
-                               r"\.(test|spec|e2e|cy|bench)\.(js|ts|mjs|cjs|jsx|tsx)$|(^|/)test_\w+\.py$|_tests?\.py$|(^|/)conftest\.py$|"
-                               r"\.min\.js$|[.-]bundle\.js$)")
     _NONPROD_DIR2 = re.compile(r"(?i)(?:^|/)(?:tests?|e2e)[-_][\w.-]*/|[-_](?:tests?|e2e)/")   # test-e2e/, e2e_tests/, integration-tests/
 
     def _file_lines(self, repo: str, file: str) -> list:
@@ -3434,7 +3426,7 @@ class Graph:
             if fn["lang"] in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
                 by_file[(fn["repo"], fn["file"])].append(fid)
         for (repo, file), fids in by_file.items():
-            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+            if "/node_modules/" in "/" + file or unshipped(file) or self._NONPROD_DIR2.search(file):
                 continue
             cand = []
             for fid in fids:
@@ -3703,7 +3695,7 @@ class Graph:
             if fn["lang"] not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
                 continue
             file = fn["file"]
-            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+            if "/node_modules/" in "/" + file or unshipped(file) or self._NONPROD_DIR2.search(file):
                 continue
             hits = []
             for k, lst in (fn.get("assigns") or {}).items():
@@ -3786,7 +3778,7 @@ class Graph:
         for fid, fn in self.funcs.items():
             if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
                 continue
-            if self._NONPROD_PATH.search(fn["file"]):
+            if unshipped(fn["file"]):
                 continue
             src = self._fn_src(fn) or ""
             m = self._PID_FORIN.search(src)
@@ -3848,7 +3840,7 @@ class Graph:
         for fid, fn in self.funcs.items():
             if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
                 continue
-            if self._NONPROD_PATH.search(fn["file"]):
+            if unshipped(fn["file"]):
                 continue
             src = self._fn_src(fn) or ""
             if "=>" not in src or "return" not in src or "[" not in src:
@@ -3927,7 +3919,7 @@ class Graph:
             if fn.get("lang") in ("javascript", "typescript", "tsx"):
                 by_file[(fn["repo"], fn["file"])].append(fid)
         for (repo, file), fids in by_file.items():
-            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+            if "/node_modules/" in "/" + file or unshipped(file) or self._NONPROD_DIR2.search(file):
                 continue
             text = "\n".join(self._file_lines(repo, file) or [])
             if not text or "[" not in text:
@@ -4005,7 +3997,7 @@ class Graph:
         if n:
             print(f"[graph] 동적 키로 쓰는 상태 컨테이너 {n}개")
 
-    # 빌드 산출물 경로 (압축본은 _NONPROD_PATH 가 이미 제외 — 여기는 압축하지 않은 UMD/CJS 빌드)
+    # 빌드 산출물 경로 (압축본은 common.unshipped 가 이미 제외 — 여기는 압축하지 않은 UMD/CJS 빌드)
     _BUNDLE_PATH = re.compile(r"(?i)^(?:dist|build|out|umd|esm|cjs|lib/dist)/|^[\w.-]+\.js$")
     _SRC_PATH = re.compile(r"(?i)^(?:src|lib|packages/[^/]+/(?:src|lib))/")
 
@@ -4041,7 +4033,7 @@ class Graph:
         for fid, fn in self.funcs.items():
             if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
                 continue
-            if self._NONPROD_PATH.search(fn["file"]) or self._NONPROD_DIR2.search(fn["file"]):
+            if unshipped(fn["file"]) or self._NONPROD_DIR2.search(fn["file"]):
                 continue
             body = self._ts_uncast(self._fn_src(fn) or "")
             if ".split(" not in body or "[" not in body:
@@ -4114,7 +4106,7 @@ class Graph:
         for fid, fn in self.funcs.items():
             if fn.get("lang") not in ("javascript", "typescript", "tsx") or fn.get("kind") == "file":
                 continue
-            if self._NONPROD_PATH.search(fn["file"]) or self._NONPROD_DIR2.search(fn["file"]):
+            if unshipped(fn["file"]) or self._NONPROD_DIR2.search(fn["file"]):
                 continue
             body = self._fn_src(fn) or ""
             if "=" not in body or "{" not in body:
@@ -4176,7 +4168,7 @@ class Graph:
             if fn.get("lang") in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
                 by_file[(fn["repo"], fn["file"])].append(fid)
         for (repo, file), fids in by_file.items():
-            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+            if "/node_modules/" in "/" + file or unshipped(file) or self._NONPROD_DIR2.search(file):
                 continue
             ftext = "\n".join(self._file_lines(repo, file) or [])
             if ".split(" not in ftext:
@@ -4279,7 +4271,7 @@ class Graph:
     def _php_implode_in_sinks(self, seen_line: set) -> None:
         n = 0
         for fid, fn in self.funcs.items():
-            if fn.get("lang") != "php" or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") != "php" or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn) or ""
             low = body.lower()
@@ -4345,7 +4337,7 @@ class Graph:
         같은 함수에서 그 파라미터가 정수 변환·이스케이프·허용 목록·정규식 검사를 한 번이라도 거치면 보고하지 않는다."""
         n = 0
         for fid, fn in self.funcs.items():
-            if fn.get("lang") != "php" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") != "php" or fn.get("kind") == "file" or unshipped(fn["file"]):
                 continue
             params = [q for q in (fn.get("params") or []) if q]
             if not params:
@@ -4421,7 +4413,7 @@ class Graph:
             if fn["lang"] in ("javascript", "typescript", "tsx") and fn.get("kind") != "file":
                 by_file[(fn["repo"], fn["file"])].append(fid)
         for (repo, file), fids in by_file.items():
-            if "/node_modules/" in "/" + file or self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file):
+            if "/node_modules/" in "/" + file or unshipped(file) or self._NONPROD_DIR2.search(file):
                 continue
             # F 이름 → 속성을 쓰는 파라미터 위치 (같은 파일에 이름이 하나뿐인 함수만)
             names = defaultdict(list)
@@ -4578,7 +4570,7 @@ class Graph:
             if fn["lang"] not in ("javascript", "typescript", "tsx", "python") or (fn["repo"], fn["file"]) in done:
                 continue
             done.add((fn["repo"], fn["file"]))
-            if "/node_modules/" in "/" + fn["file"] or self._NONPROD_PATH.search(fn["file"]):
+            if "/node_modules/" in "/" + fn["file"] or unshipped(fn["file"]):
                 continue
             fs = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"]), ""), fn)
             lines = self._file_lines(fn["repo"], fn["file"])
@@ -5706,7 +5698,7 @@ class Graph:
     def _proto_gadget_sinks(self) -> None:
         files = defaultdict(list)
         for fn in self.funcs.values():
-            if fn.get("lang") in ("javascript", "typescript", "tsx") and not self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") in ("javascript", "typescript", "tsx") and not unshipped(fn["file"]):
                 files[(fn["repo"], fn["file"])].append(fn)
         n = 0
         for (repo, file), fns in files.items():
@@ -5787,7 +5779,7 @@ class Graph:
                 continue
             key = (fn["repo"], fn["file"])
             if key not in file_ok:
-                file_ok[key] = not self._NONPROD_PATH.search(fn["file"]) and \
+                file_ok[key] = not unshipped(fn["file"]) and \
                     bool(self._ST_FILE.search("\n".join((self._file_lines(*key) or [])[:200])))
             if not file_ok[key]:
                 continue
@@ -5850,7 +5842,7 @@ class Graph:
                 continue
             key = (fn["repo"], fn["file"])
             if key not in file_ok:
-                file_ok[key] = not self._NONPROD_PATH.search(fn["file"]) and \
+                file_ok[key] = not unshipped(fn["file"]) and \
                     bool(self._ST_FILE.search("\n".join((self._file_lines(*key) or [])[:200])))
             if not file_ok[key]:
                 continue
@@ -5891,7 +5883,7 @@ class Graph:
         for fid, fn in self.funcs.items():
             nm = fn.get("name") or ""
             fam = S.family(fn.get("lang") or "")
-            if fam not in ("python", "js") or not nm or not self._AW_AUTH.search(nm) or self._NONPROD_PATH.search(fn["file"]):
+            if fam not in ("python", "js") or not nm or not self._AW_AUTH.search(nm) or unshipped(fn["file"]):
                 continue
             src = self._fn_src(fn)
             head = src.split(":\n", 1)[0] if fam == "python" else src.split("{", 1)[0]
@@ -5907,7 +5899,7 @@ class Graph:
         n = 0
         for fid, fn in self.funcs.items():
             names = asyncish.get(fn["repo"])
-            if not names or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+            if not names or fn.get("kind") == "file" or unshipped(fn["file"]):
                 continue
             if S.family(fn.get("lang") or "") not in ("python", "js"):
                 continue
@@ -5951,7 +5943,7 @@ class Graph:
         for fid, fn in self.funcs.items():
             files[(fn["repo"], fn["file"])].append((fid, fn))
         for (repo, file), fns in sorted(files.items()):
-            if self._NONPROD_PATH.search(file) or self._NONPROD_DIR2.search(file) or ".min." in file:
+            if unshipped(file) or self._NONPROD_DIR2.search(file) or ".min." in file:
                 continue
             fam = S.family(fns[0][1].get("lang") or "")
             if fam not in ("python", "js", "php", "go", "java", "kotlin"):
@@ -5970,7 +5962,7 @@ class Graph:
         n = 0
         for fid, fn in self.funcs.items():
             fam = S.family(fn.get("lang") or "")
-            if fam not in ("python", "js") or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]) or \
+            if fam not in ("python", "js") or fn.get("kind") == "file" or unshipped(fn["file"]) or \
                     self._NONPROD_DIR2.search(fn["file"]):
                 continue
             body = self._fn_src(fn)
@@ -6118,7 +6110,7 @@ class Graph:
         groups = defaultdict(list)
         for fid, e in self.entries.items():
             fn = self.funcs.get(fid)
-            if not fn or not fn.get("cls") or self._NONPROD_PATH.search(fn["file"]):
+            if not fn or not fn.get("cls") or unshipped(fn["file"]):
                 continue
             path = e.get("path") or ""
             if len(path) < 2 or path.startswith("("):
@@ -6174,7 +6166,7 @@ class Graph:
     def _optional_authz_sinks(self) -> None:
         n = 0
         for fid, fn in self.funcs.items():
-            if fn.get("lang") != "java" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") != "java" or fn.get("kind") == "file" or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn) or ""
             if "null" not in body or "if" not in body:
@@ -6239,7 +6231,7 @@ class Graph:
         strong = tuple(x.replace("QQ", chr(34)).replace("BSBS", chr(92) * 2) for x in self._RWP_STRONG)
         for fid, fn in self.funcs.items():
             lang = fn.get("lang")
-            if fn.get("kind") == "file" or lang not in ("python", "javascript", "typescript", "java", "kotlin", "php", "go") or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("kind") == "file" or lang not in ("python", "javascript", "typescript", "java", "kotlin", "php", "go") or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn) or ""
             low = body.lower()
@@ -6370,7 +6362,7 @@ class Graph:
         owned: dict = defaultdict(set)                    # (repo, table) → 소유자 열
         per_fn = []
         for fid, fn in self.funcs.items():
-            if fn.get("lang") != "php" or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") != "php" or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn) or ""
             if "where" not in body.lower() and "insert" not in body.lower() and "create table" not in body.lower():
@@ -6463,7 +6455,7 @@ class Graph:
             if not ru:
                 continue
             fn = self.funcs.get(c.get("caller"))
-            if not fn or fn.get("lang") not in ("c", "cpp") or self._NONPROD_PATH.search(fn["file"]):
+            if not fn or fn.get("lang") not in ("c", "cpp") or unshipped(fn["file"]):
                 continue
             u, d = by.setdefault((fn["repo"], c["name"]), ([], []))
             (d if ru == "drop" else u).append((c, fn))
@@ -6499,7 +6491,7 @@ class Graph:
         n = 0
         for fid, cs in by.items():
             fn = self.funcs.get(fid)
-            if not fn or fn.get("lang") not in ("c", "cpp") or self._NONPROD_PATH.search(fn["file"]):
+            if not fn or fn.get("lang") not in ("c", "cpp") or unshipped(fn["file"]):
                 continue
             names = [c for c in cs if c["name"] in self._ARC_NAME]
             if not names:
@@ -6573,7 +6565,7 @@ class Graph:
             if sum(1 for x in ss if x[4]) < 2:
                 continue                               # 인용해서 넣는 것이 이 저장소의 관례라고 볼 만큼(2곳 이상) 있어야 한다
             for fid, fn, pc, e, quoted, plain, has_q in ss:
-                if quoted or has_q or not plain or self._NONPROD_PATH.search(fn["file"]):
+                if quoted or has_q or not plain or unshipped(fn["file"]):
                     continue
                 self.sinks.append({"fid": fid, "rule": "c-shell-quote-deviation", "cat": "CMDI", "sev": "high", "file": fn["file"],
                                    "line": pc["line"], "repo": repo, "args": [], "local_proof": True,
@@ -6589,7 +6581,7 @@ class Graph:
         for fid, e in list(self.entries.items()):
             fn = self.funcs.get(fid)
             path = e.get("path") or ""
-            if not fn or fn.get("lang") != "php" or "admin-ajax.php?action=" not in path or self._NONPROD_PATH.search(fn["file"]):
+            if not fn or fn.get("lang") != "php" or "admin-ajax.php?action=" not in path or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn) or ""
             if self._WP_CAP.search(body):
@@ -6623,7 +6615,7 @@ class Graph:
         for fid, fn in self.funcs.items():
             if fn.get("kind") == "file" or not fn.get("end_line") or fn["end_line"] - fn["line"] + 1 < clones.MIN_LINES:
                 continue
-            if clones.family(fn.get("lang"), fn["file"]) not in db.langs or self._NONPROD_PATH.search(fn["file"]):
+            if clones.family(fn.get("lang"), fn["file"]) not in db.langs or unshipped(fn["file"]):
                 continue
             by_file[(fn["repo"], fn["file"])].append(fid)
         hits = []                                          # (repo, file, 시작 줄, 끝 줄, fid, 일치 결과)
@@ -6672,7 +6664,7 @@ class Graph:
         같은 함수에 `if not SECRET:` 로 거부하는 분기가 있거나 else/elif 가 붙어 있으면 fail-closed 로 보고 넘어간다."""
         n = 0
         for fid, fn in self.funcs.items():
-            if fn.get("lang") != "python" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") != "python" or fn.get("kind") == "file" or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn) or ""
             if "if " not in body or not any(w in body.lower() for w in self._FOS_WORDS):
@@ -6748,7 +6740,7 @@ class Graph:
         n = 0
         for (repo, cname), clist in list(self.classes.items()):
             for cc in clist:
-                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                if unshipped(cc.get("file") or ""):
                     continue
                 fields = cc.get("fields") or {}
                 afields = [f for f, ty in fields.items()
@@ -6814,7 +6806,7 @@ class Graph:
         n = 0
         for (repo, cname), clist in list(self.classes.items()):
             for cc in clist:
-                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                if unshipped(cc.get("file") or ""):
                     continue
                 mids = [m for m in (cc.get("methods") or []) if m in self.funcs]
                 if not mids or self.funcs[mids[0]].get("lang") != "java":
@@ -6882,7 +6874,7 @@ class Graph:
             if not self._NMM_SECIFACE.search(base or ""):
                 continue
             for cc in clist:
-                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                if unshipped(cc.get("file") or ""):
                     continue
                 for mid in (cc.get("methods") or []):
                     m = self.funcs.get(mid)
@@ -6937,7 +6929,7 @@ class Graph:
         n = 0
         for (repo, cname), clist in list(self.classes.items()):
             for cc in clist:
-                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                if unshipped(cc.get("file") or ""):
                     continue
                 mids = [m for m in (cc.get("methods") or []) if m in self.funcs]
                 if not mids or self.funcs[mids[0]].get("lang") != "python":
@@ -6988,7 +6980,7 @@ class Graph:
         n = 0
         for (repo, cname), clist in list(self.classes.items()):
             for cc in clist:
-                if self._NONPROD_PATH.search(cc.get("file") or ""):
+                if unshipped(cc.get("file") or ""):
                     continue
                 bases = cc.get("bases") or []
                 if not any("AuthenticationProvider" in (b or "") for b in bases):
@@ -7034,7 +7026,7 @@ class Graph:
         n = 0
         files = defaultdict(set)
         for fn in self.funcs.values():
-            if fn.get("lang") == "python" and not self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") == "python" and not unshipped(fn["file"]):
                 files[fn["repo"]].add(fn["file"])
         for repo, flist in files.items():
             texts = {f: self._file_lines(repo, f) or [] for f in flist}
@@ -7094,7 +7086,7 @@ class Graph:
     def _auth_cache_partial_key_sinks(self) -> None:
         n = 0
         for fid, fn in self.funcs.items():
-            if fn.get("lang") != "python" or fn.get("kind") == "file" or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") != "python" or fn.get("kind") == "file" or unshipped(fn["file"]):
                 continue
             nm = (fn.get("name") or "").lower()
             if not any(w in nm for w in ("key", "token", "auth", "credential", "session", "login", "verify", "check")):
@@ -7166,7 +7158,7 @@ class Graph:
         n = 0
         files = defaultdict(set)
         for fn in self.funcs.values():
-            if fn.get("lang") == "python" and not self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") == "python" and not unshipped(fn["file"]):
                 files[fn["repo"]].add(fn["file"])
         for repo, flist in files.items():
             for file in flist:
@@ -7270,7 +7262,7 @@ class Graph:
     def _deviant_unguarded_sinks(self) -> None:
         by: dict = defaultdict(list)
         for s in self.sinks:
-            if s.get("cat") in self._DGS_SKIP_CAT or not s.get("args") or s.get("local_proof") or self._NONPROD_PATH.search(s.get("file") or ""):
+            if s.get("cat") in self._DGS_SKIP_CAT or not s.get("args") or s.get("local_proof") or unshipped(s.get("file") or ""):
                 continue
             f = s.get("file") or ""
             if "_test." in f or ".test." in f or self._NONPROD_DIR2.search(f):
@@ -7324,7 +7316,7 @@ class Graph:
         n = 0
         groups: dict = defaultdict(list)
         for fid, fn in self.funcs.items():
-            if fn.get("lang") != "java" or not fn.get("cls") or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") != "java" or not fn.get("cls") or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn)
             head = body.split("{", 1)[0]
@@ -7381,7 +7373,7 @@ class Graph:
         → 권한 없는 사용자가 이름을 비워 보내 모든 항목을 받음. 빈 목록 거부나 항목별 has…Privilege 필터가 있으면 제외."""
         n = 0
         for fid, fn in self.funcs.items():
-            if fn.get("lang") not in ("java", "kotlin") or self._NONPROD_PATH.search(fn["file"]):
+            if fn.get("lang") not in ("java", "kotlin") or unshipped(fn["file"]):
                 continue
             body = self._fn_src(fn)
             if "rivilege" not in body and "ermission" not in body:

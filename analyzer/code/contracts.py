@@ -18,7 +18,7 @@
 쓰는 정규식은 낱말을 자르는 것 하나(solread._TOK)뿐이다."""
 from __future__ import annotations
 
-from ..common import is_test_file
+from ..common import is_test_file, unshipped
 from .abuse import words_of
 from .graph import Graph
 from .solread import Contract, Fn, Repo, load
@@ -606,7 +606,7 @@ class Contracts:
         files = []
         for rel, _size, _time in (self.g.inventory.get(repo) or {}).get("solidity") or []:
             low = "/" + rel.lower()
-            if not (any(d in low for d in _ASIDE) or low.endswith((".t.sol", ".s.sol")) or is_test_file(rel) or low.startswith("/lib/") or Graph._NONPROD_PATH.search(rel) or Graph._NONPROD_DIR2.search(rel)):
+            if not (any(d in low for d in _ASIDE) or low.endswith((".t.sol", ".s.sol")) or is_test_file(rel) or low.startswith("/lib/") or unshipped(rel) or Graph._NONPROD_DIR2.search(rel)):
                 files.append(rel)
         if not files:
             return

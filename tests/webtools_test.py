@@ -112,6 +112,24 @@ def main():
     c, b = raw(f"/tools/{tid}/all.zip")
     assert c == 200 and b[:2] == b"PK"
 
+    # ---- 결과를 둘 폴더를 따로 정해도 목록 · 미리보기 · 내려받기가 된다. 그 폴더에 원래 있던 파일은 결과로 보지 않는다
+    own = td / "내 결과"
+    own.mkdir()
+    (own / "예전.csv").write_text("a\n", encoding="utf-8")
+    os.utime(own / "예전.csv", (1, 1))
+    did, j = tool(tool="diff", base=first, current=second, out=str(own))
+    assert (own / "new.csv").exists() and "new.csv" in files(did) and "예전.csv" not in files(did) and get("/api/tools/job", id=did)[1]["path"] == str(own.resolve())
+    assert raw(f"/tools/{did}/new.csv")[0] == 200 and raw(f"/tools/{did}/" + urllib.parse.quote("예전.csv"))[0] == 404
+    tid, j = tool(tool="trace", root=str(src.parent), loc="shop/app.js:2", workers=1)
+    assert j["status"] == "done" and get("/api/tools/preview", id=tid, name="result.txt")[1]["text"].startswith("[trace] shop/app.js:2"), "".join(j["log"])[-800:]
+    c, r = post("/api/analyze", root=str(src), name="다른 폴더에", out=str(td / "own_run"), workers=1)
+    assert c == 200 and wait()["status"] == "done" and (td / "own_run" / "candidates.json").exists(), "".join(st.job["log"])[-800:]
+    row = next(x for x in get("/api/runs")[1] if x["name"] == "다른 폴더에")
+    assert row["loadable"] and row["out"] == str((td / "own_run").resolve()) and st.run_id == row["id"]
+    assert post("/api/load", id=second)[0] == 200 and wait()["status"] == "done" and st.run_id == second
+    assert post("/api/analyze", root=str(src), out=str(al))[0] == 400, "파일을 폴더로 고름"
+    tid = did
+
     # ---- 결과 폴더 밖은 읽지 못한다
     for bad in (f"/tools/{tid}/..%2f..%2freview", f"/tools/..%2f{tid}/new.csv", f"/tools/{tid}/job.json", "/tools/%2e%2e/new.csv"):
         assert raw(bad)[0] in (404, 409), bad
@@ -126,6 +144,17 @@ def main():
         if want == "result.json":
             assert get("/api/tools/preview", id=tid, name=want)[1]["kind"] == "table", kind
     assert "ssrf" in post("/api/tools/search", by="", q="IPv6 사설 대역")[1]["text"]
+    assert len(post("/api/tools/search", by="", q="ssrf", top=3)[1]["text"].strip().splitlines()) == 3 and "##" in post("/api/tools/search", by="", q="ssrf", top=1, show=True)[1]["text"]
+    # AI 답 맞춰 보기: 답이 아직 없으면 할 일을 알려 준다 · 팩 없이 분석한 결과 넣기
+    pack = td / "팩"
+    tid, j = tool(tool="review_pack", run=second, repo="shop", out=str(pack), without=["B0"], max_lines=60)
+    assert (pack / "index.json").exists() and "00_GUIDE.md" in files(tid), "".join(j["log"])[-800:]
+    tid, j = tool(tool="cross_check", pack=str(pack))
+    assert "batch_01.md" in get("/api/tools/preview", id=tid, name="result.txt")[1]["text"], (j["status"], "".join(j["log"])[-500:])
+    found = td / "결과.json"
+    found.write_text(json.dumps([{"verdict": "OK", "file": "app.js", "line": 1, "title": "문제없음", "why": "고정된 값"}], ensure_ascii=False), encoding="utf-8")
+    tid, j = tool(tool="save_review", file=str(found), folder=str(src), name="직접 본 것")
+    assert j["status"] == "done" and any("직접 본 것" in json.dumps(x, ensure_ascii=False) for x in get("/api/ai/sessions")[1]), "".join(j["log"])[-500:]
     assert post("/api/trace", loc="shop/app.js:2")[1]["result"] and post("/api/trace", loc="없는/곳.js:2")[0] == 400
 
     # ---- 앱 파일: 올리기 → 풀고 분석 → 바로 열림
@@ -137,7 +166,8 @@ def main():
     up = Path(json.loads(b)["path"])
     assert c == 200 and up.parent == out / "uploads" and up.read_bytes() == ipa.read_bytes(), b
     assert raw("/api/upload?name=a.exe", b"x")[0] == 400 and not list((out / "uploads").glob("*.part"))
-    rid, j = tool(tool="app", files=[str(up)], name="내 앱")
+    rid, j = tool(tool="app", files=[str(up)], name="내 앱", src=str(td / "푼 소스"))
+    assert (td / "푼 소스").is_dir() and any((td / "푼 소스").iterdir()) and not (out / "runs" / rid / "app_src").exists(), "".join(j["log"])[-800:]
     assert j["status"] == "done" and st.run_id == rid, "".join(j["log"])[-1200:]
     row = [x for x in get("/api/runs")[1] if x["out"] == str(out / "runs" / rid)]
     assert len(row) == 1 and row[0]["kind"] == "app" and row[0]["id"] == rid, "앱 분석은 목록에 한 번만"
@@ -169,7 +199,8 @@ def main():
         assert c == 200, b
         rows = b.decode("utf-8-sig").splitlines()[1:]
         return {x.split(",")[0]: x.split(",")[1] for x in rows}
-    tid, j = tool(tool="fetch", **form)
+    tid, j = tool(tool="fetch", **form, report=str(td), workers=2)
+    assert "team/shop" in (td / "projects.csv").read_text(encoding="utf-8-sig"), "받은 결과를 고른 곳에도"
     assert j["status"] == "done" and projects(f"/tools/{tid}/projects.csv") == {"team/shop": "새로 받음", "team/sub/pay": "새로 받음", "team/secret": "실패"}, "".join(j["log"])[-800:]
     warn = get("/api/status")[1]["job"]["warn"]
     assert any("team/secret" in w or "1개" in w for w in warn), warn

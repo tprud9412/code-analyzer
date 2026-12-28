@@ -1,6 +1,7 @@
 """인가 경계가 아닌 진입점(MCP 도구, 수명주기 이벤트 리스너)에 붙는 업무 로직 후보 필터의 단위 테스트.
 값 추적(INJECTION) 후보와 근거 있는 인가 후보는 남아야 한다."""
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,14 +24,55 @@ CASES = [
     ({"type": "AUTHZ", "entry": {"method": "EVENT", "path": "celery:send_report"}, "facts": {}}, False),
     ({"type": "AUTHZ", "entry": {"method": "GET", "path": "/admin/users"}, "facts": {"baseline": True}}, False),
     ({"type": "AUTHZ", "entry": None, "facts": {}}, False),
+    # gRPC 도구가 만든 전달 코드: 확인은 뒤의 서비스가 한다. 값이 흘러드는 후보와 사람이 쓴 코드는 남는다
+    ({"type": "AUTHZ", "file": "g/api/order.pb.gw.go", "entry": {"method": "DELETE", "path": "/{pattern_Orders_Delete_0}"}, "facts": {"siblings": SIB}}, True),
+    ({"type": "STATE_SKIP", "file": "g/api/order.pb.gw.go", "entry": {"method": "POST", "path": "/{pattern_Orders_Pay_0}"}, "facts": {}}, True),
+    ({"type": "INJECTION", "file": "g/api/order.pb.gw.go", "entry": {"method": "POST", "path": "/{pattern_Orders_Pay_0}"}, "facts": {}}, False),
+    ({"type": "AUTHZ", "file": "g/api/order.go", "entry": {"method": "GRPC", "path": "/Orders/Delete"}, "facts": {}}, False),
 ]
 
 
 # 검토 대기열에서 뒤로 미루는 분류 (candidates_low.json). 값 추적·구조 근거가 있는 후보는 대기열에 남아야 한다.
 from analyzer.code.candidates import _low_tier  # noqa: E402
 
+def away(kind, fw, path, **kw):
+    return {"type": "AUTHZ", "facts": {}, "flags": ["인증 미확인 상태로 데이터 변경까지 도달"], "evidence": [{"kind": "auth:" + kind, "detail": "까닭"}], "entry": {"framework": fw, "path": path}, **kw}
+
+
+# 폴더 이름이 시험 · 예제를 뜻하는 자리와 그렇지 않은 자리
+from analyzer.common import is_test_file, trial, unshipped, walk_files  # noqa: E402
+from analyzer.repos import repo_fingerprint  # noqa: E402
+
+PLACES = [
+    # (파일, 시험 코드의 자리, 운영 코드가 아닌 자리, 이름이 시험 코드)
+    ("src/main/java/com/insure/coverage/CoverageController.java", 0, 0, 0),              # 보험의 보장. 시험 결과 폴더가 아니다
+    ("src/main/java/com/bank/test/TestController.java", 0, 0, 0),
+    ("src/main/java/com/example/demo/OrderController.java", 0, 0, 0),                    # 스프링이 처음 만들어 주는 패키지 이름
+    ("coverage/lcov-report/index.js", 1, 1, 0),
+    ("modules/coverage/coverage.service.ts", 0, 0, 0),
+    ("src/test/java/com/bank/OrderIT.java", 1, 1, 0),
+    ("spec/src/main/java/org/x/spec/Scheme.java", 0, 0, 0), ("coverage/src/main/java/com/insure/A.java", 0, 0, 0),     # 모듈 이름
+    ("examples/shop/src/main/java/A.java", 0, 0, 0),
+    ("order-test/src/main/java/com/x/test/Fake.java", 1, 0, 0), ("tests/src/main/java/com/x/Util.java", 1, 0, 0),      # 시험을 돕는 모듈
+    ("tests/src/Main/Classes/ThemeCase.php", 1, 1, 0), ("src/Main/Models/Theme.php", 0, 0, 0),                      # 메이븐이 아니라 모듈 이름
+    ("WebContent/test/run.jsp", 0, 0, 0), ("src/main/webapp/test/run.jsp", 0, 0, 0),     # 웹 폴더에 남은 시험 페이지는 주소로 열린다
+    ("htdocs/test/run.php", 0, 0, 0), ("WebContent/js/test/run.js", 1, 1, 0),
+    ("tests/run.php", 1, 1, 0), ("samples/Basic/01.php", 0, 1, 0), ("app/samples/List.php", 0, 0, 0),
+    ("packages/kit/examples/a.ts", 0, 1, 0), ("src/main/webapp/app/order.spec.ts", 1, 1, 1),
+    ("web/mail_test.php", 0, 0, 0), ("web/test_upload.jsp", 0, 0, 0), ("app/latest.php", 0, 0, 0), ("src/OrderTest.php", 0, 0, 1),
+    ("a/Contest.java", 0, 0, 0), ("a/OrderTests.cs", 0, 0, 1), ("a/api_test.go", 0, 0, 1), ("a/test_api.py", 0, 1, 1),
+]
+
 LOW_CASES = [
     # (후보, 뒤로 미뤄야 하는가)
+    (away("test-code", "php-file", "/samples/Basic/01.php"), True),                    # 라이브러리의 예제
+    (away("php-direct-guard", "php-file", "/inc/save.php"), True),                     # 다른 파일이 불러 쓰는 조각
+    (away("non-http", "message", "celery:send_report"), True),                         # 일을 맡긴 쪽이 확인한다
+    (away("non-http", "message", "kafka:order.paid"), True),
+    (away("non-http", "message", "emit:deleteUser"), False),                           # socket.io: 브라우저가 직접 보낸다
+    (away("non-http", "chatbot", "/reset"), False),                                    # 누구나 말을 걸 수 있다
+    (away("non-http", "android", "com.x.PayActivity"), False),                         # 다른 앱이 부른다
+    (away("php-page", "php-file", "/save.php"), False),
     ({"type": "RACE", "facts": {}, "flags": ["한정 자원 값을 읽고 계산한 뒤 저장"]}, True),
     ({"type": "INJECTION", "cat": "PATH", "facts": {"sev": "low", "verdict": "EXTERNAL"}}, True),
     ({"type": "INJECTION", "cat": "CONFIG", "facts": {"sev": "medium", "verdict": "CONFIG", "rule": "py-weak-hash"}}, True),
@@ -75,6 +117,25 @@ def main() -> int:
         print("FAIL 뒤로 미루기:", [LOW_CASES[i] for i in bad])
         return 1
     print(f"OK 뒤로 미루기 {len(LOW_CASES)}건")
+    with tempfile.TemporaryDirectory() as d:                              # vendor: 외부 라이브러리인가, 판매자 기능인가
+        for f in (*(own := ("a/src/main/java/com/shop/vendor/web/VendorController.java", "b/src/kr/co/shop/vendor/VendorDao.java", "c/src/vendor/vendor.controller.ts",
+                            "d/shop/vendor/views.py", "e/WebContent/WEB-INF/jsp/vendor/list.jsp", "b/src/kr/co/shop/target/TargetDao.java", "c/src/coverage/coverage.service.ts")),
+                  "vendor/acme/lib/A.php", "f/vendor/github.com/x/y.go", "g/static/vendor/jquery.js", "h/vendor/java/com/lib/Util.java", "a/src/main/java/com/shop/node_modules/x.js",
+                  "a/target/classes/A.java", "c/dist/controllers/pay.controller.js", "c/coverage/coverage.service.ts.html", "d/build/lib/shop/views.py", "f/out/routes.js", "f/dist/distributor.controller.js"):
+            (Path(d) / f).parent.mkdir(parents=True, exist_ok=True)
+            (Path(d) / f).write_text("x", encoding="utf-8")
+        got = {p.relative_to(d).as_posix() for p in walk_files(Path(d))}
+        assert got == set(own), got ^ set(own)
+        before = repo_fingerprint(Path(d))
+        (Path(d) / "vendor/acme/lib/A.php").write_text("xx", encoding="utf-8")
+        assert repo_fingerprint(Path(d)) == before
+        (Path(d) / own[1]).write_text("xx", encoding="utf-8")
+        assert repo_fingerprint(Path(d)) != before                       # 읽는 파일이 바뀌면 저장해 둔 결과를 다시 만든다
+    bad = [(f, got) for f, *want in PLACES if (got := [int(x(f)) for x in (trial, unshipped, is_test_file)]) != want]
+    if bad:
+        print("FAIL 폴더 이름:", bad)
+        return 1
+    print(f"OK 시험 · 예제 자리 {len(PLACES)}건")
     from analyzer.code.candidates import _merge_same_function
 
     def mk(line, fn="f", cat="SQLI", verdict="EXTERNAL", t="INJECTION", file="a.py"):

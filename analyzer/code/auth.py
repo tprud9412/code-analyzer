@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from ..common import CHANGING, guarded, spared
+from ..common import CHANGING, guarded, in_dirs, is_test_file, sample_dir, spared, unshipped
 from . import modules as M
 from . import pathrules as PR
 from . import sinks as S
@@ -73,9 +73,6 @@ _MODELED_FW = {"express", "fastify", "koa", "hapi", "nestjs", "fastapi/flask", "
                "serverless", "prestashop", "magento", "magento1", "opencart", "cakephp", "thinkphp", "drupal", "loopback", "adonis", "elysia", "worker", "deno", "bun", "vercel", "firebase",
                "firebase-call", "node-http", "vertx", "play", "beego", "cherrypy", "channels", "gradio", "streamlit", "chainlit", "grpc",
                "payload", "moleculer", "better-auth", "encore", "orpc", "ts-rest", "convex", "meteor", "feathers", "astro", "medusa", "sails", "n8n", "routing-controllers", *_MORE_OPEN}
-# 테스트/예제 코드 안의 라우트 (운영 진입점 아님)
-_TEST_PATH = re.compile(r"(?i)(^|/)(tests?|__tests__|spec|specs|testing|e2e|fixtures?|examples?|samples?|demo)(/|$)|"
-                        r"\.(test|spec)\.[jt]sx?$|_test\.(go|py)$|(^|/)test_[^/]+\.py$|Tests?\.(java|kt|cs|php)$")
 DECISIONS = {"permitAll": "PUBLIC", "anonymous": "PUBLIC", "authenticated": "REQUIRED", "fullyAuthenticated": "REQUIRED",
              "hasRole": "REQUIRED", "hasAnyRole": "REQUIRED", "hasAuthority": "REQUIRED", "hasAnyAuthority": "REQUIRED",
              "access": "REQUIRED", "denyAll": "REQUIRED", "rememberMe": "REQUIRED", "hasIpAddress": "REQUIRED"}
@@ -1640,7 +1637,7 @@ class AuthDetector:
         if fw in NON_HTTP_FW:
             return _ev("non-http", f"HTTP 요청이 아닌 진입점({fw}) — 로그인 인증 대상 아님 (메시지 발행자·호출 앱의 신뢰 여부는 따로 확인)",
                        fn["file"], fn["line"], fn["repo"])
-        if _TEST_PATH.search(fn["file"] or "") or _TEST_PATH.search(e.get("file") or ""):
+        if any(unshipped(f) or is_test_file(f) or sample_dir(f) or in_dirs(f, ("examples",)) for f in (fn["file"] or "", e.get("file") or "")):
             return _ev("test-code", "테스트/예제 코드 안의 라우트 — 운영 진입점 아님", e.get("file") or fn["file"], e.get("line") or fn["line"], fn["repo"])
         if fw == "php-file":
             head = "\n".join((self.g._file_lines(fn["repo"], fn["file"]) or [])[:120]).replace("\r", "")

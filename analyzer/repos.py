@@ -15,7 +15,7 @@ import os
 import re
 from pathlib import Path
 
-from .common import SKIP_DIRS, nfc, read_text, walk
+from .common import SKIP_DIRS, left_out, nfc, read_text, walk
 
 MARKERS = {
     "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "package.json", "composer.json", "go.mod",
@@ -171,7 +171,8 @@ def repo_fingerprint(repo: Path) -> str:
     """.git 이 없는 레포의 캐시 키: 소스 파일 경로/크기/수정시각 해시."""
     h = hashlib.sha1()
     for dirpath, dirnames, filenames in walk(repo):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        rel = os.path.relpath(dirpath, repo).replace(os.sep, "/")
+        dirnames[:] = sorted(d for d in dirnames if not left_out(rel, dirpath, d))
         for f in sorted(filenames):
             try:
                 st = os.stat(os.path.join(dirpath, f))

@@ -18,13 +18,22 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import skilllib as L  # noqa: E402
+from analyzer.common import in_package  # noqa: E402
 
 EXT = {".go": "go", ".php": "php", ".java": "java", ".kt": "kotlin", ".js": "js", ".ts": "js", ".jsx": "js", ".tsx": "js", ".mjs": "js",
        ".py": "py", ".rb": "rb", ".cs": "cs", ".c": "c", ".h": "c", ".cc": "c", ".cpp": "c", ".hpp": "c", ".cxx": "c", ".hh": "c", ".hxx": "c"}
 SKIP_DIR = {"node_modules", "vendor", ".git", "dist", "build", "target", "__pycache__", "__macosx", "third_party", "thirdparty", "testdata",
             "test", "tests", "__tests__", "spec", "examples", "example", "docs", "fixtures", "mocks", "e2e", "bench", "benchmarks"}
+
+
+def into(root, d: str, dirs: list) -> list:
+    """들어가 볼 폴더들. 자바 패키지의 안쪽에서는 test · spec · vendor 도 폴더 뜻이 아니라 업무 이름이다"""
+    own = in_package(os.path.relpath(d, root))
+    return [x for x in dirs if not x.startswith(".") and (own or x.lower() not in SKIP_DIR)]
+
+
 CONTROL = ("if", "for", "while", "switch", "return", "catch", "else", "new", "throw", "do", "try", "foreach", "elseif", "await",
            "function", "case", "typeof", "sizeof", "super", "this")
 MAX_BYTES = 1_500_000
@@ -162,7 +171,7 @@ def scan(root: Path, idx: dict) -> list:
     keys = sorted(signals, key=len, reverse=True)
     out = []
     for d, dirs, files in L.walk(root):
-        dirs[:] = [x for x in dirs if x.lower() not in SKIP_DIR and not x.startswith(".")]
+        dirs[:] = into(root, d, dirs)
         for f in files:
             lang = EXT.get(os.path.splitext(f)[1].lower())
             low = f.lower()

@@ -34,7 +34,7 @@ from .code.report import SnippetStore, build_report
 from .code.trace import Tracer, trace_all
 from .common import find_lines, read_source
 from . import repos as R
-from . import history, inventory as inv_mod, webtools as WT
+from . import history, inventory as inv_mod, startup, webtools as WT
 from .review import store as RV
 from .review import sessions as AIS
 from .review import llm as LLM
@@ -243,13 +243,13 @@ class State:
         return None, None
 
     def analyze(self, root: Path, name: str, only: str | None, resume: bool = False, resume_id: str | None = None,
-                aliases: str | None = None, workers: int | None = None, baseline: str | None = None):
-        """aliases·workers·baseline = 명령줄의 --aliases·--workers·--baseline"""
+                aliases: str | None = None, workers: int | None = None, baseline: str | None = None, out: Path | None = None):
+        """aliases·workers·baseline·out = 명령줄의 --aliases·--workers·--baseline·--out"""
         from .code import run as run_mod
         keep = self.workers, list(run_mod.ALIAS_EXTRA)
         try:
             self.workers = workers or self.workers
-            self._analyze(root, name, only, resume, resume_id, aliases)
+            self._analyze(root, name, only, resume, resume_id, aliases, out)
         finally:
             self.workers, run_mod.ALIAS_EXTRA[:] = keep
         bd = self.run_path(baseline) if baseline else None
@@ -259,7 +259,7 @@ class State:
             self.job["baseline"] = baseline
             print(f"[delta] {baseline} 대비 신규 {s['new']:,} · 코드 변경 {s['changed']:,} · 동일 {s['same']:,} · 해소 {s['gone']:,} → {self.run_dir / 'delta'}")
 
-    def _analyze(self, root: Path, name: str, only: str | None, resume: bool, resume_id: str | None, aliases: str | None):
+    def _analyze(self, root: Path, name: str, only: str | None, resume: bool, resume_id: str | None, aliases: str | None, out: Path | None = None):
         from .code import run as run_mod
         if not resume_id:
             root, only = R.single(root, only)           # 레포 하나를 골랐다: 상위 폴더에서 그 레포만
@@ -280,7 +280,7 @@ class State:
             if resume or resume_id:
                 print("[resume] 이어서 할 미완료 분석이 없어 새로 시작합니다")
             run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + ("-" + re.sub(r"[^\w\-]", "_", name)[:40] if name else "")
-            run_dir = self.out / "runs" / run_id
+            run_dir = out or self.out / "runs" / run_id
             run_dir.mkdir(parents=True, exist_ok=True)
             (run_dir / "run.json").write_text(json.dumps({"run_id": run_id, "root": str(root), "only": only, "name": name,
                                                           "aliases": aliases, "created": time.time()}, ensure_ascii=False), encoding="utf-8")
@@ -756,6 +756,8 @@ class Handler(BaseHTTPRequestHandler):
                                "job": jl, "out": str(st.out.resolve())})
         if path == "/api/ls":
             return self._json(_ls(q.get("path", ""), q.get("files", "")))
+        if path == "/api/startup":
+            return self._json({**startup.DEFAULTS, **startup.saved(), "file": str(startup.file()), "saved": startup.file().exists()})
         if path == "/api/settings":
             return self._json(LLM.masked())
         if path == "/api/db":
@@ -944,7 +946,7 @@ class Handler(BaseHTTPRequestHandler):
                 url, group, token, opt = WT.gitlab_args(b)
                 return self._json(WT.fetch.check(url, group, token, **opt))
             if u.path == "/api/tools/search":
-                return self._json({"text": WT.search(b.get("by", ""), b.get("q", ""))})
+                return self._json({"text": WT.search(b.get("by", ""), b.get("q", ""), b.get("top", 20), bool(b.get("show")))})
             if u.path == "/api/analyze":
                 root = Path(b.get("root", "")).expanduser()
                 if not root.is_dir():
@@ -958,16 +960,13 @@ class Handler(BaseHTTPRequestHandler):
                     except re.error as e:
                         return self._err(f"레포 필터 정규식이 잘못됐습니다: {e}")
                 root, only = root.resolve(), b.get("only") or None
-                al = str(b.get("aliases") or "").strip().strip('"')
-                if al and not Path(al).expanduser().is_file():
-                    return self._err(f"서비스 별칭 파일이 없습니다: {al}")
+                al, out = WT.file_arg(b.get("aliases"), "서비스 별칭 파일"), WT.place(b.get("out"), None)
                 bl = b.get("baseline") or None
                 bd = st.run_path(bl) if bl and re.fullmatch(r"[\w\-]+", bl) else None
                 if bl and (bd is None or not (bd / "candidates.json").exists()):
                     return self._err("비교할 이전 회차의 결과가 없습니다")
                 st.start_job("analyze", st.analyze, root, b.get("name", ""), only,
-                             bool(b.get("resume")), rid, str(Path(al).expanduser().resolve()) if al else None,
-                             WT.int_arg(b.get("workers"), 0, 0, 64) or None, bl, label="분석")
+                             bool(b.get("resume")), rid, al or None, WT.int_arg(b.get("workers"), 0, 0, 64) or None, bl, out, label="분석")
                 return self._json({"ok": True})
             if u.path == "/api/load":
                 rid = b.get("id", "")
@@ -975,6 +974,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._err("분석 결과 없음", 404)
                 st.start_job("load", st.load, rid, label="불러오기")
                 return self._json({"ok": True})
+            if u.path == "/api/startup":
+                return self._json(startup.save(b))
             if u.path == "/api/settings":
                 LLM.save_settings(b)
                 return self._json(LLM.masked())

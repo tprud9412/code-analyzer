@@ -694,7 +694,7 @@ def scan(root: Path, cands: dict | None = None, cats: set | None = None) -> list
     EXTRA_SAFE.clear()
     todo, learned = [], set()
     for d, dirs, files in FV.L.walk(root):
-        dirs[:] = [x for x in dirs if x.lower() not in FV.SKIP_DIR and not x.startswith(".")]
+        dirs[:] = FV.into(root, d, dirs)
         for f in files:
             lang = EXT.get(os.path.splitext(f)[1].lower())
             low = f.lower()

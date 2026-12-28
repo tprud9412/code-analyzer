@@ -3567,12 +3567,12 @@ class FileExtractor:
             after = self._php_after(node, call["line"])
             if not anon and args and ".php" in args[-1]["text"]:              # ->group(base_path('routes/admin.php'))
                 self._mount(kind="group_file", target=args[-1]["text"], prefix=(pm.group(1) or pm.group(2)) if pm else "",
-                            middlewares=mw[:9], space=space, line=call["line"])
+                            middlewares=mw, space=space, line=call["line"])
             if anon:
                 fn = next((f for f in self.functions if f["id"] == anon[-1]), None)
                 if fn:
                     self._mount(kind="group", prefix=(pm.group(1) or pm.group(2)) if pm else _strip_quotes(args[0]["text"]) if args[0]["text"].strip()[:1] in ("'", '"') and not recv.startswith("Route") else "",
-                                middlewares=mw[:9] + after, controller=ctl.group(1) if ctl else "",
+                                middlewares=mw + after, controller=ctl.group(1) if ctl else "",
                                 space=space,
                                 start=fn["line"], end=fn["end_line"], line=call["line"])
             return
@@ -3592,7 +3592,7 @@ class FileExtractor:
                 if only and act not in only or act in but:
                     continue
                 self.routes.append({"framework": "laravel", "method": meth, "path": "/" + res + suf, "handler_ref": act,
-                                    "handler_cls": ctl, "handler_id": "", "handler": cm.group(1), "quoted": quoted, "middlewares": [x.strip() for x in chain_mw][:6],
+                                    "handler_cls": ctl, "handler_id": "", "handler": cm.group(1), "quoted": quoted, "middlewares": [x.strip() for x in chain_mw],
                                     "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
             return
         if name not in verbs and not (name in ("view", "livewire") and recv.startswith("Route")) or not args:
@@ -3604,7 +3604,7 @@ class FileExtractor:
         path = _strip_quotes(args[0]["text"])
         if name in ("view", "livewire") and len(args) >= 2 and args[1]["literal"]:                    # Route::view('/home', 'home') · Route::livewire('/cart', 'cart')
             self.routes.append({"framework": "laravel", "method": "GET", "path": path if path.startswith("/") else "/" + path, "handler_ref": "", "handler_cls": "", "handler_id": "", "handler": "",
-                                "quoted": True, name: _strip_quotes(args[1]["text"]), "middlewares": [x.strip() for x in chain_mw][:6] + self._php_after(node, call["line"]),
+                                "quoted": True, name: _strip_quotes(args[1]["text"]), "middlewares": [x.strip() for x in chain_mw] + self._php_after(node, call["line"]),
                                 "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
             return
         handler_ref, handler_cls, handler_id, handler, quoted = "", "", anon[-1] if anon else "", "", False
@@ -3616,7 +3616,7 @@ class FileExtractor:
         self.routes.append({"framework": "laravel" if recv.startswith("Route") else "php-router",
                             "method": "GET" if name == "livewire" else call["name"].upper(), "path": path if path.startswith("/") else "/" + path,
                             "handler_ref": handler_ref, "handler_cls": handler_cls, "handler_id": handler_id, "handler": handler, "quoted": quoted,
-                            "middlewares": [x.strip() for x in chain_mw][:6] + self._php_after(node, call["line"]) + (texts_of(args[1]["text"], "middleware") if len(args) >= 2 else []),       # Lumen: ['middleware' => 'auth', 'uses' => 'X@y']
+                            "middlewares": [x.strip() for x in chain_mw] + self._php_after(node, call["line"]) + (texts_of(args[1]["text"], "middleware") if len(args) >= 2 else []),       # Lumen: ['middleware' => 'auth', 'uses' => 'X@y']
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
 
 

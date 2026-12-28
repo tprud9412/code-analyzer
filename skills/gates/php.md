@@ -67,8 +67,8 @@
 
 ## php.htaccess — .htaccess 로 막은 폴더는 nginx 에서 열린다
 > 신호: .htaccess, Require all denied, Deny from all, fastcgi_pass
-- **확인**: 이 앱을 무엇으로 띄우는지 본다. nginx 가 PHP 를 직접 부르면(`fastcgi_pass`) `.htaccess` 는 아무도 읽지 않는다. nginx 뒤에 Apache 가 있으면(`proxy_pass`) Apache 가 읽는다. Apache 여도 `AllowOverride None` 이면 읽지 않는다.
-- **뚫림**: 막는 것이 `.htaccess` 뿐인데 읽는 서버가 없다. 업로드 폴더라면 올린 `.php` 가 그대로 돈다.
+- **확인**: 이 앱을 무엇으로 띄우는지 본다. nginx 가 PHP 를 직접 부르면(`fastcgi_pass`) `.htaccess` 는 아무도 읽지 않는다. nginx 뒤에 Apache 가 있으면(`proxy_pass`) Apache 가 읽는다. Apache 여도 `AllowOverride None` 이면 읽지 않는다. `<Files>`·`<FilesMatch>`·`<Limit>` 안의 줄은 그 파일이나 메서드만 닫는다.
+- **뚫림**: 막는 것이 `.htaccess` 뿐인데 읽는 서버가 없다. 업로드 폴더라면 올린 `.php` 가 그대로 돈다. 프레임워크의 `application/.htaccess` 는 코드 파일을 직접 여는 것만 막고, 주소는 `index.php` 로 들어온다.
 - **막힘**: Apache 가 읽고 있다. 또는 nginx 에 같은 주소를 막는 `location` 이 있다.
 
 ## php.self-path — 지금 페이지가 어디인지를 주소의 글자로 정한다

@@ -33,9 +33,10 @@ _SEEN = {
     "bio": ("biometricprompt", "fingerprintmanager", "onauthenticationsucceeded", "evaluatepolicy(", "evaluateaccesscontrol(", "createconfirmdevicecredentialintent("),
     "net": ("certificatepinner", "sslsocketfactory(", "x509trustmanager", "hostnameverifier", "onreceivedsslerror", "urlauthenticationchallenge", "servertrust", "okhttpclient.builder", "header(\"authorization", "headerfield:\"authorization",
             "refreshtoken("),
-    "guard": ("rootbeer", "isdevicerooted", "isrooted", "/system/xbin/su", "magisk", "isdebuggerconnected", "tracerpid", "frida", "xposed", "isemulator", "goldfish", "getinstallerpackagename", "integritymanager", "safetynet", "cydia",
+    "guard": ("rootbeer", "isdevicerooted", "isrooted", "/system/xbin/su", "magisk", "isdebuggerconnected", "tracerpid", "frida", "xposed", "isemulator", "goldfish", "getinstallerpackagename", "integritymanager", "safetynet", "cydia:", "cydia.app",
               "isjailbroken", "ptrace(", "p_traced", "isdebugged", "dcappattestservice"),
 }
+_GLUE = ("/databinding/", "/generated/callback/")          # 화면 배치 파일에서 저절로 만들어진 이음 코드: 볼 것은 그 코드가 부르는 함수다
 _HOLDS = {
     "link": ("islogin", "isloggedin", "haslogin", "logincheck", "checklogin", "allowedhost", "whitelist", "allowlist", "gethost()", ".host=="),
     "key": ("androidkeystore", "kseccattrtokenidsecureenclave", "secureenclave"),
@@ -153,7 +154,7 @@ class Areas:
     # ------------------------------------------------------------------ 이어진 것
     def _callers(self, fid: str, n: int = 3) -> list:
         g = self.g
-        return [s for s in dict.fromkeys(e["src"] for e in g.rev.get(fid, ()) if e["type"] == "call" and e.get("confidence") != "low") if s in g.funcs and g.funcs[s]["name"] != "<file>" and self.app.has(g.funcs[s])][:n]
+        return [s for s in dict.fromkeys(e["src"] for e in g.rev.get(fid, ()) if e["type"] == "call" and e.get("confidence") != "low") if s in g.funcs and g.funcs[s]["name"] != "<file>" and self.app.has(g.funcs[s]) and not any(k in g.funcs[s]["file"] for k in _GLUE)][:n]
 
     def _next(self, fid: str, toks: tuple, n: int = 2) -> list:
         """부르는 함수 중 볼 만한 것 (걸린 말이 많은 순)"""

@@ -14,14 +14,14 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from ..common import CHANGING, guarded, in_dirs, is_test_file, sample_dir, spared, unshipped
+from ..common import CHANGING, guarded, in_dirs, is_test_code, is_test_file, sample_dir, spared, unshipped
 from . import modules as M
 from . import pathrules as PR
 from . import sinks as S
 from .actions import Actions, action_id, hits
 from .address import Here, route
 from .abuse import words_of
-from .anon import BEAN, EITHER, FULL, METHOD, Marks, echoed
+from .anon import BEAN, EITHER, FULL, METHOD, Marks, echoed, of_ctx
 from .everywhere import Everywhere
 from .gateoff import GateOff, strength
 from .jsgates import JsGates
@@ -160,7 +160,7 @@ class AuthDetector:
                     reg = regs.setdefault((fn["id"], iname, c["line"] - recv[max(0, recv.find("addInterceptor")):].count("\n")), {"inc": [], "exc": [], "at": (repo, fn["file"], c["line"], c["code"]), "idle": idle})
                     reg["inc" if c["name"] == "addPathPatterns" else "exc"] += pats
             # registry.addInterceptor(new AuthInterceptor()) — 경로 지정이 없으면 모든 요청에 적용
-            if c["name"] == "addInterceptor" and fn["lang"] in ("java", "kotlin") and c["args"]:
+            if c["name"] == "addInterceptor" and fn["lang"] in ("java", "kotlin") and c["args"] and "InterceptorRegistry" in g._fn_src(fn):       # OkHttp · MyBatis 의 것은 들어오는 요청과 상관없다
                 iname = re.sub(r"^new\s+|\(.*$", "", c["args"][0]["text"].strip())
                 kinds = [x for x in self._bean_kinds(fn, iname) if (repo, x.split(".")[-1]) in g.classes]
                 placed[repo].update(x.split(".")[-1] for x in kinds)
@@ -801,14 +801,18 @@ class AuthDetector:
                     continue
                 return "REQUIRED", self._stands(_ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"]), fn["repo"], fn["file"],
                                                 re.findall(r"[A-Za-z_][\w.]*", argtxt) if nm == "UseGuards" else [nm])
-            if (a.get("kv") or {}).get("filter") == "before_action" or fn.get("lang") == "python" or fn["file"].endswith(".cs"):           # 이름으로 모르는 before_action · 데코레이터 · 특성
+            if (a.get("kv") or {}).get("filter") == "before_action" or (fn.get("lang") == "python" or fn["file"].endswith(".cs")) and not (a.get("recv") and nm in _ROUTE_DECOS):           # 이름으로 모르는 before_action · 데코레이터 · 특성
                 got = self.off.gate(fn["repo"], fn["file"], nm)
                 if got:
                     return "REQUIRED", self._stands(dict(got), fn["repo"], fn["file"], [nm])
                 self._weak(fn["repo"], fn["file"], [nm])
-            if "dependencies" in a.get("kv", {}) and S.auth_like(argtxt) and not self._idle(fn["repo"], fn["file"], str(a["kv"]["dependencies"])):
-                return "REQUIRED", _ev("annotation", f"{where} dependencies={a['kv']['dependencies'][:60]}",
-                                       fn["file"], a["line"], fn["repo"])
+            if "dependencies" in a.get("kv", {}):
+                if S.auth_like(argtxt) and not self._idle(fn["repo"], fn["file"], str(a["kv"]["dependencies"])):
+                    return "REQUIRED", _ev("annotation", f"{where} dependencies={a['kv']['dependencies'][:60]}",
+                                           fn["file"], a["line"], fn["repo"])
+                need = str(a["kv"]["dependencies"])           # 이름으로 모르는 의존성: dependencies=[Depends(known)] · dependencies=GUARDS
+                if got := self._dep_gate(fn["repo"], fn["file"], self._dep_alias(fn["repo"], fn["file"], need.strip()) or need):
+                    return "REQUIRED", got
         return None
 
     def _stands(self, ev: dict, repo: str, file: str | None, names: list, of: dict | None = None) -> dict:
@@ -864,14 +868,15 @@ class AuthDetector:
         return bool(got)
 
     def mine(self, name: str, key, file: str, ev=lambda x: x) -> list:
-        """모아 둔 장치 가운데 이 파일이 든 서비스에 걸리는 것 (적힌 순서 그대로)"""
+        """모아 둔 장치 가운데 이 파일이 든 서비스에 걸리는 것 (적힌 순서 그대로). 시험할 때만 쓰는 설정(src/test/java/…/TestSecurityConfig)은 서비스에 걸리지 않는다"""
         items = getattr(self, name).get(key)
         if not items:
             return []
         repo = key[0] if isinstance(key, tuple) else key
-        k = (name, key, self.sv.near(repo, file), file.rsplit(".", 1)[-1])
+        real = not is_test_code(file)
+        k = (name, key, self.sv.near(repo, file), file.rsplit(".", 1)[-1], real)
         if k not in self._near:
-            self._near[k] = [x for x in items if not ev(x).get("file") or self.sv.same(repo, ev(x)["file"], file)]
+            self._near[k] = [x for x in items if not (f := ev(x).get("file")) or self.sv.same(repo, f, file) and not (real and is_test_code(f))]
         return self._near[k]
 
     def mech_files(self) -> dict:
@@ -881,7 +886,8 @@ class AuthDetector:
               [x for d in (self.global_guard, self.global_filter) for xs in d.values() for x in xs] + [x["ev"] for xs in self.wide.values() for x in xs if not x["idle"]] + \
               [x["ev"] for xs in self.router_mw.values() for x in xs] + [x[1] for d in (self.drf_default, self.name_bound) for xs in d.values() for x in xs]
         for ev in evs:
-            out[ev["repo"]].add(ev["file"])
+            if not is_test_code(ev["file"]):
+                out[ev["repo"]].add(ev["file"])
         return out
 
     def _is_drf(self, fn: dict, c) -> bool:
@@ -1440,7 +1446,7 @@ class AuthDetector:
                             r"getAuthentication\(|SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|isUserInRole\(|"
                             r"getSubject\(\)|isAnonymous|is_anonymous|user_signed_in\?|signed_in\?|logged_in\?|"
                             r"Auth::guest|auth\(\)->guest|auth\(\)->check|->logged_in\(|userdata\(|is_?guest|isGuest|"
-                            r"request\.user\.is_authenticated|UserFromContext|FromContext\(|GetUser\(|MustGetUser)")
+                            r"request\.user\.is_authenticated|UserFromContext|GetUser\(|MustGetUser)")
     # 약한 주체(user 등): 거부가 401/403/로그인 이동이어야 인증 검사 (404·일반 예외는 조회 실패일 수 있음)
     _BG_WEAK = re.compile(r"(?i)\b(user|token|jwt|auth)\b")
     _BG_EXIT_AUTH = re.compile(r"(?i)\b(401|403|unauthori[sz]ed|unauthenticated|forbidden|not_?authenticated|"
@@ -1580,7 +1586,7 @@ class AuthDetector:
                 return _ev("body-guard", f"본문 인증 호출 결과 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
             if free:
                 continue
-            if self._BG_STRONG.search(seg) and self._BG_EXIT_ANY.search(win) and \
+            if (self._BG_STRONG.search(seg) or any(of_ctx(x.rpartition(".")[2], x.rpartition(".")[0]) for x in re.findall(r"[\w.]+", seg[:300]))) and self._BG_EXIT_ANY.search(win) and \
                     not re.search(r"(?i)\b(404|not_?found)\b", win[:200]):
                 return _ev("body-guard", f"본문 로그인 확인 후 거부: {st[:80]}", fn["file"], fn["line"] + i, fn["repo"], st)
             if self._BG_WEAK.search(seg) and self._BG_EXIT_AUTH.search(win):

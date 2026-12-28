@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from ..common import is_test_code
 from . import pathrules as PR
 from . import redos
 from . import sinks as S
@@ -36,7 +37,7 @@ class JsGates:
     # ------------------------------------------------------------ 모으기
     def collect(self, repo: str, fn: dict, c: dict) -> None:
         g, off, file, args, recv = self.g, self.off, fn["file"], c["args"], c.get("top") or (c["recv"] or "")
-        if not args:
+        if not args or is_test_code(file):                   # 시험이 만든 앱에 건 것은 서비스의 주소와 상관없다
             return
         first = args[0]["text"].strip()
         hook = c["name"] == "addHook"
@@ -81,8 +82,10 @@ class JsGates:
         return self._template(repo, file, t) if t[:1] == "`" else ""
 
     def _stops(self, f: dict, full: str, deny: set) -> bool:
-        """그 자리에 적은 함수가 로그인하지 않은 요청을 막는가"""
+        """그 자리에 적은 함수가 로그인하지 않은 요청을 막는가. 인자가 넷이면 오류 처리기다: (err, req, res, next)"""
         ps = self.off.passes
+        if len(f.get("params") or ()) == 4:
+            return False
         return ps.guards(f) or self._inline_auth_mw(full, deny) and not ps.passes(f)
 
     @staticmethod

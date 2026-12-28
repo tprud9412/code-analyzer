@@ -358,7 +358,7 @@ class GateOff:
         # (2) 메서드를 적은 규칙은 그 메서드에만 걸린다
         loose = method in ("ANY", "", "ALL", "*")
         for r in (rules if win is None else rules[:n]) if loose or have == 0 else ():
-            if r.verbs and not PR.hits(r, method) and fits(r) and strength(r) > have:
+            if r.verbs and not PR.hits(r, method) and fits(r) and strength(r) > have and "roles=[] " not in r.ev.get("detail", ""):          # 빈 <auth-constraint/> 는 그 메서드(TRACE)를 아무도 못 쓰게 막은 것이지 로그인 관문이 아니다
                 vs = "·".join(sorted(r.verbs)) if len(r.verbs) < 5 else "일부 메서드"
                 note("method-limited", r, f"'{says(r)}' 은 {vs} 요청에만 걸린다 — " + ("이 기능은 다른 메서드로도 부를 수 있다" if loose else f"{method} 요청은 지나간다"))
                 break
@@ -524,11 +524,21 @@ class GateOff:
                 return _ev("mount-path", f"{nm} 은 req.path 를 '{lit}' 와 견주는데 {pre} 아래에 붙어 있어 req.path 에는 {pre} 가 빠져 있다 — 이 검사는 맞는 일이 없다", file, line, repo)
         return None
 
+    def _door(self, fid: str) -> str:
+        """이 기능을 부를 때 웹 서버가 여는 파일: 주소가 곧 파일이면 그 파일이고, 프레임워크의 기능이면 맨 앞의 index.php 다"""
+        fn = self.g.funcs[fid]
+        if (self.g.entries.get(fid) or {}).get("framework") == "php-file":
+            return fn["file"]
+        have, segs = self.g.repo_files.get(fn["repo"], {}), fn["file"].split("/")[:-1]
+        return next((p for i in range(len(segs) + 1) for w in ("", "public/", "web/", "webroot/", "www/", "html/", "htdocs/") if (p := "".join(s + "/" for s in segs[:i]) + w + "index.php") in have), "")
+
     def htaccess(self, fid: str) -> tuple:
-        """이 파일의 폴더에 걸린 .htaccess → (읽히는가, 근거). nginx 는 .htaccess 를 읽지 않는다"""
+        """이 기능에 걸린 .htaccess → (읽히는가, 근거). nginx 는 .htaccess 를 읽지 않는다"""
         g, fn = self.g, self.g.funcs[fid]
-        h = next((x for x in sorted(g.xconf.get(fn["repo"], {}).get("htaccess") or [], key=lambda x: -len(x["dir"])) if not x["dir"] or fn["file"].startswith(x["dir"] + "/")), None)
-        if not h:
+        hs = g.xconf.get(fn["repo"], {}).get("htaccess") or []
+        at = self._door(fid) if hs else ""
+        h = next((x for x in sorted(hs, key=lambda x: (-len(x["dir"]), x["only"] is None)) if x["only"] in (None, at.rpartition("/")[2]) and (not x["dir"] or at.startswith(x["dir"] + "/"))), None) if at else None
+        if not h or h["open"]:
             return None, None
         group = fn["repo"].rpartition("/")[0]
         servers = {k: f"{r}/{f}" for r, xc in g.xconf.items() if r == fn["repo"] or r.rpartition("/")[0] == group for k, f in xc.get("web_server") or [] if not _DEV_CONF.search(f)}

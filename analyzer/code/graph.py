@@ -47,7 +47,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "299"
+CACHE_VERSION = "300"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2787,6 +2787,18 @@ class Graph:
             if recv.isidentifier() else []
         return bool(heads) and all(h in ("findOne", "findByPk", "findById", "findOneOrFail", "findOneBy", "findUnique", "findFirst", "create", "build", "getOne") for h in heads)
 
+    def _opens(self, fn: dict, call: dict) -> bool:
+        """이 함수가 다듬은 경로로 파일을 여는가: name := path.Join(root, path.Clean("/" + p)) … fs.Open(name) · root.Open(path.Clean(p))"""
+        at, mine = call["line"], {k for k, got in (fn.get("assigns") or {}).items() if any(x["line"] == call["line"] for x in got)}
+        for _ in range(3):
+            mine |= {k for k, got in (fn.get("assigns") or {}).items() if any(x["line"] > at and mine.intersection(x.get("idents") or ()) for x in got)}
+        for c in self._calls_by_caller.get(fn["id"], ()):
+            name = c["name"].lower()
+            if c["line"] >= at and (name.startswith(("open", "read", "stat", "lstat", "create", "write", "remove", "rename", "mkdir", "serve", "send")) or "file" in name) and \
+                    any(mine.intersection(a.get("idents") or ()) or c["line"] == at and "path.Clean(" in (a.get("text") or "") for a in c["args"]):
+                return True
+        return False
+
     def _washed(self, libs, fn: dict) -> str:
         """같은 꾸러미가 몽고 연산자를 지우고 요청을 받는가 → 그 자리: app.use(mongoSanitize()) · mongoose.set('sanitizeFilter', true)"""
         repo = fn["repo"]
@@ -2990,6 +3002,8 @@ class Graph:
                         why = "SQL 문이 아니라 열쇠-값 저장소의 열쇠다: 글자로 적힌 부분에 빈칸도 SQL 낱말도 없다"
                     if r["id"] == "java-url" and outgoing.only_read(self._file_lines(fn["repo"], fn["file"]), fn, call):
                         why = "주소 객체를 만들어 이름 · 경로만 읽고 접속하지 않는다"
+                    if r["id"] == "sg-go-path-3" and not self._opens(fn, call):
+                        why = "경로로 적은 글자를 다듬기만 하고 그 값으로 파일을 열지 않는다"
                     if r["id"] == "php-callback" and S.fixed_method(call, fn):
                         why = "부르는 메서드의 이름이 정해져 있고 대상은 만들어 둔 객체다. 밖에서 고르는 것은 넘기는 값뿐이다"
                     if why:

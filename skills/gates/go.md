@@ -32,7 +32,7 @@
 ## go.verify-only — 토큰을 읽기만 하는 미들웨어
 > 신호: jwtauth.Verifier, jwtauth.Authenticator, .Verifier(
 - **확인**: chi 의 `jwtauth.Verifier` 는 토큰을 찾아 확인한 **결과를 담아 둘 뿐** 거절하지 않고 늘 다음으로 넘긴다. 같은 묶음에 `jwtauth.Authenticator` 나 거절하는 미들웨어가 붙어 있는지 본다.
-- **뚫림**: `Verifier` 만 있고, 처리기도 `jwtauth.FromContext` 의 오류를 보지 않는다.
+- **뚫림**: `Verifier` 만 있고, 처리기도 `jwtauth.FromContext` 의 오류를 보지 않는다. 회원이 있으면 담아 주고 없으면 그대로 넘기는 미들웨어, 거래를 여는 미들웨어, 요청 번호를 꺼내는 `requestid.FromContext` 도 확인이 아니다.
 - **막힘**: `Authenticator` 가 같은 묶음에 있다. 또는 처리기가 오류나 빈 토큰을 거절한다.
 
 ## go.empty-user — 사용자가 없을 때 빈 값이 온다

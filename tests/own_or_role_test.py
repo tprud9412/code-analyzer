@@ -125,7 +125,139 @@ WHO = [("raise ValueError('Authentication failed')", False), ('log.info("no prin
        ("const u = `${principal.id}`;", True), ("name = authentication.getName()", True), ("owner = request.user.id", True)]
 HELD = [("req.decoded.user", "js", True), ("req.auth.userId", "js", True), ("req.session.username", "js", True), ("req.jwtPayload.sub", "js", True), ("req.body.user", "js", False),
         ("req.headers.authorization", "js", False), ("req.query.userId", "js", False)]
-BEFORE = [("/graphql#Mutation.login", True), ("/graphql#Mutation.deleteNote", False), ("/api/auth/login", True), ("/kakaoLogin", True), ("/login-history", False), ("/member/find-id", True), ("/orders/check", False)]
+BEFORE = [("/graphql#Mutation.login", True), ("/graphql#Mutation.deleteNote", False), ("/api/auth/login", True), ("/kakaoLogin", True), ("/login-history", False), ("/member/find-id", True), ("/orders/check", False),
+          ("/_health", True), ("/robots.txt", True), ("/static/favicon", True), ("/health/records", False), ("/robots", False)]
+# 라우트나 상위 클래스에 걸어 둔 확인이 역할까지 보는가: 남의 것을 지우는 관리 기능 앞에 역할 확인이 있으면 role, 로그인만 보면 login
+SRC["exrole"] = {"package.json": '{"name":"r","dependencies":{"express":"4","jsonwebtoken":"9","mongoose":"8"}}', "src/gate.js": """const jwt = require('jsonwebtoken');
+exports.protect = (req, res, next) => {
+  try {
+    const seen = jwt.verify(req.headers.authorization, process.env.KEY);
+    req.user = { id: seen.id, role: seen.role };
+  } catch (e) {
+    return res.status(401).json({ message: 'login' });
+  }
+  if (!req.user.role) return res.status(401).end();
+  next();
+};
+exports.restrictTo = (...allowed) => (req, res, next) => {
+  if (!allowed.includes(req.user.role)) return res.status(403).json({ message: 'no' });
+  next();
+};
+exports.notVisitor = (req, res, next) => {
+  if (req.user.role === 'user') return res.status(403).end();
+  next();
+};
+exports.listed = (req, res, next) => {
+  if (![Role.User, Role.Chief].includes(req.user.role)) return res.status(403).end();
+  next();
+};
+exports.known = (req, res, next) => {
+  if (req.user.role === 'user' || req.user.role === 'chief') return next();
+  return res.status(403).end();
+};
+""", "src/app.js": """const express = require('express');
+const { protect, restrictTo, notVisitor, listed, known } = require('./gate');
+const Crew = require('./crew');
+const app = express();
+app.delete('/admin/role/crews/:id', protect, restrictTo('chief'), async (req, res) => { await Crew.findByIdAndDelete(req.params.id); res.end(); });
+app.delete('/admin/login/crews/:id', protect, async (req, res) => { await Crew.findByIdAndDelete(req.params.id); res.end(); });
+app.delete('/admin/role/decks/:id', protect, notVisitor, async (req, res) => { await Crew.findByIdAndDelete(req.params.id); res.end(); });
+app.delete('/admin/login/decks/:id', protect, listed, async (req, res) => { await Crew.findByIdAndDelete(req.params.id); res.end(); });
+app.delete('/admin/login/masts/:id', protect, known, async (req, res) => { await Crew.findByIdAndDelete(req.params.id); res.end(); });
+app.listen(3000);
+""", "src/crew.js": "const mongoose = require('mongoose');\nmodule.exports = mongoose.model('Crew', new mongoose.Schema({ name: String }));\n"}
+SRC["gorole"] = {"go.mod": "module ship\n\ngo 1.24\n\nrequire github.com/gin-gonic/gin v1.11.0\n", "gate/gate.go": """package gate
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+func Known() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := lookup(c.GetHeader("Authorization"))
+		if u == nil {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		c.Set("user", u)
+		c.Next()
+	}
+}
+
+func Allowed(roles ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := c.MustGet("user").(*User)
+		for _, r := range roles {
+			if u.Role == r {
+				c.Next()
+				return
+			}
+		}
+		c.AbortWithStatus(http.StatusForbidden)
+	}
+}
+""", "main.go": """package main
+
+import (
+	"ship/gate"
+
+	"github.com/gin-gonic/gin"
+)
+
+func main() {
+	r := gin.New()
+	r.Use(one(), two(), three(), four(), five(), six(), seven(), eight(), nine(), ten())
+	g := r.Group("/admin")
+	g.Use(gate.Known())
+	g.DELETE("/login/crews/:id", drop)
+	g.Use(gate.Allowed("chief"))
+	g.DELETE("/role/crews/:id", remove)
+	r.Run()
+}
+
+func drop(c *gin.Context) {
+	db.Exec("DELETE FROM crew WHERE id = ?", c.Param("id"))
+}
+
+func remove(c *gin.Context) {
+	db.Exec("DELETE FROM crew WHERE id = ?", c.Param("id"))
+}
+"""}
+_BASE = """<?php
+namespace App\\Controller;
+use Cake\\Controller\\Controller;
+use Cake\\Event\\EventInterface;
+use Cake\\Http\\Exception\\ForbiddenException;
+class AppController extends Controller {
+    public function beforeFilter(EventInterface $event) {
+        parent::beforeFilter($event);
+%s
+    }
+    private function checkPermission() {
+        return $this->Rules->check($this->request->getPath(), $this->Auth->user('group_id'));
+    }
+}
+"""
+_CREW = """<?php
+namespace App\\Controller\\Admin;
+use App\\Controller\\AppController;
+class CrewsController extends AppController {
+    public function delete($id) {
+        $crew = $this->Crews->get($id);
+        $this->Crews->delete($crew);
+        return $this->redirect(['action' => 'index']);
+    }
+}
+"""
+SRC["cakerole"] = {"composer.json": '{"require":{"cakephp/cakephp":"5.*"}}', "src/Controller/Admin/CrewsController.php": _CREW, "src/Controller/AppController.php": _BASE % """        $this->Rules->checkLogin($this->request);
+        if (!$this->checkPermission()) {
+            throw new ForbiddenException('no');
+        }"""}
+SRC["cakelogin"] = {"composer.json": '{"require":{"cakephp/cakephp":"5.*"}}', "src/Controller/Admin/CrewsController.php": _CREW, "src/Controller/AppController.php": _BASE % "        $this->Rules->checkLogin($this->request);"}
+ROLE_SEEN = {"exrole /admin/role/crews/:id": True, "exrole /admin/login/crews/:id": False, "exrole /admin/role/decks/:id": True, "exrole /admin/login/decks/:id": False, "exrole /admin/login/masts/:id": False,
+             "gorole /admin/role/crews/{id}": True, "gorole /admin/login/crews/{id}": False, "cakerole /admin/crews/delete": True, "cakelogin /admin/crews/delete": False}
 ERRORS = [("/error/401.php", True), ("/_internal/error/404-not-found.html", True), ("/orders/42", False), ("/orders/{id}", False), ("/v1/500won", False), ("/coupon/1234", False), ("/coupon/4000", False), ("/500", True)]
 DOCS = [(["def f(a,", "      b):", '    """authentication', "    principal", '    """', "    return a"], (2, 5)), (["@tool", "def f(a): ", "    'one line'", "    return a"], (2, 3)), (["def f(a):", "    return 'x'"], (0, 0)),
         (["async def f():", "    # note", '    r"""one"""', "    pass"], (2, 3))]
@@ -156,7 +288,10 @@ def main() -> int:
     if r.returncode or "Traceback" in r.stdout + r.stderr:
         print(r.stdout[-1500:], r.stderr[-1500:])
         return 1
-    rows = {c["entry"]["path"].strip("/"): c for f in ("candidates.json", "authz_inventory.json") for c in json.loads((td / "o" / f).read_text(encoding="utf-8")) if c.get("type") == "AUTHZ"}
+    rows = [c for f in ("candidates.json", "authz_inventory.json") for c in json.loads((td / "o" / f).read_text(encoding="utf-8")) if c.get("type") == "AUTHZ"]
+    seen = {f"{c['repo'].split('/')[-1]} {c['entry']['path']}": bool(c["facts"]["role_checks"]) for c in rows}
+    bad += [f"역할까지 보는 확인 {'이다' if want else '이 아니다'}: {k} → {seen.get(k)}" for k, want in ROLE_SEEN.items() if seen.get(k) != want]
+    rows = {c["entry"]["path"].strip("/"): c for c in rows if f"{c['repo'].split('/')[-1]} {c['entry']['path']}" not in ROLE_SEEN}
     want = {"bad/mail.jsp", "bad/reports/{id}", "ok/reports/{id}", "bad/reports/<int:report_id>", "ok/reports/<int:report_id>", "bad/notes/:id", "ok/notes/:id"}
     if set(rows) != want:
         bad.append(f"주소가 다르다: {sorted(rows)}")
@@ -165,7 +300,7 @@ def main() -> int:
         if path.startswith("bad/") != ("소유자 비교는 보이지 않음" in said or "IDOR 후보" in said):
             bad.append(f"{c['repo']} {path} {c['priority']} {c['score']}: {said[:200]}")
     print("\n".join(bad))
-    print(f"역할·로그인만 보는 것과 본인 확인: {len(rows) + sum(map(len, (ROLE_ONLY, ANSWER, WHO, HELD, BEFORE, ERRORS, DOCS)))}개 가운데 틀린 것 {len(bad)}")
+    print(f"역할·로그인만 보는 것과 본인 확인: {len(rows) + sum(map(len, (ROLE_SEEN, ROLE_ONLY, ANSWER, WHO, HELD, BEFORE, ERRORS, DOCS)))}개 가운데 틀린 것 {len(bad)}")
     return bool(bad)
 
 

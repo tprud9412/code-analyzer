@@ -191,7 +191,7 @@ class Routers:
             path = rec["path"]
             for n, (p, ms, root) in enumerate(self.ways(r)):
                 one = rec if n == 0 else dict(rec)
-                one.update(path=(p + r.prefix + path) or "/", middlewares=_once(ms + self.late(r) + now + own)[:10], root=root)
+                one.update(path=(p + r.prefix + path) or "/", middlewares=_once(ms + self.late(r) + now + own), root=root)          # 로그인 확인은 맨 안쪽, 곧 맨 뒤에 걸린다: 잘라 내지 않는다
                 if n:
                     ex.routes.append(one)
         for to, r, now, at in self.hands:

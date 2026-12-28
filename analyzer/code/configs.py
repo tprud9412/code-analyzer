@@ -586,11 +586,17 @@ def scan_configs(repo_dir: Path) -> dict:
                 if v and v[0].rstrip(";").endswith((".php", ".inc")):
                     res["php_prepend"].append({"dir": rel.rpartition("/")[0] if low in (".htaccess", ".user.ini") else "", "file": rel, "line": n, "to": v[0].rstrip(";")})
         if low == ".htaccess":
+            part, seen = None, set()                         # <Files "a.php"> 안의 줄은 그 파일만, <FilesMatch …> · <Limit …> 안의 줄은 일부만 닫는다 (폴더 전체가 아니다)
             for n, l in enumerate((read_text(f) or "").split("\n"), 1):
                 w = l.strip().lower().split()
-                if w[:1] == ["require"] and w[1:3] != ["all", "granted"] and w[1:2] != ["not"] or w == ["deny", "from", "all"]:
-                    res["htaccess"].append({"dir": rel.rpartition("/")[0], "file": rel, "line": n, "text": l.strip()[:80]})
-                    break
+                if w[:1] and w[0] in ("<files", "<filesmatch", "<limit", "<limitexcept", "<if"):
+                    name = l.strip().rstrip(">").partition(" ")[2].strip(" \"'")
+                    part = name if w[0] == "<files" and re.fullmatch(r"[\w.-]+", name) else ""
+                elif w[:1] and w[0] in ("</files>", "</filesmatch>", "</limit>", "</limitexcept>", "</if>"):
+                    part = None
+                elif part != "" and part not in seen and (w[:1] == ["require"] and w[1:2] != ["not"] or w == ["deny", "from", "all"] or w == ["allow", "from", "all"]):
+                    seen.add(part)
+                    res["htaccess"].append({"dir": rel.rpartition("/")[0], "only": part, "open": w[-1] == "granted" or w[0] == "allow", "file": rel, "line": n, "text": l.strip()[:80]})
             continue
         if low.startswith("dockerfile") or low.endswith(".conf"):
             text = read_text(f) or ""

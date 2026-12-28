@@ -37,7 +37,7 @@
 
 ## node.not-a-check — 이름은 인증 같지만 아무도 막지 않는 미들웨어
 > 신호: passport.initialize, passport.session, clerkMiddleware(, auth as middleware, express-session, helmet(, cors(
-- **확인**: 이 주소에 걸린 미들웨어마다 **거절하는 줄**(401·403·로그인 화면으로 보내기·예외)을 찾는다. `passport.initialize()`·`passport.session()`·`express-session`·`helmet`·`cors` 는 거절하지 않는다. `clerkMiddleware()` 는 안에서 `auth.protect()` 를 부르는 주소만 막고, Auth.js 의 `export { auth as middleware }` 는 설정에 `callbacks.authorized` 가 있어야 막는다.
+- **확인**: 이 주소에 걸린 미들웨어마다 **거절하는 줄**(401·403·로그인 화면으로 보내기·예외)을 찾는다. `passport.initialize()`·`passport.session()`·`express-session`·`helmet`·`cors` 는 거절하지 않는다. `clerkMiddleware()` 는 안에서 `auth.protect()` 를 부르는 주소만 막고, Auth.js 의 `export { auth as middleware }` 는 설정에 `callbacks.authorized` 가 있어야 막는다. 인자가 넷인 `(err, req, res, next)` 는 오류가 났을 때만 도는 처리기다.
 - **뚫림**: 걸린 것이 전부 이런 것이고, 본문도 `req.user`·세션을 보지 않는다.
 - **막힘**: 거절하는 미들웨어가 하나라도 이 주소에 걸린다.
 

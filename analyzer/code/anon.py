@@ -28,6 +28,7 @@ from .pathrules import split as A_split
 GO, STOP, FALL, THROW, BACK = 1, 2, 4, 8, 16                  # BACK: 도우미가 부른 곳으로 돌아간다
 LEAVE, AGAIN = 32, 64                                        # 정해진 목록을 도는 동안의 break · continue
 _ON = FALL | LEAVE | AGAIN
+_ERR_OF = ("auth", "token", "jwt", "session", "verif", "introspect", "claim")          # 이런 이름의 것이 돌려준 오류는 로그인하지 않았다는 말이다
 # 값: 없다(null) · 빈 글자 · ?. 에서 멈췄다 · 없는 값으로 찾은 것 · 찾는 조건을 적는 중 · 빈 글자를 쪼갠 조각 · 지어낸 값 · 보내는 쪽이 고르는 참거짓. 나머지는 None(모른다), 정수, 함수 마디
 EMPTY, BLANK, SKIP, LOST, ASKING, PIECES, FAKE, PICK, YES, NO, FULL, ANON, HAND = "§없다", "§빈 글자", "§멈췄다", "§찾은 것", "§찾는 중", "§조각", "§지어낸 값", "§고른다", "§참", "§거짓", "§있다", "§익명", "§다음 단계"
 TASK, METHOD, BEAN = "§처리 함수", "§그 메서드", "§그 클래스"          # 스프링 인터셉터가 받는 handler 와 거기서 꺼낸 것
@@ -114,7 +115,7 @@ _FLAG_NO = frozenset(("is_authenticated", "isauthenticated", "is_staff", "is_sup
 _ASK_NO = frozenset(("isauthenticated", "user_signed_in?", "logged_in?", "signed_in?", "member_signed_in?", "admin_signed_in?", "is_user_logged_in"))
 _ANON_SAYS = {"is_authenticated": NO, "is_anonymous": YES, "has_perm": NO, "has_perms": NO, "has_module_perms": NO, "get_username": BLANK, "get_id": EMPTY}
 _GONE = frozenset(("redirect_to", "render", "head", "halt", "request_http_basic_authentication", "request_http_token_authentication", "redirect_back", "redirect_back_or_to", "not_found", "send_data"))
-_ANSWER = frozenset(("redirect", "sendredirect", "senderror", "json", "send", "sendstatus", "end", "render", "jsonp", "string", "html", "writeasync", "indentedjson", "abort"))
+_ANSWER = frozenset(("redirect", "sendredirect", "senderror", "json", "send", "sendstatus", "end", "render", "jsonp", "string", "html", "writeasync", "indentedjson", "abort", "writeheader", "nocontent"))
 # 찾은 것을 요청한 쪽에 보여 주는 말
 _SHOWS = frozenset(("json", "send", "jsonp", "end", "render", "write", "writeln", "println", "print", "printf", "echo", "html", "string", "indentedjson", "xml", "jsonify", "make_response", "response", "httpresponse", "jsonresponse", "render_template",
                     "render_template_string", "render_to_response", "templateresponse", "ok", "body", "view", "with", "respond", "respondwith", "respond_with", "json_encode", "addattribute", "addobject", "setattribute", "addflashattribute", "setdata", "success",
@@ -232,6 +233,13 @@ def _easy(s: str, y) -> bool:
     """보내는 쪽이 짐작할 수 있는 낱말인가: 'admin' · Role.ADMIN · ROLE_ADMIN"""
     last = s.strip("\"'` ").replace("::", ".").rsplit(".", 1)[-1]
     return (solid(y) or y is None and last.isupper()) and last.lower().removeprefix("role_") in _PLAIN
+
+
+def of_ctx(name: str, root: str) -> bool:
+    """문맥에 넣어 둔 '누구인지' 를 꺼내는 것인가: MemberFromContext · auth.FromContext · claimsFromCtx. 요청 번호나 거래(requestid.FromContext · txFromContext)는 아니다"""
+    tail = next((t for t in ("fromcontext", "fromctx") if name.lower().endswith(t)), "")
+    of = name[:len(name) - len(tail)] or root.rsplit(".", 1)[-1]
+    return bool(tail) and (who(of) or "claim" in of.lower())
 
 
 def _is_me(name: str, root: str) -> bool:
@@ -1468,7 +1476,7 @@ class Run:
                     return None if op == "===" and self.fam == "js" and "null" in (a.strip(), b.strip()) else YES
                 if solid(y) or isinstance(y, (int, tuple)):
                     return NO
-                return (YES if self.fam == "php" and op == "==" else NO) if y in (BLANK, NO) else NO if self.sure and y is not PICK else None
+                return (YES if self.fam == "php" and op == "==" else NO) if y in (BLANK, NO) else NO if self.sure and y is not PICK and not (self.fam == "go" and ys.strip().lower().startswith("err")) else None
             if x in (FAKE, MADE):                            # 보내는 쪽은 언제든 틀린 값을 고를 수 있다. 짐작할 수 있는 낱말이면 맞출 수도 있다
                 if _easy(ys, y):
                     return PICK
@@ -1511,6 +1519,10 @@ class Run:
         f = n.child_by_field_name
         left = f("left") or f("name") or next((c for c in n.named_children if c.type in ("variable_declaration", *_NAME)), None)
         right = f("right") or f("value") or (n.named_children[-1] if n.named_child_count > 1 else None)
+        if n.type == "var_spec" and f("value") is None and f("type") is not None:              # Go: var crew *Crew — 적기만 한 이름은 빈 값에서 시작한다
+            for c in n.children_by_field_name("name"):
+                self.env[self.t(c)] = self._zero(f("type"))
+            return None, FALL
         if left is None or right is None or right == left or right.type.endswith("_type") and self.fam in ("go", "java"):
             return None, FALL
         if right.type == "expression_list" and right.named_child_count == 1:
@@ -1520,7 +1532,8 @@ class Run:
             v, r = self.ev(left)
             if truth(v):
                 return v, r
-        v, r = self.ev(right)
+        both = right.type == "type_assertion_expression" and left.type == "expression_list" and left.named_child_count == 2          # Go: m, ok := x.(*Member) — 비어 있어도 멈추지 않고 ok 가 거짓이다
+        v, r = self.ev(right.child_by_field_name("operand") if both else right)
         v = self._still(v)
         names = [c for c in left.named_children if c.type not in _QUIET] if left.type in ("expression_list", "pattern_list", "tuple_pattern", "left_assignment_list", "variable_list", "array_pattern", "list_literal") else [left]
         if left.type == "array_pattern":                     # const [, token] = (h || "").split(" ")
@@ -1541,6 +1554,8 @@ class Run:
         key = self._path(left)
         if self.fam == "go" and key.startswith("err") and v in (EMPTY, LOST) and isinstance(v, str) and right.type in _CALL and not self.box.callee(self.fn, right):          # err := row.Scan(&u): 찾지 못하면 err 가 있다
             v = FULL if self.sure else None
+        elif self.fam == "go" and key.startswith("err") and v is None and self._denied(right):
+            v = FULL
         elif self.fam == "go" and key.startswith("err") and v in (FAKE, MADE) and isinstance(v, str):         # err := json.Unmarshal(raw, &me): 모양은 맞춰 보낸다
             v = EMPTY
         if left.type == "variable_declaration":              # Kotlin: val t: String? = …
@@ -1603,14 +1618,32 @@ class Run:
             elif isinstance(v, Pair):                        # 저장소 안 함수가 무엇을 돌려주는지 안다
                 self.env[key] = v[0] if i == 0 else v[1] if c is names[-1] else None
             elif i == 0:
-                self.env[key] = v if v in (EMPTY, BLANK, SKIP, FAKE, MADE, LOST) else None
+                self.env[key] = self._zero(right.child_by_field_name("type")) if v is EMPTY and right.type == "type_assertion_expression" else v if v in (EMPTY, BLANK, SKIP, FAKE, MADE, LOST) else None
             elif v in (EMPTY, BLANK) and right.type in _CALL | {"type_assertion_expression", "index_expression"}:
                 self.env[key] = FULL if key.startswith("err") else NO
             elif v in (FAKE, MADE):
                 self.env[key] = EMPTY if key.startswith("err") else YES if c is names[-1] else v
             else:
-                self.env[key] = None
+                self.env[key] = FULL if key.startswith("err") and self._denied(right) else None
         return FALL
+
+    def _zero(self, t):
+        """Go 에서 담지 않은 이름의 값: 포인터는 nil, 글자는 "", 수는 0. 묶음(struct)은 모른다"""
+        s = self.t(t)
+        return EMPTY if t.type == "pointer_type" or s in ("error", "any") else {"string": BLANK, "bool": NO}.get(s, 0 if s.rstrip("0123456789") in ("int", "uint") else None)
+
+    def _in_ctx(self, n, args: list) -> bool:
+        """Go: ctx.Value(…) 로 꺼내는 것이 누구인지인가. 열쇠 이름 · 꺼낸 것의 형 · 꺼내 주는 함수의 이름이 말해 준다"""
+        up, name = n.parent, self.fn["name"]
+        said = [self.t(args[0]), self.t(up.child_by_field_name("type")) if up is not None and up.type == "type_assertion_expression" else ""]
+        return any(who(s) or "claim" in s.lower() for s in said) or of_ctx(name, "/".join(self.fn["file"].split("/")[:-1]).replace("/", "."))
+
+    def _denied(self, right) -> bool:
+        """Go: 이 부르기가 돌려준 오류를 '로그인하지 않았다' 로 보아도 되는가. 거래를 열거나 설정을 읽다 난 오류는 누구인지와 상관없다"""
+        if not self.sure or self.world == "member" or right.type not in _CALL:
+            return False
+        at = self._path(right.child_by_field_name("function")).lower()
+        return any(w in at for w in _ERR_OF) or any(w in at.rsplit(".", 1)[-1] for w in _WHO)
 
     # ------------------------------------------------------------------ 부르기
     def _parts(self, n):
@@ -1688,6 +1721,8 @@ class Run:
                 vals += v
                 continue
             vals.append(None if wide else self._still(v))
+        into = {k: self.env[k] for a in args if self.fam == "go" and a.type == "unary_expression" and (k := self.t(a)[1:]) in self.env and self.t(a)[0] == "&"}
+        self.env.update(dict.fromkeys(into))                 # row.Scan(&id) · db.First(&crew): 부른 쪽이 채워 준다
         self.was = at
         got = self._known(n, name, low, outside(path), root, key, vals, v0)
         if got is not None:
@@ -1723,6 +1758,8 @@ class Run:
         made = self.sown > sown and not any(v in (EMPTY, BLANK, SKIP, LOST, FAKE) for v in vals if isinstance(v, str))          # 풀어낸 내용은 보내는 쪽이 고른다: 있는 회원의 번호를 적으면 그 회원을 찾는다
         big = sum(w == 2 for w, _, _ in self.did.values()) if self.page else 0
         v, r = self.box.call(self, n, name, vals, v0, self.seen > seen or self.sown > sown, made)
+        if into and v in (EMPTY, LOST) and isinstance(v, str) and not self.box.callee(self.fn, n):          # 없는 값으로 찾았으면 채우지 못한다
+            self.env.update({k: x if v is EMPTY else LOST for k, x in into.items() if self.env.get(k) is None})
         if self.page and v in (None, HALF) and self.asked == at and _is_me(name, "") and big == sum(w == 2 for w, _, _ in self.did.values()):      # CurrentUser() 가 돌려주는 $this->UserID: 어디서 왔는지는 몰라도 누구인지다
             v = self._mine(EMPTY)
         if self.asked - at > self.fine - fine and not made and r & (THROW | STOP) and (r & FALL or v is LOST):          # 토큰을 넘겼는데 거기서 멈출지 모른다
@@ -1849,6 +1886,8 @@ class Run:
             return None, FALL | STOP if self.world == "member" else STOP
         if fam == "go" and name.startswith("Abort"):
             return None, STOP
+        if fam == "go" and (low == "value" and len(vals) == 1 and self._in_ctx(n, self._parts(n)[2]) or vals and of_ctx(name, root) and not self.box.callee(self.fn, n)):
+            return self._mine(EMPTY), FALL                   # r.Context().Value(userKey) · jwtauth.FromContext(ctx)
         if fam == "go" and name == "MustGet":                # gin: 앞에서 넣어 두지 않았으면 panic. db 처럼 늘 넣어 두는 것은 있다고 본다
             return None, THROW if who(key) and self._mine(EMPTY) is EMPTY else FALL
         if fam in ("java", "python") and root.startswith("super") and low == self.fn["name"].lower():

@@ -8,7 +8,7 @@
   · res.send 에 넘긴 객체 · 목록은 JSON 이 되고, 화면 폴더에 넣어 둔 라이브러리 사본은 서비스 코드가 아니다
   · 편집기가 만들어 둔 도움 파일(_ide_helper.php)은 서비스 코드가 아니다
   · 쇼핑몰 틀의 DB 함수(Db::getInstance()->executeS · fetchRow)에 이어 붙인 글은 잡고, 숫자로 바꾼 값 · 따옴표 안의 pSQL · 값을 따로 넘기는 execute([$x]) 는 두지 않는다
-  · 201 · 202 로 답하며 알려 주는 Location 은 브라우저가 따라가지 않고, db.get(`pad:${id}`) 의 글은 SQL 이 아니라 열쇠고, Go 의 yaml.Unmarshal 은 정해진 형에만 담는다
+  · 201 · 202 로 답하며 알려 주는 Location 은 브라우저가 따라가지 않고, db.get(`pad:${id}`) 의 글은 SQL 이 아니라 열쇠고, Go 의 path.Clean 은 그 값으로 파일을 열 때만 문제고, yaml.Unmarshal 은 정해진 형에만 담는다
 표본은 이 시험을 위해 지어낸 것이다.
 
   python tests/not_a_sink_test.py
@@ -219,6 +219,9 @@ SRC["made"] = {"go.mod": "module made\ngo 1.22\nrequire gopkg.in/yaml.v3 v3.0.1\
 import (
 	"io"
 	"net/http"
+	"os"
+	"path"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -250,7 +253,27 @@ func read(w http.ResponseWriter, r *http.Request) {
 	yaml.Unmarshal(b, &n)          // ok
 }
 
+func tidy(w http.ResponseWriter, r *http.Request) {
+	at := path.Clean(path.Join("docs", r.FormValue("at")))          // ok
+	if at == "docs/index" {
+		w.WriteHeader(204)
+	}
+}
+
+func page(w http.ResponseWriter, r *http.Request) {
+	name := path.Join("/srv/www", path.Clean("/"+r.URL.Path))          // PATH
+	full := name + ".html"          // 윈도우에서는 path 가 역슬래시를 모른다. 앞에 "/" 를 붙인 것은 리눅스에서 안전하다
+	http.ServeContent(w, r, name, time.Now(), openDoc(full))
+}
+
+func openDoc(at string) *os.File {
+	f, _ := os.Open(at)          // ok
+	return f
+}
+
 func main() {
+	http.HandleFunc("/tidy", tidy)
+	http.HandleFunc("/page", page)
 	http.HandleFunc("/add", add)
 	http.HandleFunc("/move", move)
 	http.HandleFunc("/both", both)

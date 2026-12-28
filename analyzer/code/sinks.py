@@ -1845,8 +1845,9 @@ rule("go-exec", "CMDI", "critical", "go", ["Command", "CommandContext"], recv=r"
      nocode=r"""Command(Context)?\(\s*(\w+\s*,\s*)?["'`](?!(/bin/|/usr/bin/)?(ba|z|da|k)?sh["'`]|cmd(\.exe)?["'`]|powershell|pwsh)[^"'`]+["'`]""")
 rule("go-syscall-exec", "CMDI", "critical", "go", ["Exec", "StartProcess", "ForkExec"], recv=r"^(syscall|os)$", args=[0, 1])
 rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll", "Rename",
-                                       "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate", "Lstat", "Stat"],
+                                       "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate"],
      recv=r"^(os|ioutil)$", args=[0], require_source=True)
+rule("go-file-probe", "PATH", "low", "go", ["Lstat", "Stat"], recv=r"^os$", args=[0], require_source=True)          # 있는지만 알 수 있다
 rule("go-reflect-method", "REFLECT", "medium", "go", ["MethodByName"], args=[0], require_source=True)
 rule("go-plugin-open", "REFLECT", "high", "go", ["Open"], recv=r"^plugin$", args=[0], require_source=True)
 rule("go-glob", "PATH", "medium", "go", ["Glob", "FilepathGlob"], recv=r"^(filepath|zglob|doublestar)$", args=[0], require_source=True)

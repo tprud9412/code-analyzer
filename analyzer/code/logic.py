@@ -60,6 +60,9 @@ _SMALL = ("get", "is", "has", "to", "as", "format", "parse", "sub", "char", "rou
 _STORES = ("repo", "dao", "mapper", "service", "client", "db", "store", "manager", "template", "gateway", "conn", "sql", "entity", "api", "http", "queue", "kafka", "redis", "mongo", "session", "statement", "cursor", "orm", "pdo")
 _OPEN_PAGES = frozenset(("contact", "contact-us", "contactus", "about", "faq", "home", "index", "terms", "privacy", "landing", "help", "logout"))
 _ONLY_ADMIN = frozenset(("admin", "administrator", "isadmin", "superuser", "superadmin", "staff", "isstaff", "operator", "backoffice"))
+_ROLES = frozenset(("role", "roles", "permission", "permissions", "privilege", "privileges", "authority", "authorities"))
+_MEETS = ("==", "!=", ".includes(", ".contains(", "contains(", "in_array(", ".indexof(", ".has(", ".equals(", " in ", " range ", " of ")
+_ANYBODY = frozenset(("user", "member", "customer", "guest", "buyer", "subscriber", "client"))          # 보통 회원의 역할
 _PLACE = frozenset(("path", "route", "url", "uri", "controller", "module", "prefix", "area", "page", "segment", "segments", "namespace", "folder", "host", "domain"))          # 누구인지가 아니라 어디인지를 묻는 말
 _DQ_VERBS = ("find", "get", "delete", "exists", "count", "read", "query", "remove", "stream")
 _DQ_OWNER = ("Owner", "User", "CreatedBy", "Creator", "Author", "Account", "Tenant", "Member", "Customer", "Principal")
@@ -260,12 +263,15 @@ def _hook_root(path: str) -> str:
 
 
 def same_cause(cands: list, many: int = 5) -> None:
-    """검사 하나가 돌지 않아 여러 주소가 한꺼번에 열렸으면(메서드 보안이 통째로 꺼짐 …) 점수가 높은 몇 곳만 앞에 두고, 나머지는 같은 까닭이라고 적어 뒤로 보낸다"""
+    """검사 하나가 돌지 않거나(메서드 보안이 통째로 꺼짐 …) 로그인을 보는 장치가 아예 없어 여러 주소가 한꺼번에 열렸으면, 점수가 높은 몇 곳만 앞에 두고 나머지는 같은 까닭이라고 적어 뒤로 보낸다"""
     by = defaultdict(list)
     for c in cands:
-        x = next((v for v in c.get("evidence") or [] if str(v.get("kind")).startswith("gate-off:")), None) if c.get("type") == "AUTHZ" else None
+        ev = (c.get("evidence") or []) if c.get("type") == "AUTHZ" else []
+        x = next((v for v in ev if str(v.get("kind")).startswith("gate-off:")), None)
         if x:
             by[(x["kind"], x.get("repo"), x.get("file"), x.get("line"))].append(c)
+        elif x := next((v for v in ev if v.get("kind") == "auth:no-auth-mechanism"), None):
+            by[(x["kind"], x.get("repo"), x.get("detail"), None)].append(c)
     for cs in by.values():
         if len(cs) > many:
             cs.sort(key=lambda c: (-c["score"], str(c["key"])))
@@ -302,6 +308,10 @@ _LOGIN_OF = frozenset(("user", "member", "admin", "customer", "account", "staff"
                        "pin", "otp", "qr", "bio", "fido", "do", "try", "process", "handle"))
 
 
+# 누구나 읽으라고 두는 것: 검색 로봇 · 브라우저 · 상태 확인 도구가 로그인 없이 부른다
+_ANYONE = frozenset(("robots.txt", "favicon", "favicon.ico", "sitemap.xml", "manifest.json", "security.txt", "ads.txt", "health", "healthz", "livez", "readyz", "assetlinks.json", "apple-app-site-association"))
+
+
 def _error_page(path: str) -> bool:
     """오류를 보여 주는 화면인가: /error/401.php, /_internal/error/404-not-found.html"""
     name = path.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
@@ -316,7 +326,7 @@ def pre_login(path: str) -> bool:
     segs = [x for x in path.split("?")[0].split("/") if x]
     if not segs or _name_words(segs[-1])[-1:] and _name_words(segs[-1])[-1] in ("history", "histories", "log", "logs", "list", "record", "records", "stat", "stats", "statistics", "count", "report", "search"):
         return False                                         # /login-history 는 로그인한 사람(관리자)이 보는 것이다
-    if AUTH_FLOW_RE.search(path):
+    if AUTH_FLOW_RE.search(path) or segs[-1].lower().lstrip("_") in _ANYONE:
         return True
     last, _, ext = segs[-1].rpartition(".")
     w = _name_words(last if last and ext.lower() in ("do", "action", "jsp", "php", "json", "aspx", "asp", "html") else segs[-1])
@@ -1974,6 +1984,20 @@ class LogicAnalyzer:
     _FAILOPEN_RE = re.compile(r"(?s)if\s*\(\s*(!\s*\w+|\w+\s*\.\s*length\s*===?\s*0|!\s*\w+\s*(\|\||\?\?)\s*\w+\s*\.\s*length\s*===?\s*0|"
                               r"!\s*\w+\s*\|\|\s*!\s*\w+\s*\.\s*length)\s*\)\s*\{?\s*return\s+true")
 
+    def _asks_role(self, f: dict) -> tuple | None:
+        """이 함수가 역할을 견주어 돌려보내는 줄: if (!allowed.includes(req.user.role)) return 403 · for _, r := range roles { if u.Role == r { next } } 403. 역할을 읽어 담기만 하거나 비었는지만 보면 아니다"""
+        body = list(self.src.inside(f))
+        given = [p for p in f.get("params") or () if _ROLES.intersection(_name_words(p))]
+        for i, (no, l) in enumerate(body):
+            low = l.lower()
+            said = {(a or b).lower().removeprefix("role_") for a, b in re.findall(r"['\"](\w{3,20})['\"]|[Rr]oles?(?:\.|::)(\w{3,20})\b", l)}
+            if said & _ANYBODY and not (len(said) == 1 and "==" in l and "!=" not in l and STOPS.search(" ".join(x for _n, x in body[i:i + 2]))):
+                continue                                     # ['user', 'admin'].includes(role): 회원이면 누구나 지난다. if (role === 'user') return 403 은 회원을 막는다
+            if any(m in low for m in _MEETS) and _ROLES.intersection(_name_words(l)) and not any(x in low for x in ("null", "undefined", "nil", "none", '""', "''")) and \
+                    ({"if", "unless"}.intersection(_name_words(l)) or any(p in l for p in given)) and STOPS.search(" ".join(x for _n, x in body[i:i + 9])):
+                return no, l.strip()
+        return None
+
     def _role_gate(self, e: dict, d: dict) -> dict | None:
         """라우트에 붙은 검사가 관리자인지도 보는가: 이름(validateAdminToken)이나 본문(if (!data.is_admin) 이면 돌려보낸다)"""
         for f in [self.g.funcs[x] for x in d.get("by") or () if x in self.g.funcs] if d.get("kind") == "app-gate" else ():          # 모든 요청 앞에서 도는 함수: if (!$auth->has_role('admin')) throw …
@@ -1982,6 +2006,15 @@ class LogicAnalyzer:
                 if {"if", "unless"}.intersection(_name_words(l)) and STOPS.search(" ".join(x for _n, x in body[i:i + 4])) and \
                         any(_ONLY_ADMIN.intersection(w := _name_words(x)) and not _PLACE.intersection(w) for x in l.replace("||", "&&").replace(" and ", "&&").replace(" or ", "&&").split("&&")):
                     return _ev("app-gate", f"{f['name']} 이 관리자인지 확인한다", f["repo"], f["file"], no, l.strip())
+        if d.get("kind") == "constructor":                   # 모든 기능보다 먼저 도는 상위 클래스의 함수: beforeFilter() { if (!$this->checkPermission()) throw … }
+            fn, hook = self.g.funcs[e["fid"]], d.get("detail", "").split("(")[0].rpartition(".")[2]
+            own = next((c for c in self.g.classes.get((fn["repo"], fn["cls"]), ()) if c["file"] == fn["file"]), None)
+            for c in self.g._chain_of(own) if own else ():
+                for f in filter(None, map(self.g.funcs.get, self.g.methods.get((c["repo"], c["name"], hook)) or ())):
+                    body = list(self.src.inside(f))
+                    for i, (no, l) in enumerate(body):
+                        if ROLE_RE.search(l) and {"if", "unless"}.intersection(_name_words(l)) and STOPS.search(" ".join(x for _n, x in body[i:i + 6])):
+                            return _ev("constructor", f"{c['name']}.{hook}() 이 모든 기능 앞에서 권한을 확인한다", f["repo"], f["file"], no, l.strip())
         if d.get("kind") != "route-middleware" or "라우트 미들웨어 " not in d.get("detail", ""):
             return None
         for m in d["detail"].partition("라우트 미들웨어 ")[2].split(", "):
@@ -1994,6 +2027,8 @@ class LogicAnalyzer:
                     w = _name_words(l)
                     if ("if" in w or "unless" in w or "?" in l) and _ONLY_ADMIN.intersection(w) and not {"user", "member", "customer"}.intersection(x.lower() for x in l.replace('"', "'").split("'")[1::2]):
                         return _ev("route-middleware", f"라우트 미들웨어 {m} 이 관리자인지 확인한다", f["repo"], f["file"], no, l.strip())
+                if at := self._asks_role(f):
+                    return _ev("route-middleware", f"라우트 미들웨어 {m} 이 역할을 확인한다", f["repo"], f["file"], *at)
         return None
 
     def _failopen_role_guard(self, fn, roles) -> str:

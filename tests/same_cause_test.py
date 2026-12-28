@@ -18,10 +18,14 @@ def main() -> int:
     many = [cand(i, 12 if i < 3 else 11, 10) for i in range(9)]
     few = [cand(20 + i, 12, 30) for i in range(5)]
     other = [cand(40 + i, 12, 50, "auth:annotation") for i in range(9)] + [{"type": "RACE", "key": "x", "title": "x", "score": 9, "priority": "P2", "flags": [], "evidence": []}]
-    same_cause(many + few + other)
+    none = [cand(60 + i, 12, 70 + i, "auth:no-auth-mechanism") for i in range(7)]            # 로그인을 보는 장치가 아예 없는 서비스: 줄은 저마다 달라도 까닭은 하나다
+    for c in none:
+        c["evidence"][0]["detail"] = "이 서비스(api)에서 인증 장치를 찾지 못함"
+    same_cause(many + few + other + none)
     ps = [c["priority"] for c in sorted(many, key=lambda c: c["key"])]
     bad = [w for w, ok in (("앞의 다섯은 그대로", ps[:5] == ["P1"] * 5), ("나머지는 뒤로", ps[5:] == ["P2"] * 4), ("다섯 개까지는 줄이지 않는다", all(c["priority"] == "P1" and not c["flags"] for c in few)),
                            ("돌지 않는 검사가 아니면 상관없다", all(not c["flags"] for c in other)), ("모두 몇 개인지 적는다", all("9개" in c["flags"][0] for c in many)),
+                           ("로그인 장치가 없는 서비스도 대표만 앞에", [c["priority"] for c in none] == ["P1"] * 5 + ["P2"] * 2 and all("7개" in c["flags"][0] for c in none)),
                            ("뒤로 간 것에는 대표를 적는다", all("DELETE /a/0" in c["flags"][0] for c in many if c["priority"] == "P2"))) if not ok]
     print("같은 까닭 묶기:", "모두 맞음" if not bad else "틀림 " + " · ".join(bad))
     return 1 if bad else 0

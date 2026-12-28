@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from ..common import to_utf8
+from ..common import is_test_code, to_utf8
 from . import bangs
 from . import sinks as S
 from .abuse import words_of
@@ -168,6 +168,8 @@ class Passes:
                 cs = [c for c in Handlers(g)._php({"repo": repo}, top, name.strip().removesuffix("::class")) if c in cs] or cs
             got = [m for c in cs for m in self._of_class(c)] if cs else \
                 [f for f in (g.funcs[x] for x in g.by_name.get((repo, n), [])) if self.sv.same(repo, f["file"], file)]
+            if not is_test_code(file):                       # 시험에서만 쓰는 가짜(FakeClient.post)는 서비스가 부르는 것이 아니다
+                got = [f for f in got if not is_test_code(f["file"])]
         return [f for f in got if f["kind"] != "file" and f.get("has_body", True)]
 
     def _born(self, top: dict, segs: list) -> list:

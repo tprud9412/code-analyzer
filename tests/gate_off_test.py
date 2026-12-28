@@ -184,6 +184,12 @@ SRC["webxml"] = r'''
   <servlet-mapping><servlet-name>stock</servlet-name><url-pattern>/desk/stock</url-pattern></servlet-mapping>
   <servlet><servlet-name>price</servlet-name><servlet-class>kr.ware.PriceServlet</servlet-class></servlet>
   <servlet-mapping><servlet-name>price</servlet-name><url-pattern>/office/price</url-pattern></servlet-mapping>
+  <servlet><servlet-name>notice</servlet-name><servlet-class>kr.ware.NoticeServlet</servlet-class></servlet>
+  <servlet-mapping><servlet-name>notice</servlet-name><url-pattern>/notice</url-pattern></servlet-mapping>
+  <security-constraint>
+    <web-resource-collection><web-resource-name>no trace</web-resource-name><url-pattern>/*</url-pattern><http-method>TRACE</http-method><http-method>PUT</http-method></web-resource-collection>
+    <auth-constraint/>
+  </security-constraint>
   <security-constraint>
     <web-resource-collection><web-resource-name>desk</web-resource-name><url-pattern>/desk/*</url-pattern><http-method>GET</http-method></web-resource-collection>
     <auth-constraint><role-name>clerk</role-name></auth-constraint>
@@ -200,13 +206,19 @@ public class StockServlet extends HttpServlet {
   protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException { res.getWriter().print(new StockDao().findAll()); }
   protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException { new StockDao().updateCount(req.getParameter("id"), req.getParameter("n")); }
 }
+=== src/main/java/kr/ware/NoticeServlet.java
+package kr.ware;
+public class NoticeServlet extends HttpServlet {
+  protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException { res.getWriter().print(new StockDao().notices()); }
+}
 === src/main/java/kr/ware/PriceServlet.java
 package kr.ware;
 public class PriceServlet extends HttpServlet {
   protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException { new StockDao().updatePrice(req.getParameter("id"), req.getParameter("won")); }
 }
 '''
-WANT["webxml"] = {"GET /desk/stock": ("REQUIRED", ""), "POST /desk/stock": ("UNKNOWN", "method-limited"), "POST /office/price": ("REQUIRED", "")}
+WANT["webxml"] = {"GET /desk/stock": ("REQUIRED", ""), "POST /desk/stock": ("UNKNOWN", "method-limited"), "POST /office/price": ("REQUIRED", ""),
+                  "GET /notice": ("UNKNOWN", "")}                                                   # 아무도 못 쓰게 막아 둔 메서드(TRACE)는 로그인 관문이 아니다
 
 # ------------------------------------------------------------------ .NET · NestJS: 표시가 표시를 이긴다, 표시를 읽는 것이 없다
 SRC["dotnet"] = r'''
@@ -1067,6 +1079,472 @@ server {
 }
 '''
 WANT["phpvagrant"] = {"ANY /desk/orders.php": ("LIKELY", "")}
+# 폴더를 닫아 둔 .htaccess: 프레임워크의 기능은 맨 앞의 index.php 가 부르므로 상관없다. <Files…> 안의 줄은 그 이름의 파일만 닫는다
+_FOLDER = r'''
+=== index.php
+<?php
+define('BASEPATH', 'system/');
+require_once BASEPATH . 'core/CodeIgniter.php';
+=== application/.htaccess
+<IfModule authz_core_module>
+    Require all denied
+</IfModule>
+<IfModule !authz_core_module>
+    Deny from all
+</IfModule>
+=== application/controllers/Notes.php
+<?php
+class Notes extends CI_Controller {
+    public function drop($id) {
+        $this->db->delete('notes', array('id' => $id));
+    }
+}
+=== tools/.htaccess
+<FilesMatch "\.(sql|log)$">
+    Require all denied
+</FilesMatch>
+<Files "close.php">
+    AuthType Basic
+    Require valid-user
+</Files>
+=== tools/clean.php
+<?php
+$db = new mysqli('db', 'u', 'p', 'shop');
+$db->query('DELETE FROM notes');
+=== tools/close.php
+<?php
+$db = new mysqli('db', 'u', 'p', 'shop');
+$db->query('DELETE FROM days');
+'''
+SRC["phpfolder"] = _FOLDER + "\n=== Dockerfile\nFROM php:8.2-apache\nCOPY . /var/www/html/\n"
+SRC["phpfoldernginx"] = _FOLDER + "\n=== docker/nginx.conf\nserver {\n    listen 80;\n    root /var/www/html;\n    location ~ \\.php$ { fastcgi_pass php:9000; }\n}\n"
+WANT["phpfolder"] = {"ANY /notes/drop": ("UNKNOWN", ""), "ANY /tools/clean.php": ("UNKNOWN", ""), "ANY /tools/close.php": ("LIKELY", "")}
+WANT["phpfoldernginx"] = {"ANY /notes/drop": ("UNKNOWN", ""), "ANY /tools/clean.php": ("UNKNOWN", ""), "ANY /tools/close.php": ("UNKNOWN", "htaccess-ignored")}
+# 밖으로 보내는 요청에 토큰을 붙이는 인터셉터(OkHttp): 이름이 Auth 여도 들어오는 요청의 확인이 아니다
+SRC["outgoing"] = r'''
+=== build.gradle
+dependencies { implementation 'org.springframework.boot:spring-boot-starter-web:3.2.4'; implementation 'com.squareup.okhttp3:okhttp:4.12.0' }
+=== src/main/java/kr/tide/TideApplication.java
+package kr.tide;
+@SpringBootApplication
+public class TideApplication { public static void main(String[] a) { SpringApplication.run(TideApplication.class, a); } }
+=== src/main/java/kr/tide/client/AuthInterceptor.java
+package kr.tide.client;
+import okhttp3.Interceptor;
+import okhttp3.Request;
+import okhttp3.Response;
+public class AuthInterceptor implements Interceptor {
+  private final String key;
+  public AuthInterceptor(String key) { this.key = key; }
+  @Override
+  public Response intercept(Chain chain) throws IOException {
+    Request next = chain.request().newBuilder().addHeader("Authorization", key).build();
+    return chain.proceed(next);
+  }
+}
+=== src/main/java/kr/tide/client/TideClient.java
+package kr.tide.client;
+import okhttp3.OkHttpClient;
+@Component
+public class TideClient {
+  private final OkHttpClient http;
+  public TideClient(@Value("${tide.key}") String key) {
+    this.http = new OkHttpClient.Builder().addInterceptor(new AuthInterceptor(key)).build();
+  }
+}
+=== src/main/java/kr/tide/web/NoteController.java
+package kr.tide.web;
+@RestController
+public class NoteController {
+  private final JdbcTemplate jdbc;
+  public NoteController(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+  @DeleteMapping("/notes/{id}")
+  public void drop(@PathVariable long id) { jdbc.update("DELETE FROM notes WHERE id = ?", id); }
+}
+'''
+WANT["outgoing"] = {"DELETE /notes/{id}": ("UNKNOWN", "")}
+
+# Go: 거래를 여는 것(오류가 나면 그만둔다)과 누구인지 알아만 두는 것은 로그인 확인이 아니다. var 로 적기만 한 이름은 빈 값에서 시작한다
+SRC["gozero"] = r'''
+=== go.mod
+module tide
+go 1.22
+require github.com/labstack/echo/v4 v4.12.0
+=== main.go
+package main
+import (
+	"database/sql"
+	"github.com/labstack/echo/v4"
+)
+type server struct {
+	db   *sql.DB
+	book Crews
+}
+func main() {
+	db, _ := sql.Open("postgres", "")
+	s := &server{db: db, book: open(db)}
+	e := echo.New()
+	e.Use(InTx(db))
+	e.Use(Visitor(db))
+	e.DELETE("/notes/:id", s.drop)
+	e.DELETE("/bills/:id", s.drop, NeedKey(s.book))
+	e.DELETE("/crates/:id", s.drop, NeedCrew(s.book))
+	e.DELETE("/ropes/:id", s.drop, FromRow(db))
+	e.DELETE("/masts/:id", s.drop, FromOrm(orm))
+	e.Start(":8080")
+}
+func (s *server) drop(c echo.Context) error {
+	_, err := s.db.Exec("DELETE FROM notes WHERE id = $1", c.Param("id"))
+	return err
+}
+=== middle.go
+package main
+import (
+	"database/sql"
+	"net/http"
+	"strings"
+	"github.com/labstack/echo/v4"
+)
+type Crew struct {
+	ID     int64
+	Locked bool
+}
+type Crews interface {
+	Authenticate(r *http.Request) (*Crew, error)
+	ByToken(token string) (*Crew, error)
+}
+func InTx(db *sql.DB) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			tx, err := db.BeginTx(c.Request().Context(), nil)
+			if err != nil {
+				return err
+			}
+			c.Set("tx", tx)
+			if err := next(c); err != nil {
+				tx.Rollback()
+				return err
+			}
+			return tx.Commit()
+		}
+	}
+}
+func Visitor(db *sql.DB) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			var crew *Crew
+			if cookie, err := c.Cookie("sid"); err == nil {
+				crew = load(db, cookie.Value)
+			}
+			if crew != nil && crew.Locked {
+				return c.JSON(http.StatusUnauthorized, "login again")
+			}
+			c.Set("crew", crew)
+			return next(c)
+		}
+	}
+}
+func NeedKey(book Crews) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			var token string
+			if h := c.Request().Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+				token = strings.TrimPrefix(h, "Bearer ")
+			}
+			if token == "" {
+				return echo.ErrBadRequest
+			}
+			crew, err := book.ByToken(token)
+			if err != nil {
+				return err
+			}
+			c.Set("crew", crew)
+			return next(c)
+		}
+	}
+}
+func NeedCrew(book Crews) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			crew, err := book.Authenticate(c.Request())
+			if err != nil {
+				return err
+			}
+			c.Set("crew", crew)
+			return next(c)
+		}
+	}
+}
+func FromRow(db *sql.DB) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			var id int64
+			token := c.Request().Header.Get("X-Session-Token")
+			db.QueryRow("SELECT crew_id FROM sessions WHERE token = $1", token).Scan(&id)
+			if id == 0 {
+				return echo.ErrBadRequest
+			}
+			c.Set("crew", id)
+			return next(c)
+		}
+	}
+}
+func FromOrm(orm *gorm.DB) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			var row Seat
+			token := c.Request().Header.Get("X-Session-Token")
+			if err := orm.Where("token = ?", token).First(&row).Error; err != nil {
+				return echo.ErrBadRequest
+			}
+			c.Set("crew", row.CrewID)
+			return next(c)
+		}
+	}
+}
+'''
+WANT["gozero"] = {"DELETE /notes/{id}": ("UNKNOWN", "other-address"), "DELETE /bills/{id}": ("REQUIRED", ""), "DELETE /crates/{id}": ("REQUIRED", ""), "DELETE /ropes/{id}": ("REQUIRED", ""),
+                  "DELETE /masts/{id}": ("REQUIRED", "")}
+
+# Go: 문맥에서 꺼내는 것이 요청 번호나 거래면 로그인 확인이 아니다. 회원을 꺼내 없으면 그만두는 것은 맞다
+SRC["goctx"] = r'''
+=== go.mod
+module tide
+go 1.22
+require github.com/go-chi/chi/v5 v5.0.12
+=== main.go
+package main
+import (
+	"database/sql"
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"tide/crew"
+	"tide/trace"
+)
+type server struct {
+	db  *sql.DB
+	log *trace.Log
+}
+func main() {
+	s := &server{}
+	r := chi.NewRouter()
+	r.Delete("/notes/{id}", s.dropNote)
+	r.Delete("/bills/{id}", s.dropBill)
+	r.Delete("/crates/{id}", s.dropCrate)
+	r.Delete("/ropes/{id}", s.dropRope)
+	r.Delete("/masts/{id}", s.dropMast)
+	r.Delete("/sails/{id}", s.dropSail)
+	r.Delete("/buoys/{id}", s.dropBuoy)
+	http.ListenAndServe(":8080", r)
+}
+func (s *server) dropNote(w http.ResponseWriter, r *http.Request) {
+	log := s.log.
+		WithContext(r.Context()).
+		Named("drop")
+	log.Info("start")
+	s.db.Exec("DELETE FROM notes WHERE id = $1", chi.URLParam(r, "id"))
+}
+func (s *server) dropBill(w http.ResponseWriter, r *http.Request) {
+	if c := crew.MemberFromContext(r.Context()); c == nil {
+		http.Error(w, "login", http.StatusUnauthorized)
+		return
+	}
+	s.db.Exec("DELETE FROM bills WHERE id = $1", chi.URLParam(r, "id"))
+}
+func (s *server) dropCrate(w http.ResponseWriter, r *http.Request) {
+	m, ok := crew.LookFromContext(r.Context())
+	if !ok {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	s.db.Exec("DELETE FROM crates WHERE id = $1 AND who = $2", chi.URLParam(r, "id"), m.ID)
+}
+func (s *server) dropRope(w http.ResponseWriter, r *http.Request) {
+	who := crew.UserIDFromContext(r.Context())
+	if who == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	s.db.Exec("DELETE FROM ropes WHERE id = $1 AND who = $2", chi.URLParam(r, "id"), who)
+}
+func (s *server) dropMast(w http.ResponseWriter, r *http.Request) {
+	m := crew.MemberFromContext(r.Context())
+	s.db.Exec("DELETE FROM masts WHERE id = $1 AND who = $2", chi.URLParam(r, "id"), m.ID)
+}
+func (s *server) dropSail(w http.ResponseWriter, r *http.Request) {
+	who := "guest"
+	if m, ok := r.Context().Value(memberKey).(*crew.Member); ok {
+		who = m.Name
+	}
+	s.db.Exec("DELETE FROM sails WHERE id = $1 OR who = $2", chi.URLParam(r, "id"), who)
+}
+func (s *server) dropBuoy(w http.ResponseWriter, r *http.Request) {
+	if id, ok := r.Context().Value(traceKey).(string); !ok || id == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	s.db.Exec("DELETE FROM buoys WHERE id = $1", chi.URLParam(r, "id"))
+}
+=== trace/trace.go
+package trace
+import "context"
+type key struct{}
+type Log struct{ with string }
+func FromContext(ctx context.Context) string {
+	id, _ := ctx.Value(key{}).(string)
+	return id
+}
+func (l *Log) WithContext(ctx context.Context) *Log {
+	if requestID := FromContext(ctx); requestID != "" {
+		return &Log{with: requestID}
+	}
+	return l
+}
+func (l *Log) Named(name string) *Log { return l }
+func (l *Log) Info(text string)       {}
+=== crew/crew.go
+package crew
+import "context"
+type key struct{}
+type Member struct {
+	ID   int64
+	Name string
+}
+func MemberFromContext(ctx context.Context) *Member {
+	m, _ := ctx.Value(key{}).(*Member)
+	return m
+}
+func LookFromContext(ctx context.Context) (*Member, bool) {
+	m, ok := ctx.Value(key{}).(*Member)
+	return m, ok
+}
+func UserIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(key{}).(string)
+	return id
+}
+'''
+# 오류 처리기(인자 넷)와 시험 파일이 만든 앱에 건 확인은 서비스의 주소를 막지 않는다
+SRC["jserr"] = r'''
+=== package.json
+{"name":"tide","dependencies":{"express":"4","jsonwebtoken":"9"}}
+=== src/app.js
+const express = require('express');
+const crew = require('./crew');
+const app = express();
+app.use((err, req, res, next) => {
+  if (!req.headers.authorization) return res.status(401).json({ message: 'login' });
+  next(err);
+});
+app.delete('/decks/:id', (req, res) => { db.query('DELETE FROM decks WHERE id = ?', [req.params.id]); res.end(); });
+app.use('/crew', crew);
+module.exports = app;
+=== src/crew.js
+const express = require('express');
+const router = express.Router();
+router.delete('/:id', (req, res) => { db.query('DELETE FROM crew WHERE id = ?', [req.params.id]); res.end(); });
+module.exports = router;
+=== src/crew.test.js
+const express = require('express');
+const app = express();
+app.use((req, res, next) => {
+  if (!req.headers.authorization) return res.status(401).end();
+  next();
+});
+app.get('/ping', (req, res) => res.end());
+'''
+WANT["jserr"] = {"DELETE /decks/:id": ("UNKNOWN", ""), "DELETE /crew/:id": ("UNKNOWN", "")}
+# 시험할 때만 쓰는 보안 설정: 서비스에는 로그인 장치가 없다
+SRC["springtestonly"] = r'''
+=== pom.xml
+<project><groupId>com.tide</groupId><artifactId>tide</artifactId><dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>
+=== src/main/java/com/tide/DeckController.java
+package com.tide;
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping("/decks")
+public class DeckController {
+    private final DeckRepository decks;
+    @DeleteMapping("/{id}")
+    public void drop(@PathVariable Long id) { decks.deleteById(id); }
+}
+=== src/test/java/com/tide/CheckSecurityConfig.java
+package com.tide;
+import org.springframework.context.annotation.*;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.web.SecurityFilterChain;
+@Configuration
+public class CheckSecurityConfig {
+    @Bean
+    SecurityFilterChain chain(HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(a -> a.anyRequest().authenticated());
+        return http.build();
+    }
+}
+'''
+WANT["springtestonly"] = {"DELETE /decks/{id}": ("UNKNOWN", "")}
+SRC["flasktestonly"] = r'''
+=== requirements.txt
+flask==3.0
+=== app/main.py
+from flask import Flask
+app = Flask(__name__)
+@app.delete("/decks/<int:id>")
+def drop(id):
+    db.execute("DELETE FROM decks WHERE id = %s", (id,))
+    return ""
+=== tests/test_main.py
+import os
+from flask import abort, request
+from app.main import app
+@app.before_request
+def gate():
+    if request.headers.get("Authorization") != os.environ["KEY"]:
+        abort(401)
+'''
+WANT["flasktestonly"] = {"DELETE /decks/<int:id>": ("UNKNOWN", "")}
+# @app.post("/…") 의 post 는 주소를 적는 이름이다: 저장소에 토큰을 보는 post 가 따로 있어도 로그인 확인이 아니다
+SRC["pyverbs"] = r'''
+=== requirements.txt
+fastapi==0.110
+=== app/main.py
+from fastapi import Depends, FastAPI
+from .lock import known
+app = FastAPI()
+@app.post("/decks/{id}/wash")
+def wash(id: int):
+    db.execute("DELETE FROM dirt WHERE deck = %s", (id,))
+@app.delete("/sails/{id}")
+def furl(id: int):
+    db.execute("DELETE FROM sails WHERE id = %s", (id,))
+@app.post("/masts/{id}/drop", dependencies=[Depends(known)])
+def drop(id: int):
+    db.execute("DELETE FROM masts WHERE id = %s", (id,))
+HOLDS = [Depends(known)]
+@app.post("/holds/{id}/pump", dependencies=HOLDS)
+def pump(id: int):
+    db.execute("DELETE FROM holds WHERE id = %s", (id,))
+=== app/lock.py
+import os
+from fastapi import Header, HTTPException
+def known(authorization: str = Header(None)):
+    if not authorization or authorization != os.environ["KEY"]:
+        raise HTTPException(status_code=401, detail="login")
+=== app/wire.py
+class Wire:
+    def post(self, url, token=None):
+        if not token:
+            raise PermissionError("login first")
+        return self.http.send(url, token)
+=== tests/test_wire.py
+class FakeWire:
+    def delete(self, url, headers=None):
+        if not (headers or {}).get("Authorization"):
+            raise PermissionError("401")
+        return {"ok": True}
+'''
+WANT["pyverbs"] = {"POST /decks/{id}/wash": ("UNKNOWN", ""), "DELETE /sails/{id}": ("UNKNOWN", ""), "POST /masts/{id}/drop": ("REQUIRED", ""), "POST /holds/{id}/pump": ("REQUIRED", "")}
+WANT["goctx"] = {"DELETE /notes/{id}": ("UNKNOWN", ""), "DELETE /bills/{id}": ("REQUIRED", ""), "DELETE /crates/{id}": ("REQUIRED", ""), "DELETE /ropes/{id}": ("REQUIRED", ""),
+                 "DELETE /masts/{id}": ("LIKELY", ""), "DELETE /sails/{id}": ("UNKNOWN", ""), "DELETE /buoys/{id}": ("UNKNOWN", "")}
 
 # ------------------------------------------------------------------ 요청 방식(GET · POST)에 따라 확인을 건너뛰는 검사
 SRC["verbmvc"] = r'''

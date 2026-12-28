@@ -124,6 +124,44 @@ import retrofit2.http.POST;
 public interface BankApi {
     @POST("/v1/transfer")
     Call<String> transfer(@Field("account") String account, @Field("amount") long amount, @Header("Authorization") String token);
+    @POST("/v1/withdraw")
+    Call<String> withdraw(@Field("account") String account, @Field("amount") String amount);
+}
+""",
+    PKG + "CancelViewModel.java": """package com.mini.bank;
+public class CancelViewModel {
+    private BankApi api;
+    public void cancel(String account) {
+        this.api.withdraw(account, "all");
+    }
+}
+""",
+    PKG + "databinding/DialogCancelBindingImpl.java": """package com.mini.bank.databinding;
+import android.view.View;
+import com.mini.bank.CancelViewModel;
+public class DialogCancelBindingImpl {
+    private CancelViewModel mVm;
+    private String mAccount;
+    private long mDirtyFlags;
+    public final void _internalCallbackOnClick(int sourceId, View view) {
+        CancelViewModel vm = this.mVm;
+        String account = this.mAccount;
+        boolean ready = vm != null;
+        if (sourceId == 1) {
+            if (ready) {
+                vm.cancel(account);
+            }
+        }
+        this.mDirtyFlags = 0L;
+    }
+}
+""",
+    PKG + "NoticeDialog.java": """package com.mini.bank;
+import android.util.Log;
+public class NoticeDialog {
+    public void onResume() {
+        Log.w("notice", "[EmergencyDialogFragment] constructor parameter is null");
+    }
 }
 """,
     PKG + "App.java": """package com.mini.bank;
@@ -234,8 +272,9 @@ def main() -> int:
     at = {}
     for x in rows:
         at.setdefault(x["kind"], set()).add(x["file"].rsplit("/", 1)[-1].split(".")[0])
-    for kind, want in (("link", {"LinkActivity"}), ("web", {"LinkActivity"}), ("key", {"Sealer"}), ("bio", {"LockActivity"}), ("store", {"Session"}), ("act", {"SendActivity"}), ("guard", {"App"})):
+    for kind, want in (("link", {"LinkActivity"}), ("web", {"LinkActivity"}), ("key", {"Sealer"}), ("bio", {"LockActivity"}), ("store", {"Session"}), ("act", {"SendActivity", "CancelViewModel"}), ("guard", {"App"})):
         assert want <= at.get(kind, set()), (kind, want, at)
+    assert "DialogCancelBindingImpl" not in at["act"] and "NoticeDialog" not in at["guard"], ("저절로 만들어진 이음 코드 · 다른 낱말 속의 글자", at)
     assert not {"AdView", "AdBridge"} & set().union(*at.values()), ("외부 도구의 코드가 실렸다", at)
     assert not {"guess", "once", "send", "step", "trust"} & set(at), at
     assert any("logout" in x["fn"] for x in rows if x["kind"] == "store"), "로그아웃하는 자리"

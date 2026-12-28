@@ -5622,6 +5622,7 @@
    },
    "application": {
     "identity.settings-list": 1,
+    "php.htaccess": 1,
     "xss.raw-output": 1
    },
    "applicationcontroller": {
@@ -7215,6 +7216,7 @@
     "contract.reenter": 4
    },
    "err": {
+    "node.not-a-check": 1,
     "validation.fail-open": 1
    },
    "error": {
@@ -7508,8 +7510,12 @@
    },
    "files": {
     "native.privileged-files": 5,
+    "php.htaccess": 1,
     "php.laravel-nested": 3,
     "proxy.httpd-section": 3
+   },
+   "filesmatch": {
+    "php.htaccess": 1
    },
    "fileupload": {
     "servlet.struts": 1
@@ -8392,6 +8398,9 @@
     "validation.incomplete-denylist": 5,
     "validation.incomplete-fix": 9
    },
+   "index": {
+    "php.htaccess": 1
+   },
    "indexof": {
     "ssrf.url-parse-diff": 1,
     "validation.prefix-suffix": 3
@@ -8898,6 +8907,7 @@
     "agent.cost": 3,
     "dos.unbounded-size": 3,
     "guard.hollow-limit": 11,
+    "php.htaccess": 1,
     "proxy.httpd-section": 4,
     "race.give-first": 1,
     "race.lost-update": 1,
@@ -9480,6 +9490,7 @@
     "node.next-matcher": 10,
     "node.next-version": 9,
     "node.no-return": 4,
+    "node.not-a-check": 1,
     "redirect.open": 4
    },
    "next_public": {
@@ -10820,6 +10831,9 @@
    "requestcontext": {
     "mesh-apigw.serverless-authorizer": 1
    },
+   "requestid": {
+    "go.verify-only": 1
+   },
    "requestmapping": {
     "spring-security.two-paths": 1
    },
@@ -10887,7 +10901,8 @@
     "shiro.annotation": 3
    },
    "res": {
-    "node.no-return": 1
+    "node.no-return": 1,
+    "node.not-a-check": 1
    },
    "resolve": {
     "guard.folder-prefix": 1,
@@ -14382,6 +14397,7 @@
     "wallet.deposit": 1
    },
    "거래를": {
+    "go.verify-only": 1,
     "wallet.deposit": 1,
     "wallet.oracle": 1,
     "wallet.slippage": 1
@@ -15302,6 +15318,7 @@
     "agent.data-scope": 1,
     "agent.key-exposure": 1,
     "code.client-method": 1,
+    "php.htaccess": 1,
     "python.drf-object": 1,
     "servlet.custom-mark": 1,
     "servlet.struts": 1,
@@ -17542,6 +17559,7 @@
     "path.zip-slip": 1,
     "pay.overflow": 1,
     "pay.unverified": 1,
+    "php.htaccess": 1,
     "php.livewire": 1,
     "php.wp-rest": 1,
     "proxy.header-pass": 1,
@@ -17643,6 +17661,7 @@
     "contract.access": 1,
     "contract.visible": 1,
     "go.abort": 1,
+    "go.verify-only": 1,
     "go.wrap": 1,
     "guard.borrowed-token": 1,
     "guard.command-list": 1,
@@ -18460,6 +18479,7 @@
    },
    "꺼내는": {
     "agent.data-scope": 1,
+    "go.verify-only": 1,
     "guard.fail-open": 1
    },
    "꺼내면서": {
@@ -19059,6 +19079,9 @@
    "남지": {
     "contract.arith": 1
    },
+   "났을": {
+    "node.not-a-check": 1
+   },
    "낮다": {
     "abuse.guess-limit": 1,
     "agent.generated-output": 1,
@@ -19460,6 +19483,7 @@
     "assume.caller-checked": 1,
     "code.client-method": 1,
     "code.ssti": 1,
+    "go.verify-only": 1,
     "memory.format-string": 1,
     "mobile.fixed-key": 1,
     "pay.unverified": 1,
@@ -19717,6 +19741,9 @@
    },
    "네트워크의": {
     "agent.transport": 1
+   },
+   "넷인": {
+    "node.not-a-check": 1
    },
    "노드": {
     "code.client-method": 1,
@@ -20486,7 +20513,8 @@
    },
    "닫는다": {
     "agent.transport": 1,
-    "assume.procedure": 1
+    "assume.procedure": 1,
+    "php.htaccess": 1
    },
    "닫지": {
     "agent.tool-arg-sink": 1
@@ -21303,6 +21331,7 @@
     "crypto.password-storage": 1,
     "dotnet.allow-anonymous": 1,
     "dotnet.path-compare": 1,
+    "go.verify-only": 1,
     "guard.folder-prefix": 1,
     "guard.redirect-hop": 1,
     "guard.source-ip": 1,
@@ -21399,6 +21428,7 @@
     "assume.indistinguishable": 1,
     "guard.fetched-binary": 1,
     "native.privileged-files": 1,
+    "node.not-a-check": 1,
     "php.events": 1,
     "php.self-path": 1,
     "race.lost-update": 1
@@ -22406,6 +22436,7 @@
    },
    "들어온다": {
     "guard.borrowed-token": 1,
+    "php.htaccess": 1,
     "validation.type-confusion": 1
    },
    "들어올": {
@@ -22809,6 +22840,7 @@
     "guard.optional-secret": 6,
     "identity.other-door": 1,
     "mobile.fixed-key": 1,
+    "node.not-a-check": 1,
     "path.traversal": 1,
     "php.laravel-nested": 1,
     "race.state": 1,
@@ -23260,7 +23292,7 @@
     "path.traversal": 1,
     "pay.overflow": 1,
     "php.ci-hooks": 1,
-    "php.htaccess": 5,
+    "php.htaccess": 6,
     "php.laravel-nested": 1,
     "php.laravel-policy": 1,
     "php.livewire": 1,
@@ -23832,7 +23864,8 @@
    },
    "막고": {
     "guard.stale-access": 1,
-    "node.not-a-check": 1
+    "node.not-a-check": 1,
+    "php.htaccess": 1
    },
    "막나": {
     "spring-security.filter-skip": 5
@@ -24714,6 +24747,7 @@
    },
    "메서드만": {
     "node.nest-roles": 1,
+    "php.htaccess": 1,
     "proxy.httpd-section": 1,
     "servlet.interceptor-annotation": 6,
     "validation.partial-coverage": 5
@@ -25901,7 +25935,7 @@
     "agent.transport": 1,
     "authz.missing-check": 4,
     "config.csrf": 1,
-    "go.verify-only": 5,
+    "go.verify-only": 6,
     "node.mount-path": 5,
     "node.not-a-check": 5
    },
@@ -27126,6 +27160,7 @@
     "assume.procedure": 1,
     "authz.body-ref": 6,
     "contract.slots": 1,
+    "go.verify-only": 1,
     "guard.borrowed-token": 1,
     "guard.hollow-limit": 1,
     "guard.logged-in-only": 1,
@@ -33059,6 +33094,7 @@
     "contract.access": 1,
     "crypto.password-storage": 1,
     "deser.native": 1,
+    "go.verify-only": 1,
     "guard.fail-open": 1,
     "guard.inner-gap": 1,
     "mobile.fixed-key": 1,
@@ -33349,6 +33385,7 @@
     "native.shell-quoting": 1,
     "node.mount-path": 1,
     "php.ci-hooks": 1,
+    "php.htaccess": 1,
     "sqli.escape-insufficient": 1,
     "wallet.oracle": 1,
     "wallet.slippage": 1,
@@ -34760,6 +34797,7 @@
     "contract.visible": 1,
     "dotnet.no-attribute": 1,
     "go.empty-user": 1,
+    "go.verify-only": 1,
     "guard.borrowed-token": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
@@ -35123,11 +35161,13 @@
     "agent.url-prompt": 1,
     "contract.visible": 1,
     "deser.config-objects": 1,
+    "go.verify-only": 1,
     "guard.host": 1,
     "mobile.deeplink": 1,
     "mobile.fixed-key": 1,
     "mobile.local-check": 1,
     "mobile.webview": 1,
+    "php.htaccess": 1,
     "race.file-toctou": 1
    },
    "여는지": {
@@ -35808,6 +35848,7 @@
    },
    "오류가": {
     "crypto.mode-and-key": 1,
+    "node.not-a-check": 1,
     "race.check-then-act": 1,
     "race.give-first": 1,
     "race.once": 1
@@ -36432,6 +36473,7 @@
     "crypto.timing-compare": 1,
     "deser.native": 1,
     "dos.unbounded-size": 1,
+    "go.verify-only": 1,
     "guard.fail-open": 1,
     "guard.hollow-limit": 6,
     "guard.host": 3,
@@ -38474,7 +38516,8 @@
     "cmdi.argument": 5,
     "guard.command-list": 1,
     "memory.format-string": 1,
-    "native.shell-quoting": 1
+    "native.shell-quoting": 1,
+    "node.not-a-check": 1
    },
    "인자거나": {
     "cmdi.argument": 1
@@ -39720,6 +39763,7 @@
     "deser.polymorphic": 1,
     "dos.algorithmic": 1,
     "dotnet.allow-anonymous": 6,
+    "go.verify-only": 1,
     "guard.command-list": 1,
     "guard.fail-open": 5,
     "guard.fetched-binary": 1,
@@ -42533,6 +42577,7 @@
    "주고": {
     "agent.sandbox": 1,
     "agent.url-prompt": 1,
+    "go.verify-only": 1,
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
     "mobile.deeplink": 1,
@@ -42730,6 +42775,7 @@
     "guard.source-ip": 1,
     "mobile.dev-left": 1,
     "mobile.webview": 1,
+    "php.htaccess": 1,
     "proxy.auth-subrequest": 1,
     "servlet.raw-uri": 1,
     "shiro.no-rest": 5,
@@ -43243,6 +43289,7 @@
    },
    "줄은": {
     "go.wrap": 1,
+    "php.htaccess": 1,
     "spring-security.http-method": 1
    },
    "줄을": {
@@ -44715,6 +44762,9 @@
    "처리기는": {
     "identity.method-skip": 1
    },
+   "처리기다": {
+    "node.not-a-check": 1
+   },
    "처리기도": {
     "go.verify-only": 1
    },
@@ -45563,6 +45613,7 @@
     "mobile.local-check": 4,
     "native.ci-pipeline": 1,
     "pay.amount": 1,
+    "php.htaccess": 1,
     "redirect.open": 1,
     "servlet.custom-mark": 1,
     "validation.incomplete-denylist": 1,
@@ -46896,6 +46947,7 @@
     "path.symlink": 1,
     "path.traversal": 1,
     "path.upload": 1,
+    "php.htaccess": 1,
     "php.include": 6,
     "race.file-toctou": 1,
     "servlet.jsp-direct": 1
@@ -46932,7 +46984,8 @@
    },
    "파일이나": {
     "guard.fetched-binary": 1,
-    "mobile.store": 1
+    "mobile.store": 1,
+    "php.htaccess": 1
    },
    "파일인가": {
     "crypto.weak-hash-integrity": 1
@@ -47651,6 +47704,7 @@
     "validation.type-confusion": 1
    },
    "프레임워크의": {
+    "php.htaccess": 1,
     "servlet.egov": 5,
     "xss.dom": 1
    },
@@ -49635,6 +49689,7 @@
     "assume.scope-level": 1,
     "authz.missing-check": 5,
     "contract.access": 1,
+    "go.verify-only": 1,
     "guard.fetched-binary": 1,
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
@@ -49981,6 +50036,9 @@
    "회원": {
     "abuse.send-flood": 1,
     "php.wp-hook": 1
+   },
+   "회원이": {
+    "go.verify-only": 1
    },
    "회차를": {
     "contract.price": 1

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import re
 import ssl
 import subprocess
 import sys
@@ -118,14 +119,6 @@ def ca_file(v: str) -> str:
     return str(p.resolve())
 
 
-def context() -> ssl.SSLContext:
-    """urllib 로 받을 때 쓰는 확인 기준: 운영체제 + certifi (python.org 에서 받은 맥용 파이썬은 처음에 믿는 인증 기관이 하나도 없다)"""
-    import certifi
-    ctx = _context("", 0)
-    ctx.load_verify_locations(cafile=certifi.where())
-    return ctx
-
-
 def session(ca: str = "", verify: bool = True) -> requests.Session:
     s = requests.Session()
     s.auth = lambda r: r            # ~/.netrc 의 다른 계정이 우리 인증 헤더를 덮어쓰지 않게
@@ -137,6 +130,10 @@ def session(ca: str = "", verify: bool = True) -> requests.Session:
         import urllib3
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     return s
+
+
+def host_of(url: str) -> str:
+    return urlsplit(url).hostname or "서버"
 
 
 def proxy_of(url: str) -> str:
@@ -156,10 +153,10 @@ def broken(e: BaseException) -> bool:
         and not isinstance(e, (requests.exceptions.SSLError, requests.exceptions.ProxyError))
 
 
-def why(e: BaseException, url: str = "", ca_hint: str = "사내 인증서 파일(CA)을 지정하세요") -> str:
-    """접속 예외 → 사용자가 조치할 수 있는 말"""
+def why(e: BaseException, url: str = "", ca_hint: str = "사내 인증서 파일(CA)을 지정하세요", inside: bool = True) -> str:
+    """접속 예외 → 사용자가 조치할 수 있는 말. inside: 사내에 있을 수 있는 주소다 → 프록시를 거치지 않게 하는 법도 알린다"""
     ex, t = requests.exceptions, str(e)
-    host = urlsplit(url).hostname or "서버"
+    host = host_of(url)
     low = t.lower()
     if "wrong_version_number" in low or "wrong version number" in low or "record layer failure" in low or "unknown_protocol" in low:
         return f"{host} 는 https 로 답하지 않습니다. 주소를 http:// 로 바꿔 보세요"
@@ -170,9 +167,11 @@ def why(e: BaseException, url: str = "", ca_hint: str = "사내 인증서 파일
             return f"{host} 의 인증서 기간이 끝났습니다"
         return f"{host} 의 인증서를 확인하지 못했습니다. {ca_hint}"
     px = proxy_of(url) if url else ""
-    via = f" (프록시 {px} 를 거쳐 나갑니다. 사내 주소라면 환경변수 NO_PROXY 에 {host} 를 넣으세요)" if px else ""
+    via = f" (프록시 {px} 를 거쳐 나갑니다" + (f". 사내 주소라면 환경변수 NO_PROXY 에 {host} 를 넣으세요)" if inside else ")") if px else ""
     if isinstance(e, ex.ProxyError):
-        return f"프록시를 통과하지 못했습니다{via or ''}"
+        m = re.search(r"tunnel connection failed: (\d{3})", low)
+        said = "프록시가 로그인을 요구합니다(407)" if m and m[1] == "407" else f"프록시가 {host} 를 막았습니다({m[1]})" if m else "프록시를 통과하지 못했습니다"
+        return said + via
     if isinstance(e, ex.Timeout) or "timed out" in low:
         return f"{host} 가 제때 답하지 않습니다. 사내망·VPN 연결을 확인하세요{via}"
     if "getaddrinfo" in low or "name or service not known" in low or "nameresolution" in low or "failed to resolve" in low or "nodename nor servname" in low:

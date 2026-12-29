@@ -86,6 +86,14 @@ def t_keychain():
         On.clear()
 
 
+def t_no_roots():
+    """python.org 에서 받은 맥용 파이썬은 처음에 믿는 인증 기관이 하나도 없다 → requests 가 certifi 를 더해 주어야 바깥 주소(jadx 를 받는 github.com)에 이어진다"""
+    import certifi
+    conn, url = type("Conn", (), {})(), "https://github.com"
+    net.session().get_adapter(url).cert_verify(conn, url, True, None)
+    assert conn.ca_certs == certifi.where() and conn.cert_reqs == "CERT_REQUIRED"
+
+
 def t_git():
     """openssl 이라는 이름의 백엔드는 Windows 용 git 에만 있다. 다른 운영체제에서 지정하면 git 이 바로 멈춘다"""
     ca = make_cert(TD / "g")[0]

@@ -100,7 +100,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="./output", type=Path)
     p.add_argument("--workers", default=max(2, (os.cpu_count() or 4) - 1), type=int)
     p.add_argument("--src", type=Path, help="푼 소스를 둘 폴더 (기본: <out>/app_src)")
-    p.add_argument("--get-tools", action="store_true", help="jadx 가 없으면 공식 배포본을 ~/.code-analyzer/tools 에 받는다")
+    p.add_argument("--get-tools", action="store_true", help="jadx 가 없으면 github.com 에서 공식 배포본을 ~/.code-analyzer/tools 에 받는다 (배포 파일을 vendor/ 에 넣어 두면 이 옵션 없이 그것을 쓴다)")
     p.add_argument("--unpack-only", action="store_true", help="풀기만 하고 분석은 하지 않는다")
     p.add_argument("--names", type=Path, help="앱을 만든 쪽이 가진 이름 대응표(안드로이드: R8·ProGuard 의 mapping.txt, iOS: dSYM 폴더나 그것을 묶은 zip). 이름을 원래대로 되돌린다. 앱 파일 옆에 두어도 된다")
     p.add_argument("--name", default="", help="지난 분석 목록에 보일 이름 (기본: 앱 파일 이름)")
@@ -145,19 +145,21 @@ def main() -> None:
             files += sorted(x for x in f.iterdir() if x.suffix.lower() in (".apk", ".xapk", ".apks", ".aab", ".ipa")) if f.is_dir() else [f]
 
         def run_app():
-            done = 0
+            done, why = 0, ""
             for f in files:
                 try:
                     dest, info = appunpack.unpack(f, src, args.workers, args.get_tools, names=args.names)
                 except appunpack.UnpackError as e:
-                    print(f"[app] {f.name}: {e}")
+                    why = f". {e}"
+                    if len(files) > 1:
+                        print(f"[app] {f.name}: {e}")
                     continue
                 done += 1
                 print(f"[app] {f.name} → {dest}")
                 for ln in appunpack.describe(info):
                     print("[app]   " + ln)
             if not done:
-                sys.exit("[app] 푼 앱이 없습니다")
+                sys.exit("[app] 푼 앱이 없습니다" + why)         # 대시보드는 이 줄을 실패한 까닭으로 보여 준다
             if not args.unpack_only:
                 from analyzer.code.run import analyze
                 analyze(src, args.out, args.workers, None)

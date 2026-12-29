@@ -1,5 +1,6 @@
-"""모바일 앱 풀기 (analyzer/appunpack.py) — 외부 도구(jadx) 없이 확인할 수 있는 부분."""
-import plistlib, struct, sys, tempfile, zipfile
+"""모바일 앱 풀기 (analyzer/appunpack.py) — 외부 도구(jadx) 없이 확인할 수 있는 부분. jadx 내려받기는 이 PC 안의 가짜 서버로 확인한다."""
+import hashlib, io, os, plistlib, shutil, struct, sys, tempfile, threading, zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analyzer import appunpack as A
@@ -12,9 +13,93 @@ def macho(cryptid: int, ent: bytes = b"") -> bytes:
     return head + cmd + b"\x00" * 16 + blob
 
 
+def fetching(d: Path) -> None:
+    """jadx 받기: 배포 주소에서 바로 받고(최신 판을 묻는 api.github.com 은 사내망에서 막힌다), 막히면 손으로 넣는 길을 알리고, 넣어 둔 파일이 있으면 인터넷에 나가지 않는다"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n in ("bin/jadx", "bin/jadx.bat", "lib/jadx-all.jar"):
+            z.writestr(n, n)
+    good, mode, asked = buf.getvalue(), ["ok"], []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.headers["Host"].split(":")[0] + self.path)
+            if self.path.startswith("/releases/"):                          # github.com 은 파일 서버로 넘긴다
+                self.send_response(302); self.send_header("Location", f"http://{'localhost' if mode[0] == '403' else '127.0.0.1'}:{port}/file"); self.end_headers(); return
+            code, body = {"ok": (200, good), "403": (403, b"blocked"), "page": (200, b"<html>blocked</html>"), "cut": (200, good)}[mode[0]]
+            self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers()
+            self.wfile.write(body[:-50] if mode[0] == "cut" else body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    keep = {k: getattr(A, k) for k in ("TOOLS", "VENDOR", "JADX_URL", "JADX_SHA256", "find_jadx", "java_env")}
+    no_proxy = os.environ.get("NO_PROXY")
+    assert A.JADX_URL.startswith("https://github.com/skylot/jadx/releases/download/v") and len(A.JADX_SHA256) == 64
+    try:
+        os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+        A.TOOLS, A.VENDOR, A.JADX_URL, A.JADX_SHA256 = d / "tools", d / "vendor", f"http://127.0.0.1:{port}/releases/jadx-9.9.zip", hashlib.sha256(good).hexdigest()
+        said = []
+        exe = Path(A.fetch_jadx(said.append))
+        assert exe.read_bytes() == f"bin/{exe.name}".encode() and (d / "tools/jadx/lib/jadx-all.jar").is_file() and [x.name for x in (d / "tools").iterdir()] == ["jadx"], said
+        assert asked == ["127.0.0.1/releases/jadx-9.9.zip", "127.0.0.1/file"], asked
+        # 막히거나 다른 것이 오면: 어디서 막혔는지, 무엇을 받아 어디에 두면 되는지. 있던 jadx 는 건드리지 않고 받다 만 것은 남기지 않는다
+        for m, need in (("403", "localhost 가 파일을 주지 않습니다(403)"), ("page", "공식 배포본과 다릅니다"), ("cut", "")):
+            mode[0] = m
+            try:
+                A.fetch_jadx(said.append); raise AssertionError(m + ": 받지 말아야 한다")
+            except A.UnpackError as e:
+                assert need in str(e) and A.JADX_URL in str(e) and str(d / "vendor") in str(e) and "NO_PROXY" not in str(e) and "\n" not in str(e), e         # 대시보드는 한 줄만 보여 준다
+            assert exe.is_file() and [x.name for x in (d / "tools").iterdir()] == ["jadx"], m
+        # 넣어 둔 파일: 이 도구의 vendor/ · ~/.code-analyzer/tools. 내용이 다르면 쓰지 않고 그렇다고 알린다. --get-tools 없이도 쓰고 그 파일은 지우지 않는다
+        A.find_jadx, A.java_env, asked[:] = (lambda: ""), (lambda: {}), []
+        apk = d / "x.apk"
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", "x"); z.writestr("classes.dex", "x")
+        for place, name in (("vendor", "jadx-9.9.zip"), ("tools", "jadx-9.9 (1).zip")):
+            f = d / place / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(good[:-1])
+            assert A.jadx_zip() is None and str(f) in A._by_hand(), place
+            f.write_bytes(good)
+            assert A.jadx_zip() == f and Path(A.fetch_jadx(said.append)) == exe and f.is_file(), place
+            used, run = [], A.unpack_apk
+            A.unpack_apk = lambda p, dest, jadx, *a: used.append(jadx) or {"kind": "apk"}
+            try:
+                A.unpack(apk, d / "o", log=said.append)
+            finally:
+                A.unpack_apk = run
+            assert used == [str(exe)], place
+            f.unlink()
+        assert not asked, "넣어 둔 파일이 있는데 내려받으려 했다"
+        for no, need in ((lambda: {}, "vendor"), (lambda: None, "Java")):              # 자바가 없으면 받기 전에 알린다
+            A.java_env = no
+            try:
+                A.unpack(apk, d / "o", get_tools=need == "Java", log=said.append); raise AssertionError("오류가 나야 함")
+            except A.UnpackError as e:
+                assert need in str(e), e
+        assert not asked
+        # 푼 폴더째 넣어도 쓴다 (사파리는 받은 zip 을 저절로 푼다)
+        A.TOOLS, A.find_jadx = d / "none", keep["find_jadx"]
+        (d / "vendor/jadx-9.9/bin").mkdir(parents=True)
+        for n in ("jadx", "jadx.bat"):
+            (d / "vendor/jadx-9.9/bin" / n).write_text(n)
+        if not (os.environ.get("JADX") or shutil.which("jadx")):
+            assert A.find_jadx() == str(d / "vendor/jadx-9.9/bin" / exe.name)
+    finally:
+        srv.shutdown(); srv.server_close()
+        for k, v in keep.items():
+            setattr(A, k, v)
+        os.environ.pop("NO_PROXY") if no_proxy is None else os.environ.__setitem__("NO_PROXY", no_proxy)
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
+        fetching(d / "net")
         # 종류 판정
         apk = d / "a.apk"
         with zipfile.ZipFile(apk, "w") as z:
@@ -81,7 +166,7 @@ def main():
             A.unpack(txt, root); raise AssertionError("오류가 나야 함")
         except A.UnpackError:
             pass
-    print("OK appunpack (종류 판정, 경로 탈출 차단, plist·entitlements, 라이브러리 분리)")
+    print("OK appunpack (종류 판정, 경로 탈출 차단, plist·entitlements, 라이브러리 분리, jadx 받기)")
 
 
 if __name__ == "__main__":

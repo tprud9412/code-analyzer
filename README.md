@@ -76,6 +76,7 @@ for t in tests/*_test.py; do case $t in *gui_test*) ;; *) .venv/bin/python $t ||
 ### 내부망(인터넷 없는 PC)에 들여놓기
 
 설치와 분석은 인터넷 없이 된다. pip 은 `vendor/wheels/` 만 보고 (`--no-index`), 분석기는 실행 중에 외부로 접속하지 않는다.
+하나만 예외다: 안드로이드 앱을 푸는 jadx 는 `--get-tools` 를 붙였을 때 github.com 에서 받는다. 막힌 곳에서는 아래처럼 파일을 넣어 간다.
 
 **들고 들어갈 것**
 
@@ -84,6 +85,7 @@ for t in tests/*_test.py; do case $t in *gui_test*) ;; *) .venv/bin/python $t ||
 | 이 저장소 폴더 전체 | 외부 PC 에서 `git clone` 한 폴더를 그대로, 또는 GitHub 의 "Download ZIP". `vendor/wheels/` 가 반드시 포함돼야 한다 |
 | Python 3.10~3.14 설치 파일 | 내부망 PC 에 Python 이 없을 때만. python.org 의 Windows 설치 파일(.exe) / macOS 패키지(.pkg), 또는 사내 배포본 |
 | (선택) git | 없어도 된다. 없으면 커밋 전 키 검사 훅만 켜지지 않는다 |
+| (안드로이드 앱 파일을 볼 때만) Java 11 이상, [jadx-1.5.7.zip](https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip) (71MB) | 받은 zip 을 그대로 `vendor/` 에 넣는다. 처음 쓸 때 알아서 푼다(푼 폴더째 넣어도 된다). 다른 판이거나 깨진 zip 이면 쓰지 않고 알려 준다. IPA 만 볼 때는 둘 다 필요 없다 |
 
 용량을 줄이려면 `bench/` (약 140MB, 회귀 벤치 데이터) 는 빼도 된다 — 분석에는 쓰이지 않는다. `.venv/`, `output/`, `repos/` 는 옮기지 않는다 (PC 마다 새로 만든다).
 
@@ -94,9 +96,7 @@ for t in tests/*_test.py; do case $t in *gui_test*) ;; *) .venv/bin/python $t ||
 .\install.ps1
 .\.venv\Scripts\python.exe tests\wheels_test.py     # 필요한 wheel 이 다 있는지 (네트워크 사용 안 함)
 .\.venv\Scripts\python.exe tests\e2e.py             # 마지막 줄 "통과"
-.
-un.ps1 D:\work
-epos
+.\run.ps1 D:\work\repos
 ```
 ```bash
 # macOS / Linux
@@ -108,7 +108,8 @@ sh run.sh ~/work/repos
 
 - PowerShell 이 스크립트 실행을 막으면: `powershell -ExecutionPolicy Bypass -File .\install.ps1`
 - 지원 플랫폼: Windows x64, macOS (Apple Silicon·Intel), Linux x86_64 (glibc 2.17 이상). **Linux ARM64 와 Alpine(musl) 용 wheel 은 들어 있지 않다.**
-- 컴파일러·Node·Java 는 필요 없다. 분석 대상 소스를 빌드하지 않는다.
+- 컴파일러·Node 는 필요 없다. Java 는 안드로이드 앱 파일을 풀 때만 쓴다. 분석 대상 소스를 빌드하지 않는다.
+- github.com 이 열려 있으면 jadx 를 넣어 가지 않아도 된다. `--get-tools`(대시보드는 앱 파일 화면의 체크 상자)가 github.com 과 파일 서버 `release-assets.githubusercontent.com` 에서 받는다. `api.github.com` 은 쓰지 않는다.
 - AI 검증(선택 기능)만 LLM 주소가 필요하다. 내부망에 LLM 이 없으면 쓰지 않으면 되고, 나머지 기능은 그대로 동작한다. 키는 `~/.code-analyzer/settings.env` 에만 둔다.
 
 **패키지를 추가·갱신할 때 (인터넷 되는 PC 에서)**
@@ -197,7 +198,7 @@ GitLab 옵션: `--archived`(보관된 프로젝트도), `--ca-file 사내CA.pem`
 소스가 없고 앱 파일만 있을 때, 풀어서(디컴파일) 같은 분석을 돌린다.
 
 ```bash
-python cli.py app 앱.apk --get-tools            # jadx 가 없으면 받아 온다 (처음 한 번, ~/.code-analyzer/tools)
+python cli.py app 앱.apk --get-tools            # jadx 가 없으면 github.com 에서 받아 온다 (처음 한 번, ~/.code-analyzer/tools)
 python cli.py app a.apk b.ipa --out ./output    # 여러 개 한꺼번에. 푼 소스는 <out>/app_src/<이름>/
 python cli.py app 앱.apk --unpack-only          # 풀기만
 python cli.py app ./apps폴더 --out ./output     # 폴더 안의 앱 파일 전부
@@ -262,6 +263,7 @@ jadx 같은 다른 도구로 이미 푼 폴더(`sources/` 와 `resources/Android
 남기지 않으려면 `CA_NO_HISTORY=1`.
 
 필요한 것: Android 는 Java 11 이상과 jadx(외부 도구, Apache-2.0). iOS 는 추가 도구 없음. 앱 안의 코드는 실행하지 않는다.
+jadx 는 `--get-tools` 로 받거나, 인터넷이 막힌 곳이면 zip 을 `vendor/` 에 넣어 두면 된다(위 "내부망에 들여놓기").
 
 큰 앱: jadx 는 힙이 모자라면 **오류 없이 클래스를 빠뜨린다**. dex 크기에 맞춰 힙을 잡고(dex 1MB 당 70MB, 최소 4GB, 메모리의 60% 까지),
 매니페스트에 적힌 클래스가 dex 에는 있는데 복원 결과에 없으면 경고와 함께 `JAVA_OPTS=-Xmx<값>` 을 안내한다. dex 100MB 급 앱은 풀기 약 10분, 분석 약 15분.

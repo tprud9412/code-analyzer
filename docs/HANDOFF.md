@@ -1273,8 +1273,12 @@ cve7 9 → 10 (less 새로 잡음, 남음 5 → 5, 후보 +15), cve6 10 → 11 (
 
 ## 34. 모바일 앱 파일 분석 (`cli.py app`)
 
-- `analyzer/appunpack.py`: apk/xapk/apks/aab 는 jadx 로 풀고(없으면 `--get-tools` 로 GitHub 릴리스에서 받음), ipa 는 압축 해제 + plist 변환 +
+- `analyzer/appunpack.py`: apk/xapk/apks/aab 는 jadx 로 풀고(없으면 `--get-tools` 로 받음, 아래), ipa 는 압축 해제 + plist 변환 +
   entitlements 추출 + 암호화 여부 확인. 그 뒤 기존 `analyze` 를 푼 폴더에 돌린다. 기존 Android/iOS 규칙·매니페스트 규칙·바이너리 점검이 그대로 쓰인다.
+- **jadx 받기** (`fetch_jadx`, 2026-12-29 고침): 최신 판을 `api.github.com` 에 물었는데 사내망에서는 그 주소만 막혀 403 으로 끝났다(github.com 은 열려 있다). → 써 보고 확인한 판을
+  배포 주소에서 바로 받고 SHA-256 을 맞춰 본다(`JADX_URL` · `JADX_SHA256`, 판을 올릴 때 함께 바꾼다). 파일은 `release-assets.githubusercontent.com` 이 준다. 거기도 막힌 곳을 위해
+  `vendor/` 나 `~/.code-analyzer/tools/` 에 넣어 둔 zip 을 인터넷 없이 쓴다(`jadx_zip`. 푼 폴더째 넣어도 된다). 내려받기 폴더는 뒤지지 않는다: 맥이 접근을 허용할지 묻는 창을 띄운다. 실행 중에 인터넷에서 받는 것은 이것뿐이다. 새로 더한다면 `api.github.com` 에 기대지 않는다.
+  저장소에 zip(71MB)을 함께 넣지는 않았다. 저장소 전체(45MB)보다 크다. `vendor/` 에 넣어 커밋하면 그대로 쓰인다.
 - 복원된 Java 의 대부분은 라이브러리다 → `LIB_PACKAGES` 를 `vendor/java/` 로, `res/values-*` 를 `vendor/res/` 로 옮김 (분석기는 vendor 를 건너뜀).
   앱 패키지가 라이브러리 접두어 아래면(com.android.insecurebankv2) 옮기지 않는다.
 - 공개 연습용 앱 3개로 확인 (정답표 없이 눈으로 확인한 것): InsecureBankv2 후보 12건(콘텐츠 프로바이더 SQL 주입 3, 웹뷰·파일 경로, 백업/디버그,

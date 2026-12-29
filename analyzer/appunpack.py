@@ -6,10 +6,11 @@
            App Store 에서 받은 그대로면 암호화돼 있어 읽을 수 없다 → 그 사실을 알린다.
 
 앱 안의 것은 아무것도 실행하지 않는다. 압축 안의 경로는 대상 폴더 밖으로 나가지 못하게 확인한다.
-jadx 는 외부 도구다: 환경변수 JADX, PATH, ~/.code-analyzer/tools/jadx 순서로 찾고, 없으면 `fetch_jadx()` 로 받는다(요청했을 때만).
+jadx 는 외부 도구다: 환경변수 JADX, PATH, ~/.code-analyzer/tools, 이 도구의 vendor 순서로 찾는다. 없으면 vendor 에 넣어 둔 배포 파일(jadx-….zip)을 풀고, 그것도 없으면 github.com 에서 받는다(요청했을 때만).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import plistlib
@@ -18,7 +19,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -26,7 +26,11 @@ from xml.etree import ElementTree as ET
 from . import appchecks, appnames, dexcalc, dxshield, iosapp
 
 TOOLS = Path.home() / ".code-analyzer" / "tools"
-JADX_RELEASE_API = "https://api.github.com/repos/skylot/jadx/releases/latest"
+VENDOR = Path(__file__).resolve().parent.parent / "vendor"
+# jadx: 써 보고 확인한 판을 배포 주소에서 바로 받는다. 최신 판을 묻던 api.github.com 은 사내망에서 막힌 곳이 있고(403), 판이 바뀌면 옵션과 결과도 달라진다.
+# 판을 올릴 때는 두 줄을 함께 바꾼다. 해시는 배포 페이지의 파일 이름 옆에 적혀 있다
+JADX_URL = "https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip"
+JADX_SHA256 = "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3"
 MAX_MEMBER = 600 * 1024 * 1024          # 압축 안 파일 하나의 상한
 MAX_TOTAL = 6 * 1024 * 1024 * 1024      # 풀린 크기 합의 상한 (압축 폭탄 방지)
 APP_EXT = (".apk", ".xapk", ".apks", ".apkm", ".aab", ".ipa")
@@ -407,46 +411,75 @@ def find_jadx() -> str:
         w = shutil.which(n)
         if w:
             return w
-    for n in names:
-        for p in sorted(TOOLS.glob(f"jadx*/bin/{n}"), reverse=True):
-            return str(p)
+    for d in (TOOLS, VENDOR):
+        for n in names:
+            for p in sorted(d.glob(f"jadx*/bin/{n}"), reverse=True):
+                return str(p)
     return ""
 
 
-def fetch_jadx(log=print) -> str:
-    """jadx 공식 배포본을 ~/.code-analyzer/tools/jadx 에 받는다 (GitHub 릴리스). → 실행 파일 경로"""
-    req = urllib.request.Request(JADX_RELEASE_API, headers={"User-Agent": "code-analyzer", "Accept": "application/vnd.github+json"})
+def _official(p: Path) -> bool:
+    """정해 둔 그 배포 파일인가. 받다 만 것 · 다른 판 · 보안 장비가 대신 보낸 안내 페이지가 아닌가"""
+    h = hashlib.sha256()
+    try:
+        with open(p, "rb") as fh:
+            while b := fh.read(1024 * 1024):
+                h.update(b)
+    except OSError:
+        return False
+    return h.hexdigest() == JADX_SHA256
+
+
+def jadx_zip() -> Path | None:
+    """넣어 둔 jadx 배포 파일 (없으면 None). 내려받기 폴더는 뒤지지 않는다: 맥은 그때마다 접근을 허용할지 묻는 창을 띄운다"""
+    return next((p for d in (VENDOR, TOOLS) for p in sorted(d.glob("jadx*.zip")) if _official(p)), None)
+
+
+def _by_hand() -> str:
+    """인터넷이 막힌 곳에서 하는 법"""
+    odd = next((p for d in (VENDOR, TOOLS) for p in sorted(d.glob("jadx*.zip"))), None)
+    return f"브라우저로 {JADX_URL} 을 받아 {VENDOR} 폴더에 두면 인터넷 없이 씁니다" + (f". 지금 있는 {odd} 는 이 파일이 아니거나 깨져서 쓰지 않았습니다" if odd else "")
+
+
+def _download_jadx(to: Path, log=print) -> None:
+    """github.com → 파일 서버(githubusercontent.com). 막히면 어디서 막혔는지와 손으로 받아 두는 법을 알린다"""
+    import requests
     from . import net
-    ctx = net.context()
-    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
-        rel = json.load(r)
-    asset = next((a for a in rel.get("assets") or [] if a["name"].startswith("jadx-") and a["name"].endswith(".zip")
-                  and "gui" not in a["name"]), None)
-    if not asset:
-        raise UnpackError("jadx 배포 파일을 찾지 못했습니다")
-    url = asset["browser_download_url"]
-    if not url.startswith("https://github.com/skylot/jadx/releases/download/"):
-        raise UnpackError("예상하지 못한 내려받기 주소입니다: " + url)
+    log(f"[app] jadx 를 내려받는 중 (71MB): {JADX_URL}")
+    try:
+        with net.session().get(JADX_URL, stream=True, timeout=(20, 120)) as r, open(to, "wb") as fh:
+            for b in r.iter_content(1024 * 1024):
+                fh.write(b)
+            why = "" if r.ok else f"{net.host_of(r.url)} 가 파일을 주지 않습니다({r.status_code})"
+    except requests.RequestException as e:
+        why = net.why(e, getattr(e.request, "url", "") or JADX_URL, "회사 PC 라면 보안 장비가 끼어든 것일 수 있습니다", inside=False)
+    if not why and not _official(to):
+        why = "받은 파일이 공식 배포본과 다릅니다. 중간에 끊겼거나 보안 장비가 다른 내용을 보냈을 수 있습니다"
+    if why:
+        raise UnpackError(f"jadx 를 받지 못했습니다. {why}. {_by_hand()}")
+
+
+def fetch_jadx(log=print) -> str:
+    """jadx 공식 배포본을 ~/.code-analyzer/tools/jadx 에 푼다 → 실행 파일 경로. 넣어 둔 파일이 있으면 그것을 쓰고, 없으면 내려받는다"""
+    dest, part = TOOLS / "jadx", TOOLS / "jadx.part"
     TOOLS.mkdir(parents=True, exist_ok=True)
-    zp = TOOLS / asset["name"]
-    log(f"[app] jadx {rel.get('tag_name')} 내려받는 중 ({asset.get('size', 0) // 1_000_000}MB) …")
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "code-analyzer"}), timeout=600, context=ctx) as r, open(zp, "wb") as fh:
-        shutil.copyfileobj(r, fh, 1024 * 1024)
-    dest = TOOLS / "jadx"
-    if dest.exists():
-        shutil.rmtree(dest)
-    with zipfile.ZipFile(zp) as z:
-        safe_extract(z, dest)
-    zp.unlink()
+    zp = jadx_zip()
+    try:
+        if zp:
+            log(f"[app] 넣어 둔 jadx 를 씁니다: {zp}")
+        else:
+            _download_jadx(part, log)
+        shutil.rmtree(dest, ignore_errors=True)
+        with zipfile.ZipFile(zp or part) as z:                   # 실행 파일(bin)은 맨 나중에: 풀다 끊기면 다음에 "없음" 으로 보고 다시 푼다
+            safe_extract(z, dest, sorted(z.infolist(), key=lambda i: i.filename.startswith("bin/")))
+    finally:
+        part.unlink(missing_ok=True)
     for p in (dest / "bin").glob("jadx*"):
         try:
             p.chmod(0o755)
         except OSError:
             pass
-    got = find_jadx()
-    if not got:
-        raise UnpackError("jadx 를 받았지만 실행 파일을 찾지 못했습니다")
-    return got
+    return str(dest / "bin" / ("jadx.bat" if os.name == "nt" else "jadx"))
 
 
 BREW = ("/opt/homebrew/opt", "/usr/local/opt")
@@ -1153,13 +1186,13 @@ def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, lo
     if kind == "ipa":
         info = unpack_ipa(path, dest, workers, log, names)
     else:
+        if java_env() is None:                          # 71MB 를 받기 전에 본다
+            raise UnpackError("Java(11 이상)가 없습니다 — jadx 실행에 필요합니다." + (" 터미널에서 brew install openjdk 로 설치할 수 있습니다." if sys.platform == "darwin" else ""))
         jadx = find_jadx()
-        if not jadx and get_tools:
+        if not jadx and (get_tools or jadx_zip()):      # 넣어 둔 파일이 있으면 인터넷에 나가지 않으므로 묻지 않고 쓴다
             jadx = fetch_jadx(log)
         if not jadx:
-            raise UnpackError("jadx 가 없습니다. `--get-tools` 를 붙이면 받아 옵니다 (또는 PATH 에 jadx 를 두거나 환경변수 JADX 로 지정).")
-        if java_env() is None:
-            raise UnpackError("Java(11 이상)가 없습니다 — jadx 실행에 필요합니다." + (" 터미널에서 brew install openjdk 로 설치할 수 있습니다." if sys.platform == "darwin" else ""))
+            raise UnpackError(f"jadx 가 없습니다. `--get-tools` 를 붙이면 github.com 에서 받아 옵니다. 막힌 곳이면 {_by_hand()}")
         info = unpack_bundle(path, dest, jadx, workers, log, names) if kind == "bundle" else unpack_apk(path, dest, jadx, workers, log, names)
         if kind == "aab":
             info["kind"] = "aab"

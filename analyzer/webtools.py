@@ -336,7 +336,7 @@ def run(st, plan: dict) -> None:
             job.setdefault("warn", []).append("AI 가 할 일이 남았습니다. 결과에 적힌 대로 답을 받은 뒤 다시 누르세요")
         elif rc:
             tail = [x.strip() for x in "".join(job["log"]).splitlines() if x.strip()]
-            error = tail[-1][:300] if tail else f"종료 코드 {rc}"
+            error = tail[-1][:500] if tail else f"종료 코드 {rc}"
             raise SystemExit(error)
         status = "done"
     finally:
@@ -439,7 +439,7 @@ def zip_all(st, tid: str) -> bytes | None:
 # ----------------------------------------------------------------------------- 그 밖
 def info(st) -> dict:
     from . import appunpack
-    return {"jadx": bool(appunpack.find_jadx()), "java": appunpack.java_env() is not None, "cpu": os.cpu_count() or 4,
+    return {"jadx": bool(appunpack.find_jadx() or appunpack.jadx_zip()), "java": appunpack.java_env() is not None, "cpu": os.cpu_count() or 4,
             "workers": st.workers, "gitlab": os.environ.get("GITLAB_URL", ""), "group": os.environ.get("GITLAB_GROUP", ""),
             "has_token": bool(os.environ.get("GITLAB_TOKEN")), "ca_file": os.environ.get("GITLAB_CA_FILE", ""), "dest": str((HOME / "repos").resolve()), "labels": LABEL}
 

@@ -1,12 +1,13 @@
 """analyze / trace 실행 진입점."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from pathlib import Path
 
 from .. import inventory as inv_mod
-from ..common import FAULTS
+from ..common import FAULTS, holding
 from . import sinks as S
 from .. import repos as R
 from .graph import Graph, extract_all
@@ -113,6 +114,17 @@ def _watchdog_stop(stop) -> None:
         stop.set()
 
 
+@contextlib.contextmanager
+def watched(out: Path):
+    """분석 한 번을 감싼다 (명령줄 · 대시보드): 오래 걸리면 어디를 돌고 있는지 남기고, 읽은 소스는 끝날 때까지 들고 있는다"""
+    wd = _watchdog(out)
+    try:
+        with holding():
+            yield
+    finally:
+        _watchdog_stop(wd)
+
+
 def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
             cache_dir: Path | None = None) -> None:
     root, only = R.single(root, only)           # 레포 하나를 줬으면 상위 폴더 + 그 레포만
@@ -120,14 +132,11 @@ def analyze(root: Path, out: Path, workers: int = 4, only: str | None = None,
     from .. import history
     meta = history.run_meta(root, only)
     (out / "run.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-    wd = _watchdog(out)
-    try:
+    with watched(out):
         g, inventory = _build(root, out, workers, only, cache_dir)
         findings = trace_all(g, ckpt_dir=out)
         write_findings(findings, out)   # 뒤 단계(인가 분석·보고서)에서 멈춰도 취약점 결과는 남김
         build_report(g, findings, out, root, inventory)
-    finally:
-        _watchdog_stop(wd)
     from .. import db as DBM
     if DBM.get():
         run_id = meta["run_id"]

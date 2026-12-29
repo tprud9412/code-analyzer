@@ -12,6 +12,20 @@ SAVE = [*IN, ("mov", 19, 0), *at("ldr", 0, "cls:NSUserDefaults"), *send("standar
         *at("add", 0, "@저장했습니다"), ("bl", "_NSLog"), *OUT]
 ROOT = [*IN, *at("add", 0, "s:/bin/bash"), *at("add", 1, "s:r"), ("bl", "_fopen"), 0xF100001F, 0x1A9F07E0, *OUT]                           # return fopen("/bin/bash", "r") != 0
 KEY = [*IN, ("bl", "_secret_key"), *OUT]
+
+def chain(n):
+    """컴파일러가 반복문을 펼친 최솟값 · 최댓값 함수: v > 0 && v < min ? v : min · v > max ? v : max 가 n 번 이어진다"""
+    out = [0xB9400048, 0xB9400069]                                                                                                          # ldr w8, [x2] · ldr w9, [x3]
+    for i in range(n):
+        out += [0xB940000A | i << 10, 0x7100015F, 0x7A48C140, 0x1A88B148, 0x6B09015F, 0x1A89C149]                                           # ldr w10, [x0, #4i] · cmp w10, #0 · ccmp w10, w8, #0, gt · csel w8, w10, w8, lt · cmp w10, w9 · csel w9, w10, w9, gt
+    return [*out, 0xB9000048, 0xB9000069, RET]
+
+
+def loops(n):
+    """작은 반복문이 n 개 이어진 함수"""
+    return [x for i in range(n) for x in (0xF8408408, 0xEB01011F, 0x54000001 | (-2 & 0x7FFFF) << 5)] + [RET]                                 # ldr x8, [x0], #8 · cmp x8, x1 · b.ne
+
+
 FUNCS = {"save": SAVE, "root": ROOT, "key": KEY, "_secret_key": [*at("add", 0, "s:s3cret"), RET],
          "wallet": [*IN, *at("add", 0, "@paid"), ("bl", "_NSLog"), *OUT], "lib": [*IN, *at("add", 0, "@lib"), ("bl", "_NSLog"), *OUT]}
 CLASSES = [dict(name="LoginViewController", sup="UIViewController", meths=[("save:", "v24@0:8@16", "save"), ("isRooted", "B16@0:8", "root"), ("key", "r*16@0:8", "key")],
@@ -76,6 +90,31 @@ def main():
             a = iosread.App(bytes(bad[:rnd.randrange(64, len(bad))] if i % 5 == 0 else bad))
             iosapp.write(a, a.starts[:50])
         assert time.time() - t0 < 60
+    # 같은 값이 거듭 쓰이는 함수가 두 배씩 불어나지 않는가 · 반복문이 아주 많은 함수도 되짚는가
+    many = [("chain", chain(300)), ("loops", loops(900)), ("root", ROOT)]
+    a = iosread.App(build([dict(name="Lib", meths=[(n, "v16@0:8", n) for n, _ in many])], {**dict(many), "stuck": [*IN, *OUT]}))
+    t0 = time.time()
+    rows, _, bad, slow = iosapp.write(a, a.starts)
+    size = {top.split("(")[0].split()[-1]: len("\n".join(ls)) for _, top, ls in rows}
+    assert time.time() - t0 < 30 and not bad and not slow and 5_000 < size["chain"] < 100_000 and size["loops"] > 10_000, (time.time() - t0, bad, size)
+    # 끝나지 않는 함수가 하나 있어도 그것만 그만두고 나머지를 적는다
+    run, iosapp.SLOW = iosapp.Lift.run, 1
+
+    def stuck(self):
+        while self.start == a.starts[0]:
+            try:
+                sum(range(1000))
+            except Exception:
+                pass
+        return run(self)
+    iosapp.Lift.run = stuck
+    try:
+        rows, _, bad, slow = iosapp.write(a, a.starts)
+    finally:
+        iosapp.Lift.run, iosapp.SLOW = run, 30
+    assert bad == 1 and slow == ["chain"] and len(rows) >= 3 and "그만두었다" in rows[0][2][0] and "되짚지 못했다" not in str(rows[1:]), (bad, slow, rows[0])
+    told = "\n".join(appunpack.describe({"kind": "ipa", "code": {"functions": 9, "files": 1, "library_files": 0, "named": 2, "failed": 1, "slow": ["Charts chain"]}}))
+    assert "너무 오래 걸려 그만둔 것 1개: Charts chain" in told, told
     assert macho.Image(b"").syms == {} and iosread.App(b"\xcf\xfa\xed\xfe" + bytes(8)).starts == []
     # 이름 읽기
     assert objcmeta.signature("v24@0:8@16") == ("v", ["@"]) and objcmeta.swift_class("_TtC5Money6Wallet") == ("Money", "Wallet")

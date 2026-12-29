@@ -30,6 +30,7 @@ from .livewire import FRAME as LIVE, live_of
 from .proofs import proofs_of
 from .places import given, OWN
 from .reqread import asked, boxed, chains, family, fields, has, mask, named, pulled, shut, wire_header
+from .words import fold, may
 
 # ----------------------------------------------------------------------------- 패턴
 ROLE_RE = re.compile(
@@ -627,7 +628,7 @@ def _doc_lines(ls: list) -> tuple:
 
 class SourceCache:
     def __init__(self, root: Path):
-        self.root, self.cache, self.docs = root, {}, {}
+        self.root, self.cache, self.docs, self.found = root, {}, {}, {}
 
     def lines(self, repo: str, file: str) -> list[str]:
         k = (repo, file)
@@ -639,6 +640,14 @@ class SourceCache:
             if len(self.cache) > 4000:
                 self.cache.pop(next(iter(self.cache)))
         return self.cache[k]
+
+    def hits(self, fn: dict, rx) -> list[int]:
+        """이 함수에서 rx 가 맞는 줄 번호. 파일마다 한 번만 훑는다: 안에 적은 함수의 줄은 바깥 함수의 줄이기도 해서 함수마다 훑으면 같은 줄을 여러 번 본다"""
+        k = (fn["repo"], fn["file"], rx)
+        if k not in self.found:
+            ls = self.lines(fn["repo"], fn["file"])
+            self.found[k] = [i for i, ln in enumerate(ls, 1) if may(rx, fold(ln)) and rx.search(ln)] if may(rx, fold("\n".join(ls))) else []
+        return [i for i in self.found[k] if fn["line"] <= i <= (fn.get("end_line") or fn["line"])]
 
     def body(self, fn: dict) -> list[tuple[int, str]]:
         ls = self.lines(fn["repo"], fn["file"])
@@ -759,7 +768,7 @@ class LogicAnalyzer:
                     "java", "kotlin", "python", "php", "javascript", "typescript", "tsx", "ruby", "go", "csharp"):
                 continue
             try:
-                body = self.src.body(fn)
+                body = self.src.body(fn) if self.src.hits(fn, DENY_RE) else []
             except Exception:  # noqa: BLE001
                 continue
             if len(body) > 400:

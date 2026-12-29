@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from ..common import read_source, walk_files
+from ..common import read_raw, read_source, walk_files
 from . import sinks as S
 from .pathrules import blank
 
@@ -74,7 +74,7 @@ class Unwired:
                     if not (p.name.lower().endswith(_CODE + _CONF) or "META-INF/" in rel) or _TEST.search(rel):
                         continue
                     try:
-                        data = p.read_bytes()
+                        data = read_raw(p)
                     except OSError:
                         continue
                     hit = [n for n in names if raw[n] in data]

@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -696,6 +697,19 @@ def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra
     return done, total, left
 
 
+def open_once(base: Path) -> None:
+    """방금 쓴 소스를 여럿이 함께 한 번씩 연다. 백신은 새 파일을 처음 열 때 검사하는데, 뒤 단계가 하나씩 열면 그 시간이 그대로 쌓인다
+    (이 검사가 있는 PC 에서 파일 3만 개를 하나씩 열면 7분, 함께 열면 1분. 두 번째부터는 바로 열린다)"""
+    def look(p: Path) -> None:
+        try:
+            p.read_bytes()
+        except OSError:
+            pass
+    with ThreadPoolExecutor(16) as ex:
+        for _ in ex.map(look, (p for p in base.rglob("*") if p.suffix.lower() in (".java", ".xml", ".json", ".js", ".html", ".properties", ".txt"))):
+            pass
+
+
 def dex_classes(data: bytes, limit: int = 400_000) -> list[str]:
     """dex 에 정의된 클래스 이름들 (com.x.Y$Z). 형식이 어긋나면 읽은 데까지만."""
     out = []
@@ -928,6 +942,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
             raise
         got = run_grouped(apk, dest, jadx, workers, heap, extra, log, table)
     done, all_, left = got or (0, 0, {})
+    open_once(dest)
     lost = lost_classes(dest, where)
 
     info = {"kind": "apk", "java_files": sum(1 for _ in (dest / "sources").rglob("*.java")) if (dest / "sources").exists() else 0}
@@ -1246,7 +1261,8 @@ def describe(info: dict) -> list[str]:
             out.append("  ⚠ 실행 파일이 암호화돼 있습니다(App Store 원본). 푸는 열쇠가 기기 안에 있어 코드와 문자열을 읽을 수 없습니다 — 앱을 만든 쪽이 빌드한 ipa 를 받아 넣으세요")
         if co.get("functions"):
             out.append(f"  실행 파일의 기계어를 Swift 꼴의 코드로 되짚었습니다: 함수 {co['functions']:,}개 → 앱 코드 파일 {co['files']:,}개(sources/). 공개 라이브러리 파일 {co['library_files']:,}개는 vendor/ 로 옮겨 분석에서 뺌. "
-                       "원본 소스가 아니며 지역 변수 이름은 새로 지은 것입니다" + (f". 되짚지 못한 함수 {co['failed']:,}개" if co.get("failed") else ""))
+                       "원본 소스가 아니며 지역 변수 이름은 새로 지은 것입니다" + (f". 되짚지 못한 함수 {co['failed']:,}개" if co.get("failed") else "")
+                       + (f"(그 가운데 너무 오래 걸려 그만둔 것 {len(co['slow']):,}개: {', '.join(co['slow'][:4])})" if co.get("slow") else ""))
             out.append("  앱 옆에 있는 dSYM 으로 함수의 원래 이름을 되찾았습니다" if co.get("dsym") else
                        f"  이름이 남아 있는 함수는 {co['named']:,}개입니다. 나머지는 빌드할 때 이름이 지워져 sub_주소 로 적었습니다. 앱을 만든 쪽의 dSYM 을 앱 파일 옆에 두고 다시 돌리면 원래 이름이 나옵니다")
             if co.get("libraries"):

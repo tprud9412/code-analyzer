@@ -118,7 +118,7 @@ class _Shape(Body):
 
     def __init__(self, src: bytes, lang: str):
         from .anon import Run
-        self.fn, self.node, self.src, self.fam, self.by = {"lang": lang, "kind": "method"}, None, src, family(lang), {}
+        self.fn, self.node, self.src, self.fam, self.by, self._left = {"lang": lang, "kind": "method"}, None, src, family(lang), {}, {}
         self.run = Run(None, self.fn, src, self.fam, "help")
 
     def leaves(self, n) -> str:
@@ -220,6 +220,8 @@ class Checks:
         self.s = _Shape(ex.src, ex.lang)
         self.fam, self.run, self.t = self.s.fam, self.s.run, self.s.t
         self.bodies: dict = {}                               # 함수 마디 → 거기서 이름에 넣은 것들
+        self.homes: dict = {}                                # 마디 → 그 마디가 든 함수
+        self.told: dict = {}                                 # (조건 마디, 맞는가, 깊이) → 알게 된 것
         self.rows = 0
 
     # ------------------------------------------------------------------ 추출기가 부르는 곳
@@ -856,10 +858,16 @@ class Checks:
         return self.name(args[0], deep + 1) if args and name.rpartition(".")[2].rpartition("\\")[2] in _READS_URL else ""
 
     def tells(self, n, want: bool, deep: int = 0) -> dict:
-        """조건 n 이 want 일 때 {이름: [무엇으로 묶였나 …]}"""
+        """조건 n 이 want 일 때 {이름: [무엇으로 묶였나 …]}. 받은 쪽은 고치지 않는다: 같은 조건을 다시 물으면 같은 것을 준다"""
         n = self.core(n)
         if n is None or deep > 14:
             return {}
+        k = (n.id, want, deep)
+        if k not in self.told:
+            self.told[k] = self._tells(n, want, deep)
+        return self.told[k]
+
+    def _tells(self, n, want: bool, deep: int) -> dict:
         t = n.type
         if t in _NOT and (kid := n.child_by_field_name("argument") or n.child_by_field_name("operand") or (n.named_children[-1] if n.named_children else None)) is not None:
             return self.tells(kid, not want, deep + 1) if self.t(n)[:kid.start_byte - n.start_byte].strip() in ("!", "not") else {}
@@ -1320,9 +1328,12 @@ class Checks:
 
     # ------------------------------------------------------------------ 이름에 담아 둔 답
     def _function(self, n):
-        at = n
-        while at.parent is not None and at.type not in _DEFINE and at.type not in _LAMBDA:
-            at = at.parent
+        at, path = n, []
+        while at.id not in self.homes and at.type not in _DEFINE and at.type not in _LAMBDA and (up := at.parent) is not None:
+            path.append(at.id)
+            at = up
+        at = self.homes.get(at.id, at)
+        self.homes.update(dict.fromkeys(path, at))
         return at
 
     def _near(self, n):

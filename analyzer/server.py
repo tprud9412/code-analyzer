@@ -304,12 +304,14 @@ class State:
         print(f"\n[완료] 분석 '{run_id}' 이(가) 대시보드에 로드됨")
 
     def _analyze_into(self, run_dir: Path, root: Path, only: str | None) -> tuple[Graph, list]:
-        g, inventory = self._build_graph(root, run_dir, only)
-        findings = trace_all(g, ckpt_dir=run_dir)
         from .code.report import write_findings
-        write_findings(findings, run_dir)   # 뒤 단계에서 멈춰도 취약점 결과는 남김
-        print("[report] 정적 리포트(report.html) 생성 중...")
-        build_report(g, findings, run_dir, root, inventory)
+        from .code.run import watched
+        with watched(run_dir):
+            g, inventory = self._build_graph(root, run_dir, only)
+            findings = trace_all(g, ckpt_dir=run_dir)
+            write_findings(findings, run_dir)   # 뒤 단계에서 멈춰도 취약점 결과는 남김
+            print("[report] 정적 리포트(report.html) 생성 중...")
+            build_report(g, findings, run_dir, root, inventory)
         return g, findings
 
     def load(self, run_id: str):

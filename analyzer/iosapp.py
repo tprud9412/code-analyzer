@@ -10,11 +10,12 @@ App Store 에서 받은 앱은 코드가 암호화돼 있어 읽지 않는다. �
 from __future__ import annotations
 
 import re
+import sys
 import zipfile
 from pathlib import Path
 
 from . import macho
-from .common import pool
+from .common import TooLong, pool, within
 from .iosread import App
 from .lifter import Lift
 from .pseudo import Body, ident, low, naming, swift_type
@@ -32,12 +33,13 @@ SWIFT = set("""Alamofire AlamofireImage Kingfisher SnapKit RxSwift RxCocoa RxCoc
  secp256k1 Apollo ApolloAPI Zip ZIPFoundation SSZipArchive PanModal FloatingPanel Parchment Tabman Pageboy FSCalendar JTAppleCalendar MBProgressHUD NVActivityIndicatorView SVProgressHUD AsyncDisplayKit PINRemoteImage PINCache
  YogaKit FlexLayout PinLayout Differentiator DifferenceKit DeviceKit Reachability Cosmos ActiveLabel AFNetworking Masonry FMDB SQLite GRDB SwiftSoup Parse Bolts Flurry Flutter React hermes Yoga lottie_ios Intercom ZendeskSDK
  Bugsnag Datadog BrazeKit BrazeUI Airbridge AirBridge OneSignalFramework NMapsMap NMapsGeometry Swift Foundation UIKit SwiftUI Combine""".split())
-SWIFT_HEAD = ("Firebase", "KakaoSDK", "FBSDK", "Facebook", "NIO", "FBAudience", "GoogleApp", "GoogleData", "OneSignal", "RIBs", "Datadog", "libswift", "nanopb")
+SWIFT_HEAD = ("Firebase", "KakaoSDK", "FBSDK", "Facebook", "NIO", "FBAudience", "GoogleApp", "GoogleData", "OneSignal", "RIBs", "Datadog", "libswift", "nanopb", "SciChart")
 # 컴파일러가 만든 함수: 읽을 것이 없다 (겉의 함수 · 종류 정보 · 기본값 · 키 경로 …)
 MADE = {"To", "TO", "TW", "TA", "fi", "TK", "Tk", "Wl", "WL", "fD", "TR", "Tm"}
 BAD = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 LOOSE = 60                                                     # 이보다 길게 이어지면 그 클래스에 딸린 함수로 보지 않는다
 BIG = 1 << 30
+SLOW = 30                                                      # 함수 하나에 이만큼(초) 걸리면 그만두고 넘어간다. 명령 3천 개짜리도 0.3초면 된다
 
 
 # ----------------------------------------------------------------------------- 함수 하나
@@ -110,19 +112,24 @@ def plain(app: App, f, lines: list) -> bool:
 
 
 def write(app: App, addrs: list) -> tuple:
-    """함수들 → ([(주소, 첫 줄, 줄들)], 다른 함수 안에 이미 적은 클로저들, 읽지 못한 수)"""
-    out, bad = [], 0
+    """함수들 → ([(주소, 첫 줄, 줄들)], 다른 함수 안에 이미 적은 클로저들, 읽지 못한 수, 그 가운데 너무 오래 걸린 함수들)"""
+    out, bad, slow = [], 0, []
+    sys.setrecursionlimit(20000)                               # 반복문이 수백 개 이어진 함수는 깊이 되짚어야 한다
     for a in addrs:
-        f = app.fn(a)
+        f, had = app.fn(a), len(app.used)
         try:
-            lines = Body(app, f, Lift(app, f.addr, f.end, f.cls, f.entry).run()).lines()
-        except Exception:                                      # 한 함수가 이상해도 나머지는 적는다
-            lines, bad = ["// 이 함수는 되짚지 못했다"], bad + 1
+            with within(SLOW):
+                lines = Body(app, f, Lift(app, f.addr, f.end, f.cls, f.entry).run()).lines()
+        except (Exception, TooLong) as e:                      # 한 함수가 이상해도 나머지는 적는다
+            long = isinstance(e, TooLong)
+            lines, bad, slow = ["// 이 함수는 되짚지 못했다" + (f" ({SLOW}초가 넘어 그만두었다)" if long else "")], bad + 1, slow + [f.name] * long
+            for k in list(app.used)[had:]:                     # 이 함수 안에 적으려던 클로저는 따로 적는다
+                del app.used[k]
         if not plain(app, f, lines) and (f.kind != "fn" or app.callee(a)[0] == "app"):
             out.append((a, head(app, f, lines), lines))
     used = set(app.used)
     app.used.clear()
-    return out, used, bad
+    return out, used, bad, slow
 
 
 _APP: dict = {}
@@ -297,7 +304,7 @@ def binaries(app_dir: Path, exe: str) -> tuple:
 
 
 def restore(app_dir: Path, dest: Path, exe: str, names: Path | None = None, workers: int = 4, log=print) -> dict:
-    info = {"binaries": [], "libraries": [], "locked": [], "functions": 0, "named": 0, "classes": 0, "files": 0, "library_files": 0, "failed": 0, "dsym": 0}
+    info = {"binaries": [], "libraries": [], "locked": [], "functions": 0, "named": 0, "classes": 0, "files": 0, "library_files": 0, "failed": 0, "slow": [], "dsym": 0}
     want, info["libraries"] = binaries(app_dir, exe)
     known, taken = dsyms(names), set()
     for path in want:
@@ -318,16 +325,23 @@ def restore(app_dir: Path, dest: Path, exe: str, names: Path | None = None, work
         files = places.rows()
         types(app, places, files)
         todo = [a for ps in files.values() for v in ps.values() for a in v]
-        got, used = {}, set()
+        got, used, done = {}, set(), 0
         n = len(todo)
+        step = max(10_000, n // 8)
         if n < 1500 or workers < 2:
             results = iter([write(app, todo)])
         else:
             results = spread(path, extra, [todo[i:i + 200] for i in range(0, n, 200)], workers)
-        for rows, u, bad in results:
+        for rows, u, bad, slow in results:
             got.update((r[0], r) for r in rows)
             used |= u
             info["failed"] += bad
+            info["slow"] += [f"{path.name} {x}" for x in slow]
+            for x in slow:
+                log(f"[app]     {x}: {SLOW}초가 넘어 이 함수는 그만두고 넘어갑니다")
+            done += 200
+            if done < n and done // step > (done - 200) // step:
+                log(f"[app]     {done:,}/{n:,} 함수")
         for a in used:                                         # 다른 함수 안에 이미 적은 클로저
             got.pop(a, None)
         for (lib, mod, name), ps in files.items():

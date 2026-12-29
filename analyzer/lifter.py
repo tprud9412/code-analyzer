@@ -912,7 +912,7 @@ class Lift:
         def put(r, v):
             if r == ZERO:
                 return
-            if isinstance(v, tuple) and v[0] == "op" and size(v) > BIG:
+            if isinstance(v, tuple) and size(v) > (BIG if v[0] in ("op", "pick") else 4 * BIG):          # 고른 값(csel)은 다음 비교와 고르기에 두 번 쓰인다: 이름 없이 이어지면 한 번에 두 배씩 불어난다
                 v = Let(b, len(b.stm), v)
                 b.stm.append(v)
             defs[r] = v

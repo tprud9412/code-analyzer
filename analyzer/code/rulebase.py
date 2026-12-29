@@ -1,9 +1,10 @@
 """구문 나무에서 조건을 읽는 규칙들(pay · wallet · llm · guards)이 함께 쓰는 바탕: 둘레의 함수 · 이르는 진입점 · 갈래가 거절인지 통과인지 · 후보 하나 적기."""
 from __future__ import annotations
 
+import contextlib
 from collections import deque
 
-from ..common import FAULTS, fault, is_test_file, spared, trial, unshipped
+from ..common import FAULTS, TooLong, fault, is_test_file, spared, trial, unshipped, within
 from .abuse import words_of
 from .anon import _BINARY, _CASE, _IF, _NOT
 from .conds import _ELIF, _in, Body, picks_of
@@ -33,6 +34,7 @@ def _names(s: str) -> set:
 
 
 # 시험할 때만 쓰는 폴더 (개인키 · 서명 확인을 일부러 비워 둔다)
+SLOW = 60                                                # 함수 하나에 규칙들을 돌리는 데 이만큼(초) 걸리면 돌리던 규칙을 그만둔다. 보통 0.01초가 안 된다
 _ASIDE = ("/__tests/", "/__test__/", "/testutil", "/testhelper", "/test-util", "/mock/", "/mocks/", "/stubs/", "/fakes/", "/.vitest/", "/integrationtest", "/eth_tester/", "/testing/", ".vectors.")
 
 
@@ -310,16 +312,20 @@ def sweep(L, profiles: dict, kinds: list) -> list:
     for s in sets:
         with spared(type(s).__name__):
             s.first()
-    for fid, fn in list(L.g.funcs.items()):
+    todo = list(L.g.funcs.items())
+    for i, (fid, fn) in enumerate(todo, 1):
+        if not i % max(20_000, len(todo) // 8):
+            print(f"[logic] 업무 규칙 {i:,}/{len(todo):,} 함수", flush=True)
         if sets[0].skip(fn):
             continue
         low = sets[0].text(fid)
         if len(low) <= 200_000:
-            for s in sets:
-                try:
-                    s.look(fid, fn, low)
-                except Exception as e:  # noqa: BLE001 — 함수 하나를 읽지 못해도 나머지 규칙은 이어서 본다
-                    fault(type(s).__name__, e, fn)
+            with contextlib.suppress(TooLong), within(SLOW):
+                for s in sets:
+                    try:
+                        s.look(fid, fn, low)
+                    except (Exception, TooLong) as e:  # noqa: BLE001 — 함수 하나를 읽지 못해도 나머지 규칙은 이어서 본다
+                        fault(type(s).__name__, e, fn)
     out = []
     for s in sets:
         with spared(type(s).__name__):

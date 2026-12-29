@@ -13,7 +13,7 @@ from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from typing import NamedTuple
 
-from ..common import to_utf8
+from ..common import read_raw, to_utf8
 from . import bangs, each
 from .abuse import words_of
 from .anon import _ASSIGN, _BINARY, _BLOCKS, _CALL, _CASE, _CLASS, _DEFINE, _IF, _LAMBDA, _LOOP, _MEMBER, _INDEX, _NAME, _NEW, _NOT, _QUIET, _RETURN, _STRING, _SWITCH, _THIN, _THROWS, _TRY, Run, text
@@ -128,6 +128,7 @@ class Body:
         self.cmps, self.puts, self.calls, self.rets, self.turns = [], [], [], [], []          # turns: 반복문 [(하나를 담는 이름들, 묶음 마디)]
         self.by = {}                                          # 마디 → 부르기
         self.notes, self._code = [], None                     # 주석들 · 주석을 지운 글
+        self._left, self._way, self._walked = {}, {}, {}      # 한 번 푼 답: 자동으로 만든 함수에는 문장이 수천 개라 물을 때마다 풀면 파일 하나에 1분이 넘는다
         self._read()
 
     def t(self, n) -> str:
@@ -268,6 +269,12 @@ class Body:
         """여기로 들어가면 반드시 떠나는가 → throw · return · stop · skip(다음 바퀴로) · 빈 글(이어서 간다)"""
         if n is None:
             return ""
+        got = self._left.get(n.id)
+        if got is None:
+            got = self._left[n.id] = self._leaves(n)
+        return got
+
+    def _leaves(self, n) -> str:
         t = n.type
         if t in _THROWS:
             return "throw"
@@ -389,36 +396,49 @@ class Body:
 
     def needs(self, n) -> list:
         """이 자리에 이르려면 맞아야 하는 조건들"""
-        out, child, at = [], n, n.parent
-        while at is not None and child.id != self.node.id:
-            t = at.type
-            if t in _IF or t in _ELIF:
-                cond, yes, no = self.split(at)
-                if cond is not None and not _in(child, cond):
-                    flip = "unless" in t
-                    if yes is not None and _in(child, yes):
-                        out += self._need(cond, not flip)
-                    elif child.start_byte > cond.start_byte:          # if err := f(); err != nil { … } 의 f() 는 조건보다 먼저 돈다
-                        out += self._need(cond, flip)
-                        for x in no:
-                            if _in(child, x):
-                                break
-                            if x.type in _ELIF:
-                                out += self._need(self.split(x)[0], False)
-            elif t in _BINARY:
-                a, op, b = self.two(at)
-                if a is not None and op in ("&&", "and", "||", "or") and _in(child, b):
-                    out += self._need(a, op in ("&&", "and"))
-            elif t in _CASE:
-                out += self._case(at)
-            elif t in _LOOP and "while" in t and (c := at.child_by_field_name("condition")) is not None and not _in(child, c):
-                out += self._need(c, True)
-            if t in _WRAP:
-                for s in at.named_children:
-                    if s.id == child.id or s.start_byte >= child.start_byte:
-                        break
-                    out += self.guard(s)
+        path, child, at = [], n, n.parent
+        while child.id not in self._way and at is not None and child.id != self.node.id:
+            path.append((child, at))
             child, at = at, at.parent
+        got = self._way.get(child.id, ())
+        for child, at in reversed(path):
+            own = self._step(child, at)
+            got = self._way[child.id] = (*own, *got) if own else got
+        return list(got)
+
+    def _step(self, child, at) -> list:
+        """at 바로 아래의 child 에 이르려면 at 에서 맞아야 하는 조건들"""
+        out, t = [], at.type
+        if t in _IF or t in _ELIF:
+            cond, yes, no = self.split(at)
+            if cond is not None and not _in(child, cond):
+                flip = "unless" in t
+                if yes is not None and _in(child, yes):
+                    out += self._need(cond, not flip)
+                elif child.start_byte > cond.start_byte:              # if err := f(); err != nil { … } 의 f() 는 조건보다 먼저 돈다
+                    out += self._need(cond, flip)
+                    for x in no:
+                        if _in(child, x):
+                            break
+                        if x.type in _ELIF:
+                            out += self._need(self.split(x)[0], False)
+        elif t in _BINARY:
+            a, op, b = self.two(at)
+            if a is not None and op in ("&&", "and", "||", "or") and _in(child, b):
+                out += self._need(a, op in ("&&", "and"))
+        elif t in _CASE:
+            out += self._case(at)
+        elif t in _LOOP and "while" in t and (c := at.child_by_field_name("condition")) is not None and not _in(child, c):
+            out += self._need(c, True)
+        if t in _WRAP:                                       # 앞에 적은 문장들을 지나왔다. 본 데까지 적어 두고 이어서 본다
+            had = self._walked.setdefault(at.id, [None, 0, []])
+            if had[0] is None:
+                had[0] = at.named_children
+            while had[1] < len(had[0]) and (s := had[0][had[1]]).start_byte < child.start_byte:
+                if needs := self.guard(s):
+                    had[2].append((s.start_byte, needs))
+                had[1] += 1
+            out += [x for a, needs in had[2] if a < child.start_byte for x in needs]
         return out
 
     def _case(self, at) -> list:
@@ -494,7 +514,7 @@ class Reader:
         from .extract import JSP_EXT, _parser, jsp_to_java
         got = None
         try:
-            src = to_utf8((self.g.root / fn["repo"] / fn["file"]).read_bytes())
+            src = to_utf8(read_raw(self.g.root / fn["repo"] / fn["file"]))
             ext = "." + fn["file"].rsplit(".", 1)[-1].lower()
             if ext in JSP_EXT:
                 src = jsp_to_java(src)

@@ -1,10 +1,14 @@
 """공통 유틸: 파일 순회, 안전한 읽기, YAML 로딩."""
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import functools
 import os
 import re
 import sys
+import threading
+import time
 import traceback
 import unicodedata
 from pathlib import Path
@@ -179,6 +183,53 @@ class spared:
         return True
 
 
+class TooLong(BaseException):
+    """정한 시간을 넘겼다. 중간의 `except Exception` 에 잡히지 않게 BaseException"""
+
+    def __str__(self) -> str:
+        return "너무 오래 걸려 그만둠"
+
+
+_due: dict = {}                                          # 스레드 → [끝낼 때, 알렸는가]. 때는 이 프로세스가 일한 시간이다: 컴퓨터가 잠들었거나 다른 일로 바쁜 것은 세지 않는다
+_due_lock = threading.Lock()
+
+
+def _ring() -> None:
+    while True:
+        time.sleep(0.5)
+        with _due_lock:
+            now = time.process_time()
+            for me, d in _due.items():
+                if d[0] < now:
+                    d[:] = now + 10, True                    # 그래도 끝나지 않으면 또 알린다
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(me), ctypes.py_object(TooLong))
+
+
+class within:
+    """이 안의 일이 정한 초를 넘기면 그 자리에서 TooLong 을 일으킨다: 끝나지 않는 반복이 하나 있어도 나머지는 이어서 한다.
+    signal 의 시계는 윈도우에 없고 대시보드처럼 다른 스레드에서 도는 일에는 쓸 수 없다. 겹쳐 쓰지 않는다. try 안에 둔다"""
+    __slots__ = ("sec",)
+    clock = None
+
+    def __init__(self, sec: float):
+        self.sec = sec
+
+    def __enter__(self) -> "within":
+        with _due_lock:
+            _due[threading.get_ident()] = [time.process_time() + self.sec, False]
+            if within.clock is None or not within.clock.is_alive():
+                within.clock = threading.Thread(target=_ring, name="within", daemon=True)
+                within.clock.start()
+        return self
+
+    def __exit__(self, *_e) -> bool:
+        me = threading.get_ident()
+        with _due_lock:
+            if _due.pop(me, (0, True))[1]:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(me), None)          # 막 끝났는데 뒤늦게 온 알림은 버린다
+        return False
+
+
 def guarded(default):
     """판정을 돕는 함수가 예상 못 한 코드를 만나 실패해도 분석 전체가 멈추지 않게 한다: 답은 default(모름)로 두고 FAULTS 에 적어 끝에 알린다"""
     def wrap(f):
@@ -264,9 +315,36 @@ def to_utf8(raw: bytes) -> bytes:
     return raw if t is None else t.encode("utf-8")
 
 
+_held: dict | None = None                                # 분석하는 동안 읽은 파일: 경로 → 바이트
+_HOLD = 300_000_000
+
+
+@contextlib.contextmanager
+def holding():
+    """분석 한 번 동안 읽은 소스를 들고 있는다. 단계마다 같은 파일을 다시 여는데, 앱처럼 파일이 수만 개면 여는 데만 몇 분이 들었다"""
+    global _held
+    had = _held
+    _held = {} if had is None else had
+    try:
+        yield
+    finally:
+        _held = had
+
+
+def read_raw(path) -> bytes:
+    """소스 파일의 바이트. 분석하는 동안에는 한 번만 연다"""
+    held, k = _held, str(path)
+    raw = held.get(k) if held is not None else None
+    if raw is None:
+        raw = Path(path).read_bytes()
+        if held is not None and len(raw) < 3_000_000 and held.get("", 0) + len(raw) < _HOLD:          # 넘치면 더 담지 않는다: 차례로 훑을 때는 밀어내면 하나도 맞지 않는다
+            held[k], held[""] = raw, held.get("", 0) + len(raw)
+    return raw
+
+
 def read_source(path) -> str:
     """소스 파일의 글. 줄바꿈은 \n 으로 맞춘다"""
-    return decode(Path(path).read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
+    return decode(read_raw(path)).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def find_lines(path, low: str) -> list[tuple[int, str]]:

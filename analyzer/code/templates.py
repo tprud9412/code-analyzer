@@ -6,11 +6,13 @@
 """
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
 from ..common import in_dirs, is_test_file, read_source, trial
 from .benign import dev_only_path, label_not_secret, wordy_key
+from .words import fold, may
 
 SFC_EXT = {".vue", ".svelte"}
 _SCRIPT_RE = re.compile(rb"(<script\b[^>]*>)(.*?)(</script\s*>)", re.S | re.I)
@@ -820,6 +822,16 @@ def _struts_actions(repo: str, rel: str, path: Path, text: str) -> list[dict]:
     return out
 
 
+def _live(rules, low: str) -> list:
+    """이 파일에서 맞을 수 있는 규칙만"""
+    return [r for r in rules if may(r[3], low)]
+
+
+@functools.lru_cache(maxsize=None)
+def _src_rules(ext: str) -> list:
+    return [r for r in SRC_RULES if ext in r[0]]
+
+
 def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> list[dict]:
     """ext: 확장자를 대신할 값 (#! 로 판별한 확장자 없는 셸 스크립트 → ".sh")"""
     ext = ext or template_ext(path)
@@ -836,7 +848,8 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
         out += _dep_scan(repo, rel, text)
     if ext == ".xml" and "<action" in text and "struts" in text:
         out += _struts_actions(repo, rel, path, text)
-    for exts, cat, rid, rx, desc in _MULTI:
+    low = fold(text)
+    for exts, cat, rid, rx, desc in _live(_MULTI, low):
         if ext in exts:
             for m in rx.finditer(text):
                 at = m.start("at") if "at" in rx.groupindex else m.start()
@@ -848,12 +861,11 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
     if ext in SRC_SCAN_EXT and _for_test(rel):
         return out                      # 테스트/목업 코드의 계정·비밀값은 실제 설정이 아님
     if ext in SRC_SCAN_EXT:
-        for no, line in enumerate(text.splitlines(), 1):
+        rules = _live(_src_rules(ext), low)
+        for no, line in enumerate(text.splitlines() if rules else (), 1):
             if len(line) > 4000 or SKIP_LINE.match(line):
                 continue
-            for exts, cat, rid, rx, desc in SRC_RULES:
-                if ext not in exts:
-                    continue
+            for _exts, cat, rid, rx, desc in rules:
                 m = rx.search(line)
                 if m and (rid in _SECRET_LITERAL_RULES or rid == "sg-secret-60"):
                     m = next((x for x in rx.finditer(line) if not _benign_src_secret(line, x, rel, rid)), None)
@@ -869,19 +881,22 @@ def scan_template(repo: str, rel: str, path: Path, text: str, ext: str = "") -> 
         return out
     is_php = ext in (".php", ".phtml")
     i18n = ext == ".properties" and _i18n_bundle(rel)
-    for no, line in enumerate(text.splitlines(), 1):
+    e2, rules = ".ts" if ext == ".component.ts" else ext, []
+    for rule in _live(TEMPLATE_RULES, low):
+        exts, rid = rule[0], rule[2]
+        if i18n and rid in ("properties-password", "hardcoded-secret"):
+            continue                    # 번역 묶음의 화면 문구(`Password=Adgangskode`)는 설정값이 아니다
+        if ext == ".component.ts" and rid != "angular-innerhtml":
+            continue
+        if exts is not None and e2 not in exts and not (e2 in (".jsp", ".jspx", ".jspf", ".tag") and ".java" in exts):
+            continue
+        if exts is None and (is_php or ext in CONFIG_EXT):
+            continue
+        rules.append(rule)
+    for no, line in enumerate(text.splitlines() if rules else (), 1):
         if len(line) > 4000 or SKIP_LINE.match(line):
             continue
-        for exts, cat, rid, rx, desc in TEMPLATE_RULES:
-            e2 = ".ts" if ext == ".component.ts" else ext
-            if i18n and rid in ("properties-password", "hardcoded-secret"):
-                continue                # 번역 묶음의 화면 문구(`Password=Adgangskode`)는 설정값이 아니다
-            if ext == ".component.ts" and rid != "angular-innerhtml":
-                continue
-            if exts is not None and e2 not in exts and not (e2 in (".jsp", ".jspx", ".jspf", ".tag") and ".java" in exts):
-                continue
-            if exts is None and (is_php or ext in CONFIG_EXT):
-                continue
+        for _exts, cat, rid, rx, desc in rules:
             if rx.search(line):
                 if rid in ("jinja-safe", "inline-dom-sink", "blade-raw", "yml-secret", "hardcoded-secret") and \
                         (_benign_template_hit(rid, line) or rid == "yml-secret" and dev_only_path(rel)):

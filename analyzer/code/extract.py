@@ -23,7 +23,7 @@ import tree_sitter_python
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
-from ..common import to_utf8
+from ..common import TooLong, to_utf8, within
 from . import bangs, charset, checks, counts, each, fnvars, reach, turned, typed, unroll
 from .made import BORN
 from .pathrules import listed, outside, texts_of
@@ -209,6 +209,7 @@ _RECV_SINK_NAMES = {"exists", "is_file", "is_dir", "stat", "glob", "rglob", "mkd
                     "html_safe", "constantize", "safe_constantize"}          # Ruby: params[:x].html_safe / .constantize
 
 TEXT_LIMIT = 300
+SLOW = 120                                               # 파일 하나를 읽는 데 이만큼(초) 걸리면 그만두고 사각지대에 적는다. 보통 0.01초, 1MB 짜리도 몇 초다
 # 인자가 없어도 상수(또는 외부 입력과 무관)를 돌려주는 흔한 호출
 _CONST_CALLS = {"currentTimeMillis", "nanoTime", "now", "randomUUID", "uuid4", "uuid1", "time", "today", "Date", "getTime",
                 "toString", "length", "size", "count", "len", "str", "int", "dict", "list", "set", "tuple", "object",
@@ -1607,7 +1608,7 @@ class FileExtractor:
         fn = self._fn_stack[-1]
         if past and kind == "path":
             return
-        for nm in names:
+        for nm in sorted(names):
             fn.setdefault("guards", []).append({"var": nm, "line": node.start_point[0] + 1, "kind": kind, "text": ct[:120], **past})
 
     def _in_dead(self, node) -> bool:
@@ -3779,12 +3780,15 @@ def extract_file(repo: str, root: Path, path: Path, skipped: dict | None = None)
         ex = FileExtractor(repo, rel, lang, src)
         ex.plain = plain
         try:
-            got = ex.run()
+            with within(SLOW):
+                got = ex.run()
             if plain or (why := next(iter(ex.__dict__.get("_check_faults") or ()), "")):
                 skip(f"일부만 읽음({why})")
             return got
         except RecursionError:
             return skip("파싱 실패(중첩 과다)")
+        except TooLong as e:
+            why = why or str(e)
         except Exception as e:  # noqa: BLE001 - 파일 하나 실패가 레포 전체를 막지 않게
             at = traceback.extract_tb(e.__traceback__)[-1]
             why = why or f"{type(e).__name__} {Path(at.filename).name}:{at.lineno}"

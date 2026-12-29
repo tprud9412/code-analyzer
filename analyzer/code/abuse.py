@@ -107,6 +107,9 @@ def code_only(lines, strings: bool = True, lower: bool = True) -> str:
             s = s.split("*/", 1)[1]
         if s.startswith(IMPORT_HEADS) and "(" not in s:
             continue
+        if '"' not in s and "'" not in s and "`" not in s and "//" not in s and "#" not in s:          # 글자마다 볼 것이 없는 줄이 거의 모두다
+            out.append(s)
+            continue
         buf, q, i = [], "", 0
         while i < len(s):
             ch = s[i]

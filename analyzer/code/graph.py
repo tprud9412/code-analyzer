@@ -11,6 +11,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import sys
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -243,7 +244,82 @@ UNSUPPORTED_SRC = {".kt", ".kts", ".groovy", ".gradle", ".scala", ".go", ".cs", 
                    ".asp", ".aspx", ".cfm", ".erl", ".ex", ".exs", ".clj", ".fs", ".r"}
 
 
-def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
+_FACTS = ("functions", "calls", "classes", "routes", "mounts")
+_PART = 1_500_000            # 한 번에 읽을 만큼 (바이트)
+_SPLIT = 300                 # 소스 파일이 이보다 많은 저장소는 여럿이 나눠 읽는다
+
+
+def _read_files(rel: str, repo_dir_p: Path, files) -> dict:
+    """소스와 템플릿 파일들을 차례대로 읽은 것"""
+    from .shscan import is_shell_shebang
+    from .templates import SFC_EXT, is_template, scan_template
+    got = {k: [] for k in (*_FACTS, "templates")}
+    got.update(skipped={}, unsupported={}, parsed=0)
+    for f in files:
+        ext = f.suffix.lower()
+        if is_template(f):
+            try:
+                txt = read_source(f) if f.stat().st_size < 3_000_000 else ""
+            except OSError:
+                txt = ""
+            got["templates"].extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt))
+        elif not ext:
+            # 확장자 없는 #! 셸 스크립트 → 셸 규칙
+            try:
+                with open(f, "rb") as _fh:
+                    head = _fh.read(160)
+            except OSError:
+                head = b""
+            if head[:2] == b"#!" and is_shell_shebang(head.decode("utf-8", errors="replace")):
+                try:
+                    txt = read_source(f) if f.stat().st_size < 3_000_000 else ""
+                except OSError:
+                    txt = ""
+                got["templates"].extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt, ext=".sh"))
+        if lang_of(f) is None and ext not in SFC_EXT:
+            if ext in UNSUPPORTED_SRC:
+                got["unsupported"][ext] = got["unsupported"].get(ext, 0) + 1
+            continue
+        r = extract_file(rel, repo_dir_p, f, got["skipped"])
+        if r:
+            got["parsed"] += 1
+            for k in _FACTS:
+                got[k].extend(r[k])
+    return got
+
+
+def _parts(repo_dir: Path, files: list) -> list:
+    """나눠 읽을 묶음들 [파일 이름 …]. 순서는 그대로 두고 크기를 비슷하게 자른다. 나눌 만큼 크지 않으면 빈 목록"""
+    from .templates import SFC_EXT, is_template
+    if sum(lang_of(f) is not None or f.suffix.lower() in SFC_EXT for f in files) <= _SPLIT:
+        return []
+    out, size = [[]], 0
+    for f in files:
+        if size > _PART:
+            out.append([])
+            size = 0
+        out[-1].append(f.relative_to(repo_dir).as_posix())
+        size += 2000 + (f.stat().st_size if lang_of(f) is not None or is_template(f) else 0)
+    return out if len(out) > 1 else []
+
+
+def extract_part(repo_dir: str, root: str, files: list, to: str) -> dict:
+    """큰 저장소의 파일 한 묶음을 읽어 to 에 적는다 → 그 파일에서 함수 · 부르기 …가 적힌 자리와 나머지"""
+    sys.setrecursionlimit(20000)
+    got = _read_files(Path(repo_dir).relative_to(Path(root)).as_posix(), Path(repo_dir), [Path(repo_dir) / f for f in files])
+    at = {}
+    Path(to).parent.mkdir(parents=True, exist_ok=True)
+    with open(to, "wb") as fh:
+        for k in _FACTS:
+            a = fh.tell()
+            for x in got.pop(k):
+                fh.write(_dumps([k, x]) + b"\n")
+            at[k] = (a, fh.tell())
+    return {**got, "path": to, "at": at}
+
+
+def extract_repo(repo_dir: str, root: str, cache_dir: str, split: bool = False, parts: list | None = None) -> str | list:
+    """저장소 하나를 읽어 캐시에 적고 그 자리를 돌려준다. split: 파일이 많으면 읽지 않고 나눠 읽을 묶음들을 돌려준다 → extract_part 로 읽은 것을 parts 로 받아 마무리한다"""
     sys.setrecursionlimit(20000)
     repo_dir_p, root_p = Path(repo_dir), Path(root)
     rel = repo_dir_p.relative_to(root_p).as_posix()
@@ -259,46 +335,24 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
         except (ValueError, KeyError):
             pass
     from . import binscan
-    from .shscan import is_shell_shebang
-    from .templates import SFC_EXT, is_template, scan_template
-    facts = {"functions": [], "calls": [], "classes": [], "routes": [], "mounts": []}
+    if parts is None:
+        files = list(walk_files(repo_dir_p))
+        if split and (todo := _parts(repo_dir_p, files)):
+            return todo
+        parts = [_read_files(rel, repo_dir_p, files)]
+    facts = {k: parts[0].get(k, []) for k in _FACTS}         # 나눠 읽었으면 비어 있다: 적어 둔 파일에서 그대로 옮긴다
     skipped: dict[str, list[str]] = {}
     unsupported: dict[str, int] = {}
     templates: list[dict] = []
-    parsed = 0
-    for f in walk_files(repo_dir_p):
-        ext = f.suffix.lower()
-        if is_template(f):
-            try:
-                txt = read_source(f) if f.stat().st_size < 3_000_000 else ""
-            except OSError:
-                txt = ""
-            templates.extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt))
-        elif not ext:
-            # 확장자 없는 #! 셸 스크립트 → 셸 규칙
-            try:
-                with open(f, "rb") as _fh:
-                    head = _fh.read(160)
-            except OSError:
-                head = b""
-            if head[:2] == b"#!" and is_shell_shebang(head.decode("utf-8", errors="replace")):
-                try:
-                    txt = read_source(f) if f.stat().st_size < 3_000_000 else ""
-                except OSError:
-                    txt = ""
-                templates.extend(scan_template(rel, f.relative_to(repo_dir_p).as_posix(), f, txt, ext=".sh"))
-        if lang_of(f) is None and ext not in SFC_EXT:
-            if ext in UNSUPPORTED_SRC:
-                unsupported[ext] = unsupported.get(ext, 0) + 1
-            continue
-        r = extract_file(rel, repo_dir_p, f, skipped)
-        if r:
-            parsed += 1
-            for k in facts:
-                facts[k].extend(r[k])
+    for p in parts:
+        templates += p["templates"]
+        for k, v in p["skipped"].items():
+            skipped.setdefault(k, []).extend(v)
+        for k, n in p["unsupported"].items():
+            unsupported[k] = unsupported.get(k, 0) + n
     facts["blind"] = {"skipped": {k: v[:200] for k, v in skipped.items()},
                       "skipped_count": {k: len(v) for k, v in skipped.items()},
-                      "unsupported": unsupported, "parsed_files": parsed}
+                      "unsupported": unsupported, "parsed_files": sum(p["parsed"] for p in parts)}
     # 바이너리(ELF/PE/Mach-O): 빌드 산출물 폴더(bin/, build/ …)까지 보고, 바이너리마다 요약 한 건 (레포당 상한)
     bins, bins_over = binscan.scan_repo(rel, repo_dir_p)
     if bins:
@@ -342,7 +396,7 @@ def extract_repo(repo_dir: str, root: str, cache_dir: str) -> str:
             print(f"[analyze]   {rel}: {key} 읽기 실패 (코드 분석은 계속): {e}")
     facts["configs"]["values"] = values
     cache.parent.mkdir(parents=True, exist_ok=True)
-    _write_jsonl(cache, facts)
+    _write_jsonl(cache, facts, [p for p in parts if "path" in p])
     # 캐시 유효성 확인용 메타만 따로 (수백 MB 캐시 전체를 읽지 않고 판단)
     cache.with_suffix(".meta").write_text(json.dumps(facts.get("meta") or {}, ensure_ascii=False), encoding="utf-8")
     return str(cache)
@@ -352,15 +406,36 @@ def extract_all(root: Path, repos: list[Path], cache_dir: Path, workers: int) ->
     print(f"[analyze] {len(repos)}개 레포 추출 (캐시: {cache_dir})")
     out = []
     with common_pool(workers) as pool:
-        futs = [pool.submit(extract_repo, str(r), str(root), str(cache_dir)) for r in repos]
+        futs = [pool.submit(extract_repo, str(r), str(root), str(cache_dir), workers > 1) for r in repos]
         for i, fut in enumerate(futs, 1):
             try:
-                out.append(Path(fut.result()))
+                got = fut.result()
+                if isinstance(got, list):
+                    got = _extract_big(pool, repos[i - 1], root, cache_dir, got)
+                out.append(Path(got))
             except Exception as e:  # noqa: BLE001 - 레포 하나 실패가 전체를 막지 않게
                 print(f"[analyze]   실패 {repos[i - 1]}: {e}")
             if i % 10 == 0 or i == len(futs):
                 print(f"[analyze]   {i}/{len(futs)}")
     return out
+
+
+def _extract_big(pool, repo: Path, root: Path, cache_dir: Path, todo: list) -> str:
+    """파일이 많은 저장소 하나를 여럿이 나눠 읽는다. 결과는 하나가 차례로 읽은 것과 같다"""
+    n, tmp = sum(map(len, todo)), Path(cache_dir) / f"{Path(repo).name}.parts"
+    print(f"[analyze]   {Path(repo).name}: 파일 {n:,}개를 나눠 읽습니다")
+    try:
+        futs = [pool.submit(extract_part, str(repo), str(root), files, str(tmp / str(i))) for i, files in enumerate(todo)]
+        done, said, parts = 0, 0, []
+        for files, fut in zip(todo, futs):
+            parts.append(fut.result())
+            done += len(files)
+            if done * 4 // n > said:
+                said = done * 4 // n
+                print(f"[analyze]   {Path(repo).name}: {done:,}/{n:,}")
+        return pool.submit(extract_repo, str(repo), str(root), str(cache_dir), False, parts).result()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # ======================================================================= 그래프
@@ -455,9 +530,9 @@ def _dumps(o) -> bytes:
     return json.dumps(o).encode("ascii")
 
 
-def _write_jsonl(path: Path, facts: dict) -> None:
+def _write_jsonl(path: Path, facts: dict, parts: list = ()) -> None:
     """캐시를 한 줄 = 레코드 하나로 저장 (읽을 때 파일 전체를 한 번에 파싱하지 않도록 — 큰 레포의 순간 메모리 최고치 방지)
-    줄 형식: ["key", 값]  — 목록 항목은 한 줄에 하나씩 ["functions", {...}], 그 밖의 값은 ["=key", 값] 한 줄"""
+    줄 형식: ["key", 값]  — 목록 항목은 한 줄에 하나씩 ["functions", {...}], 그 밖의 값은 ["=key", 값] 한 줄. parts: 나눠 읽은 것(extract_part)이 같은 꼴로 적어 둔 파일들"""
     tmp = path.with_suffix(".tmp")
     dumps = _dumps
     with open(tmp, "wb") as fh:
@@ -469,6 +544,13 @@ def _write_jsonl(path: Path, facts: dict) -> None:
                 fh.write(dumps(["=" + k, []]) + b"\n")          # 빈 목록도 키가 있음을 표시
                 for x in v:
                     fh.write(dumps([k, x]) + b"\n")
+                for p in parts if k in _FACTS else ():
+                    a, z = p["at"][k]
+                    with open(p["path"], "rb") as own:
+                        own.seek(a)
+                        while a < z and (b := own.read(min(1 << 20, z - a))):
+                            a += len(b)
+                            fh.write(b)
             else:
                 fh.write(dumps(["=" + k, v]) + b"\n")
     os.replace(tmp, path)
@@ -3703,6 +3785,19 @@ class Graph:
         return None
     _LT_SAFE_OBJ = re.compile(r"Object\.create\(\s*null\s*\)|new\s+Map\b")
 
+    @classmethod
+    def _calls_in(cls, ln: str, nm: str) -> list:
+        """이 줄에서 nm( … ) 을 부르는 곳마다 그 인자들"""
+        out, k = [], ln.find(nm)
+        while k >= 0:
+            j = k + len(nm)
+            while j < len(ln) and ln[j] == " ":
+                j += 1
+            if (k == 0 or not (ln[k - 1].isalnum() or ln[k - 1] in "_$")) and j < len(ln) and ln[j] == "(":
+                out.append(cls._call_args(ln, j) or [])
+            k = ln.find(nm, k + 1)
+        return out
+
     @staticmethod
     def _call_args(text: str, start: int) -> list | None:
         """text[start] == '(' 인 호출의 최상위 인자 목록 (괄호 짝 맞춰 선형 스캔, 문자열 안 괄호는 무시)"""
@@ -4480,10 +4575,13 @@ class Graph:
             if not writers:
                 continue
             ftext = None
+            named, sites = {}, {}                            # 압축한 파일은 함수 수백 개가 같은 긴 줄에 들어 있다: 글 → 그 글에 나오는 이름들 · (줄, 이름) → 부르는 곳마다의 인자들
             for fid in fids:
                 fn = self.funcs[fid]
                 body = self._fn_src(fn)
-                if not any(nm in body for nm in writers):
+                if body not in named:
+                    named[body] = [nm for nm in writers if nm in body]
+                if not named[body]:
                     continue
                 lines = body.split("\n")
                 tainted = set(fn.get("params") or [])
@@ -4513,26 +4611,20 @@ class Graph:
                         lk_var[lhs] = lm
                 hit = None
                 for li, ln in enumerate(lines):
-                    for nm, (wfid, pos) in writers.items():
+                    for nm in named[body]:
+                        wfid, pos = writers[nm]
                         if wfid == fid and li == 0:
                             continue                       # 선언 줄 (function f(...)) 은 호출이 아님
-                        k = ln.find(nm)
-                        while k >= 0 and not hit:
-                            pre_ok = k == 0 or not (ln[k - 1].isalnum() or ln[k - 1] in "_$")
-                            j = k + len(nm)
-                            while j < len(ln) and ln[j] == " ":
-                                j += 1
-                            if pre_ok and j < len(ln) and ln[j] == "(":
-                                args = self._call_args(ln, j) or []
-                                for i, a in enumerate(args):
-                                    if i not in pos:
-                                        continue
-                                    lm = self._lt_lookup(a)
-                                    src = lm if lm and lm[1] in tainted else lk_var.get(a)
-                                    if src and src[0] != "arguments" and src[0].split(".")[-1] not in safe_obj and src[0] not in safe_obj:
-                                        hit = (li, nm, wfid, i, src)
-                                        break
-                            k = ln.find(nm, k + 1)
+                        if (ln, nm) not in sites:
+                            sites[ln, nm] = [[(i, a, self._lt_lookup(a)) for i, a in enumerate(args) if i in pos] for args in self._calls_in(ln, nm)]
+                        for args in sites[ln, nm]:
+                            if hit:
+                                break
+                            for i, a, lm in args:
+                                src = lm if lm and lm[1] in tainted else lk_var.get(a)
+                                if src and src[0] != "arguments" and src[0].split(".")[-1] not in safe_obj and src[0] not in safe_obj:
+                                    hit = (li, nm, wfid, i, src)
+                                    break
                     if hit:
                         break
                 if not hit:

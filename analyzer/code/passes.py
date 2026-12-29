@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from ..common import is_test_code, to_utf8
+from ..common import is_test_code, read_raw, to_utf8
 from . import bangs
 from . import sinks as S
 from .abuse import words_of
@@ -699,7 +699,7 @@ class Passes:
         if k not in self.trees:
             from .extract import _parser
             try:
-                src = bangs.fixed(to_utf8((self.g.root / repo / file).read_bytes()), lang)
+                src = bangs.fixed(to_utf8(read_raw(self.g.root / repo / file)), lang)
                 self.trees[k] = (_parser(lang).parse(src), src)
             except (OSError, KeyError, ValueError):
                 self.trees[k] = None

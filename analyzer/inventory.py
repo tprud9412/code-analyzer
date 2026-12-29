@@ -6,6 +6,7 @@ import re
 import json
 import subprocess
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .common import load_yaml_docs, pool, read_text, walk_files
@@ -147,6 +148,12 @@ def _content_type(f: Path, low: str, rel: str) -> str:
     return CONTENT_EXT.get(f.suffix.lower(), "")
 
 
+def _starts(f: Path) -> bool:
+    """서버를 여는 자바 · 코틀린 파일인가"""
+    text = read_text(f) or ""
+    return "@SpringBootApplication" in text or "@WebServlet" in text or "extends HttpServlet" in text
+
+
 def scan_repo(repo: Path, root: Path, commit: bool = True) -> dict:
     langs: Counter = Counter()
     build_tools: set[str] = set()
@@ -156,6 +163,7 @@ def scan_repo(repo: Path, root: Path, commit: bool = True) -> dict:
     config_files: list[str] = []
     contents: Counter = Counter()
     has_main = kit = False
+    srcs: list[Path] = []
     sol: list[list] = []                 # 스마트 컨트랙트 [경로, 크기, 고친 시각]: 구문 분석기가 읽지 않는 파일이라 바뀌었는지를 여기 적어 둔다
     helm_chart = (repo / "Chart.yaml").exists() or any(repo.glob("*/Chart.yaml")) or any(repo.glob("charts/*/Chart.yaml"))
 
@@ -212,12 +220,16 @@ def scan_repo(repo: Path, root: Path, commit: bool = True) -> dict:
         if low == "web.xml" or low == "routes.php" or rel in ("public/index.php", "index.php", "web/index.php", "artisan",
                                                               "manage.py", "wsgi.py", "asgi.py", "run.py", "application.py"):
             has_main = True
-        if f.suffix in (".java", ".kt") and not has_main:
-            text = read_text(f) or ""
-            if "@SpringBootApplication" in text or "@WebServlet" in text or "extends HttpServlet" in text:
-                has_main = True
+        if f.suffix in (".java", ".kt"):
+            srcs.append(f)
         elif name in ("main.go", "main.py", "app.py", "server.js", "server.ts", "main.ts", "index.js", "app.ts", "server.mjs") and                 "frontend" not in rel and "client" not in rel.split("/")[0:1]:
             has_main = True
+
+    with ThreadPoolExecutor(16) as ex:       # 앱은 이런 파일이 없어 수만 개를 다 연다: 하나씩 열면 백신 검사를 기다리느라 1분이 넘게 걸린다
+        for i in range(0, len(srcs), 256):
+            if has_main:
+                break
+            has_main = any(ex.map(_starts, srcs[i:i + 256]))
 
     if k8s_kinds:
         deploy.add("k8s")

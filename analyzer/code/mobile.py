@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from .abuse import words_of
 from .conds import Body
-from .origins import Origins, calls_of, dollars, inside, pairs_of
+from .origins import _LITS, _NONE, Origins, calls_of, dollars, inside, pairs_of
 from .rulebase import Base, _short
 
 _PARTS = frozenset(("Activity", "AppCompatActivity", "FragmentActivity", "ComponentActivity", "Fragment", "DialogFragment", "BottomSheetDialogFragment", "Application", "MultiDexApplication", "BroadcastReceiver", "Service",
@@ -480,6 +480,8 @@ class Mobile(Base):
         if b is None:
             return
         for kids, _node, line in pairs_of(b):
+            if any(self._idle(b, k) for k in kids):
+                continue
             a, z = self.origins.of(b, kids[0]), self.origins.of(b, kids[1])
             for x, y in ((a, z), (z, a)):
                 if Origins.fixed(x) and set(y) == {"user"} and self._secretlike(x, [b.t(k) for k in kids] + [y["user"][0][0]]):
@@ -498,6 +500,11 @@ class Mobile(Base):
                           [("sink", "비교하는 자리", None, line, self._line(fid, line)), ("source", "저장해 둔 비밀번호를 꺼내는 자리", said[1], said[2], said[0])],
                           ["잠금이 풀린 뒤 열리는 것이 서버 확인을 다시 거치는가?", "저장할 때 해시나 열쇠 보관소의 열쇠로 바꿔 두는가?"], "저장 파일에서 비밀번호를 읽을 수 있는지, 비교 함수의 결과를 바꿨을 때 잠금이 풀리는지 본다.")
                 return
+
+    @staticmethod
+    def _idle(b: Body, k) -> bool:
+        """null · true · 0 · "Y" 와 견주는 자리: 맞혀야 하는 값일 수 없으니 반대쪽이 어디서 왔는지 따라가지 않는다"""
+        return k.type in _NONE or k.type in _LITS and len(s := b.t(k).strip().strip("\"'")) < 4 and "$" not in s and "\\(" not in s
 
     @staticmethod
     def _secretlike(x: dict, names: list) -> bool:

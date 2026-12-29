@@ -10,6 +10,7 @@ jadx 는 외부 도구다: 환경변수 JADX, PATH, ~/.code-analyzer/tools, 이 
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -20,6 +21,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -521,8 +524,32 @@ def lean_java(jadx: str, heap_mb: int, env: dict) -> list[str]:
         return []
     java = env.get("JAVA_HOME") and shutil.which("java", path=str(Path(env["JAVA_HOME"]) / "bin")) or "java"
     # 사용자가 JAVA_OPTS 를 정했으면 그것만 따른다. 새로 만든 것을 두는 자리(-Xmn)를 작게 잡아야 오래 남는 앱의 뼈대가 들어갈 자리가 넓다
-    memory = shlex.split(env["JAVA_OPTS"]) if env.get("JAVA_OPTS") else ["-XX:+UseParallelGC", "-XX:ParallelGCThreads=3", f"-Xmx{heap_mb}m", f"-Xmn{heap_mb // 8}m"]
-    return [java, "-XX:+IgnoreUnrecognizedVMOptions", "-Djdk.util.zip.disableZip64ExtraFieldValidation=true", *memory, "-cp", os.pathsep.join((str(lib / "*"), str(LEAN))), "JadxLean"]
+    memory = shlex.split(env["JAVA_OPTS"]) if env.get("JAVA_OPTS") else ["-XX:+UseParallelGC", f"-Xmx{heap_mb}m", f"-Xmn{heap_mb // 8}m"]
+    # -Xss: 식이 깊은 메서드는 스택 1MB 를 넘겨 풀리지 않는다
+    return [java, "-XX:+IgnoreUnrecognizedVMOptions", "-Djdk.util.zip.disableZip64ExtraFieldValidation=true", "-Xss4m", *memory, "-cp", os.pathsep.join((str(lib / "*"), str(LEAN))), "JadxLean"]
+
+
+@contextlib.contextmanager
+def telling(at: Path, log, every: float = 30):
+    """푸는 동안 어디까지 했는지 알린다 (JadxLean 이 at 에 적는다). 큰 앱은 몇 분씩 걸리는데 아무 말이 없으면 멈춘 줄 안다"""
+    ended, start = threading.Event(), time.monotonic()
+
+    def tell() -> None:
+        while not ended.wait(every):
+            try:
+                done, total = map(int, at.read_text().split())
+                log(f"[app]     {done:,}/{total:,} 클래스")
+            except (OSError, ValueError):                  # 앱을 읽는 중이거나, 막 적는 참이거나, 적지 않는 jadx
+                log(f"[app]     푸는 중 ({time.monotonic() - start:.0f}초)")
+
+    t = threading.Thread(target=tell, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        ended.set()
+        t.join()
+        at.unlink(missing_ok=True)
 
 
 def lean_result(log_file: Path) -> tuple[int, int, dict] | None:
@@ -556,6 +583,8 @@ def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 
     if deobf:
         cmd += ["--deobf", "--deobf-cfg-file-mode", "ignore", "--use-source-name-as-class-name-alias", "never" if clues else "if-better"]
         cmd.append("-Pkotlin-metadata.getters=no" if clues else "-Pkotlin-smap.class-alias-source-dbg=yes")   # smap: Kotlin 디버그 정보에 남은 원래 클래스 이름을 쓴다
+    else:       # 필드를 꺼내는 메서드에 이름을 새로 짓지 않게 한다: 이름이 남은 앱에서는 맞는 이름(okio 의 timeout)이 틀린 이름(getThis$0)으로 바뀐다
+        cmd.append("-Pkotlin-metadata.getters=no")
     if table:
         cmd += ["--mappings-path", str(table)]
     if no_res:
@@ -572,7 +601,7 @@ def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 
         if not start:
             continue
         try:
-            with open(dest / "jadx.log", "wb") as lf:       # 큰 앱은 오류 줄이 수만 개다 — 메모리에 쌓지 않고 파일로
+            with open(dest / "jadx.log", "wb") as lf, telling(dest / "jadx.at", log):       # 큰 앱은 오류 줄이 수만 개다 — 메모리에 쌓지 않고 파일로
                 subprocess.run(start + cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=timeout, env=env)
         except FileNotFoundError as e:
             raise UnpackError(f"jadx 를 실행하지 못했습니다: {e}")
@@ -809,9 +838,24 @@ def scrambled_methods(dest: Path) -> dict:
     return {"files": files, "of": total, "methods": methods}
 
 
+def used_names(apk: Path, names: list[str], extra=()) -> list[str]:
+    """그 클래스들 가운데 앱의 코드가 이름을 쓰는 것. 정의가 없는데 쓰는 코드가 있으면 본문이 다른 곳에 숨어 있는 것이고, 없으면 매니페스트에 이름만 남은 것이다"""
+    want, used = {n: f"L{'/'.join(map(strip_jadx, n.split('.')))};".encode() for n in names}, set()
+    if want:
+        with contextlib.suppress(zipfile.BadZipFile, OSError), zipfile.ZipFile(apk) as z:
+            for i in z.infolist():
+                if appnames.is_dex(i.filename) and i.file_size <= MAX_MEMBER:
+                    data = z.read(i)
+                    used |= {n for n, w in want.items() if w in data}
+    for f in extra:
+        data = Path(f).read_bytes()
+        used |= {n for n, w in want.items() if w in data}
+    return sorted(used)
+
+
 def absent_classes(dest: Path, where: dict) -> list[str]:
-    """매니페스트에 적힌 앱 클래스 중 dex 에 정의 자체가 없는 것. 보호 솔루션이 클래스 본문을 빼서 암호화해 두고
-    실행 중에 올리는 방식(클래스 암호화)이면 이렇게 보인다 — 디컴파일 실패와 다르고, 이 코드는 정적으로 볼 수 없다."""
+    """매니페스트에 적힌 앱 클래스 중 dex 에 정의 자체가 없는 것. 보호 솔루션이 클래스 본문을 빼서 암호화해 두고 실행 중에 올리는 방식(클래스 암호화)이거나,
+    빌드에서 뺀 기능의 이름만 매니페스트에 남은 것이다(used_names 로 가른다)."""
     from . import appsurface
     man = dest / "resources" / "AndroidManifest.xml"
     parsed = appsurface.parse_manifest(man.read_text(encoding="utf-8", errors="replace")) if man.exists() else {}
@@ -962,6 +1006,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
     info["left_classes"] = dict(sorted(left.items())[:50])
     info["incomplete"] = bool(left or lost)
     info["absent_classes"] = absent_classes(dest, where)
+    info["absent_used"] = used_names(apk, info["absent_classes"], extra)
     info["lost_classes"] = lost[:50]
     info["scrambled"] = scrambled_methods(dest)
     if deobf:
@@ -1216,7 +1261,7 @@ def describe(info: dict) -> list[str]:
             out.append(("  나머지 이름은" if nc else "  원래 이름은") + " 앱 안에 없습니다. 앱을 만든 쪽의 mapping.txt 를 앱 파일 옆에 두고 다시 돌리면 모두 원래 이름으로 풀립니다")
         sh = info.get("shield") or {}
         if sh.get("why"):
-            out.append(f"  ⚠ 보호 솔루션 {dxshield.FAMILY} 를 벗기지 못했습니다({sh['why']}) — 풀 줄 아는 판(6.9.10 · 6.9.19)과 다릅니다. 암호로 바뀐 글자는 com.xshield.dc.…(번호) 로 남습니다")
+            out.append(f"  ⚠ 보호 솔루션 {dxshield.FAMILY} 를 벗기지 못했습니다({sh['why']}) — 풀어 본 판(6.9.10 ~ 6.11.10)과 다릅니다. 암호로 바뀐 글자는 com.xshield.dc.…(번호) 로 남습니다")
         elif sh:
             out.append(f"  보호 솔루션 {sh.get('product') or 'DxShield'} {sh['version']} 을 벗겼습니다: 암호로 바뀌어 있던 글자·숫자 {sh['texts']:,}곳을 원래 값으로 되돌리고, 숨겨 둔 클래스 {sh['classes']:,}개를 되찾았습니다"
                        + (f" (되돌리지 못한 곳 {sh['left']:,})" if sh.get("left") else ""))
@@ -1226,12 +1271,16 @@ def describe(info: dict) -> list[str]:
         if ht:
             out.append(f"  앱이 가려 둔 글자 {ht['texts']:,}곳을 원래 글자로 되돌렸습니다: 글자를 뒤섞어 두고 쓸 때마다 푸는 메서드 {ht['helpers']:,}개를 찾아 앱을 실행하지 않고 셈했습니다"
                        + (f" (넣는 값이 실행 중에 정해져 되돌리지 못한 곳 {ht['left']:,})" if ht.get("left") else ""))
-        for pk in [x for x in info.get("packers") or [] if not (sh.get("texts") and "DxShield" in x)]:
+        packed = [x for x in info.get("packers") or [] if not (sh.get("texts") and "DxShield" in x)]
+        for pk in packed:
             out.append(f"  패커/보호 솔루션 흔적: {pk} — dex 가 암호화돼 있으면 보이는 코드는 껍데기뿐입니다(실행 중 메모리에서 꺼낸 dex 가 필요)")
-        ab = info.get("absent_classes") or []
+        gone = info.get("absent_classes") or []
+        ab = gone if packed else [c for c in gone if c in info.get("absent_used", gone)]
         if ab:
             out.append(f"  ⚠ 매니페스트의 클래스 {len(ab)}개는 dex 에 정의 자체가 없습니다 — 보호 솔루션이 코드를 빼서 암호화해 두고 실행 중에 올리는 방식입니다. "
                        f"이 코드는 분석되지 않습니다: {', '.join(x.rsplit('.', 1)[-1] for x in ab[:8])}" + (" …" if len(ab) > 8 else ""))
+        if gone := [c for c in gone if c not in ab]:
+            out.append(f"  매니페스트의 클래스 {len(gone)}개는 이름만 남아 있습니다 (정의도, 쓰는 코드도 앱에 없음 — 이 빌드에서 뺀 기능): {', '.join(x.rsplit('.', 1)[-1] for x in gone[:8])}" + (" …" if len(gone) > 8 else ""))
         sc = info.get("scrambled") or {}
         if sc.get("files"):
             out.append(f"  ⚠ 앱 Java 파일 {sc.get('of', 0):,}개 중 {sc['files']:,}개에서 메서드 {sc.get('methods', 0):,}개의 본문을 읽지 못했습니다 — dex 안의 "

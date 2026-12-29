@@ -1,5 +1,5 @@
 """모바일 앱 풀기 (analyzer/appunpack.py) — 외부 도구(jadx) 없이 확인할 수 있는 부분. jadx 내려받기는 이 PC 안의 가짜 서버로 확인한다."""
-import hashlib, io, os, plistlib, shutil, struct, sys, tempfile, threading, zipfile
+import hashlib, io, os, plistlib, shutil, struct, sys, tempfile, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -96,6 +96,19 @@ def fetching(d: Path) -> None:
         os.environ.pop("NO_PROXY") if no_proxy is None else os.environ.__setitem__("NO_PROXY", no_proxy)
 
 
+def telling(at: Path) -> None:
+    """푸는 동안 어디까지 했는지 알린다: 적어 둔 수가 있으면 그 수를, 아직 없으면 흐른 시간을. 끝나면 더 말하지 않고 파일도 남기지 않는다"""
+    said = []
+    with A.telling(at, said.append, every=.05):
+        time.sleep(.3)
+        at.write_text("12345 67890")
+        time.sleep(.3)
+    n = len(said)
+    assert "푸는 중" in said[0] and "12,345/67,890 클래스" in said[-1] and not at.exists(), said
+    time.sleep(.2)
+    assert len(said) == n, said
+
+
 def lean(d: Path) -> str:
     """메모리가 모자라도 앱을 끝까지 푼다: jadx 를 JadxLean 으로 부른다. 안쪽이 다른 판이면 명령줄 그대로 돌리고, 앱을 읽을 메모리도 없으면 그렇게 알린다"""
     for lib in ("rel/lib", "brew/libexec/lib", "rel/bin", "brew/bin"):                    # 배포본 · Homebrew
@@ -147,9 +160,13 @@ def lean(d: Path) -> str:
     for i, p in enumerate(parts):
         p.write_text(f".class public Lcom/x/C{i};\n.super Ljava/lang/Object;\n.method public static f()I\n  .registers 1\n  invoke-static {{}}, Lcom/x/C{(i + 1) % 12};->f()I\n"
                      f"  move-result v0\n  return v0\n.end method\n", encoding="utf-8")
-    done, total, left = A.run_jadx(parts[0], d / "r", jadx, extra=parts[1:], heap_mb=400)
-    made = sorted(p.stem for p in (d / "r/sources").rglob("*.java"))
-    assert done == total == 12 and not left and made == sorted(p.stem for p in parts), (done, total, left, made)
+    parts.append(d / "same.smali")                         # 이름이 대소문자만 다르다: Windows · macOS 에서는 같은 파일이라 하나가 지워졌다
+    parts[-1].write_text(parts[3].read_text(encoding="utf-8").replace("Lcom/x/C3;", "Lcom/x/c3;", 1), encoding="utf-8")
+    done, total, left = A.run_jadx(parts[0], d / "r", jadx, extra=[*parts[1:], "--fs-case-sensitive"], heap_mb=400)
+    made = {p.stem: p.read_text(encoding="utf-8") for p in (d / "r/sources").rglob("*.java")}
+    assert done == total == 13 and not left and len(made) == 13 and {f"C{i}" for i in range(12)} - {"C3"} < set(made), (done, total, left, sorted(made))
+    assert [sum(f"class {n} " in t for t in made.values()) for n in ("C3", "c3")] == [1, 1], sorted(made)
+    assert not (d / "r/jadx.at").exists()
     return f"실제 jadx 로 클래스 {done}개"
 
 
@@ -157,6 +174,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         fetching(d / "net")
+        telling(d / "jadx.at")
         ran = lean(d / "lean")
         # 종류 판정
         apk = d / "a.apk"
@@ -193,6 +211,17 @@ def main():
             f'<activity android:name="com.x.{n}"/>' for n in ("p054ui.Main", "p054ui.Main.Inner", "p054ui.Lost", "Gone")) + "</application></manifest>")
         where = dict.fromkeys(("com.x.ui.Main", "com.x.ui.Main$Inner", "com.x.ui.Lost"), "classes.dex")
         assert A.absent_classes(d / "m", where) == ["com.x.Gone"] and A.lost_classes(d / "m", where) == ["com.x.p054ui.Lost"]
+        # 정의가 없는 클래스: 쓰는 코드가 있으면 본문이 숨어 있는 것이고, 없으면 이름만 남은 것이다. 벗기지 못한 보호 솔루션이 있으면 모두 숨은 것으로 본다
+        with zipfile.ZipFile(d / "u.apk", "w") as z:
+            z.writestr("classes.dex", b"..Lcom/x/ui/Held;..Lcom/x/Ab$In;.."); z.writestr("assets/a.txt", "Lcom/x/Left;")
+        gone = ["com.x.Ab$In", "com.x.Left", "com.x.p054ui.Held"]
+        assert A.used_names(d / "u.apk", gone) == ["com.x.Ab$In", "com.x.p054ui.Held"] and A.used_names(d / "no.apk", gone) == []
+
+        def said(**k):
+            return [x for x in A.describe({"kind": "apk", "absent_classes": gone, "absent_used": gone[:1], **k}) if "매니페스트의 클래스" in x]
+        one, two = said()
+        assert "1개는 dex 에 정의 자체가 없습니다" in one and "Ab$In" in one and "2개는 이름만" in two and "Left" in two, (one, two)
+        assert ["3개는 dex 에 정의" in x for x in said(packers=["Arxan"])] == [True], said(packers=["Arxan"])
         # 라이브러리 패키지 분리: 앱 패키지가 그 아래면 옮기지 않는다
         for pkg, f in (("com/android/bank", "Login.java"), ("com/google/gson", "Gson.java"), ("android/support/v4", "A.java"), ("kr/co/shop", "Main.java")):
             p = d / "j" / "sources" / pkg; p.mkdir(parents=True); (p / f).write_text("class X {}")

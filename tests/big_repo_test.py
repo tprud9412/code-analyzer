@@ -73,7 +73,8 @@ def flags(td: Path) -> list:
 
 
 def packed(td: Path) -> list:
-    many = "".join(f"function f{i}(a,b){{var c=g{i % 9}(a[b],{i});return w{i % 40}(c,b)+k(a,{i})}}" for i in range(900)) + "".join(f"function w{i}(t,v){{t.x{i}=v;return t}}" for i in range(40))
+    many = "!function(e){" + "".join(f"function f{i}(a,b){{var c=a[b],d=g{i % 9}(c,{i});for(var s of a.q){{w{i % 40}(c,d)}}return w{i % 40}(a[b],d)}}" for i in range(400)) + \
+        "".join(f"function w{i}(t,v){{t.x{i}=v;return t}}" for i in range(40)) + "}(window);"
     root = put(td / "js", {"web/package.json": '{"name": "web", "dependencies": {"express": "4.19.2"}}', "web/src/packed.js": many + "\n",
                            "web/src/set.js": "function put(target, value) {\n  target.last = value;\n}\nfunction save(store, group, value) {\n  put(store[group], value);\n}\nmodule.exports = { save };\n"})
     with contextlib.redirect_stdout(io.StringIO()):
@@ -82,7 +83,8 @@ def packed(td: Path) -> list:
         t = time.time()
         g.build()
     took, hit = time.time() - t, {(s["file"], s["line"]) for s in g.sinks if s["rule"] == "js-proto-lookup-target"}
-    return [f"packed: 그래프를 만드는 데 {took:.0f}초"] * (took > FEW) + [f"packed: 조회한 값에 쓰는 자리를 놓쳤다 {sorted(hit)}"] * (("src/set.js", 5) not in hit)
+    read = sum(f["file"].endswith("packed.js") for f in g.funcs.values())          # 50KB 를 넘는 압축 파일은 읽지 않으니 표본이 그보다 작아야 한다
+    return [f"packed: 표본의 함수를 {read}개만 읽었다"] * (read < 440) + [f"packed: 그래프를 만드는 데 {took:.0f}초"] * (took > FEW) + [f"packed: 조회한 값에 쓰는 자리를 놓쳤다 {sorted(hit)}"] * (("src/set.js", 5) not in hit)
 
 
 def held(td: Path) -> list:

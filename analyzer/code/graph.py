@@ -4575,7 +4575,7 @@ class Graph:
             if not writers:
                 continue
             ftext = None
-            named, sites = {}, {}                            # 압축한 파일은 함수 수백 개가 같은 긴 줄에 들어 있다: 글 → 그 글에 나오는 이름들 · (줄, 이름) → 부르는 곳마다의 인자들
+            named, sites, shut = {}, {}, {}                  # 압축한 파일은 함수 수백 개가 같은 긴 줄에 들어 있다: 글 → 그 글에 나오는 이름들 · (줄, 이름) → 부르는 곳마다의 인자들 · 글 → 그 글이 부르는 막아 주는 도우미
             for fid in fids:
                 fn = self.funcs[fid]
                 body = self._fn_src(fn)
@@ -4638,15 +4638,17 @@ class Graph:
                 if "__proto__" in G or re.search(r"hasOwnProperty|Object\.hasOwn\b", body):
                     continue
                 # 같은 파일 도우미 함수로 감싼 차단 (assertSafeKey(k), hasOwn(obj, k)) — 도우미 본문의 차단을 호출한 쪽 것으로 본다
-                helper_guard = False
-                for hn, hl in names.items():
-                    if len(hl) != 1 or hn == fn["name"] or hn not in body or not re.search(r"(?<![\w$.])" + re.escape(hn) + r"\s*\(", body):
-                        continue
-                    hsrc = self._fn_src(self.funcs[hl[0]])
-                    if "__proto__" in self._pp_guards(hsrc, ftext, repo) or re.search(r"hasOwnProperty|Object\.hasOwn\b", hsrc):
-                        helper_guard = True
-                        break
-                if helper_guard:
+                if body not in shut:
+                    shut[body] = []
+                    for hn, hl in names.items():
+                        if len(hl) != 1 or hn not in body or not re.search(r"(?<![\w$.])" + re.escape(hn) + r"\s*\(", body):
+                            continue
+                        hsrc = self._fn_src(self.funcs[hl[0]])
+                        if "__proto__" in self._pp_guards(hsrc, ftext, repo) or re.search(r"hasOwnProperty|Object\.hasOwn\b", hsrc):
+                            shut[body].append(hn)
+                            if len(shut[body]) > 1:          # 둘이면 하나는 이 함수 자신이 아니다
+                                break
+                if any(hn != fn["name"] for hn in shut[body]):
                     continue
                 line = (fn.get("line") or fn.get("start") or 1) + li
                 if (fid, line, "PROTO") in seen_line:

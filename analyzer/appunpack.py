@@ -15,6 +15,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -27,6 +28,7 @@ from . import appchecks, appnames, dexcalc, dxshield, iosapp
 
 TOOLS = Path.home() / ".code-analyzer" / "tools"
 VENDOR = Path(__file__).resolve().parent.parent / "vendor"
+LEAN = Path(__file__).resolve().parent / "jadxlean"
 # jadx: 써 보고 확인한 판을 배포 주소에서 바로 받는다. 최신 판을 묻던 api.github.com 은 사내망에서 막힌 곳이 있고(403), 판이 바뀌면 옵션과 결과도 달라진다.
 # 판을 올릴 때는 두 줄을 함께 바꾼다. 해시는 배포 페이지의 파일 이름 옆에 적혀 있다
 JADX_URL = "https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip"
@@ -351,6 +353,10 @@ class UnpackError(Exception):
     pass
 
 
+class NoMemory(UnpackError):
+    """앱을 읽어 들일 메모리조차 모자라다"""
+
+
 def kind_of(path: Path) -> str:
     """파일 내용으로 종류를 정한다 → "apk" | "bundle"(apk 여러 개가 든 묶음) | "aab" | "ipa" | ""."""
     try:
@@ -506,25 +512,49 @@ def java_env() -> dict | None:
     return {} if java and java != "/usr/bin/java" else None
 
 
+def lean_java(jadx: str, heap_mb: int, env: dict) -> list[str]:
+    """jadx 를 적은 메모리로 끝까지 돌리는 JadxLean 을 부르는 명령의 앞부분. jadx 의 jar 가 있는 곳을 모르면 []"""
+    home = Path(shutil.which(jadx) or jadx).resolve().parent.parent
+    lib = next((d for d in (home / "lib", home / "libexec" / "lib") if any(d.glob("jadx*.jar"))), None)        # 뒤의 것은 Homebrew
+    if not lib:
+        return []
+    java = env.get("JAVA_HOME") and shutil.which("java", path=str(Path(env["JAVA_HOME"]) / "bin")) or "java"
+    # 사용자가 JAVA_OPTS 를 정했으면 그것만 따른다. 새로 만든 것을 두는 자리(-Xmn)를 작게 잡아야 오래 남는 앱의 뼈대가 들어갈 자리가 넓다
+    memory = shlex.split(env["JAVA_OPTS"]) if env.get("JAVA_OPTS") else ["-XX:+UseParallelGC", "-XX:ParallelGCThreads=3", f"-Xmx{heap_mb}m", f"-Xmn{heap_mb // 8}m"]
+    return [java, "-XX:+IgnoreUnrecognizedVMOptions", "-Djdk.util.zip.disableZip64ExtraFieldValidation=true", *memory, "-cp", os.pathsep.join((str(lib / "*"), str(LEAN))), "JadxLean"]
+
+
+def lean_result(log_file: Path) -> tuple[int, int, dict] | None:
+    """JadxLean 이 끝에 적은 것 → (푼 클래스, 전체, {못 푼 클래스: 까닭}). 끝까지 가지 못했으면 None. 메모리가 모자라 앱을 읽지도 못했으면 NoMemory"""
+    with open(log_file, "rb") as fh:
+        fh.seek(max(0, log_file.stat().st_size - 4_000_000))
+        tail = fh.read().decode("utf-8", "replace")
+    rows = [r.split(" ", 3) for r in tail.splitlines() if r.startswith("JadxLean ")]
+    total = next((r for r in rows if len(r) == 3 and r[1].isdigit()), None)
+    if total:
+        return int(total[1]), int(total[2]), {r[2]: r[3] for r in rows if len(r) == 4 and r[1] == "left"}
+    if any(x in tail for x in ("OutOfMemoryError", "Could not reserve enough space", "insufficient memory for the Java")):
+        raise NoMemory("메모리가 모자라 앱을 읽지 못했습니다. 다른 프로그램을 닫고 다시 실행하세요")
+    return None
+
+
 def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 7200, log=print, deobf: bool = False, extra=(),
-             names: Path | None = None, names_mode: str = "overwrite", no_res: bool = False, heap_mb: int = 4096, no_src: bool = False,
-             table: Path | None = None, clues: bool = False) -> None:
+             no_res: bool = False, heap_mb: int = 4096, no_src: bool = False, table: Path | None = None, clues: bool = False) -> tuple[int, int, dict]:
     """apk → dest/sources(Java), dest/resources(AndroidManifest.xml·res·assets·lib). 일부 메서드 복원 실패는 정상이다(종료 코드 무시).
+    → (푼 클래스, 전체, {못 푼 클래스: 까닭}). 보조 프로그램을 쓸 수 없는 jadx 면 그 수를 알 수 없어 (0, 0, {})
     deobf: 난독화로 짧아진 이름(a, b, c …)을 앱 전체에서 겹치지 않는 이름으로 바꾼다 (C0123a, m45a, f67b — 원래 이름은 주석으로 남음).
            같은 이름이 수백 번 겹치면 호출 관계를 이름으로 이을 수 없기 때문이다. 소스 파일 이름·Kotlin 메타데이터에 남은 진짜 이름이 있으면 그것을 쓴다.
     table: 원래 이름으로 되돌릴 이름표. 앱을 만든 쪽의 대응표(appnames.tiny)나 앱에 남은 단서(nameclues)로 만든 것.
     clues: 단서로 만든 표다 → jadx 의 이름 짐작은 끈다. 소스 파일 이름으로 짓는 클래스 이름은 다섯에 하나, 꺼내는 메서드 이름은 isX 꼴이 모두 틀렸다."""
     # verify-checksum=no: 도구를 막으려고 dex 머리의 체크섬을 일부러 틀리게 해 둔 파일도 읽는다 (실행 환경은 이 값을 보지 않는다)
-    cmd = [jadx, "-d", str(dest), "-j", str(max(1, workers)), "--show-bad-code", "--no-imports", "--log-level", "ERROR",
+    cmd = ["-d", str(dest), "-j", str(max(1, workers)), "--show-bad-code", "--no-imports", "--log-level", "ERROR",
            "-Pdex-input.verify-checksum=no",
            # 숫자·문자열을 "값이 같은 아무 상수 필드"로 바꿔 적지 않게 한다: 라이브러리 코드에 앱의 상수 이름이 박혀서
            # (38 → CustomAlertDialog.TYPE_NO_DOT38) 없는 참조가 생기고, 읽는 사람도 틀린 뜻으로 읽는다
            "--no-replace-consts"]
     if deobf:
-        # names: 풀어 준 이름의 대응표 파일 — 같은 앱을 나눠서 다시 풀 때 같은 이름이 나오게 한다
-        cmd += ["--deobf", "--use-source-name-as-class-name-alias", "never" if clues else "if-better"]
+        cmd += ["--deobf", "--deobf-cfg-file-mode", "ignore", "--use-source-name-as-class-name-alias", "never" if clues else "if-better"]
         cmd.append("-Pkotlin-metadata.getters=no" if clues else "-Pkotlin-smap.class-alias-source-dbg=yes")   # smap: Kotlin 디버그 정보에 남은 원래 클래스 이름을 쓴다
-        cmd += ["--deobf-cfg-file", str(names), "--deobf-cfg-file-mode", names_mode] if names else ["--deobf-cfg-file-mode", "ignore"]
     if table:
         cmd += ["--mappings-path", str(table)]
     if no_res:
@@ -533,25 +563,30 @@ def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 
         cmd.append("--no-src")
     cmd.append(str(apk))
     cmd += [str(x) for x in extra]
-    if os.name == "nt" and jadx.lower().endswith(".bat"):
-        cmd = ["cmd", "/c"] + cmd
     env = {**os.environ, **(java_env() or {})}
-    env.setdefault("JAVA_OPTS", f"-Xmx{max(1024, heap_mb)}m")        # 사용자가 JAVA_OPTS 를 정했으면 그것을 따른다
-    try:
-        dest.mkdir(parents=True, exist_ok=True)
-        with open(dest / "jadx.log", "wb") as lf:       # 큰 앱은 오류 줄이 수만 개다 — 메모리에 쌓지 않고 파일로
-            p = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=timeout, env=env)
-    except FileNotFoundError as e:
-        raise UnpackError(f"jadx 를 실행하지 못했습니다: {e}")
-    except subprocess.TimeoutExpired:
-        log(f"[app] jadx 가 {timeout}초 안에 끝나지 않아 멈췄습니다 — 그때까지 복원된 소스로 진행합니다")
-        return
+    lean = lean_java(jadx, heap_mb, env)
+    env.setdefault("JAVA_OPTS", f"-Xmx{max(1024, heap_mb)}m")
+    dest.mkdir(parents=True, exist_ok=True)
+    for start in (lean, ["cmd", "/c", jadx] if os.name == "nt" and jadx.lower().endswith(".bat") else [jadx]):
+        if not start:
+            continue
+        try:
+            with open(dest / "jadx.log", "wb") as lf:       # 큰 앱은 오류 줄이 수만 개다 — 메모리에 쌓지 않고 파일로
+                subprocess.run(start + cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=timeout, env=env)
+        except FileNotFoundError as e:
+            raise UnpackError(f"jadx 를 실행하지 못했습니다: {e}")
+        except subprocess.TimeoutExpired:
+            log(f"[app] jadx 가 {timeout}초 안에 끝나지 않아 멈췄습니다 — 그때까지 복원된 소스로 진행합니다")
+            break
+        if start is lean and (got := lean_result(dest / "jadx.log")):
+            return got                                      # 아니면 안쪽이 다른 판의 jadx: 명령줄 그대로 돌린다
     if not (dest / "sources").exists() and not (dest / "resources").exists():
         try:
             tail = (dest / "jadx.log").read_bytes()[-600:].decode("utf-8", "replace")
         except OSError:
             tail = ""
         raise UnpackError("jadx 가 아무것도 내놓지 않았습니다 (Java 11 이상이 필요합니다): " + tail)
+    return 0, 0, {}
 
 
 # ----------------------------------------------------------------------------- Android
@@ -588,9 +623,9 @@ def vm_stat_free(text: str) -> int:
 
 
 def jadx_heap_mb(apk: Path) -> tuple[int, int]:
-    """jadx 에 줄 힙 크기(MB)와 dex 크기 합(MB). 힙이 모자라면 jadx 는 오류 없이 클래스를 빠뜨린다
-    (실제 앱에서 확인: dex 101MB 를 3.5GB 로 풀면 15% 가 빠지고 6GB 면 전부 나온다) → dex 1MB 에 70MB, 최소 4GB, 전체 메모리의 60% 까지.
-    지금 비어 있는 메모리에서 1.5GB 를 남긴 값도 넘지 않는다 (전체의 60% 를 잡았다가 다른 프로그램과 겹쳐 기기 메모리가 바닥난 적이 있다)."""
+    """jadx 에 줄 힙 크기(MB)와 dex 크기 합(MB). dex 1MB 에 70MB 면 앱을 통째로 올려 두고 풀 수 있다(최소 4GB). 전체 메모리의 60% 와,
+    지금 비어 있는 메모리에서 1.5GB 를 남긴 값은 넘지 않는다 (전체의 60% 를 잡았다가 다른 프로그램과 겹쳐 기기 메모리가 바닥난 적이 있다).
+    모자라면 JadxLean 이 내려놓아 가며 풀지만, 앱을 읽어 들일 만큼은 있어야 한다: dex 100MB 앱은 읽는 데 1.2GB, 끝까지 2.9GB 면 막힘이 없었다."""
     total = 0
     try:
         with zipfile.ZipFile(apk) as z:
@@ -598,12 +633,13 @@ def jadx_heap_mb(apk: Path) -> tuple[int, int]:
     except (zipfile.BadZipFile, OSError):
         pass
     dex_mb = total // (1024 * 1024)
-    cap = max(2048, min(ram_mb() * 6 // 10, ram_mb(free=True) - 1536))
+    most = ram_mb() * 6 // 10
+    cap = max(2048, min(most, max(ram_mb(free=True) - 1536, 300 + dex_mb * 26)))
     return min(max(4096, dex_mb * 70), cap), dex_mb
 
 
-def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra=(), log=print, table: Path | None = None) -> int:
-    """dex 가 너무 커서 한 번에 풀 힙이 없을 때: 리소스는 한 번에 풀고, dex 는 힙에 들어가는 묶음으로 나눠 풀어 합친다. → 묶음 수
+def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra=(), log=print, table: Path | None = None) -> tuple[int, int, dict]:
+    """dex 가 너무 커서 한 번에 읽어 들일 힙도 없을 때: 리소스는 한 번에 풀고, dex 는 힙에 들어가는 묶음으로 나눠 풀어 합친다. 돌려주는 것은 run_jadx 와 같다
     이름을 바꾸지 않는 복원에만 쓴다 (묶음마다 풀어 준 이름이 달라지면 같은 클래스가 두 이름으로 생긴다)."""
     def num(n: str) -> int:
         d = "".join(ch for ch in n if ch.isdigit())
@@ -620,7 +656,7 @@ def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra
             with z.open(i) as src, open(to, "wb") as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
             files.append((to, i.file_size))
-    limit = max(1, heap // 70) * 1024 * 1024
+    limit = max(1, heap // 26) * 1024 * 1024
     groups, cur, size = [], [], 0
     for f, sz in files:
         if cur and size + sz > limit:
@@ -633,12 +669,17 @@ def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra
     if extra and groups:
         groups[-1] += [Path(x) for x in extra]
     log(f"[app]   dex 가 커서({sum(sz for _, sz in files) // (1024 * 1024)}MB) 한 번에 풀 메모리가 없습니다 — {len(groups)}묶음으로 나눠 풉니다")
-    run_jadx(apk, dest, jadx, workers, log=log, heap_mb=heap, no_src=True)
+    done, total, left = 0, 0, {}
+    try:
+        run_jadx(apk, dest, jadx, workers, log=log, heap_mb=heap, no_src=True)
+    except NoMemory:
+        log("[app]   메모리가 모자라 리소스와 매니페스트를 풀지 못했습니다")
     (dest / "sources").mkdir(parents=True, exist_ok=True)
     for gi, g in enumerate(groups):
         work = dest / "_grp" / str(gi)
         try:
-            run_jadx(g[0], work, jadx, workers, log=log, extra=g[1:], heap_mb=heap, no_res=True, table=table)
+            got = run_jadx(g[0], work, jadx, workers, log=log, extra=g[1:], heap_mb=heap, no_res=True, table=table)
+            done, total, left = done + got[0], total + got[1], {**left, **got[2]}
         except UnpackError as e:
             log(f"[app]   묶음 {gi + 1} 실패: {e}")
             continue
@@ -652,27 +693,7 @@ def run_grouped(apk: Path, dest: Path, jadx: str, workers: int, heap: int, extra
         shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(dest / "_grp", ignore_errors=True)
     shutil.rmtree(tmp, ignore_errors=True)
-    return len(groups)
-
-
-def jadx_progress(dest: Path) -> tuple[int, int]:
-    """jadx.log 의 마지막 진행 줄 → (처리한 클래스, 전체). 없으면 (0, 0)."""
-    try:
-        with open(dest / "jadx.log", "rb") as fh:
-            fh.seek(0, 2)
-            size = fh.tell()
-            fh.seek(max(0, size - 4_000_000))
-            tail = fh.read().decode("utf-8", "replace")
-    except OSError:
-        return 0, 0
-    i = tail.rfind("progress: ")
-    if i == -1:
-        return 0, 0
-    part = tail[i + 10:i + 60].split(" ")
-    try:
-        return int(part[0]), int(part[2])
-    except (ValueError, IndexError):
-        return 0, 0
+    return done, total, left
 
 
 def dex_classes(data: bytes, limit: int = 400_000) -> list[str]:
@@ -745,8 +766,7 @@ def dex_name(c: str) -> str:
 
 
 def lost_classes(dest: Path, where: dict) -> list[str]:
-    """매니페스트에 적힌 클래스 중 dex 에는 있는데 복원된 소스가 없는 것 — 복원이 다 됐는지 보는 확실한 기준.
-    (jadx 의 진행 줄은 가끔씩만 찍혀서 다 끝난 작은 앱도 93% 에서 멈춘 것처럼 보인다)"""
+    """매니페스트에 적힌 클래스 중 dex 에는 있는데 복원된 소스가 없는 것"""
     from . import appsurface
     man = dest / "resources" / "AndroidManifest.xml"
     parsed = appsurface.parse_manifest(man.read_text(encoding="utf-8", errors="replace")) if man.exists() else {}
@@ -784,55 +804,6 @@ def absent_classes(dest: Path, where: dict) -> list[str]:
     wanted = {c.get("target") or c["name"] for c in parsed.get("components", []) if c.get("enabled", True)} | {parsed.get("application", {}).get("name", "")}
     known = {c.replace("$", ".") for c in where}
     return sorted(c for c in wanted if c and dex_name(c) not in known) if where else []
-
-
-def recover_missing(apk: Path, dest: Path, jadx: str, workers: int, deobf: bool, names: Path | None, where: dict, log=print, table: Path | None = None) -> int:
-    """힙이 모자라 jadx 가 클래스를 빠뜨렸을 때의 마지막 수단: dex 를 하나씩 다시 풀어 빠진 파일만 채운다. → 채운 파일 수
-    이름을 푼 복원(deobf)에는 쓰지 않는다 — 나눠 풀면 풀어 준 이름이 서로 달라져 같은 클래스가 두 이름으로 생긴다.
-    이름이 난독화된 클래스(다시 풀면 `renamed from` 주석이 붙는 것)는 채우지 않는다: 대부분 호출한 자리에 이미 펼쳐진 람다다."""
-    lost = lost_classes(dest, where)
-    if not lost or deobf:
-        return 0
-    log(f"[app]   매니페스트의 클래스 {len(lost)}개가 dex 에는 있는데 복원 결과에 없습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in lost[:4])} …) — dex 를 하나씩 다시 풉니다")
-    tmp = dest / "_redo"
-    filled = 0
-    try:
-        with zipfile.ZipFile(apk) as z:
-            dexes = sorted({n for n in where.values()})
-            for n in dexes:
-                work = tmp / n.replace(".", "_").replace("/", "_")
-                work.mkdir(parents=True, exist_ok=True)
-                one = work / n.rsplit("/", 1)[-1]
-                with z.open(n) as src, open(one, "wb") as dst:
-                    shutil.copyfileobj(src, dst, 1024 * 1024)
-                try:
-                    run_jadx(one, work / "out", jadx, workers, log=log, deobf=deobf, names=names, names_mode="read", no_res=True, table=table)
-                except UnpackError:
-                    continue
-                base = work / "out" / "sources"
-                if not base.is_dir():
-                    continue
-                for p in base.rglob("*.java"):
-                    rel = p.relative_to(base)
-                    to = dest / "sources" / rel
-                    if to.exists():
-                        continue
-                    try:
-                        with open(p, "r", encoding="utf-8", errors="replace") as fh:
-                            head = fh.read(600)
-                    except OSError:
-                        continue
-                    i = head.find("renamed from: ")
-                    if i != -1 and "." in head[i + 14:head.find(" */", i)] and i < head.find("class ") if "class " in head else False:
-                        continue
-                    to.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(p), str(to))
-                    filled += 1
-                shutil.rmtree(work, ignore_errors=True)
-    except (zipfile.BadZipFile, OSError) as e:
-        log(f"[app]   다시 풀기 실패: {e}")
-    shutil.rmtree(tmp, ignore_errors=True)
-    return filled
 
 
 def names_table(apk: Path, dest: Path, given: Path | None, where: dict, log=print) -> tuple[Path | None, dict, dict]:
@@ -939,7 +910,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
     table, restored, now = names_table(apk, dest, given, where, log)
     ratio, total = dex_obfuscation(now.get(c, c) for c in where)  # 대응표가 있으면 되돌린 이름으로 잰다: 짧은 이름을 새로 지을 까닭이 없다
     deobf = ratio >= 0.25 and total >= 20
-    names, clues = None, {}
+    clues = {}
     heap, dex_mb = jadx_heap_mb(apk)
     if deobf:
         # 난독화된 앱: 이름을 겹치지 않게 풀어서 복원하고, 이름이 바뀐 라이브러리를 패키지 단위로 갈라낸다
@@ -948,20 +919,16 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
             table, clues, now = clue_table(apk, dest, log)
     # 매니페스트는 되돌린 이름으로 나온다: 두 이름 모두로 찾는다
     classes, where = len(where), {**where, **{now[c]: n for c, n in where.items() if c in now}}
-    if not deobf and dex_mb * 70 > heap:
-        run_grouped(apk, dest, jadx, workers, heap, extra, log, table)
-    else:
-        run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, names=names, heap_mb=heap, table=table, clues=bool(clues))
-    done, all_ = jadx_progress(dest)
+    if dex_mb * 70 > heap:
+        log(f"[app]   메모리에 앱이 다 올라가지 않아(dex {dex_mb}MB, 힙 {os.environ.get('JAVA_OPTS') or f'{heap:,}MB'}) 다 푼 클래스를 내려놓아 가며 풉니다 — 시간이 더 걸립니다")
+    try:
+        got = run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, heap_mb=heap, table=table, clues=bool(clues))
+    except NoMemory:
+        if deobf:
+            raise
+        got = run_grouped(apk, dest, jadx, workers, heap, extra, log, table)
+    done, all_, left = got or (0, 0, {})
     lost = lost_classes(dest, where)
-    short = bool(lost)
-    if short:
-        log(f"[app]   매니페스트의 클래스 {len(lost)}개가 dex 에는 있는데 복원되지 않았습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in lost[:4])}) — "
-            f"jadx 는 힙이 모자라면 오류 없이 클래스를 빠뜨립니다 (dex {dex_mb}MB, 힙 {os.environ.get('JAVA_OPTS') or str(heap) + 'MB'})")
-    refilled = recover_missing(apk, dest, jadx, workers, deobf, names, where, log, table) if short else 0
-    if refilled:
-        lost = lost_classes(dest, where)
-        short = bool(lost)
 
     info = {"kind": "apk", "java_files": sum(1 for _ in (dest / "sources").rglob("*.java")) if (dest / "sources").exists() else 0}
     man = dest / "resources" / "AndroidManifest.xml"
@@ -976,9 +943,9 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
     info["java_files"] -= info["library_files"]
     info["obfuscated_ratio"] = round(ratio, 2)
     info["dex_classes"] = classes
-    info["refilled_files"] = refilled
-    info["jadx_progress"] = [done, all_]
-    info["incomplete"] = short
+    info["decompiled"] = [done, all_]
+    info["left_classes"] = dict(sorted(left.items())[:50])
+    info["incomplete"] = bool(left or lost)
     info["absent_classes"] = absent_classes(dest, where)
     info["lost_classes"] = lost[:50]
     info["scrambled"] = scrambled_methods(dest)
@@ -1203,7 +1170,7 @@ def unpack(path: Path, root: Path, workers: int = 4, get_tools: bool = False, lo
     except Exception as e:                              # 표면 목록을 못 만들어도 분석은 계속한다
         surf = {}
         log(f"[app]   표면 목록을 만들지 못했습니다: {e}")
-    info["surface"] = appsurface.summary_lines(surf) if surf else []
+    info["surface"] = appsurface.summary_lines(surf, told=bool(info.get("incomplete") or info.get("absent_classes"))) if surf else []
     (dest / "APP_UNPACK.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     return dest, info
 
@@ -1255,15 +1222,16 @@ def describe(info: dict) -> list[str]:
             out.append(f"  ⚠ 앱 Java 파일 {sc.get('of', 0):,}개 중 {sc['files']:,}개에서 메서드 {sc.get('methods', 0):,}개의 본문을 읽지 못했습니다 — dex 안의 "
                        "바이트코드가 뒤섞여 있습니다(보호 솔루션이 본문을 깨 두고 실행 중에 되돌리는 방식). 이름과 구조만 보이고 그 메서드의 로직은 분석되지 않습니다")
         if info.get("incomplete"):
-            lc = info.get("lost_classes") or []
-            out.append(f"  ⚠ 복원이 끝까지 되지 않았습니다: 매니페스트의 클래스 {len(lc)}개가 빠졌습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in lc[:4])}) — "
-                       "빠진 코드는 분석되지 않습니다. JAVA_OPTS=-Xmx<더 큰 값> 으로 다시 실행하세요")
+            lc, lf, (done, all_) = info.get("lost_classes") or [], info.get("left_classes") or {}, info.get("decompiled") or (0, 0)
+            out.append("  ⚠ 복원이 끝까지 되지 않았습니다: " + ", ".join(
+                ([f"클래스 {all_:,}개 중 {all_ - done:,}개를 풀지 못했습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in list(lf)[:4])})"] if lf else [])
+                + ([f"매니페스트의 클래스 {len(lc)}개가 빠졌습니다 ({', '.join(x.rsplit('.', 1)[-1] for x in lc[:4])})"] if lc else []))
+                + ". 빠진 코드는 분석되지 않습니다" + (". 메모리가 모자란 탓입니다. 다른 프로그램을 닫고 다시 실행하세요" if "memory" in lf.values() else
+                                              "" if all_ else f". 지금 쓰는 jadx 는 메모리가 모자라면 클래스를 빠뜨리는 판일 수 있습니다. {JADX_URL} 로 다시 풀어 보세요"))
         if info.get("third_party"):
             tp = info["third_party"]
             out.append(f"  이름이 남은 제3자 패키지 {len(tp)}개도 분석에서 뺐습니다(앱을 참조하지 않음): " +
                        ", ".join(f"{k} {v:,}" for k, v in list(tp.items())[:8]) + (" …" if len(tp) > 8 else ""))
-        if info.get("refilled_files"):
-            out.append(f"  통째로 풀 때 빠진 클래스를 dex 하나씩 다시 풀어 {info['refilled_files']:,}개 채웠습니다")
         if info.get("hidden_dex"):
             out.append(f"  classes*.dex 밖에 숨겨 둔 dex {info['hidden_dex']}개도 풀었습니다")
         for n in info.get("encrypted_dex") or []:

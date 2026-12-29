@@ -96,10 +96,68 @@ def fetching(d: Path) -> None:
         os.environ.pop("NO_PROXY") if no_proxy is None else os.environ.__setitem__("NO_PROXY", no_proxy)
 
 
+def lean(d: Path) -> str:
+    """메모리가 모자라도 앱을 끝까지 푼다: jadx 를 JadxLean 으로 부른다. 안쪽이 다른 판이면 명령줄 그대로 돌리고, 앱을 읽을 메모리도 없으면 그렇게 알린다"""
+    for lib in ("rel/lib", "brew/libexec/lib", "rel/bin", "brew/bin"):                    # 배포본 · Homebrew
+        (d / lib).mkdir(parents=True)
+    for f in ("rel/lib/jadx-9.9-all.jar", "brew/libexec/lib/jadx-9.9-all.jar", "rel/bin/jadx", "brew/bin/jadx"):
+        (d / f).write_text("x")
+    for kind, lib in (("rel", "rel/lib"), ("brew", "brew/libexec/lib")):
+        cmd = A.lean_java(str(d / kind / "bin/jadx"), 3000, {})
+        assert cmd[-1] == "JadxLean" and cmd[-2] == os.pathsep.join((str((d / lib).resolve() / "*"), str(A.LEAN))) and "-Xmx3000m" in cmd, cmd
+    own = A.lean_java(str(d / "rel/bin/jadx"), 3000, {"JAVA_OPTS": "-Xmx9g '-Da=b c'"})
+    assert "-Xmx9g" in own and "-Da=b c" in own and not any(x in own for x in ("-Xmx3000m", "-XX:+UseParallelGC")), own
+    assert A.lean_java(str(d / "none/bin/jadx"), 3000, {}) == []
+    assert (A.LEAN / "JadxLean.class").read_bytes()[:8] == bytes.fromhex("cafebabe00000037"), "자바 11 에서 돌아야 한다: JadxLean.java 위의 안내대로 다시 컴파일"
+    calls, run = [], A.subprocess.run
+
+    def fake(cmd, stdout=None, **k):
+        calls.append("JadxLean" in cmd)
+        stdout.write(text if "JadxLean" in cmd else b"INFO - done")
+        (d / "o/sources").mkdir(parents=True, exist_ok=True)
+
+    A.subprocess.run = fake
+    try:
+        for text, want, ran in ((b"ERROR - x\r\nJadxLean 7 9\r\nJadxLean left com.x.Big memory\r\nJadxLean left com.x.Odd jadx.Err: a b\r\n", (7, 9, {"com.x.Big": "memory", "com.x.Odd": "jadx.Err: a b"}), [True]),
+                                (b"java.lang.OutOfMemoryError: in one class\nJadxLean 9 9\n", (9, 9, {}), [True]),
+                                (b"ERROR - Process error:\njava.lang.NoSuchMethodError: x\n", (0, 0, {}), [True, False])):
+            calls.clear()
+            assert A.run_jadx(d / "a.apk", d / "o", str(d / "rel/bin/jadx")) == want and calls == ran, (text, calls)
+        text = b"ERROR - Process error:\njava.lang.OutOfMemoryError: Java heap space\n"
+        try:
+            A.run_jadx(d / "a.apk", d / "o", str(d / "rel/bin/jadx")); raise AssertionError("오류가 나야 함")
+        except A.NoMemory as e:
+            assert "메모리가 모자라" in str(e), e
+    finally:
+        A.subprocess.run = run
+    # 알리는 말: 무엇이 몇 개 빠졌고 왜인지. 같은 것을 표면 목록에서 다른 까닭으로 또 말하지 않는다
+    def said(**k):
+        return next(x for x in A.describe({"kind": "apk", "incomplete": True, "decompiled": [7, 9], **k}) if "끝까지" in x)
+    t = said(left_classes={"com.x.Big": "memory", "com.x.Odd": "e"}, lost_classes=["com.x.Big"])
+    assert "9개 중 2개" in t and "매니페스트의 클래스 1개" in t and "메모리가 모자란 탓" in t and "JAVA_OPTS" not in t, t
+    assert "메모리" not in said(left_classes={"com.x.Odd": "e"}) and A.JADX_URL in said(lost_classes=["com.x.Big"], decompiled=[0, 0])
+    from analyzer import appsurface
+    s = {"platform": "android", "components": [], "missing_classes": ["com.x.Big"]}
+    assert len(appsurface.summary_lines(s)) == 2 and len(appsurface.summary_lines(s, told=True)) == 1
+    # 진짜 jadx 가 있으면: 함께 둔 .class 가 그 판에서 도는지
+    jadx = A.find_jadx()
+    if not (jadx and A.java_env() is not None and A.lean_java(jadx, 400, os.environ)):
+        return "jadx 가 없어 실제로 돌려 보지는 않음"
+    parts = [d / f"C{i}.smali" for i in range(12)]
+    for i, p in enumerate(parts):
+        p.write_text(f".class public Lcom/x/C{i};\n.super Ljava/lang/Object;\n.method public static f()I\n  .registers 1\n  invoke-static {{}}, Lcom/x/C{(i + 1) % 12};->f()I\n"
+                     f"  move-result v0\n  return v0\n.end method\n", encoding="utf-8")
+    done, total, left = A.run_jadx(parts[0], d / "r", jadx, extra=parts[1:], heap_mb=400)
+    made = sorted(p.stem for p in (d / "r/sources").rglob("*.java"))
+    assert done == total == 12 and not left and made == sorted(p.stem for p in parts), (done, total, left, made)
+    return f"실제 jadx 로 클래스 {done}개"
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         fetching(d / "net")
+        ran = lean(d / "lean")
         # 종류 판정
         apk = d / "a.apk"
         with zipfile.ZipFile(apk, "w") as z:
@@ -166,7 +224,7 @@ def main():
             A.unpack(txt, root); raise AssertionError("오류가 나야 함")
         except A.UnpackError:
             pass
-    print("OK appunpack (종류 판정, 경로 탈출 차단, plist·entitlements, 라이브러리 분리, jadx 받기)")
+    print(f"OK appunpack (종류 판정, 경로 탈출 차단, plist·entitlements, 라이브러리 분리, jadx 받기, 적은 메모리로 끝까지: {ran})")
 
 
 if __name__ == "__main__":

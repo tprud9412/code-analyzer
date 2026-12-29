@@ -1195,7 +1195,8 @@ def load(repo_dir: Path) -> dict:
     return s
 
 
-def summary_lines(s: dict) -> list[str]:
+def summary_lines(s: dict, told: bool = False) -> list[str]:
+    """told: 복원되지 않은 클래스를 까닭과 함께 이미 알렸다 (appunpack.describe)"""
     if s.get("platform") == "android":
         comps = [c for c in s["components"] if c["enabled"]]
         dl = uniq(d["uri"] for c in comps for d in c["deeplinks"])
@@ -1210,7 +1211,7 @@ def summary_lines(s: dict) -> list[str]:
             out.append((f"  문자열 암호화됨: 클래스마다 넣어 둔 복호화 메서드 {se['per_class']}() — {se['calls']:,}개 클래스" if se.get("per_class") else
                         f"  문자열 암호화됨: {se['class']} 호출 {se['calls']:,}곳") + (" (복호화는 네이티브 코드)" if se.get("native") else "") +
                        " — 문자열 값(주소·파라미터 이름·키)은 보이지 않고, 호출 관계와 값의 흐름만 분석됩니다")
-        if s.get("missing_classes"):
+        if s.get("missing_classes") and not told:
             out.append(f"  매니페스트에 있지만 복원되지 않은 클래스 {len(s['missing_classes'])}개 (보호 솔루션이 숨겼거나 디컴파일 실패): "
                        + ", ".join(x.rsplit('.', 1)[-1] for x in s["missing_classes"][:6]))
         return out

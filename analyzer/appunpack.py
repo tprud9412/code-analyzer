@@ -637,6 +637,8 @@ def ram_mb(free: bool = False) -> int:
         elif free and sys.platform == "darwin":         # 맥에는 SC_AVPHYS_PAGES 가 없다
             t = subprocess.run(["/usr/bin/vm_stat"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5).stdout
             return vm_stat_free(t) // (1024 * 1024)
+        elif free and os.path.exists("/proc/meminfo"):  # 빈 쪽만 세면 바로 비울 수 있는 파일 캐시가 빠진다
+            return int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0]) // 1024
         else:
             return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_AVPHYS_PAGES" if free else "SC_PHYS_PAGES") // (1024 * 1024))
     except (OSError, ValueError, IndexError, AttributeError, subprocess.SubprocessError):
@@ -788,18 +790,16 @@ def apk_dex_classes(apk: Path) -> dict[str, str]:
 
 
 def dex_obfuscation(classes) -> tuple[float, int]:
-    """dex 의 클래스 이름으로 난독화 정도를 잰다: 널리 쓰는 라이브러리를 뺀 최상위 클래스 중 이름이 두 글자 이하인 비율 → (비율, 클래스 수)."""
+    """dex 의 클래스 이름으로 난독화 정도를 잰다: 널리 쓰는 라이브러리를 뺀 최상위 클래스 중 이름을 짧게 새로 지은 것의 비율 → (비율, 클래스 수).
+    두 글자 이하면 새로 지은 것이다. 한 패키지에 수천 개를 몰아넣으면 세 글자 · 네 글자까지 가므로(oer, oeu …), 거의 모두가 네 글자 이하인 큰 패키지도 그렇게 본다"""
     libs = tuple(p.replace("/", ".") + "." for p in LIB_PACKAGES)
-    total = short = 0
+    sizes: dict[str, list] = {}
     for c in classes:
-        if "$" in c or c.startswith(libs):
-            continue
-        stem = c.rsplit(".", 1)[-1]
-        if stem in ("R", "BuildConfig"):
-            continue
-        total += 1
-        if len(stem) <= 2:
-            short += 1
+        pkg, _, stem = c.rpartition(".")
+        if "$" not in c and not c.startswith(libs) and stem not in ("R", "BuildConfig"):
+            sizes.setdefault(pkg, []).append(len(stem))
+    total = sum(map(len, sizes.values()))
+    short = sum(len(s) if len(s) >= 700 and sum(n <= 4 for n in s) >= len(s) * .98 else sum(n <= 2 for n in s) for s in sizes.values())     # 한두 글자로 지을 수 있는 이름은 702개까지다
     return (short / total if total else 0.0), total
 
 
@@ -972,7 +972,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
     heap, dex_mb = jadx_heap_mb(apk)
     if deobf:
         # 난독화된 앱: 이름을 겹치지 않게 풀어서 복원하고, 이름이 바뀐 라이브러리를 패키지 단위로 갈라낸다
-        log(f"[app]   난독화됨 (라이브러리를 뺀 클래스 {total:,}개 중 {ratio:.0%} 가 두 글자 이하 이름) — 이름을 풀어서 복원합니다")
+        log(f"[app]   난독화됨 (라이브러리를 뺀 클래스 {total:,}개 중 {ratio:.0%} 가 새로 지은 짧은 이름) — 이름을 풀어서 복원합니다")
         if not table:
             table, clues, now = clue_table(apk, dest, log)
     # 매니페스트는 되돌린 이름으로 나온다: 두 이름 모두로 찾는다

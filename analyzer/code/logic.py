@@ -20,6 +20,7 @@ from . import sinks as S
 from .abuse import words_of as _words_of
 from .benign import not_state_change
 from .bound import bound_of
+from .callnos import CallNos
 from .claims import Claims, told
 from .consts import Names
 from .graph import in_process
@@ -737,7 +738,7 @@ class LogicAnalyzer:
     def __init__(self, g, learn: bool = True):
         self.g = g
         self.src = SourceCache(g.root)
-        self.call_idx = {id(c): i for i, c in enumerate(g.calls)}
+        self.nos = CallNos(g)                # 호출 기록 → g.calls 의 번호
         self.cls_by_fid = {}
         self._srv_ident_cnt: dict = {}      # repo → 서버 측 신원을 쓰는 진입점 수
         self._race_cache: dict = {}         # _race_scan: 함수별 스캔 결과 (진입점 사이 공유)
@@ -1022,7 +1023,7 @@ class LogicAnalyzer:
         g, out = self.g, []
         for c in g._calls_by_caller.get(fid, []):
             nm = c["name"].split(".")[-1]
-            idx = self.call_idx.get(id(c))
+            idx = self.nos.of(c)
             stmt = g.statement(fid, idx)
             if stmt:                                         # 이름이 무엇이든(orderMapper.cancel) XML 에 적힌 구문이 하는 일을 따른다
                 out.append({"op": "read" if stmt["tag"] == "select" else "write", "call": c, "idx": idx})
@@ -1663,7 +1664,7 @@ class LogicAnalyzer:
                         names.add(v)
         out = []
         for c in g._calls_by_caller.get(fid, []):
-            idx = self.call_idx.get(id(c))
+            idx = self.nos.of(c)
             whole_args = [j for j, a in enumerate(c["args"])
                           if a.get("text", "").strip().lstrip("*.").strip() in names or
                           re.match(r"^\{\s*\.\.\.(\w+)", a.get("text", "")) and re.match(r"^\{\s*\.\.\.(\w+)", a["text"]).group(1) in names or
@@ -2096,7 +2097,7 @@ class LogicAnalyzer:
             fn, by = self.g.funcs[fid], self.g.fwd_by_call(fid)
             got = fn.get("kind") in ("mybatis", "procedure") or not fn.get("has_body", True) or bool(self.data_calls(fid))
             for c in () if got else self.g._calls_by_caller.get(fid, ()):
-                to = [e["dst"] for e in by.get(self.call_idx.get(id(c)), ()) if e["type"] == "call" and e["dst"] in self.g.funcs]
+                to = [e["dst"] for e in by.get(self.nos.of(c), ()) if e["type"] == "call" and e["dst"] in self.g.funcs]
                 nm, on = c["name"].rpartition(".")[2].lower(), (c["recv"] or "").lower()
                 if to:
                     got = depth >= 4 or any(self._works(t, depth + 1) for t in to)

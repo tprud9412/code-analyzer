@@ -75,6 +75,12 @@ def main():
     assert uris == ["https://open/go*", "https://x.com/go*", "myapp://open/go*", "myapp://x.com/go*"], uris
     assert S.launcher_only(by[".Main"]) and S.system_only(by[".Boot"]) and not S.system_only(by[".Implicit"])
     assert S.parse_manifest("<!DOCTYPE x [<!ENTITY a 'b'>]><manifest/>") == {}
+    # 별칭의 딥링크는 가리키는 화면의 코드로 이어진다. jadx 가 패키지 이름을 고치면 별칭만 옛 이름으로 남는다
+    alias = '''<activity-alias android:name="com.x.app.Share" android:exported="true" android:targetActivity="com.x.app.ui.Send"/>'''
+    for now in ("com.x.app.ui.Send", "com.x.app.p054ui.Send"):
+        got = S.parse_manifest(MANIFEST.replace("  </application>", f'<activity android:name="{now}"/>{alias}</application>'))["components"][-1]
+        assert got["target"] == now, got
+    assert S.parse_manifest(MANIFEST.replace("  </application>", alias + "</application>"))["components"][-1]["target"] == "com.x.app.ui.Send"
 
     ins = S.code_inputs(LINK)
     assert ins["query"] == ["to", "url"] and ins["extras"] == ["amount"] and "/pay" in ins["routes"] and "/web" in ins["routes"], ins

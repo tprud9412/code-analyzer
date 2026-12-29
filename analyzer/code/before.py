@@ -240,7 +240,7 @@ class Before:
                 self.put(self.defs(repo, f, m), k, "이 주소에 건 미들웨어", at, x["code"])
             if fn["lang"] != "php":
                 continue
-            for c in self.det._calls_by_file_line.get(at, ()):          # Route::get(…)->middleware('load', Trace::class)
+            for c in self.det.calls_at(*at):          # Route::get(…)->middleware('load', Trace::class)
                 for t in (y for a in c["args"] for y in (PR.split(a["text"].strip()[1:-1]) if a["text"].strip().startswith("[") else [a["text"]])) if c["name"] == "middleware" else ():
                     self.put(self.defs(repo, x["file"], t.strip()), k, "이 주소에 건 미들웨어", at, c["code"])
             for cc in self._chain(fn):                       # 컨트롤러의 생성자에 적은 $this->middleware('load')->only('show')

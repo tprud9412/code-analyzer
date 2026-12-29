@@ -25,6 +25,7 @@ import sys
 from collections import defaultdict
 
 from ..common import is_test_code
+from .callnos import CallNos
 from .golang import GoNames
 from .imported import FOLLOW, JS, Imported, required
 from .modules import services
@@ -63,17 +64,13 @@ def _aside(f: str) -> bool:
 class Resolver:
     def __init__(self, g):
         self.g = g
-        self.memo: dict[int, tuple] = {}
+        self.memo: list = [None] * len(g.calls)
+        self._none: dict[tuple, tuple] = {}                  # 잇지 못한 까닭 → 그 답 (호출의 대부분이라 한 벌만 둔다)
         self.ret_memo: dict[int, list] = {}
         self.active: set[int] = set()
         self.active_depth = 0
         self._given: dict[tuple, bool] = {}
-        self.cid_index: dict[tuple, int] = {}
-        for i, c in enumerate(g.calls):
-            if c.get("cid"):
-                fn = g.funcs.get(c["caller"])
-                if fn:
-                    self.cid_index[(fn["repo"], fn["file"], c["cid"])] = i
+        self.cid_index = CallNos(g)                          # (레포, 파일, 자리) → 호출 번호
         self.by_fqcn: dict[str, list[dict]] = defaultdict(list)
         self.classes_in_file: dict[tuple, list[dict]] = defaultdict(list)
         for lst in g.classes.values():
@@ -637,8 +634,10 @@ class Resolver:
 
     # ============================================================ 메인
     def resolve(self, idx: int) -> tuple[list[str], str, str, str]:
-        if idx in self.memo:
-            return self.memo[idx]
+        if idx >= len(self.memo):
+            self.memo += [None] * (len(self.g.calls) - len(self.memo))
+        if (r := self.memo[idx]) is not None:
+            return r
         if idx in self.active:
             return [], "", "", ""
         self.active.add(idx)
@@ -655,6 +654,8 @@ class Resolver:
         finally:
             self.active_depth -= 1
             self.active.discard(idx)
+        if not r[0]:
+            r = self._none.setdefault(r[1:], r)
         self.memo[idx] = r
         return r
 

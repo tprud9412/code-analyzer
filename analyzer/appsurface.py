@@ -258,7 +258,18 @@ def parse_manifest(text: str, strings: dict | None = None) -> dict:
                                                                  "writePermission") if pp.get(A + k)} for pp in el.findall("path-permission")]
         c["deeplinks"] = [d for f in filters for d in deeplinks_of(f)] if typ == "activity" else []
         out["components"].append(c)
+    _aliases(out["components"])
     return out
+
+
+def _aliases(comps: list[dict]) -> None:
+    """별칭(activity-alias)이 가리키는 화면을 매니페스트에 적힌 지금 이름으로. jadx 는 패키지 이름을 고치면서(ui → p054ui) 화면의 이름만 고쳐 적고 별칭의 targetActivity 는 옛 이름으로 둔다"""
+    from .appunpack import dex_name
+    names = {c["name"] for c in comps}
+    odd = [c for c in comps if c.get("target") and c["target"] not in names]
+    now = {dex_name(n): n for n in names} if odd else {}
+    for c in odd:
+        c["target"] = now.get(dex_name(c["target"]), c["target"])
 
 
 def permission_strength(name: str, man: dict) -> str:

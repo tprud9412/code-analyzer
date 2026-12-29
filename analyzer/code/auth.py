@@ -22,6 +22,7 @@ from .actions import Actions, action_id, hits
 from .address import Here, route
 from .abuse import words_of
 from .anon import BEAN, EITHER, FULL, METHOD, Marks, echoed, of_ctx
+from .callnos import CallNos
 from .everywhere import Everywhere
 from .gateoff import GateOff, strength
 from .jsgates import JsGates
@@ -310,15 +311,7 @@ class AuthDetector:
                         # Django 가 주는 것은 DRF 뷰에 걸리지 않는다 (DRF 가 제 뷰를 login_required = False 로 표시한다). 직접 만든 것은 모든 뷰에 걸린다
                         self.drf_default[fn["repo"]].append(("django" if "django.contrib.auth.middleware.LoginRequiredMiddleware" in t else "",
                                                              _ev("django-middleware", "로그인 필수 미들웨어", fn["file"], a["line"], fn["repo"])))
-        # Laravel 라우트 판정용 인덱스 (진입점마다 전체 호출을 훑던 것을 한 번만)
-        self._calls_by_file_line = defaultdict(list)
-        for c in g.calls:
-            cf = g.funcs.get(c["caller"])
-            if cf is not None:
-                self._calls_by_file_line[(cf["repo"], cf["file"], c["line"])].append(c)
-                nl = (c.get("recv") or "").count("\n")
-                if nl:      # 여러 줄 체인 Route::get(...)\n->middleware('auth'): 호출 줄은 이름 줄, 라우트 줄(체인 시작)로도 색인
-                    self._calls_by_file_line[(cf["repo"], cf["file"], c["line"] - nl)].append(c)
+        self._nos, self._line_calls = CallNos(g), {}
         for repo, xc in g.xconf.items():
             for s in xc.get("security", []):
                 ch = PR.Chain(s["chain"], s.get("scope") or [], s.get("order", PR.LAST), PR.module_of(s["file"])) if s.get("chain") else None
@@ -338,6 +331,17 @@ class AuthDetector:
                     self.inter_rules[repo].append((it["include"], it["exclude"], self._hooked(ev, [cls], near)))
 
     # ---------------------------------------------------------------- 표시를 보고 고르는 인터셉터: @LoginRequired 가 붙은 기능만 · @NoLogin 이 붙지 않은 기능만
+    def calls_at(self, repo: str, file: str, line: int) -> list:
+        """그 줄에 적힌 호출들. 여러 줄에 걸친 체인(Route::get(...)\n->middleware('auth'))은 이름이 있는 줄로도, 라우트가 시작한 줄로도 찾는다"""
+        by = self._line_calls.get((repo, file))
+        if by is None:
+            by = self._line_calls[(repo, file)] = defaultdict(list)
+            for _i, c in self._nos.calls(repo, file):
+                by[c["line"]].append(c)
+                if nl := (c.get("recv") or "").count("\n"):
+                    by[c["line"] - nl].append(c)
+        return by.get(line, [])
+
     def _hooked(self, ev: dict, kinds: list, file: str = "") -> dict:
         """이 인터셉터의 검사 함수를 기억해 둔다 → ev"""
         fs = [f for x in dict.fromkeys(str(k).split(".")[-1] for k in kinds) for f in self.off.passes.defs(ev["repo"], file or ev["file"], x) if f["name"] in ("preHandle", "filter", "doFilter", "doFilterInternal", "canActivate")]
@@ -489,7 +493,7 @@ class AuthDetector:
             if made and "Blueprint(" in made[1]:
                 end = _strip(made[1].split("(", 1)[1].split(",")[0]) + "." + end
         if e["framework"] in ("django", "drf"):              # path("login", views.sign_in, name="login")
-            end = next((_strip(a["text"]) for c in self._calls_by_file_line.get((fn["repo"], e["file"], e["line"]), []) if c["name"] in ("path", "re_path", "url") for a in c["args"] if a.get("name") == "name"), "\u2205")
+            end = next((_strip(a["text"]) for c in self.calls_at(fn["repo"], e["file"], e["line"]) if c["name"] in ("path", "re_path", "url") for a in c["args"] if a.get("name") == "name"), "\u2205")
         if e["framework"] == "laravel":
             end = self._route_name(e, fn)
         on = e.get("on") or [[""] * 5]
@@ -1348,7 +1352,7 @@ class AuthDetector:
             if any(path_match(p, path) for p in exc):
                 return result("PUBLIC", {**ev, "detail": "인증 인터셉터 제외 경로: " + ev["detail"]}, evid)
         # 6. 이 라우트가 지나는 라우터에 먼저 건 공통 미들웨어
-        own = next((x["args"][-1]["text"] for x in self._calls_by_file_line.get((repo, e["file"], e["line"]), []) if x["args"] and x["name"].upper() == self._cur_method), "") if e["file"].endswith((".js", ".ts", ".mjs", ".cjs", ".mts", ".cts")) else ""
+        own = next((x["args"][-1]["text"] for x in self.calls_at(repo, e["file"], e["line"]) if x["args"] and x["name"].upper() == self._cur_method), "") if e["file"].endswith((".js", ".ts", ".mjs", ".cjs", ".mts", ".cts")) else ""
         if own and "=>" not in own and "function" not in own and (fs := self.off.passes.defs(repo, e["file"], own)) and all(map(self.off.passes.blocks, fs)) and self.off.passes.page(fn, self._cur_method)[0] != "blocks" and (got := self.off.gate(repo, e["file"], own)):            # app.get('/api/Users', isAuthorized()): 처리 함수 자리에 검사만 적었다
             return result("REQUIRED", {**got, "detail": "처리 함수 자리에 적은 함수가 스스로 로그인을 확인한다: " + got["detail"]}, evid)
         for inc, exc, note, there in self.mine("idle_mw", repo, at, lambda x: x[2]):
@@ -1725,7 +1729,7 @@ class AuthDetector:
     def _laravel_route(self, e, fn):
         g = self.g
         repo, file = e["repo"], e["file"]
-        for c in self._calls_by_file_line.get((repo, file, e["line"]), []):
+        for c in self.calls_at(repo, file, e["line"]):
             if c["name"] in ("middleware", "withoutMiddleware"):
                 if any(self._lara_gate(repo, file, a["text"]) for a in c["args"]):
                     return ("PUBLIC" if c["name"] == "withoutMiddleware" else "REQUIRED",

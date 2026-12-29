@@ -48,7 +48,7 @@ def compute(g, findings: list[dict]) -> dict:
             continue
         key = (fn["repo"], fn["lang"])
         lang_of_repo[fn["repo"]][fn["lang"]] += 1
-        how = g.call_how.get(idx, "")
+        how = g.call_how[idx] if idx < len(g.call_how) else ""
         if idx in best_conf:
             per[key]["resolved_" + best_conf[idx]] += 1
             how_cnt[key][how or "?"] += 1

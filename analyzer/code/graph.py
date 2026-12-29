@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import gc
 import json
 import os
 import posixpath
@@ -557,8 +558,9 @@ def _write_jsonl(path: Path, facts: dict, parts: list = ()) -> None:
 
 
 def _read_jsonl(path: Path) -> dict:
-    """줄 단위로 읽으며 바로 정리(intern/빈 목록 공유) — 순간 메모리는 레코드 하나 크기"""
+    """줄 단위로 읽으며 바로 정리(같은 값은 한 벌만) — 순간 메모리는 레코드 하나 크기"""
     facts: dict = {}
+    once = _Once()
     with open(path, "rb") as fh:
         for line in fh:
             if not line.strip():
@@ -568,11 +570,11 @@ def _read_jsonl(path: Path) -> dict:
                 facts[k[1:]] = v
                 continue
             if k == "functions":
-                _slim_fn(v)
+                _slim_fn(v, once)
             elif k == "calls":
-                _slim_call(v)
+                _slim_call(v, once)
             elif k == "classes":
-                _slim_cls(v)
+                _slim_cls(v, once)
             facts[k].append(v)
     facts["_slimmed"] = True
     return facts
@@ -580,58 +582,105 @@ def _read_jsonl(path: Path) -> dict:
 
 _EMPTY_LIST: list = []      # 읽기 전용 공유 빈 리스트 (인자 정보의 빈 sources/calls/free/idents 는 수정되지 않는다)
 _SLIM_KEYS = ("sources", "calls", "free", "idents")
+_SAME_KEYS = frozenset(("idents", "free", "ctl", "on", "off", "at", "scope"))      # 같은 것이 되풀이되는 목록 (만든 뒤에는 읽기만 한다)
 
 
-def _slim_args(args, intern=sys.intern) -> None:
-    for a in args or ():
-        if not isinstance(a, dict):
-            continue
-        for k in _SLIM_KEYS:
-            v = a.get(k)
-            if v is not None and not v:
-                a[k] = _EMPTY_LIST
-            elif k in ("idents", "free") and v:
-                a[k] = [intern(x) if isinstance(x, str) else x for x in v]
-        for c in a.get("calls") or ():                       # cid 는 호출 기록의 것과 같은 문자열이다
-            for k in ("name", "recv", "cid"):
-                if c.get(k):
-                    c[k] = intern(c[k])
+class _Once(dict):
+    """같은 글자와 같은 목록은 먼저 온 것 하나만 둔다. 클래스가 6만 개인 앱은 이것만으로 메모리의 4분의 1이 준다. 읽는 동안만 들고 있고, 커지면 비운다"""
+
+    def rec(self, d: dict) -> None:
+        """대입 · 인자 · 호출 기록 하나"""
+        for k, v in d.items():
+            if type(v) is str:
+                d[k] = self.setdefault(v, v)                     # cid 는 호출 기록의 것과 같은 글자다
+            elif not v:
+                if k in _SLIM_KEYS and v is not None:
+                    d[k] = _EMPTY_LIST
+            elif k == "calls":
+                for c in v:
+                    self.rec(c)
+            elif k in _SAME_KEYS and type(v) is not int:             # 확인 기록의 at 은 줄 번호다
+                d[k] = self.setdefault(tuple(v) if type(v) is list else tuple(v.items()), v)
+        if len(self) > 500_000:
+            self.clear()
+
+    def values_of(self, d: dict | None) -> None:
+        for k, v in (d or {}).items():
+            if type(v) is str:
+                d[k] = self.setdefault(v, v)
 
 
-def _slim_fn(fn: dict, intern=sys.intern) -> None:
+def _slim_fn(fn: dict, once: _Once, intern=sys.intern) -> None:
     for k in ("id", "file", "repo", "lang", "kind", "cls", "name"):
         v = fn.get(k)
         if isinstance(v, str):
             fn[k] = intern(v)
     for lst in (fn.get("assigns") or {}).values():
-        _slim_args(lst)
+        for a in lst:
+            once.rec(a)
+    for g in fn.get("guards") or ():
+        once.rec(g)
+    for k in ("local_types", "param_types", "full_types", "lconst"):
+        once.values_of(fn.get(k))
 
 
-def _slim_call(c: dict, intern=sys.intern) -> None:
+def _slim_call(c: dict, once: _Once, intern=sys.intern) -> None:
+    once.rec(c)
     for k in ("caller", "name", "recv", "kind", "target"):
         v = c.get(k)
         if isinstance(v, str):
             c[k] = intern(v)
-    _slim_args(c.get("args"))
+    args = c.get("args")
+    if not args:
+        return
+    if got := once.get(key := _dumps(args)):
+        c["args"] = got
+        return
+    own = False                                                  # 안에 호출이 든 인자는 자리(cid)를 담고 있어 저마다 다르다
+    for i, a in enumerate(args):
+        if isinstance(a, dict):
+            once.rec(a)
+            if a.get("calls"):
+                own = True
+            else:
+                args[i] = once.setdefault(_dumps(a), a)
+    if not own:
+        once[key] = args
 
 
-def _slim_cls(c: dict, intern=sys.intern) -> None:
+def _slim_cls(c: dict, once: _Once, intern=sys.intern) -> None:
     for k in ("name", "repo", "file"):
         v = c.get(k)
         if isinstance(v, str):
             c[k] = intern(v)
+    once.values_of(c.get("fields"))
+    if v := c.get("methods"):
+        c["methods"] = [intern(x) for x in v]                            # 함수의 id 와 같은 글자다
 
 
 def _slim_facts(facts: dict) -> None:
-    """같은 값이 수백만 번 반복되는 문자열을 intern 하고 빈 리스트를 공유 객체로 (JSONL 캐시는 읽으면서 이미 처리)"""
+    """수백만 번 되풀이되는 값을 한 벌만 둔다 (JSONL 캐시는 읽으면서 이미 처리)"""
     if facts.pop("_slimmed", False):
         return
+    once = _Once()
     for fn in facts.get("functions") or ():
-        _slim_fn(fn)
+        _slim_fn(fn, once)
     for c in facts.get("calls") or ():
-        _slim_call(c)
+        _slim_call(c, once)
     for c in facts.get("classes") or ():
-        _slim_cls(c)
+        _slim_cls(c, once)
+
+
+def room_for(size: int) -> str:
+    """읽을 기록(바이트)에 견줘 남은 메모리가 적으면 할 말. 분석이 끝날 때까지 기록 크기의 네 배에서 다섯 배가 든다 (함수 16만 개쯤인 앱 셋에서 잰 값)"""
+    need = 700 + 5 * (size >> 20)
+    if need < 2500:
+        return ""
+    from ..appunpack import ram_mb
+    if (have := ram_mb(free=True)) >= need:
+        return ""
+    return (f"[graph] 이 분석에는 메모리가 {need / 1000:.1f}GB 쯤 드는데 지금 비어 있는 것은 {have / 1000:.1f}GB 입니다. 많이 느려지거나 멈출 수 있습니다 — "
+            "다른 프로그램을 닫고 같은 명령으로 다시 실행하면 읽어 둔 것부터 이어서 합니다")
 
 
 def in_process(e: dict) -> bool:
@@ -701,7 +750,8 @@ class Graph:
         """레포별 캐시를 모두 읽어 하나의 그래프로 (레포 간 연결 분석을 위해 나눠 읽지 않는다).
         수천만 개 객체가 생기므로: 읽는 동안 GC 중지 → 끝나면 gc.freeze() 로 순환 참조 검사 대상에서 제외,
         반복되는 문자열(함수 ID·파일·레포·호출 이름)은 intern, 빈 리스트는 공유 객체로 바꿔 메모리를 줄인다"""
-        import gc
+        if said := room_for(sum(Path(p).stat().st_size for p in cache_files)):
+            print(said)
         gc_on = gc.isenabled()
         gc.disable()
         try:
@@ -997,7 +1047,7 @@ class Graph:
     def build_call_edges(self) -> None:
         from .resolve import Resolver
         self.resolver = Resolver(self)
-        self.call_how: dict[int, str] = {}
+        self.call_how: list[str] = [""] * len(self.calls)
         for idx, call in enumerate(self.calls):
             try:
                 targets, conf, reason, how = self.resolver.resolve(idx)
@@ -1014,7 +1064,7 @@ class Graph:
                 if t == call["caller"]:
                     continue
                 self._add_edge(call["caller"], t, "call", call_idx=idx, file=caller["file"], line=call["line"],
-                               code=call["code"], confidence=conf, reason=reason, repo=caller["repo"], how=how,
+                               code=call["code"], confidence=conf, reason=sys.intern(reason), repo=caller["repo"], how=how,
                                **({"all_params": True} if call.get("mref") else {}))
         print(f"[graph] 호출 엣지 {len(self.edges):,} / 모호해서 연결 안 한 호출 {len(self.unresolved):,}")
 
@@ -3269,16 +3319,21 @@ class Graph:
     _NONPROD_DIR2 = re.compile(r"(?i)(?:^|/)(?:tests?|e2e)[-_][\w.-]*/|[-_](?:tests?|e2e)/")   # test-e2e/, e2e_tests/, integration-tests/
 
     def _file_lines(self, repo: str, file: str) -> list:
-        cache = getattr(self, "_src_cache", None)
-        if cache is None:
-            cache = self._src_cache = {}
-        k = (repo, file)
-        if k not in cache:
+        cache, k = self.__dict__.setdefault("_src_cache", {}), (repo, file)
+        got = cache.pop(k, None)
+        if got is None:
             try:
-                cache[k] = read_source(self.root / repo / file).split("\n")
+                got = read_source(self.root / repo / file).split("\n")
             except OSError:
-                cache[k] = []
-        return cache[k]
+                got = []
+            self._src_lines = self.__dict__.get("_src_lines", 0) + len(got)
+            while self._src_lines > 1_000_000 and cache:                 # 오래 안 본 파일부터 버린다. 파일이 수만 개인 앱은 줄로 나눈 것만 몇백 MB 다
+                self._src_lines -= len(cache.pop(next(iter(cache))))
+        cache[k] = got
+        return got
+
+    def __getstate__(self):
+        return {k: v for k, v in self.__dict__.items() if k not in ("_src_cache", "_src_lines")}
 
     def _ctx_later_use(self, fn: dict, call: dict, ctx: str) -> bool:
         """호출 결과를 받은 변수가 같은 함수의 뒤 줄에서 그 맥락(세션·쿠키·토큰 등)에 쓰인다:
@@ -7951,6 +8006,7 @@ class Graph:
         also(L.java_gateway_routes, self)
         self.compute_exposure()
         detect_auth(self)
+        gc.collect()                       # 판정이 쓰던 것들은 서로 물려 있어 저절로 지워지지 않는다 (함수 16만 개인 앱에서 450MB 가 끝까지 남았다)
         also(sign_doors, self)
         self.find_sinks()
         also(L.compute_systems, self)

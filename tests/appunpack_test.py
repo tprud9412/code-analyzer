@@ -204,6 +204,12 @@ def main():
         assert A.macho_encrypted(macho(1)) is True and A.macho_encrypted(b"hello") is None
         assert any("되짚지 못했습니다" in l for l in A.describe(info))          # 기계어가 들어 있지 않은 껍데기 파일
         assert any("암호화" in l for l in A.describe({"kind": "ipa", "encrypted": True}))
+        # 난독화 정도: 한 패키지에 몰아넣어 이름이 세 글자까지 간 앱도 난독화다. 이름이 원래 짧은 것 몇 개는 아니다
+        abc = "abcdefghijklmnopqrstuvwxyz"
+        named = [f"com.x.shop.CartItem{i}Activity" for i in range(400)]
+        assert A.dex_obfuscation([*named, *(a + b + c for a in "op" for b in abc for c in abc)]) == (1352 / 1752, 1752)
+        assert A.dex_obfuscation([*named, *("com.x.op." + n for n in ("Add", "Sub", "Mul", "Div", "Neg"))]) == (0, 405)
+        assert A.dex_obfuscation(["com.x.a", "com.x.b", "com.x.Main", "com.x.R", "com.x.a$b", "kotlin.a"]) == (2 / 3, 3)
         # 매니페스트의 클래스가 dex 에 있는가: jadx 가 짧은 패키지 이름 앞에 붙인 pNNN 과 안에 든 클래스를 같은 것으로 본다
         (d / "m/resources").mkdir(parents=True); (d / "m/sources/com/x/p054ui").mkdir(parents=True)
         (d / "m/sources/com/x/p054ui/Main.java").write_text("class Main {}")

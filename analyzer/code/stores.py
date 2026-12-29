@@ -436,7 +436,7 @@ class Seen:
         for f in own:
             es = g.fwd_by_call(f)
             for c in g._calls_by_caller.get(f, ()):
-                i = self.L.call_idx.get(id(c))
+                i = self.L.nos.of(c)
                 ds = [e["dst"] for e in es.get(i, ()) if e["type"] == "call" and e["dst"] in g.funcs and e.get("confidence") != "low"]
                 st = g.statement(f, i) if i is not None else None
                 if ds or st:

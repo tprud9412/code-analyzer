@@ -384,7 +384,7 @@ class Keys:
         by_call, data = g.fwd_by_call(fn["id"]), {id(d["call"]): d["op"] for d in self.la.data_calls(fn["id"])}
         self._used(fn, fam, objs, ids, data)
         for c in g._calls_by_caller.get(fn["id"], []):
-            idx = self.la.call_idx.get(id(c))
+            idx = self.la.nos.of(c)
             edges = [e for e in by_call.get(idx, ()) if e["type"] == "call" and e.get("confidence") != "low" and e["dst"] in g.funcs]
             if any(e.get("how") == "inline" for e in edges):                       # 콜백 안에서는 바깥 이름이 그대로 보인다
                 if depth < DEPTH:

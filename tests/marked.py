@@ -10,9 +10,26 @@ import json
 import re
 
 import tmpdir
-from analyzer.code import run
+from analyzer.code import graph, run
 
 SAME = {"LFI": "PATH", "GOTO": "REDIRECT"}
+
+
+def lock():
+    """읽을 때 같은 목록은 한 벌만 둔다(graph._Once). 하나를 바꾸면 상관없는 기록까지 바뀌므로, 바꾸려는 코드가 있으면 여기서 예외가 나게 한다"""
+    def no(*_a, **_k):
+        raise TypeError("여럿이 함께 쓰는 목록을 바꾸려 했다")
+    shut = {t: type("Shut", (t,), {n: no for n in names.split()} | {"__reduce__": lambda s, t=t: (t, (t(s),))}) for t, names in (
+        (list, "append extend insert remove pop clear sort reverse __setitem__ __delitem__ __iadd__ __imul__"),
+        (dict, "update pop popitem clear setdefault __setitem__ __delitem__ __ior__"))}
+
+    class Once(graph._Once):
+        def setdefault(self, k, v):
+            return super().setdefault(k, shut[type(v)](v) if type(v) in shut else v)
+    graph._Once, graph._EMPTY_LIST = Once, shut[list]()
+
+
+lock()
 
 
 def check(src: dict, prefix: str, known: dict | None = None, also=None) -> tuple[list, dict, int]:

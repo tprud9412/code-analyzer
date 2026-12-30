@@ -16,6 +16,12 @@ _BOX = frozenset(("repository", "repo", "repositories", "model", "models", "dao"
                   "connection", "knex", "tx", "trx", "transaction", "this", "self", "ctx", "context", "app", "api", "data", "source", "read", "write", "impl", "jpa", "async", "sync", "base", "where", "builder", "supabase", "mongo", "drizzle", "kysely", "pool", "sql", "s"))
 _NAMES = ("from", "update", "delete", "deleteFrom", "selectFrom", "updateTable", "query", "table", "model", "getRepository", "collection", "select_from", "into", "Model", "Table", "knex", "db", "session")
 _PICKS = ("get", "find", "find_one", "findOne", "findOneBy", "get_or_404", "get_object_or_404", "query", "delete", "update", "exists", "count", "findUnique", "merge", "remove", "findOneOrFail", "first_or_404")
+# 자료의 이름이 아니라 조건 · 차례 · 함께 읽을 것을 덧붙이는 부르기: Post::with('author')->findOrFail($id) 의 with
+_STEPS = frozenset(("select", "selectrelated", "prefetchrelated", "addselect", "options", "join", "joins", "outerjoin", "leftjoin", "rightjoin", "innerjoin", "crossjoin", "leftouterjoin", "leftjoinandselect", "innerjoinandselect", "leftjoinandmapone", "with", "withcount",
+                    "withtrashed", "onlytrashed", "withoutglobalscopes", "withdeleted", "without", "load", "include", "includes", "theninclude", "preload", "eagerload", "populate", "orderby", "orderbydesc", "orderbydescending", "thenby", "reorder", "groupby", "having",
+                    "distinct", "limit", "offset", "skip", "take", "paginate", "page", "latest", "oldest", "newquery", "asnotracking", "astracking", "asqueryable", "ignorequeryfilters", "tagwith", "assplitquery", "filter", "filterby", "wherein", "andwhere", "orwhere",
+                    "wherehas", "wherekey", "whereraw", "all", "scalars", "scalar", "unique", "executionoptions", "withforupdate", "lockforupdate", "sharedlock", "lock", "lean", "only", "defer", "annotate", "alias", "values", "valueslist", "using", "createquerybuilder",
+                    "querybuilder", "getqueryset", "unscoped", "unscope", "scoped", "clauses", "omit", "tolist", "toarray", "eq", "neq", "match", "single", "maybesingle", "returning", "exec", "execute", "set"))
 _WRITES = ("delete", "remove", "destroy", "update", "modify", "patch", "cancel", "approve", "replace", "save", "upsert", "set", "exec", "execute")
 
 
@@ -40,12 +46,37 @@ def thing(recv: str, name: str, args: list) -> str:
             t = t.removeprefix("schema.").removesuffix(".class").removesuffix("{}")
             if t.replace("_", "").replace(".", "").isalnum() and (got := _one(t.rsplit(".", 1)[-1])):
                 return got
-    segs = [s.split("(")[0].strip("!?&*@$") for s in recv.replace("?.", ".").replace("->", ".").replace("::", ".").split(".") if s]
-    for s in reversed(segs[-3:]):
-        if s.replace("_", "").isalnum() and (got := _one(s)):
+    left = 3
+    for s in reversed(_links(recv)):
+        nm, _p, given = s.partition("(")
+        nm, _lt, kind = nm.strip("!?&*@$ ").partition("<")
+        low, one = nm.replace("_", "").lower(), given.split(",")[0].split(")")[0].strip().strip("'\"`")
+        if low == "select" and one[:1].isupper() and (got := _one(one.partition(".")[0])) or low == "createquerybuilder" and one.isidentifier() and (got := _one(one)) or kind and (got := _one(kind.split(">")[0].rpartition(".")[2])):
+            return got                                       # select(Pet) · createQueryBuilder("order") · Set<Order>()
+        if low in _STEPS or low == "order" and given.strip(") "):          # Post.order(created_at: :desc) 는 차례이고 $user->order() 는 자료다
+            continue
+        if low.isalnum() and (got := _one(nm)):
             return got
+        left -= 1
+        if not left:
+            break
     t = (args[0].get("text") or "").strip().removesuffix(".class") if args else ""
     return _one(t.rsplit(".", 1)[-1]) if name in _PICKS and t.replace(".", "").replace("_", "").isalnum() and t.rsplit(".", 1)[-1][:1].isupper() else ""
+
+
+def _links(recv: str) -> list:
+    """이어 부른 것을 괄호 밖의 점에서 나눈다: db.scalars(select(Pet).where(Pet.id == x)) → [db, scalars(select(Pet).where(Pet.id == x))]"""
+    out, d, last, i = [], 0, 0, 0
+    while i < len(recv):
+        ch = recv[i]
+        d += (ch in "([{") - (ch in ")]}")
+        n = 0 if d else 1 if ch == "." else 2 if recv.startswith(("->", "::", "?."), i) else 3 if recv.startswith("?->", i) else 0
+        if n:
+            out.append(recv[last:i])
+            last = i = i + n
+            continue
+        i += 1
+    return [s for s in (*out, recv[last:]) if s.strip()]
 
 
 def table(sql: str) -> str:

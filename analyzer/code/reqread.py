@@ -93,6 +93,48 @@ _ASKS = {"readbody": "body", "readvalidatedbody": "body", "readrawbody": "body",
          "matcheddata": "body"}
 
 
+# 요청과 이름을 주면 그 값을 돌려주는 도우미: intParam(req, "id") · ServletRequestUtils.getLongParameter(request, "id", 0) · query_int(request, "page").
+# 이름의 낱말이 전부 여기 있고, 어디를 읽는지 말하는 낱말이 있거나 요청의 어느 묶음인지 적었을 때만이다
+_READS = {"query": "query", "body": "body", "json": "body", "payload": "body", "form": "form", "post": "form", "path": "param", "route": "param", "param": "param", "params": "param", "parameter": "getParameter", "parameters": "getParameter"}
+_READ_WORDS = frozenset((*_READS, "get", "read", "parse", "extract", "require", "required", "must", "optional", "opt", "safe", "clean", "raw", "single", "first", "to", "as", "from", "int", "integer", "long", "number", "num", "numeric", "positive",
+                         "string", "str", "text", "bool", "boolean", "float", "double", "decimal", "uuid", "guid", "id", "date", "object", "value", "val", "variable", "var", "field", "url", "uri", "request", "req", "http", "by", "name", "or",
+                         "default", "valid", "validated", "int32", "int64", "uint", "uint64"))
+_REQS = frozenset(("req", "request", "ctx", "context", "c", "r", "httprequest", "httpservletrequest", "servletrequest", "exchange", "event", "gc"))
+_BAGS = {"params": "params", "query": "query", "body": "body", "form": "form", "args": "query"}
+
+
+def _cut(name: str) -> list:
+    """getIntParam → get · int · param"""
+    out = []
+    for i, ch in enumerate(name):
+        if ch == "_" or not out or ch.isupper() and (not name[i - 1].isupper() or name[i + 1:i + 2].islower()):
+            out.append("")
+        out[-1] += "" if ch == "_" else ch.lower()
+    return [w for w in out if w]
+
+
+def _helper(name: str, text: str, j: int) -> tuple | None:
+    """→ _spoken 과 같다"""
+    k, n = j + 1, len(text)
+    while k < n and (text[k].isalnum() or text[k] in "_.?$->"):
+        k += 1
+    if text[k:k + 1] != ",":
+        return None
+    who, _dot, bag = text[j + 1:k].lstrip("$").replace("?.", ".").replace("->", ".").rpartition(".")
+    if bag.lower() in _REQS and who in ("", "this", "self", "ctx", "context", "c"):
+        who, bag = bag, ""
+    elif who.rpartition(".")[2].lower() not in _REQS or bag not in _BAGS:
+        return None
+    lit, e = _literal(text, k + 1)
+    if not lit or len(lit) > 40 or text[e:].lstrip()[:1] not in (")", ",") or not lit.replace("_", "a").replace("-", "a").replace(".", "a").isalnum():
+        return None
+    ws = _cut(name)
+    where = next((_READS[w] for w in ws if w in _READS), "")
+    if not all(w in _READ_WORDS for w in ws) or not bag and (not where or ws in (["query"], ["post"], ["json"])):
+        return None
+    return "request", [(bag, "."), (lit, "[")] if bag else [(lit, where)], closing(text, j) + 1
+
+
 def _spoken(name: str, text: str, j: int) -> tuple | None:
     """request('id') (Laravel) · filter_input(INPUT_POST, 'id') · readBody(event) → (변수, [(속성, 읽은 방법)], 다음 자리)"""
     low = name.lower()
@@ -117,7 +159,7 @@ def _spoken(name: str, text: str, j: int) -> tuple | None:
         end = closing(text, j)
         if text[j + 1:end].split(",")[0].strip() in ("req", "request", "ctx.req", "context.req"):
             return "request", [("body", ".")], end + 1
-    return None
+    return _helper(name, text, j)
 
 
 _XE_SET = frozenset(("logged_info", "is_logged", "module_info", "grant", "site_module_info", "lang_type", "layout_info", "current_mid_url", "current_url", "request_uri", "oDocument", "member_info"))          # 서버가 채운다
@@ -252,6 +294,9 @@ def chains(text: str, deep: int = 0) -> list:
             elif not text[e + 1:end].strip():
                 if m not in _SAME:
                     mem.append((m, "()"))                    # 레코드의 docId() 이거나 값이 달라지는 부르기
+            elif not lit and (got := _helper(m, text, e)):   # ServletRequestUtils.getLongParameter(request, "id")
+                name, mem, k = got[0], list(got[1]), got[2]
+                continue
             elif m in _SAME and deep < 3:                    # x.orElse(y), Long.valueOf(y): 인자도 읽는다
                 out += _moved(chains(text[e + 1:end], deep + 1), e + 1)
             else:
@@ -325,6 +370,9 @@ def family(lang: str) -> str:
     return "js" if lang in ("javascript", "typescript", "tsx") else lang
 
 
+_RB_VALUE = frozenset(("id", "ids", "uuid", "guid", "uid", "token", "code", "number", "no", "key", "slug", "strip", "squish", "downcase", "upcase", "presence"))
+
+
 def asked(root: str, mem: list, lang: str, header_get: bool = False) -> tuple:
     """요청에서 이름으로 읽은 값인가 → ([이름, 안쪽 이름 …], 어디에서). 요청을 통째로 가리키면 ([], 어디에서), 요청이 아니면 ([], "")"""
     held = False
@@ -374,7 +422,10 @@ def asked(root: str, mem: list, lang: str, header_get: bool = False) -> tuple:
         names = [m for m, via in mem if via in ("[", "fetch", "require", "dig")]
         if root == "cookies":
             return (names, "cookie") if mem and mem[0][1] in ("[", "fetch") else ([], "")
-        return names[len(names) == 1 and mem[0][1] == "require":], "query/form"
+        if len(names) == 1 and mem[0][1] == "require":       # params.require(:order) 는 묶음, params.require(:order_id) 와 params.require(:amount).to_i 는 값이다
+            to = mem[1][0] if len(mem) > 1 else ""
+            return names if names[0].rsplit("_", 1)[-1] in _RB_VALUE or to in _RB_VALUE or to[:3] == "to_" and to not in ("to_h", "to_hash", "to_unsafe_h", "to_json", "to_unsafe_hash") else [], "query/form"
+        return names, "query/form"
     where = _WHERE.get(root.lower().rstrip("()"), "")
     for i, (m, via) in enumerate(mem):
         if m.lower() == "payload" and lang == "js" and root != "request":              # hapi 는 request.payload. req.payload 는 로그인 토큰을 푼 것일 때가 많다

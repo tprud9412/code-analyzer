@@ -29,8 +29,9 @@ from .handed import Handed
 from .passes import _LIGHT, _LIGHT_ON, STOPS
 from .refs import Refs
 from .samedata import compare
-from .whose import BESIDE, NAMED, USED, Row
-from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike, kind, near
+from .whose import BESIDE, NAMED, SOME, USED, Row
+from .sqlkeys import listless
+from .keys import _name as _bare, _unsaved, _words as _name_words, attached, Keys, keylike, kind, near
 from .livewire import FRAME as LIVE, live_of
 from .proofs import proofs_of
 from .places import given, OWN
@@ -85,6 +86,8 @@ def _sql_owner_scope(st: str, pvars: set) -> bool:
     low = st.lower()
     if '"' not in st and "'" not in st and "`" not in st:
         return False
+    low = listless(low)                                      # select n.*, exists (select 1 from likes where user_id = ?) as liked: 보여 줄 값이다
+    low = low[low.find(" where ", low.find(" set ")) if " set " in low and " where " in low else 0:]          # update … set owner_id = ? where id = ?: 저장할 값이다
     hit = False
     for col in _SQL_OWNER_COLS:
         i = low.find(col)
@@ -469,7 +472,7 @@ SENSITIVE_FIELD_RE = re.compile(
     r"approved_?at|verified_?at|ip|type|kind|category|parent_?id|seq|id)$")
 _CS_SIMPLE = frozenset(("string", "int", "long", "short", "byte", "uint", "ulong", "ushort", "bool", "decimal", "double", "float", "char", "String", "Int32", "Int64", "Guid", "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Boolean",
                          "Decimal", "Double"))
-ID_NAME_RE = re.compile(r"(?i)(^id$|^idx$|^no$|^seq$|^key$|^uuid$|^guid$|^num$|id$|_id$|Id$|_no$|No$|_seq$|Seq$|"
+ID_NAME_RE = re.compile(r"(?i)(^id$|^pk$|^idx$|^no$|^seq$|^key$|^uuid$|^guid$|^num$|id$|_id$|Id$|_no$|No$|_seq$|Seq$|"
                         r"_idx$|Idx$|_key$|Key$|uuid$|Uuid$|_num$|Num$|code$|Code$)")
 # 끝이 key · code · num 이어도 누구의 자료인지를 고르는 번호가 아닌 것: openai_api_key · country_code · pageNum · otp_code
 _NOT_ID = frozenset(("api", "apikey", "secret", "private", "encryption", "signing", "ssh", "zip", "postal", "country", "language", "lang", "currency", "area", "status", "error", "color", "region", "page", "row", "column", "total", "max", "min",
@@ -927,6 +930,8 @@ class LogicAnalyzer:
         if OBJ_PERM_RE.search(annos):
             r["owner_cmp"].append(_ev("annotation", "객체 단위 권한 검사(voter/policy): " + annos[:150], fn["repo"], fn["file"],
                                       fn["line"], annos[:200]))
+        elif any(a["name"] == "PostAuthorize" and "returnObject" in (t := " ".join(map(str, (*a.get("args", ()), *a.get("kv", {}).values())))) and ("principal" in t or "authentication" in t or "@" in t) for a in fn.get("annotations", [])):
+            r["owner_cmp"].append(_ev("annotation", "돌려줄 자료가 로그인한 사람의 것인지 보는 표시: " + annos[:150], fn["repo"], fn["file"], fn["line"], annos[:200]))
         elif self.learned and any(a["name"] in self.learned for a in fn.get("annotations", [])):
             nm = next(a["name"] for a in fn.get("annotations", []) if a["name"] in self.learned)
             r["role"].append(_ev("learned", f"프로젝트 권한 데코레이터 @{nm} ({self.learned[nm][3]}에서 학습)",
@@ -935,6 +940,9 @@ class LogicAnalyzer:
         deps = _dep_text(fn)
         if deps and (ROLE_RE.search(deps) or re.search(r"(?i)(admin|staff|superuser|role|perm\w*|scope)", deps)):
             r["role"].append(_ev("dependency", "의존성 역할 검사: " + deps[:120], fn["repo"], fn["file"], fn["line"], deps[:200]))
+        for c in g._calls_by_caller.get(fid, ()) if fn.get("lang") == "csharp" else ():          # _authorization.AuthorizeAsync(User, order, "OrderOwner")
+            if c["name"].rpartition(".")[2] == "AuthorizeAsync" and len(c["args"]) > 2 and (t := (c["args"][1].get("text") or "").strip()) and t != "null" and t[0] not in "\"@$":
+                r["owner_cmp"].append(_ev("code", "객체 단위 권한 검사(voter/policy)", fn["repo"], fn["file"], c["line"], (c.get("code") or "")[:200]))
         sock = self.keys.socket_of(fn)
         mine = self.keys.given(fn, bag=False)                # 받기만 하고 본문에서 쓰지 않으면 본인 것인지 보지 않는 것이다
         pvars, prev = set(), ""      # 로그인 사용자에서 꺼낸 지역 변수 / 직전 문장
@@ -952,6 +960,8 @@ class LogicAnalyzer:
                 # 객체를 넘기는 권한 검사 = 객체 단위(소유/접근) 검사: denyAccessUnlessGranted('access', $customer),
                 # $this->authorize('update', $post), has_perm('x', obj), can?(:update, @ticket), policy.allows(user, obj)
                 r["owner_cmp"].append(_ev("code", "객체 단위 권한 검사(voter/policy)", fn["repo"], fn["file"], no, st))
+            elif fam == "ruby" and st.startswith(("authorize ", "authorize(", "authorize! ", "authorize!(")) and any(x.lstrip(" (@")[:1].islower() and ":" not in x.split("(")[0] for x in st[9:].lstrip("! (").split(",")):          # Pundit · CanCanCan: authorize @memo · authorize! :update, @memo
+                r["owner_cmp"].append(_ev("code", "객체 단위 권한 검사(voter/policy)", fn["repo"], fn["file"], no, st))
             if ROLE_RE.search(st) and not (
                     # 역할 값을 '설정'하는 대입은 검사가 아니다: forceFill(['is_admin' => true]) / user.role = 'admin' / {role: 'admin'}
                     re.search(r"""(?i)['"]?\b(is_?admin|role|roles|is_?staff|is_?superuser|admin)\b['"]?\s*(=>|(?<![=!<>])=(?!=)|:)\s*""", st)
@@ -966,22 +976,28 @@ class LogicAnalyzer:
                     not _ERR_HELPER_RE.search(fn["name"]) and not self._config_deny(fn, no):
                 # sendHttpError / handleError / errorResponse 같은 공통 오류 응답 함수의 403 은 권한 검사가 아님 (uptime-kuma)
                 r["role"].append(_ev("deny", "권한 거부(403/권한 예외) 분기", fn["repo"], fn["file"], no, st))
-            if (principal_at(st) or attached(st, fam, sent) or self.keys.seated(st, sock) or mine and any(x in mine for x, _m, _i in chains(st))) and not st.lower().startswith(_LOGS):
+            who = lambda s: principal_at(s) or attached(s, fam, sent) or self.keys.seated(s, sock) or mine and any(x in mine for x, _m, _i in chains(s))
+            if who(st) and not st.lower().startswith(_LOGS):
                 r["principal"].append(_ev("code", USED, fn["repo"], fn["file"], no, st))
                 # 로그인 사용자 값으로 조회 범위를 제한: filter_by(id=pid, clinic_id=current_user.clinic_id) / where owner_id = ?
-                if re.search(r"\b(filter_by|filter|where|find_by|findOne|findFirst|find|get|objects\.get|get_object_or_404|"
-                             r"first_or_404|query)\s*\(", st) and re.search(r"[(,]\s*\w+\s*[=:]\s*[^,()]*\b(current_user|request\.user|"
-                                                                   r"req\.user|g\.user|user)\b", st) or \
+                bare = listless(st)
+                q = _unsaved(bare)                           # update(sites).set({ editedBy: req.user.id }).where(…): 저장할 값은 범위가 아니다
+                stamp = q != st and not who(q)               # 로그인한 사람은 저장할 값에만 있다
+                if stamp:
+                    pass
+                elif re.search(r"\b(filter_by|filter|where|find_by|findOne|findFirst|find|get|objects\.get|get_object_or_404|"
+                             r"first_or_404|query)\s*\(", q) and re.search(r"[(,]\s*\w+\s*[=:]\s*[^,()]*\b(current_user|request\.user|"
+                                                                   r"req\.user|g\.user|user)\b", q) or \
                         re.search(r"""\b(where|andWhere|whereIn|filter|eq)\(\s*['"][\w.]*(user|owner|tenant|account|org|team|"""
-                                  r"""company|member|customer|clinic|author|creator)\w*['"]\s*,""", st):
+                                  r"""company|member|customer|clinic|author|creator)\w*['"]\s*,""", q):
                     # Eloquent/Knex/Doctrine: ->where('user_id', Auth::id())
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한", fn["repo"], fn["file"], no, st))
                 elif re.search(r"\b\w*(get|find|fetch|load|lookup|owned|for_owner|for_user|by_owner|by_user)\w*\s*\("
                                r"(?=[^()]*,)[^()]*\b(g\.user|current_user|request\.user|req\.user|self\.request\.user|"
-                               r"\$this->getUser\(\)|Auth::id\(\)|auth\(\)->id\(\))(\.\w+)?\s*[,)]", st, re.I):
+                               r"\$this->getUser\(\)|Auth::id\(\)|auth\(\)->id\(\))(\.\w+)?\s*[,)]", q, re.I):
                     # 식별자와 로그인 사용자를 함께 넘기는 조회 도우미: repository.get_owned(doc_id, g.user.id)
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (도우미 인자)", fn["repo"], fn["file"], no, st))
-                elif _derived_owner_query(st):
+                elif _derived_owner_query(q):
                     # Spring Data 파생 질의: repo.findByIdAndOwner(id, principal.getName()) — 소유자 열이 질의 조건에 들어 있다
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (파생 질의)", fn["repo"], fn["file"], no, st))
                 elif re.search(r"(@?current_(user|account|member|org\w*)|request\.user|req\.user|auth\(\)->user\(\)|"
@@ -997,14 +1013,15 @@ class LogicAnalyzer:
                 # (kimai: if (null !== $query->getCurrentUser()) / if ($this->initializedFromUser === false))
                 # 자기 자신 배제: if (expense.EmployeeId == CurrentEmployeeId) return BadRequest("cannot approve your own")
                 # — 같을 때 거부하는 조건은 '남의 것'을 허용하는 검사라 소유/권한 제한이 아니다
-                self_excl = bool(re.search(r"(?<![!=<>])===?(?!=)", st) and not re.search(r"!==?|!\s*\(|\bnot\b|\bis\s+not\b|\|\||&&|\band\b|\bor\b", st) and
+                self_excl = bool(re.search(r"(?<![!=<>])===?(?!=)", st) and not re.search(r"!==?|!\s*[\w(]|\bnot\b|\bis\s+not\b|\|\||&&|\band\b|\bor\b", st) and
                                  re.search(r"(?i)\b(return\s+(BadRequest|Conflict|Forbid|UnprocessableEntity|Problem)\w*\(|throw\b|raise\b|"
                                            r"abort\(|return\s+res\.status\(4\d\d|return\s+response\(.*4\d\d|ValidationProblem)", st))
                 # 비교/조회 문맥이 있어야 비교: 키워드 인자·사전 항목으로 넘기는 것(update_meta(..., user_id=user.id) /
                 # {"user_id": user.id})은 생성·기록용 값 전달이지 대상 객체를 거르는 조건이 아니다 (CVE-2026-44504 Aegra)
-                cmp_ctx = self._cmp_context(st)
-                if not owner_assign and not self_excl and not _LITERAL_CMP_RE.search(st) and cmp_ctx and \
-                        (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)) and not only_role(st, mine) and not row.idle(no, pvars):
+                cmp_ctx = self._cmp_context(bare)
+                alike = fam == "php" and ("->is($" in st or "->isNot($" in st)          # $request->user()->is($letter->author) or abort(404)
+                if not stamp and not owner_assign and not self_excl and not _LITERAL_CMP_RE.search(st) and (cmp_ctx or alike) and \
+                        (alike or OWNER_CMP_RE.search(bare) or re.search(r"(==|!=|equals\(|\b(?:if|unless)\b)", bare)) and not only_role(st, mine) and not row.idle(no, pvars):
                     r["owner_cmp"].append(_ev("code", BESIDE, fn["repo"], fn["file"], no, st))
             elif OWNER_CMP_RE.search(_STR_LIT.sub('""', st)) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
                     not _LITERAL_CMP_RE.search(st) and not self._presence_only(st) and not row.idle(no, pvars):
@@ -1100,7 +1117,7 @@ class LogicAnalyzer:
         for c in g._calls_by_caller.get(fid, []):
             nm = c["name"].split(".")[-1]
             idx = self.nos.of(c)
-            stmt = g.statement(fid, idx)
+            stmt = g.statement(fid, idx, True)
             if stmt:                                         # 이름이 무엇이든(orderMapper.cancel) XML 에 적힌 구문이 하는 일을 따른다
                 out.append({"op": "read" if stmt["tag"] == "select" else "write", "call": c, "idx": idx})
                 continue
@@ -2078,7 +2095,7 @@ class LogicAnalyzer:
         away = {k["name"]: (x[1], k["where"]) for k in picked if (x := front.get(k["name"])) and x[0] and not near(k["where"], x[1])}          # 주소의 id 를 확인해 놓고 본문의 id 를 쓴다
         uses, covered, by_data = self.keys.uses, sorted(self.keys.covered() | {i["name"] for i in inputs if i.get("held")}), self.keys.by_data()
         late, ajar = self.keys.late(), list(self.keys.ajar.values())
-        agg["owner_cmp"] = [x for x in agg["owner_cmp"] if not any(x["file"] == y["file"] and y["line"] <= x["line"] <= y["end"] for y in ajar)]             # 견주어도 지나갈 길이 남은 확인
+        agg["owner_cmp"] = [x for x in agg["owner_cmp"] if not any(x["file"] == y["file"] and y["top"] <= x["line"] <= y["end"] for y in ajar)]             # 견주어도 지나갈 길이 남은 확인
         outer = (e.get("method") or "").upper() not in _INNER and (g.exposure.get(fid) or {}).get("status") not in ("INTERNAL", "NOT_ROUTED")
         gone, feigned = self.keys.feigned() if outer else ((), ())                   # 이름은 주인 확인인데 요청이 보낸 값끼리 견준 줄. 안에서 부르는 기능이면 부른 서버가 확인해서 넘긴 번호일 수 있다
         for k, says in (("owner_cmp", (NAMED, BESIDE)), ("principal", (USED,)), ("role", ("deny",))) if gone else ():
@@ -2369,7 +2386,7 @@ class LogicAnalyzer:
             if len(checked) < 2:
                 continue
             for f in dict.fromkeys(fids):
-                if not objchk[f]:
+                if not objchk[f] and not profiles[f]["owner_cmp"]:          # 스스로 견주는 곳은 권한 검사를 부르지 않아도 된다
                     profiles[f]["entity_check_missing"] = (t, [self.label(x) for x in checked[:3]], len(checked))
         # 같은 파일(라우터)의 라우트 미들웨어 일관성: 다수 라우트에 붙은 권한/인증 미들웨어가 이 라우트에만 없음
         by_file = defaultdict(list)
@@ -2474,7 +2491,7 @@ class LogicAnalyzer:
         touch = writes or reads or any(i["name"] == k["name"] for k in p.get("picked") or [] for i in ids)
         covered, away = p.get("covered") or [], p.get("away") or {}
         bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and ((k.get("key") or k["name"]) not in covered or k["name"] in away)] if covered and touch else []
-        ajar = next(iter(p.get("ajar") or ()), None) if ids and touch and (bare or not p["owner_cmp"]) else None
+        ajar = p["ajar"][0] if p.get("ajar") and (ids or p["ajar"][0]["why"].endswith(SOME)) and touch and (bare or not p["owner_cmp"]) else None
         late = next((k for k in p.get("late") or [] if any(i["name"] == k["name"] for i in ids)), None) if touch and not bare and not ajar else None
         if ajar:                                             # 견주기는 한다
             score += 4

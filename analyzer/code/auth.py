@@ -1408,7 +1408,7 @@ class AuthDetector:
             return result("REQUIRED", sure) if sure else result("LIKELY", gf[0])
         if c:
             for cc in self.g._chain_of(c)[1:]:
-                if S.auth_like(cc["name"]):
+                if S.auth_like(cc["name"]) and not cc.get("filters"):          # 무엇을 거는지 읽은 것은 위에서 이미 가렸다: skip_before_action 으로 뺀 액션
                     return result("LIKELY", _ev("base-class", f"상위 클래스 {cc['name']} (인증 처리 추정)", cc["file"], cc["line"], repo))
             for cc in self.g._chain_of(c):
                 for mid in self.g.methods.get((cc["repo"], cc["name"], "__construct"), []) + \

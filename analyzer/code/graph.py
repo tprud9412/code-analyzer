@@ -46,10 +46,11 @@ from .mounts import Mounts
 from . import outputs
 from .outputs import Outputs
 from .respbody import Bodies
+from . import sqlkeys
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "306"
+CACHE_VERSION = "309"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -1103,8 +1104,8 @@ class Graph:
         return exact
 
     def link_sql_map(self) -> None:
-        """매퍼 XML 의 구문 → 그 구문을 부르는 인터페이스 메서드(stmt_of)와 이름을 문자열로 적은 호출(stmt_at)"""
-        self.stmt_of, self.stmt_at = {}, {}
+        """매퍼 XML 의 구문 → 그 구문을 부르는 인터페이스 메서드(stmt_of)와 이름을 문자열로 적은 호출(stmt_at). 메서드 위에 적은 구문은 said_of"""
+        self.stmt_of, self.stmt_at, self.said_of = {}, {}, {}
         own = {(r, s["ns"]) for r, xc in self.xconf.items() for s in xc.get("sql_map") or []}
         for repo, xc in self.xconf.items():
             for s in xc.get("sql_map") or []:
@@ -1117,10 +1118,14 @@ class Graph:
                         r = self.funcs[c["caller"]]["repo"]
                         if c["name"].lower().startswith(("select", "insert", "update", "delete", "query", "list")) and (r == repo or lit == full and (r, s["ns"]) not in own):
                             self.stmt_at.setdefault(idx, rec)
+        for f in self.funcs.values():                        # @Query("update Note n set … where n.id = :id") int edit(…)
+            if f.get("annotations") and f["id"] not in self.stmt_of and (said := sqlkeys.annotated(f)):
+                self.said_of[f["id"]] = {**said, "repo": f["repo"]}
 
-    def statement(self, fid: str, idx: int) -> dict | None:
-        """이 호출이 실행하는 매퍼 XML 구문"""
-        return self.__dict__.get("stmt_at", {}).get(idx) or next((s for e in self.fwd_by_call(fid).get(idx, ()) if (s := self.__dict__.get("stmt_of", {}).get(e["dst"]))), None)
+    def statement(self, fid: str, idx: int, said: bool = False) -> dict | None:
+        """이 호출이 실행하는 매퍼 XML 구문. said: 인터페이스의 메서드 위에 적은 것(@Query · @Update)까지. 구문의 글을 파일에서 다시 읽는 쪽은 XML 만 받는다"""
+        to = [e["dst"] for e in self.fwd_by_call(fid).get(idx, ())]
+        return self.__dict__.get("stmt_at", {}).get(idx) or next((s for k in (("stmt_of", "said_of") if said else ("stmt_of",)) for d in to if (s := self.__dict__.get(k, {}).get(d))), None)
 
     def link_mybatis(self) -> None:
         n = 0
@@ -7990,6 +7995,25 @@ class Graph:
         if n:
             print(f"[graph] 출력 파라미터 복사로 이어지는 값 {n}건 연결")
 
+    def _named_types(self) -> None:
+        """파이썬에서 인자의 형을 이름으로 빼 둔 것을 적힌 글로: CurrentUser = Annotated[User, Depends(get_me)] … def show(me: CurrentUser). 이름만 보면 요청 본문이 채우는 인자 같다"""
+        said = defaultdict(set)
+        for f in self.funcs.values():
+            for v, lst in (f.get("assigns") or {}).items() if f["kind"] == "file" and f["lang"] == "python" else ():
+                said[(f["repo"], v)] |= {t for a in lst if (t := (a.get("text") or "").strip()).startswith("Annotated[")}
+        for fn in self.funcs.values():
+            if fn["lang"] != "python" or not fn.get("param_types") or fn["kind"] == "file":
+                continue
+            at, new = self.funcs.get(self.file_scope.get((fn["repo"], fn["file"])) or ""), {}
+            for p, t in fn["param_types"].items():
+                nm = str(t or "").split("|")[0].strip().removeprefix("Optional[").rstrip("]")
+                if at and (all_ := said.get((fn["repo"], nm.rpartition(".")[2]))):
+                    got = self.resolver.imported.expr(at, nm.split("."))
+                    if (one := got[1].strip() if got else next(iter(all_)) if len(all_) == 1 else "").startswith("Annotated["):
+                        new[p] = one
+            if new:
+                fn["param_types"] = {**fn["param_types"], **new}
+
     def build(self) -> "Graph":
         failed = len(FAULTS)
         self._calls_by_caller = defaultdict(list)
@@ -8004,6 +8028,7 @@ class Graph:
         also(self._outparam_assigns)
         also(self._php_include_inline)
         self.build_call_edges()
+        also(self._named_types)
         also(RV.apply_corrections, self)
         also(L.add_procedures, self)
         also(self.link_sql_map)

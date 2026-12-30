@@ -27,9 +27,13 @@ import tmpdir
 from analyzer.code import run
 from analyzer.code.candidates import _WEAK_AUTHZ_FLAGS
 from analyzer.code.handed import _equals, _spel
-from analyzer.code.keys import _split_or
+from analyzer.code.keys import Keys, _split_or
+from analyzer.code.reqread import chains
+from analyzer.code.samedata import thing
+from letby_samples import LOGIN, SRC as MORE, WHY as MORE_WHY
+from stamp_samples import SRC as STAMPED
 
-WHY = {"답만": "아니라고 답만 보내고", "건너뜀": "이 확인을 건너뛸 수 있다", "또는": "'또는' 으로 이어져", "늦음": "먼저 고친다", "갈래": "고치는 갈래로 간다", "다른 번호": "번호가 다르다"}
+WHY = MORE_WHY | {"답만": "아니라고 답만 보내고", "건너뜀": "이 확인을 건너뛸 수 있다", "또는": "'또는' 으로 이어져", "늦음": "먼저 고친다", "갈래": "고치는 갈래로 간다", "다른 번호": "번호가 다르다"}
 
 SRC = {
     "spring": {
@@ -744,10 +748,24 @@ SAME = [("if (!string.Equals(memo.OwnerId, me)) return Forbid();", ("memo.OwnerI
 SPEL = [("@guard.canModify(#appId, #env)", {"appId", "env"}), ("#req.memberId == principal.id", {"memberId"}), ("#id.equals(principal.id)", {"id"}), ("hasRole('USER')", set())]
 
 
+# 부른 것 → 어떤 자료를 다루는가
+THINGS = [("this.docs.createQueryBuilder('doc').where('doc.id = :id', { id })", "getOne", "doc"), ("Letter::where('user_id', $me)", "first", "letter"), ("$user->letters()", "findOrFail", "letter"),
+          ("Card.order(created_at: :desc)", "first", "card"), ("db.select().from(orders).where(eq(orders.id, id))", "limit", "order"), ("_context.Set<Order>()", "FindAsync", "order"), ("this.orderRepository", "findById", "order")]
+# 요청과 이름을 주면 값을 꺼내 주는 도우미인가 → 꺼내는 이름. 이름의 낱말로 알 수 없으면 아니다
+HELPERS = [('intParam(req, "id")', "id"), ('ServletRequestUtils.getLongParameter(request, "id", 0)', "id"), ('query_int(request, "page")', "page"), ('parseId(req.params, "noteId")', "noteId"), ('required(req.body, "orderId")', "orderId"),
+           ('getUser(req, "id")', ""), ('log(req, "id")', ""), ('canRead(req, "doc")', ""), ('send(req, "id")', ""), ('getQuery(db, "id")', "")]
+# 보낸 번호 그 자체인 글과, 그 번호로 찾아 온 기록인 글
+PLAIN = ["intval($id)", "(int) $id", "$request->input('id')", "Str::of($id)->trim()", "UUID(memo_id)", "Number(req.params.id)", "Guid.Parse(id)", "Long.parseLong(id)", 'c.Param("id")', "ids.get(i)", "request.args.get(key)", "session.get(key)",
+         'body.get("orderId")', "request.form.get('memo_id', type=int)", "params.require(:order_id)"]
+FETCHED = ["Letter::where('status', 'sent')->findOrFail($id)", "Memo::find($id)", "Memo::find($request->input('id'))", "tap(Memo::find($id))", "db.get(Visit, visit_id)", "Visit.query.get(visit_id)", "session.get(Order, order_id)",
+           "orders.get(orderId)", "memos.findById(id).orElseThrow()"]
+
+
 def main() -> int:
     td, want, bad = tmpdir.make("ca_passby_"), {}, []
-    for repo, files in SRC.items():
-        for name, text in files.items():
+    only = sys.argv[1:]
+    for repo, files in (SRC | MORE | STAMPED).items():
+        for name, text in files.items() if not only or repo in only else ():
             out = []
             for l in text.splitlines():
                 m = re.match(r"\s*(?://|#) (열림|막힘) ([A-Z]+ \S+)(?: \[(.+?)\])?", l)
@@ -760,7 +778,7 @@ def main() -> int:
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         run.analyze(td / "src", td / "out", workers=2)
-    bad += [x for x in said.getvalue().splitlines() if any(w in x for w in ("실패", "건너뜀", "일부만"))]
+    bad += [x for x in said.getvalue().splitlines() if any(w in x for w in ("실패", "건너뜀", "일부만", "[blind]"))]
     got = {}
     for f in ("candidates", "candidates_low", "authz_inventory"):
         for c in json.loads((td / "out" / f"{f}.json").read_text(encoding="utf-8")):
@@ -773,6 +791,10 @@ def main() -> int:
             bad.append(f"{at}: 진입점이 없다. 같은 저장소의 것: {[k[1] for k in got if k[0] == at[0]]}")
         elif bool(flags) != (say == "열림") or why and not any(WHY[why] in x for x in flags):
             bad.append(f"{at}: {say} {why or ''} 이어야 하는데 {flags}\n      " + "\n      ".join(f"{e['kind']} {e['detail'][:60]} {e['line']} {e['code'][:80]}" for e in c["evidence"][:8]))
+    bad += [f"{at}: 로그인이 {say} 이어야 하는데 {got[at]['entry']['auth'] if at in got else '진입점이 없다'}" for at, say in LOGIN.items() if (not only or at[0] in only) and (at not in got or got[at]["entry"]["auth"] != say)]
+    bad += [f"{r}.{n}() 의 자료 {x!r} 가 {one!r} 이어야 한다" for r, n, one in THINGS if (x := thing(r, n, [])) != one]
+    bad += [f"{t} 에서 꺼내는 이름은 {nm!r} 이어야 한다: {chains(t)}" for t, nm in HELPERS if ([m[-1][0] for r, m, _i in chains(t) if r == "request" and m] or [""])[0] != nm]
+    bad += [f"보낸 번호 그 자체다: {t}" for t in PLAIN if not Keys._plain(t)] + [f"번호로 찾아 온 기록이다: {t}" for t in FETCHED if Keys._plain(t)]
     bad += [f"갈래가 {n} 이어야 한다: {t} → {x}" for t, kw, n in ARMS if len(x := _split_or(t, **kw)) != n]
     bad += [f"{t} → {x}" for t, one in SAME if (x := _equals(t)) != [one]] + [f"{t} → {x}" for t, names in SPEL if (x := set(_spel(t))) != names]
     print("\n".join(["실패:", *bad]) if bad else f"통과: 주인을 견주는 줄이 있어도 지나갈 수 있는 주소 {sum(s == '열림' for s, _w in want.values())}곳, 막히는 주소 {sum(s == '막힘' for s, _w in want.values())}곳")

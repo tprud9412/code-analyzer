@@ -609,6 +609,8 @@ def visit_csharp(self: FileExtractor, node: Node):
                 self._field_holds(cls, _t(nm, self.src), tyn, node)
                 if any(x.type not in ("identifier", "this_expression") for x in _cs_gives(self, node)):              # public string Full => Cmd + " " + Note;
                     cls.setdefault("computed", []).append(_t(nm, self.src))
+                    if len(said := " ".join(_t(x, self.src) for x in _cs_gives(self, node))) < 300 and "User" in said:          # protected Guid Me => Guid.Parse(User.FindFirstValue(…))
+                        cls.setdefault("gives", {})[_t(nm, self.src)] = said
                 if annos:
                     cls["field_annos"][_t(nm, self.src)] = annos
         else:
@@ -926,6 +928,8 @@ def visit_ruby(self: FileExtractor, node: Node):
                                param_types=ptypes)
         if self._cls_stack and self._cls_stack[-1]["name"] in vis:
             fn["private"] = True
+        if ty == "singleton_method" and fn["name"] == "included" and self._cls_stack:
+            self.__dict__.setdefault("_rb_into", set()).add(fn["id"])
         body = node.child_by_field_name("body")
         fn["has_body"] = body is not None
         if body is not None:
@@ -947,6 +951,10 @@ def visit_ruby(self: FileExtractor, node: Node):
         fn = self.new_function("<anon>", node, params, kind="anon")
         _inside(self, fn)
         up = node.parent
+        if up is not None and up.type == "call" and self._cls_stack and self._cls_stack[-1]["kind"] == "module":
+            said, to = _t(up.child_by_field_name("method"), self.src), up.child_by_field_name("receiver")
+            if _rb_declares(self) and (said == "included" and to is None or said == "class_eval" and to is not None):
+                self.__dict__.setdefault("_rb_into", set()).add(fn["id"])
         if up is not None and up.type == "call" and up.child_by_field_name("receiver") is not None:
             self._hand(_t(up.child_by_field_name("method"), self.src), up.child_by_field_name("receiver"), [], {node.id: fn["id"]}, node)
         self._fn_stack.append(fn)
@@ -986,8 +994,15 @@ def visit_ruby(self: FileExtractor, node: Node):
     if ty == "call":
         name, recv, args, names = _rb_call_parts(self, node)
         if name:
-            if name in _RB_FILTERS and self._cls_stack and (not self._fn_stack or self._fn_stack[-1].get("kind") == "file"):
-                _rb_filter_decl(self, name, args, names)
+            if self._cls_stack and _rb_declares(self):
+                if name in _RB_FILTERS:
+                    _rb_filter_decl(self, name, args, names)
+                elif name == "allow_unauthenticated_access" and recv is None:          # Rails 8 이 만들어 주는 로그인 모듈의 선언
+                    _rb_filter_decl(self, "skip_before_action", args, names, ("require_authentication",))
+                elif name in ("include", "prepend") and recv is None:                  # 나중에 넣은 것이 앞선다
+                    for a in args:
+                        if a.type in ("constant", "scope_resolution"):
+                            self._cls_stack[-1]["uses"] = [_rb_const(self, a), *self._cls_stack[-1].get("uses", ())]
             ctor = name == "new" and recv is not None and recv.type in ("constant", "scope_resolution")
             self.add_call(node, _rb_const(self, recv) if ctor else name, "new" if ctor else (_t(recv, self.src) if recv is not None else ""),
                           args, kind="new" if ctor else "call", arg_names=names)
@@ -1034,10 +1049,16 @@ def _rb_call_parts(self, n: Node):
 _RB_LIST = ("array", "symbol_array", "string_array")         # [:a, :b] · %i[a b] · %w[a b]
 
 
-def _rb_filter_decl(self, name: str, args, names):
+def _rb_declares(self) -> bool:
+    """클래스의 몸에서 도는 자리인가. 모듈의 included do … end 와 def self.included(base) 안은 그 모듈을 넣은 클래스의 몸이다"""
+    top = self._fn_stack[-1] if self._fn_stack else None
+    return top is None or top.get("kind") == "file" or top["id"] in self.__dict__.get("_rb_into", ())
+
+
+def _rb_filter_decl(self, name: str, args, names, given=()):
     cls = self._cls_stack[-1]
     only = except_ = None
-    filt, cond = [], {}
+    filt, cond = [*given], {}
     for a, nm in zip(args, names):
         if nm == "only":
             only = [_t(x, self.src).lstrip(":").strip("'\"") for x in (_named(a) if a.type in _RB_LIST else [a])]
@@ -1179,6 +1200,12 @@ def _rb_route(self, node: Node, name: str, recv, args, names):
                 to = _lit(self, pair.child_by_field_name("value"))
         if path is None:
             return
+        on = next((_lit(self, a) for a, nm in zip(args, names) if nm == "on"), None)
+        if on in ("member", "collection") and stack and stack[-1].get("ctl"):          # post :redeem, on: :member → /gift_cards/{id}/redeem
+            prefix = "".join(e["path"] for e in stack[:-1] if e["path"] != "/") + stack[-1][on]
+            for a in args[1:]:                               # get :preview, :print, on: :member
+                if a.type == "simple_symbol" and a.parent is not None and a.parent.type == "argument_list" and (more := _lit(self, a)):
+                    self.routes.append(_rb_route_dict(self, node, name.upper(), f"{prefix}/{more}", stack[-1]["ctl"], more, modp))
         if not to or "#" not in to:
             seg = path.strip("/").split("/")
             rctl = stack[-1].get("ctl") if stack else None      # resources 블록 안의 get :pdf → invoices#pdf

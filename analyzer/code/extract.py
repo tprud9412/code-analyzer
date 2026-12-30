@@ -1964,7 +1964,7 @@ class FileExtractor:
         if ty in ("method_declaration", "constructor_declaration"):
             name = _t(node.child_by_field_name("name"), self.src)
             mods = next((c for c in node.children if c.type == "modifiers"), None)
-            params, ptypes, pannos = [], {}, []
+            params, ptypes, pannos, call_as = [], {}, [], {}
             plist = node.child_by_field_name("parameters")
             if plist is not None:
                 for p in plist.named_children:
@@ -1978,9 +1978,13 @@ class FileExtractor:
                         _pt = _t(p.child_by_field_name("type"), self.src)
                         ptypes[pname] = self._java_type(p.child_by_field_name("type")) + ("[]" if "[]" in _pt or p.type == "spread_parameter" else "")
                         pm = next((c for c in p.children if c.type == "modifiers"), None)
-                        pannos.append([a["name"] for a in self._java_annotations(pm)])
+                        said = self._java_annotations(pm)
+                        pannos.append([a["name"] for a in said])
+                        call_as |= {str(a["args"][0]): pname for a in said if a["name"] in ("Param", "Bind") and a["args"] and a["args"][0] != pname}          # @Param("id") Long noteId
             fn = self.new_function(name, node, params, kind="method", annotations=self._java_annotations(mods),
                                    param_types=ptypes, param_annos=pannos)
+            if call_as:
+                fn["call_as"] = call_as
             body = node.child_by_field_name("body")
             fn["has_body"] = body is not None
             if body is not None:

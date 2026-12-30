@@ -198,6 +198,8 @@ class Body:
         low = name.lower()
         if low.endswith("$default"):                         # 되짚은 코틀린의 기본 인자: equals$default(a, b, false, 2, null)
             low, nodes = low[:-8], nodes[:-2]
+        if self.fam == "php" and low in ("is", "isnot") and recv and len(nodes) == 1 and nodes[0].type in _NAME | _MEMBER | _CALL:          # $request->user()->is($letter->author)
+            self.cmps.append(Cmp(recv, "==" if low == "is" else "!=", c.args[0], c.line, n))
         if low in _CMP_CALL and recv != "new":
             if recv and len(nodes) == 1:
                 self.cmps.append(Cmp(recv, _CMP_CALL[low], c.args[0], c.line, n))

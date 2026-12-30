@@ -8,6 +8,7 @@
   · res.send 에 넘긴 객체 · 목록은 JSON 이 되고, 화면 폴더에 넣어 둔 라이브러리 사본은 서비스 코드가 아니다
   · 편집기가 만들어 둔 도움 파일(_ide_helper.php)은 서비스 코드가 아니다
   · 쇼핑몰 틀의 DB 함수(Db::getInstance()->executeS · fetchRow)에 이어 붙인 글은 잡고, 숫자로 바꾼 값 · 따옴표 안의 pSQL · 값을 따로 넘기는 execute([$x]) 는 두지 않는다
+  · S3 에 보내는 명령(s3.send(new PutObjectCommand({ … })))은 글로 묻는 것이 아니고, 글로 묻는 명령(ExecuteStatementCommand)은 그대로 잡는다
   · 201 · 202 로 답하며 알려 주는 Location 은 브라우저가 따라가지 않고, db.get(`pad:${id}`) 의 글은 SQL 이 아니라 열쇠고, Go 의 path.Clean 은 그 값으로 파일을 열 때만 문제고, yaml.Unmarshal 은 정해진 형에만 담는다
 표본은 이 시험을 위해 지어낸 것이다.
 
@@ -288,6 +289,36 @@ app.get('/pad', async (req, res) => { res.json(await db.get(`pad:${req.query.id}
 app.get('/row', (req, res) => { db.get(`SELECT * FROM pads WHERE id = '${req.query.id}'`, (e, row) => res.json(row)); });          // SQLI
 app.listen(3000);
 """, "db.js": "const sqlite3 = require('sqlite3');\nmodule.exports = new sqlite3.Database('x.db');\n"}
+SRC["cloud"] = {"package.json": '{"name":"cloud","dependencies":{"express":"4.19.2","@aws-sdk/client-s3":"3.600.0","@aws-sdk/client-dynamodb":"3.600.0"}}', "src/store.ts": """import { S3Client, HeadObjectCommand, CopyObjectCommand } from '@aws-sdk/client-s3';
+import { DynamoDBClient, ExecuteStatementCommand } from '@aws-sdk/client-dynamodb';
+
+export class Store {
+  files: S3Client;
+  table: DynamoDBClient;
+  constructor() {
+    this.files = new S3Client({});
+    this.table = new DynamoDBClient({});
+  }
+  async size(name: string) {
+    const command = new HeadObjectCommand({ Bucket: 'files', Key: `u/${name}` });
+    return await this.files.send(command);          // ok
+  }
+  async copy(from: string, to: string) {
+    return await this.files.send(new CopyObjectCommand({ Bucket: 'files', CopySource: `files/${from}`, Key: `u/${to}` }) as never);          // ok
+  }
+  async orders(city: string) {
+    return await this.table.send(new ExecuteStatementCommand({ Statement: `SELECT * FROM orders WHERE city = '${city}'` }));          // SQLI
+  }
+}
+export const store = new Store();
+""", "src/index.ts": """import express from 'express';
+import { store } from './store';
+const app = express();
+app.get('/size', async (req, res) => { res.json(await store.size(String(req.query.name))); });
+app.post('/copy', async (req, res) => { res.json(await store.copy(String(req.query.from), String(req.query.to))); });
+app.get('/orders', async (req, res) => { res.json(await store.orders(String(req.query.city))); });
+app.listen(3000);
+"""}
 NOSQL = {"sqlonly": 0, "oldsql": 1, "mongo": 1}
 KINDS = {"XSS", "PATH", "SSRF", "CMDI", "NOSQLI", "SQLI", "HEADER", "CODE", "REDIRECT", "DESER"}
 

@@ -476,9 +476,13 @@ _NOT_ID = frozenset(("api", "apikey", "secret", "private", "encryption", "signin
                      "auth", "otp", "sms", "captcha", "verification", "totp", "mfa", "pin"))
 
 
-def _no_id(name: str) -> bool:
+# 여기서 받는 code 는 한 번 쓰는 번호다: DELETE /api/user/mfa/totp { code } · GET /oauth/callback?code=…
+_ONE_TIME = frozenset(("mfa", "totp", "otp", "2fa", "tfa", "twofactor", "oauth", "oauth2", "oidc", "sso", "callback", "sms", "captcha", "passcode", "verification"))
+
+
+def _no_id(name: str, path: str = "") -> bool:
     """이름의 끝만 번호 같은 것인가. 끝이 id · seq · uuid 면 앞에 무엇이 붙어도 번호다 (pageId · apiKeyId)"""
-    return name.lower().endswith(("key", "code", "num", "no")) and bool(_words_of(name) & _NOT_ID)
+    return name.lower().endswith(("key", "code", "num", "no")) and bool(_words_of(name) & _NOT_ID or name.lower() == "code" and _words_of(path) & _ONE_TIME)
 
 
 # 물건을 담고 사는 화면에서 가리키기만 하는 것. 물건에는 산 사람의 이름이 없다
@@ -1492,7 +1496,7 @@ class LogicAnalyzer:
             seen.add(k)
             out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
                         # 엔티티 타입에 바인딩된 경로 변수({customer} → Customer $customer)도 객체 식별자
-                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name)) and not _no_id(name)) or _pk_use(name) or
+                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name)) and not _no_id(name, e.get("path") or "")) or _pk_use(name) or
                                     (where in ("path", LIVE) and bool(re.match(r"^[A-Z]\w*$", typ or "")) and typ not in SIMPLE_TYPES))
                         and not whole, "whole": whole,
                         "state_like": bool(CLIENT_STATE_NAME_RE.match(name)), **({"under": under} if under and whole else {})})

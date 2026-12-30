@@ -1643,8 +1643,21 @@ def _asks(text: str) -> bool:
     return SOURCE_PATTERNS["php"].search("".join(out)) is not None
 
 
+_ASKS_BY_TEXT = ("Statement", "Query", "Scan", "Sql", "Select", "Transact")          # ExecuteStatementCommand · StartQueryExecutionCommand · SelectObjectContentCommand
+
+
+def _plain_command(call: dict, fn: dict | None) -> bool:
+    """AWS SDK 에 보내는 명령이 글로 묻는 것이 아닌가: s3.send(new PutObjectCommand({ … })). 무슨 명령인지 모르면 False"""
+    said = (call["args"][0].get("text") or "").partition(" as ")[0].strip() if call["args"] else ""
+    made = [(x.get("text") or "").strip() for x in ((fn or {}).get("assigns") or {}).get(said) or ()] or [said]
+    names = [t[4:].partition("(")[0].rpartition(".")[2].strip() for t in made if t.startswith("new ")]
+    return len(names) == len(made) and all(n.endswith("Command") and not any(w in n for w in _ASKS_BY_TEXT) for n in names)
+
+
 def sink_args(call: dict, r: dict, lang: str = "", fn: dict | None = None) -> list[int]:
     """룰이 검사하는 인자 중 외부 값이 들어갈 수 있는 인자의 인덱스. -2 = 수신자 자체 (Path(x).read_text())"""
+    if r["id"] in ("cq-js-sql-injection-2", "sg-js-nosqli-1") and call["name"] == "send" and _plain_command(call, fn):
+        return []
     if r["id"] in _LOG_CRED_RULES:
         # logger.info("Token refresh failed: %s", status) — 문구에 token 이 있을 뿐 찍히는 값은 자격증명이 아니다.
         # %s 에 묶이는 인자 중 자격증명 이름(token/secret/password…)이 있을 때만 본다. 묶이는 인자가 없으면(f-string 등) 그대로 둔다.

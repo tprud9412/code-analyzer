@@ -14,14 +14,15 @@ import threading
 from functools import lru_cache
 from pathlib import Path
 
-from ..common import read_source, walk_files
+from ..common import is_test_file, read_source, walk_files
 from . import setting_lines
 from .settle import AUTH_CATS  # noqa: F401  (문과 안내를 붙이는 후보 유형)
 
 SKILLS = Path(__file__).resolve().parents[2] / "skills"
 MAX_BYTES = 600_000
 MANIFEST = ("pom.xml", "build.gradle", "build.gradle.kts", "package.json", "go.mod", "requirements.txt", "pyproject.toml", "composer.json", "gemfile", "pipfile", "setup.py")
-NOT_PRODUCT = {"test", "tests", "__tests__", "spec", "specs", "e2e", "testdata", "fixtures", "mocks", "examples", "example", "docs", "samples"}
+NOT_PRODUCT = {"test", "tests", "__tests__", "__test__", "spec", "specs", "e2e", "testdata", "fixtures", "mocks", "__mocks__", "__snapshots__", "snapshots", "cypress", "playwright", "examples", "example", "docs", "samples",
+               ".github", ".gitlab", ".circleci", ".storybook"}
 EDGE = 3                                                      # 이 층까지는 서비스 바깥 (레포가 달라도 이 서비스로 오는 길이면 붙인다)
 JS = (".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx")
 STARTS = ("server", "app", "index", "main", "middleware", "proxy", "hooks", "www", "start", "bootstrap", "instrumentation", "_middleware")          # 들여오는 곳이 없어도 도는 파일
@@ -29,12 +30,15 @@ CODE_EXT = (".py", ".js", ".ts", ".mjs", ".cjs", ".php", ".rb", ".go", ".cs", ".
 USED, ASKED, GONE = "위 문이 쓰는 목록", "위 문이 묻는 설정", "저장소의 설정 파일에서 못 찾은 설정"          # 묶음에 적는 제목. 안내 카드의 신호로도 쓴다
 LIST_WIDE = 700                                               # 주소 목록은 한 줄에 길게 적는 일이 많다
 CONFIG_EXT = (".yml", ".yaml", ".tpl", ".json", ".toml", ".tf", ".conf", ".nginx", ".tmpl", ".template", ".vhost", ".htaccess", ".xml", ".ini", ".properties", ".cfg", ".config")
+CDK = ("aws-cdk", "aws_cdk", "pulumi", "constructs", "apigateway", "apigw")
+LABELS = ("traefik.http.routers", "forwardAuth")              # 배포 설정에만 적는 말. 코드에 나오면 그 제품이 배포 도구라서다
+LABEL_EXT = (".yml", ".yaml", ".toml", ".tf", ".conf")
 # 흔한 낱말이라 같은 파일에 이것도 있어야 문으로 친다
 NEED = {"ports:": ("services:",), "functions:": ("provider:",), "gateway:": ("cloud:",), "function handle(": ("$next",), "export const config": ("matcher",),
         "@annotation(": ("@Around", "@Before"), ".apply(": ("forRoutes", "MiddlewareConsumer"), ".mount(": ("FastAPI", "Starlette", "APIRouter"),
         "process_request(": ("get_response", "MiddlewareMixin"), "process_view(": ("get_response", "MiddlewareMixin"), "GlobalFilter ": ("exchange", "chain"),
         "RouteLocator ": ("builder", "routes("), "type: LoadBalancer": ("kind: Service",), "type: NodePort": ("kind: Service",), "InvokeAsync(": ("HttpContext",),
-        "addHook(": ("onRequest", "preHandler", "preValidation", "preParsing", "onRoute"), ".Route(": (".Use(", "chi."), "mount ": ("routes.draw",), "deny all": ("location", "<", "server"), "ProxyPass": ("ProxyPass",)}
+        "addMethod(": CDK, "addRoutes(": CDK, "addHook(": ("onRequest", "preHandler", "preValidation", "preParsing", "onRoute"), ".Route(": (".Use(", "chi."), "mount ": ("routes.draw",), "deny all": ("location", "<", "server"), "ProxyPass": ("ProxyPass",)}
 # 이 낱말로 찾은 문은 인증과 상관없는 일이 많다 → 파일 안에 인증 낱말이 하나도 없으면 버린다
 AUTH_WORDS = ("auth", "login", "token", "session", "role", "permission", "admin", "401", "403", "forbidden", "unauthor", "jwt", "principal", "guard", "credential",
               "signin", "acl", "deny", "whitelist", "allowlist", "member", "permit", "protect")
@@ -49,6 +53,12 @@ REGISTERS = (".use(", "middleware", "addinterceptor(", "before_action", "depends
 PLAIN = ("compression(", "cors(", "helmet", "cookieparser(", "bodyparser", "express.json(", "express.urlencoded(", "express.text(", "express.raw(", "express.static(", "morgan(", "favicon(", "i18n", "robots(",
          "methodoverride(", "responsetime(", "servestatic(", "featurepolicy(", "logger(")
 PORTS = "컨테이너 배포 설정 (밖에 연 포트)"
+# 요청을 받는 앱이 아니라 자료를 담거나 개발할 때만 띄우는 것
+STORES = ("postgres", "postgis", "pgvector", "timescale", "mysql", "mariadb", "mongo", "redis", "valkey", "keydb", "dragonfly", "memcached", "rabbitmq", "kafka", "zookeeper", "nats", "elasticsearch", "opensearch", "minio", "clickhouse", "cassandra",
+          "cockroach", "mssql", "oracle", "mailhog", "mailpit", "maildev", "mailcatcher", "adminer", "pgadmin", "phpmyadmin", "localstack", "jaeger", "prometheus", "grafana", "loki", "selenium", "qdrant", "weaviate", "meilisearch")
+# 앞단이 넘겨준 것을 믿는 코드: 앱 포트로 곧장 들어오면 손님이 직접 채운다
+HANDED = ("x-user", "x-member", "x-role", "x-auth", "x-account", "x-remote", "x-forwarded", "x-employee", "x-login", "x-real-ip", "x-client", "x-internal", "x-gateway", "getremoteaddr", "remote_addr", "remoteaddr", "req.ip", "request.ip",
+          "clientip", "client_ip", "remoteipaddress")
 KEYWORDS = {"role", "roles", "admin", "header", "secret", "key", "token", "allow", "allowed", "white", "whitelist", "public", "skip", "exclude", "open", "path", "paths", "url", "urls", "permit", "anonymous", "ip", "ips",
             "host", "hosts", "internal", "bypass", "algorithm", "issuer", "cookie", "session", "auth"}
 NOUNS = ("user", "users", "session", "token", "login", "logout", "member", "username", "password")          # 검사 이름이 아니라 값의 이름
@@ -161,15 +171,37 @@ def _by_indent(ls: list, i: int, limit: int = 220) -> int:
 
 
 def _notes_above(ls: list, i: int) -> int:
-    """바로 위에 붙은 표시(@…, [Attribute], #[…]) 가 시작하는 줄"""
+    """바로 위에 붙은 표시(@…, [Attribute], #[…]) 가 시작하는 줄. 여러 줄로 풀어 적은 것(@Operation(…), @ResolveField(() => X, {…}))도 넘어간다"""
     j = i
-    while j > 0 and i - j < 12:
+    while j > 0 and i - j < 80:
         t = ls[j - 1].strip()
-        if t.startswith(("@", "[", "#[")) or t.endswith(")") and j - 2 >= 0 and ls[j - 2].strip().startswith("@"):
+        if t.startswith(("@", "[", "#[")):
             j -= 1
-        else:
+            continue
+        if not t.endswith((")", "]")):
             break
+        depth, k = 0, j - 1
+        while k >= 0 and j - k < 50:
+            c = _code_of(ls[k])
+            depth += sum(ch in ")]}" for ch in c) - sum(ch in "([{" for ch in c)
+            if depth <= 0:
+                break
+            k -= 1
+        if depth or k < 0 or not ls[k].strip().startswith(("@", "[", "#[")):
+            break
+        j = k
     return j
+
+
+def _notes(ls: list, i: int) -> list:
+    """i 줄에 붙은 표시들과 그 줄 [(시작, 끝)]. 여러 줄짜리 설명(@Operation(description = …))은 첫 줄만 남긴다"""
+    out, n = [], _notes_above(ls, i)
+    while n < i:
+        b = min(i - 1, _balanced(ls, n, 50))
+        low = "\n".join(ls[n:b + 1]).lower()
+        out.append((n, b) if b - n < 3 or any(w in low for w in AUTH_WORDS) else (n, n))
+        n = b + 1
+    return out + [(i, i)]
 
 
 def _trim(ls: list, a: int, b: int) -> tuple:
@@ -317,6 +349,54 @@ def squeeze(ls: list, rs: list, cap: int, words: tuple) -> list:
     return merge([(n, n) for n in sorted(keep)])
 
 
+# ------------------------------------------------------------------ 함수의 범위
+@lru_cache(maxsize=2048)
+def functions(root: str, rel: str) -> tuple:
+    """분석기가 구문을 읽어 안 함수들 (시작 줄, 끝 줄, 이름). 줄 모양으로 찾으면 인자를 여러 줄로 풀어 적은 함수와 이름 없는 콜백을 놓친다"""
+    from ..code.extract import extract_file
+    try:
+        got = extract_file("", Path(root), Path(root) / rel) or {}
+    except (OSError, ValueError):
+        got = {}
+    return tuple(sorted(((f["line"], f["end_line"], f["name"]) for f in got.get("functions") or () if f.get("kind") != "file"), key=lambda x: (x[0], -x[1])))
+
+
+def _began(ls: list, i: int) -> int:
+    """i 줄(0부터)이 든 문장이 시작하는 줄: .mutation(async (…) => { 에서 deletePost: procedure 까지 거슬러 올라간다"""
+    at, depth = i, 0
+    for j in range(i - 1, max(-1, i - 90), -1):
+        for ch in reversed(_code_of(ls[j])):
+            if ch in ")]}":
+                depth += 1
+            elif ch in "([{":
+                depth -= 1
+                if depth < 0:
+                    if ch == "{":
+                        return at
+                    at, depth = j, 0                          # 이 줄에서 연 괄호 안이었다
+        if depth or at == j:
+            continue
+        if not ls[at].lstrip().startswith((".", "?.", ")", "]", "}")) and ls[j].strip():
+            return at
+        at = j if ls[j].strip() else at
+    return at
+
+
+def around(root, rel: str, ls: list, line: int, most: int = 150) -> tuple | None:
+    """그 줄이 든 함수 (시작, 끝, 이름): 이름이 있는 가장 안쪽 것. 이름 없는 콜백뿐이면 가장 바깥 것을 그것이 든 문장의 첫 줄부터. 모르면 None"""
+    got = [x for x in functions(str(root), rel) if x[0] <= line <= x[1]]
+    short = [x for x in got if x[1] - x[0] < most] or got[-1:]
+    if not short:
+        return None
+    a, b, nm = next((x for x in reversed(short) if not x[2].startswith("<")), short[0])
+    if nm.startswith("<"):
+        a = _began(ls, a - 1) + 1
+        head = ls[a - 1].strip().removeprefix("export ").removeprefix("default ").removeprefix("const ").removeprefix("let ").removeprefix("var ")
+        word = head.replace("=", ":").partition(":")[0].strip().strip("'\"")
+        nm = word if word.isidentifier() else nm
+    return a, b, nm
+
+
 # ------------------------------------------------------------------ 문 지도
 def _parents(rel: str) -> list:
     """'a/b/c' → ['a', 'a/b']"""
@@ -382,10 +462,45 @@ def _over(mount: str, path: str) -> bool:
 
 
 class Door:
-    __slots__ = ("stack", "layer", "file", "module", "at", "title", "text")
+    __slots__ = ("stack", "layer", "file", "module", "at", "title", "text", "guards")
 
-    def __init__(self, stack, layer, file, module, at, title):
-        self.stack, self.layer, self.file, self.module, self.at, self.title, self.text = stack, layer, file, module, at, title, None
+    def __init__(self, stack, layer, file, module, at, title, guards=()):
+        self.stack, self.layer, self.file, self.module, self.at, self.title, self.text, self.guards = stack, layer, file, module, at, title, None, guards
+
+
+EVERY = "모든 요청에 도는 가드 `{}`"
+
+
+def _published(ls: list, at: list) -> list:
+    """docker-compose 에서 앱이 밖에 연 포트: 서비스 이름 줄과 ports 줄들. 자료를 담는 서비스(postgres, redis)는 뺀다"""
+    out = []
+    for i in at:
+        ind, top = _indent(ls[i]), i
+        while top > 0 and (not ls[top].strip() or ls[top].lstrip().startswith("#") or _indent(ls[top]) >= ind):
+            top -= 1
+        end = _by_indent(ls, top, 120)
+        img = next((l.split("image:", 1)[1].strip().strip("'\"").lower().rsplit("/", 1)[-1] for l in ls[top:end + 1] if l.lstrip().startswith("image:")), "")
+        if top < i and not (img or ls[top].strip().lower()).startswith(STORES) and not ls[i].lstrip().startswith("#"):
+            out += [(top, top), (i, min(end, _by_indent(ls, i, 12) if ls[i].rstrip().endswith("ports:") else i))]
+    return merge(out)
+
+
+def _step(line: str, text: str) -> bool:
+    """웹 요청마다 도는 미들웨어가 아닌 .use( 인가: 절차 하나에만 거는 것(protectedProcedure.use(withPermission(…))), 웹소켓 · 이벤트에 거는 것(io.use((socket, next) …), db.use('query', …))"""
+    if ".use(" not in line or "interceptors." in line:         # axios 의 interceptors.request.use 는 이 서버가 남에게 보내는 요청에 건다
+        return ".use(" in line
+    a = line.partition(".use(")[2].lstrip().removeprefix("async").lstrip()
+    if a.startswith(("(socket", "socket ", "socket,")) or a[:1] in ("'", '"') and a[1:].partition(a[0])[0].isidentifier():
+        return True
+    return "rocedure" in line or line.lstrip().startswith(".use(") and ("rocedure" in text or "trpc" in text.lower())
+
+
+def _made(t: str) -> bool:
+    """함수 안에서 const 이름 = … 으로 적은 것이 함수를 만드는가. 값을 담은 지역 변수(const isAdmin = await find(…))는 검사가 아니다"""
+    r = t.partition("=")[2].lstrip()
+    if r.startswith((">", "async", "function")) or r.startswith("(") and r.endswith(("(", ",")):
+        return True
+    return "=>" in r and (r.startswith("(") or r.partition("=>")[0].strip().isidentifier() or any(w in r for w in ("(req", "(ctx", "(context", "next)")))
 
 
 def _ext(rel: str) -> str:
@@ -400,7 +515,7 @@ class GateMap:
         self.root, self._read, self._ls, self._defs, self._beans = Path(root), read, {}, None, None
         self.files = files if files is not None else [f.relative_to(self.root).as_posix() for f in walk_files(self.root)]
         self._have, self._brings, self._loads = set(self.files), set(), set()
-        self.doors, self.found, self.modules, self.edge_text, self.versions_at = [], set(), {""}, {}, {}
+        self.doors, self.found, self.modules, self.edge_text, self.versions_at, self._everywhere = [], set(), {""}, {}, {}, []
         self._scan()
 
     def lines(self, rel: str) -> list:
@@ -430,7 +545,7 @@ class GateMap:
             if base in MANIFEST or base.endswith(".csproj"):
                 self.modules.add(rel.rsplit("/", 1)[0] if "/" in rel else "")
                 self.versions_at.setdefault(rel.rsplit("/", 1)[0] if "/" in rel else "", []).append(rel)
-            if _ext(rel) in by_ext and not base.endswith((".min.js", ".d.ts", "-lock.json", ".lock")) and not NOT_PRODUCT & set(rel.lower().split("/")[:-1]):
+            if _ext(rel) in by_ext and not base.endswith((".min.js", ".d.ts", "-lock.json", ".lock")) and not NOT_PRODUCT & set(rel.lower().split("/")[:-1]) and not is_test_file(rel):
                 todo.append(rel)
         unsure = []                                            # 거는 줄은 있는데 이 파일만으로는 인증과 상관있는지 모르는 것: app.use(gate)
         for rel in todo:
@@ -456,8 +571,11 @@ class GateMap:
                 if loose:                                      # 폴더를 읽어 한꺼번에 들여온다: 이 파일 아래에 있는 것은 이름이 안 나와도 쓰일 수 있다
                     self._loads.add(rel.rpartition("/")[0])
             low = None
+            if "APP_GUARD" in text or "useGlobalGuards(" in text:                    # NestJS: 모든 요청에 거는 가드의 이름이 적힌 자리
+                ls = self.lines(rel)
+                self._everywhere += [text] if "useGlobalGuards(" in text else ["\n".join(ls[max(0, i - 3):i + 7]) for i, l in enumerate(ls) if "APP_GUARD" in l and not l.lstrip().startswith("import")]
             for s in by_ext[_ext(rel)]:
-                at = [w for w in s["doors"] if w in text and all_near(w, text)]
+                at = [w for w in s["doors"] if w in text and all_near(w, text) and (w not in LABELS or _ext(rel) in LABEL_EXT)]
                 if not at:
                     continue
                 low = low if low is not None else text.lower()
@@ -465,12 +583,15 @@ class GateMap:
                 if blind and _ext(rel) not in CODE_EXT:
                     continue
                 ls = self.lines(rel)
-                hits = [i for i, l in enumerate(ls) if any(w in l for w in at) and not l.lstrip().startswith(("import ", "from ", "//", "*", "#", "/*", "using ", "package "))]
+                hits = [i for i, l in enumerate(ls) if any(w in l for w in at) and not l.lstrip().startswith(("import ", "from ", "//", "*", "#", "/*", "using ", "package ")) and not _step(l, text)]
                 if blind:
                     said = [ls[i] for i in hits if any(w in ls[i].lower() for w in REGISTERS)]
                     unsure += [(s, rel, hits, said)] if said else []
                 elif hits:
-                    self.doors.append(Door(s["id"], s["layer"], rel, self.module(rel), hits[:60], PORTS if at == ["ports:"] else s["title"]))
+                    if at == ["ports:"] and not _published(ls, hits):
+                        continue
+                    gs = tuple(w for l in ls if "class " in l for w in [l.partition("class ")[2].split("(")[0].split("{")[0].split(" ")[0].strip()] if w.isidentifier()) if at == ["canActivate("] else ()
+                    self.doors.append(Door(s["id"], s["layer"], rel, self.module(rel), hits[:60], PORTS if at == ["ports:"] else EVERY.format(next((x for x in gs if "guard" in x.lower()), gs[0])) if gs else s["title"], gs))
                     if s["layer"] <= EDGE:
                         self.edge_text[rel] = low
             if len(self._ls) > 400:                           # 문이 없는 파일의 글은 들고 있지 않는다
@@ -504,6 +625,7 @@ class GateMap:
             if not {d.stack for d in own} & (SURE | {"servlet"}) and mod:                # 라이브러리 모듈의 컨트롤러: 같은 프로젝트에서 보안 설정을 가진 모듈
                 self.edges_to(mod)
                 own += [d for d in self.doors if d.stack in ("spring-security", "shiro") and d not in own and self._home(d.file) == self._home(rel)]
+        own = [d for d in own if not d.guards or any(w in t for w in d.guards for t in self._everywhere)]          # 가드는 모든 요청에 걸었거나 이 요청에 이름을 적었을 때만 돈다. 이름을 적은 것은 guards() 가 붙인다
         used = [d for d in own if not self._idle(d)]
         own = used if any(d.stack == "node" for d in used) else own
         ext = _ext(rel)
@@ -536,6 +658,13 @@ class GateMap:
                         + (d.stack in SURE) + any(w in t for w in ("/**", "anyrequest", "anyexchange", "'*'", '"*"')))
             own = sorted(own, key=lambda d: (-close(d), d.file))[:4]
         return sorted(got, key=lambda d: (d.layer, d.file)) + sorted(own, key=lambda d: (d.layer, d.file == rel, d.stack, d.file))
+
+    def fronted(self, ds: list, said: str = "") -> list:
+        """밖에 연 포트는 앞단을 거치지 않는 길이 있는지 볼 때만 뜻이 있다: 앞단 설정이 있거나, 앱이 앞단에서 넘긴 헤더 · 주소를 믿을 때"""
+        if any(d.layer <= EDGE and d.title != PORTS for d in ds) or not any(d.title == PORTS for d in ds):
+            return ds
+        low = said.lower() + "\n".join(self.text_of(d) for d in ds if d.layer > EDGE)
+        return ds if any(w in low for w in HANDED) else [d for d in ds if d.title != PORTS]
 
     def nearness(self, mod: str, via: tuple, es: list):
         """바깥 문이 이 서비스·주소와 얼마나 가까운지 재는 함수"""
@@ -631,7 +760,7 @@ class GateMap:
         """문의 코드가 이름으로 묻는 설정(@Value("${auth.open}") · config('gate.open'))이 적힌 자리 → [(파일, 시작, 끝)]. 같은 서비스 것만. 못 찾은 이름은 lost 에 담는다"""
         got, gone = setting_lines.told([f for f in self.files if self.module(f) in (mod, "")], self.lines, rel, rs)
         lost += [x for x in gone if x not in lost]
-        return got
+        return [x for x in got if "origin" not in self.lines(x[0])[x[1]].lower()]          # 다른 사이트를 허용하는 목록(CORS)은 주소 목록이 아니다
 
     def asks(self, rel: str, rs: list, mod: str, lost: list) -> list:
         """이 코드가 이름으로만 가리키는 목록과 설정 → [(제목, 파일, 시작, 끝)]"""
@@ -668,6 +797,8 @@ class GateMap:
         """이 문에서 보여 줄 줄 범위 [(시작, 끝)] (0부터), 다른 주소에만 걸리거나 로그인과 상관없는 것이라 뺀 줄의 수"""
         ls = self.lines(d.file)
         ext = _ext(d.file)
+        if d.title == PORTS:
+            return _published(ls, d.at), 0
         at = [i for i in d.at if self._reaches(d, i, paths or [path])]
         rs = merge([block(ls, i, ext) for i in at])
         segs = [x for x in path.strip("/").split("/")[:2] if x and x[0] not in "{:<["]
@@ -688,7 +819,8 @@ class GateMap:
                 if _ext(rel) not in CODE_EXT or NOT_PRODUCT & set(rel.lower().split("/")[:-1]):
                     continue
                 had = rel in self._ls
-                for i, l in enumerate(self.lines(rel)):
+                rows = self.lines(rel)
+                for i, l in enumerate(rows):
                     t = l.strip()
                     w = next((x for x in lead if t.startswith(x)), None)
                     if not w:
@@ -704,7 +836,8 @@ class GateMap:
                             nm += ch
                         else:
                             break
-                    if w in ("const ", "export const ") and not any(x in t for x in ("=>", "function", "(")):
+                    chained = i + 1 < len(rows) and rows[i + 1].lstrip().startswith(".use(")          # const adminProcedure = t.procedure 다음 줄부터 .use(isAdmin)
+                    if w in ("const ", "export const ") and not any(x in t for x in ("=>", "function", "(")) and not chained or w == "const " and l[:1] in " \t" and not _made(t):
                         continue
                     if len(nm) >= 4:
                         self._defs.setdefault(nm, []).append((rel, i))
@@ -765,6 +898,7 @@ class GateMap:
     def guards(self, rel: str, marks: list, limit: int = 2) -> list:
         """표시·라우트 줄에 이름이 적힌 검사 함수·가드의 본문 → [(이름, 파일, 시작, 끝)]"""
         names, out, more = [], self._bean(marks), []
+        made = {l.partition(w)[2].partition(" ")[0].rstrip(":") for l in marks for w in ("const ", "let ", "var ") if l.lstrip().startswith(w)}
         if rel.endswith(".php"):
             marks = marks + self._alias(marks, self.module(rel))
         for l in marks:
@@ -776,7 +910,9 @@ class GateMap:
                 else:
                     if cur.lower() in NOUNS or ch == "." and f"{cur}.class" not in l:       # security.isAuthorized() 의 security 는 묶음 이름이다
                         cur = ""
-                    if len(cur) >= 4 and cur not in names and any(w in cur.lower() for w in AUTH_WORDS + ("require", "ensure", "check", "verify", "only", "owner", "user")):
+                    if any(w in cur.lower() for w in ("throttl", "ratelimit", "rate_limit")) or cur in made:          # 횟수 제한은 누구인지를 보지 않고, 여기서 담은 값은 다른 곳의 검사가 아니다
+                        cur = ""
+                    if len(cur) >= 4 and cur not in names and any(w in cur.lower() for w in AUTH_WORDS + ("require", "ensure", "check", "verify", "only", "owner", "user", "procedure")):
                         names.append(cur)
                     elif on and len(cur) >= 4 and cur not in more:                      # app.use(gate): 이름만으로는 모르지만 거는 자리에 적혀 있다
                         more.append(cur)
@@ -803,6 +939,28 @@ class GateMap:
                 if (b > a or "=>" in body or "return" in body) and any(w in body for w in AUTH_WORDS) and not any(f == x[1] and a <= x[3] and x[2] <= b for x in out):
                     out.append((nm, f, a, b))
         return out[:limit]
+
+    def parents(self, rel: str, marks: list) -> list:
+        """@ResolveField 가 든 @Resolver(() => X): X 를 돌려주는 질의 · 변경이 적힌 자리 → [(파일, 시작, 끝)]"""
+        kind = next((w for l in marks if "@Resolver(" in l for w in ["".join(c if c.isalnum() or c == "_" else " " for c in l.partition("@Resolver(")[2].rpartition(">")[2]).split(" ")] for w in w if w), "")
+        out = []
+        for f in [rel] + [f for f in self.files if f != rel and "resolver" in f.lower() and self.module(f) == self.module(rel)] if kind else []:
+            ls = self.lines(f)
+            for i, l in enumerate(ls):
+                t = l.strip()
+                if t.startswith(("@Query(", "@Mutation(")) and kind in "".join(c if c.isalnum() or c == "_" else " " for c in t.partition("(")[2].partition("{")[0]).split(" ") and "[" not in t:
+                    b = _balanced(ls, i, 12)
+                    while b + 1 < len(ls) and ls[b + 1].lstrip().startswith("@") and b - i < 14:
+                        b = _balanced(ls, b + 1, 8)
+                    out.append((f, i, min(b, i + 16)))
+            if out:
+                break
+        return out[:3]
+
+    def inside(self, rel: str, text: str) -> list:
+        """그 코드가 같은 파일의 다른 메서드에 맡긴 판단: return this.permissionCheck(context) → [(이름, 파일, 시작, 끝)]"""
+        said = {w for lead in ("this.", "self.", "$this->") for part in text.split(lead)[1:] for w, p, _x in [part[:80].partition("(")] if p and w.isidentifier() and any(k in w.lower() for k in AUTH_WORDS + ("check", "verify", "ensure", "require", "valid"))}
+        return [(nm.rsplit(".", 1)[-1], rel, a - 1, b - 1) for a, b, nm in functions(str(self.root), rel) if nm.rsplit(".", 1)[-1] in said and b - a < 80][:2] if said else []
 
     def versions(self, rel: str) -> list:
         """판단이 갈리는 프레임워크 버전 줄 → ['파일:줄  글']"""
@@ -837,7 +995,7 @@ class GateMap:
                 continue
             for n, c in enumerate(s["cards"]):
                 hit = [w for w in c["signals"] if w in seen or w.lower() in ver and any(k in w.lower() for k in VERSION_KEYS)]
-                if not hit:
+                if not hit or any(w in own for w in c["not"]):
                     continue
                 if c["absent"]:                                # '…가 없으면' 카드: 저장소에 그것이 있으면 이미 풀린 문제라 싣지 않는다
                     if any(w in self.found for w in c["absent"]):
@@ -936,7 +1094,7 @@ def groups(gm: GateMap, entries: list, lines: int = 6000, skip=lambda f: False) 
         else:
             quiet += 1
     for m, es in by_mod.items():
-        ds = [d for d in outer[m] if d.module not in behind or _ext(d.file) in CONFIG_EXT]
+        ds = [d for d in gm.fronted(outer[m] + gm.inner(es[0]["file"])) if d.layer <= EDGE and (d.module not in behind or _ext(d.file) in CONFIG_EXT)]
         near = gm.nearness(m, seen[m], es)
         ds = sorted(sorted(ds, key=lambda d: (-near(d), d.file))[:DOORS], key=lambda d: (d.layer, d.file))
         own = sorted((d for d in gm.inner(es[0]["file"]) if not skip(d.file)), key=lambda d: (-_weight(gm, d, seen[m]), d.file))[:DOORS]
@@ -1028,11 +1186,20 @@ def _twin(parts: list, gm: GateMap, text: str, rel: str) -> bool:
     return False
 
 
+def _value(ls: list, title: str, f: str, rs: list) -> list:
+    """문이 이름으로만 가리키는 값. 문이 아니라서 번호를 매기지 않고, 한 줄짜리는 한 줄로 적는다"""
+    a, b = rs[0][0], rs[-1][1]
+    if a == b and "`" not in ls[a] and len(ls[a]) <= 200:
+        return ["", f"{title} · `{f}:{a + 1}` · `{ls[a].strip()}`"]
+    return ["", f"**{title}** · `{f}:{a + 1}`"] + _fence(ls, rs, wide=LIST_WIDE)
+
+
 def group_text(gm: GateMap, g: dict) -> str:
     """문의 코드 + 이 문을 지나는 주소와 분석기가 본 결과 + 문마다 확인할 것"""
-    out = ["## 문의 코드 (바깥 → 안쪽)"]
-    for n, (t, f, rs) in enumerate(g["parts"], 1):
-        out += ["", f"**문 {n} · {t}** · `{f}`"] + _fence(gm.lines(f), rs, wide=LIST_WIDE if t in (ASKED, USED) else 200)
+    out, n = ["## 문의 코드 (바깥 → 안쪽)"], 0
+    for t, f, rs in g["parts"]:
+        n += t not in (ASKED, USED)
+        out += _value(gm.lines(f), t, f, rs) if t in (ASKED, USED) else ["", f"**문 {n} · {t}** · `{f}`"] + _fence(gm.lines(f), rs, wide=200)
     if g["gws"]:
         out += ["", "바깥에 있는 게이트웨이 " + ", ".join(f"`{x}`" for x in g["gws"]) + " 의 필터 코드는 따로 한 묶음으로 본다. 여기서는 이 서비스로 오는 라우트만 본다."]
     if g["vers"]:
@@ -1178,6 +1345,10 @@ def _fence(ls: list, rs: list, focus: set = frozenset(), wide: int = 200) -> lis
     return out + ["```"]
 
 
+MARKED = "이 함수에 붙은 표시와 감싼 묶음"
+PARENT = "이 필드를 품은 값을 돌려주는 질의 (GraphQL 의 필드는 이런 질의를 지나야 닿는다)"
+
+
 class Request:
     """요청 하나가 지나는 문과 안내. text() 가 검토할 코드 옆에 붙일 글이다"""
 
@@ -1190,9 +1361,9 @@ class Request:
         marks, own, a = [], [], i
         if ls:
             a = _notes_above(ls, i)
-            own = [(a, i)] if a < i else []
+            own = _notes(ls, i) if a < i else []
             for h in heads(ls, i, ext):
-                own.append((_notes_above(ls, h), h))
+                own += _notes(ls, h)
                 if ext in (".rb", ".php", ".java", ".kt", ".cs", ".ts", ".js"):       # 클래스 첫머리의 before_action · 생성자 미들웨어
                     own += [(n, _balanced(ls, n, 8)) for n in range(h + 1, min(len(ls), h + 60, i if ext != ".php" else h + 60))
                             if any(w in ls[n] for w in ("before_action", "skip_before_action", "->middleware(", "authorizeResource", "load_and_authorize_resource"))]
@@ -1204,16 +1375,25 @@ class Request:
         if rf and rl and (rf != rel or not a < rl <= end) and gm.lines(rf):       # 라우트가 다른 자리에 선언된 경우
             rls, rx = gm.lines(rf), _ext(rf)
             k = min(rl - 1, len(rls) - 1)
-            rr = merge([(k, _balanced(rls, k, 6))] + [(_notes_above(rls, h), h) for h in heads(rls, k, rx)])
+            rr = merge([(k, _balanced(rls, k, 6))] + [x for h in heads(rls, k, rx) for x in _notes(rls, h)])
             rows = [rls[n] for x, y in rr for n in range(x, y + 1)]
             texts[""] += "\n" + "\n".join(rows)
         if own:
-            self.parts.append(("이 함수에 붙은 표시와 감싼 묶음", rel, merge(own), 90))
+            self.parts.append((MARKED, rel, merge(own), 90))
         if rows:
             self.parts.append(("라우트를 단 자리", rf, rr, 80))
-        named = [x for x in gm.guards(rel, marks + rows + body.split("\n")[:1], 3) if not (x[1] == rel and start - 1 <= x[2] and x[3] <= end)][:2]      # 검토할 함수 자신은 이미 실려 있다
+        up = gm.parents(rel, marks) if any("@ResolveField" in l for l in marks) else []
+        for f, x, y in up:
+            self.parts.append((PARENT, f, [(x, y)], 84))
+            rows += gm.lines(f)[x:y + 1]
+        texts[""] += "\n".join(["", *rows]) if up else ""
+        lines = body.split("\n")                              # 절차를 이어 적은 줄: deletePost: protectedProcedure.use(withPermission(…))
+        named = [x for x in gm.guards(rel, marks + rows + lines[:1] + [l for l in lines[1:40] if ".use(" in l or "rocedure" in l], 4)
+                 if not (x[1] == rel and (start - 1 <= x[2] and x[3] <= end or x[2] < start - 1 <= x[3]))][:3]      # 검토할 함수 자신은 이미 실려 있고, 그것이 든 클래스는 검사가 아니다
+        named += [y for x in named for t in ["\n".join(gm.lines(x[1])[x[2]:x[3] + 1])]                   # @Auth() = applyDecorators(UseGuards(JwtGuard)), t.procedure.use(isAuthed), return this.permissionCheck(…)
+                  for y in gm.guards(x[1], [l for l in t.split("\n") if "UseGuards(" in l or ".use(" in l], 2) + gm.inside(x[1], t) if y not in named and not (y[1] == x[1] and x[2] <= y[2] <= x[3])]
         names, left = gm._names(gm.module(rel)), room
-        ds = gm.doors_for(rel, path, via)
+        ds = gm.fronted(gm.doors_for(rel, path, via), texts[""])
         for k, d in enumerate(ds):
             if left < 6:
                 break
@@ -1235,8 +1415,8 @@ class Request:
                 left -= cy - cx + 1
             texts[d.stack] = texts.get(d.stack, "") + "\n" + t
             if d.layer > EDGE and d.stack not in ("spring-security", "shiro", "servlet", "dotnet"):         # app.use(requireLogin) 처럼 이름만 적힌 검사
-                named += [g for g in gm.guards(d.file, t.split("\n"), 2) if g not in named and not (g[1] == rel and start - 1 <= g[2] and g[3] <= end)]
-        for nm, f, x, y in named[:4]:
+                named += [g for g in gm.guards(d.file, t.split("\n"), 2) + gm.inside(d.file, t) if g not in named and not (g[1] == rel and start - 1 <= g[2] and g[3] <= end)]
+        for nm, f, x, y in named[:5]:
             self.parts.append((f"검사 `{nm}` 의 본문", f, squeeze(gm.lines(f), [(x, y)], 34, ("return", "throw", "raise", "next(", "40", "role", "if")), 85))
             texts[""] += "\n" + "\n".join(gm.lines(f)[x:y + 1])
             for said, cf, cx, cy in gm.asks(f, [(x, y)], gm.module(f), self.lost):
@@ -1272,13 +1452,18 @@ class Request:
             return "\n".join([NOT_ENTRY] + (["", ASK] + [card_text(c, note) for c, note in self.cards] if self.cards else []))
         out = [f"## 이 요청이 지나는 문 (바깥 → 안쪽){req}",
                "처리 코드에 닿기 전에 지나는 설정·필터를 코드로 찾아 붙였다. 빠진 문이 있을 수 있으니, 여기 없는 설정이 의심되면 파일을 찾아 연다."]
-        for n, (title, f, rs, order) in enumerate(self.parts, 1):
+        n = 0
+        for title, f, rs, order in self.parts:
+            if title in (ASKED, USED):
+                out += [] if seen and order < 80 else _value(self.gm.lines(f), title, f, rs)
+                continue
+            n += 1
             at = ", ".join(f"{a + 1}-{b + 1}" if b > a else str(a + 1) for a, b in rs[:8])
             out += ["", f"**문 {n} · {title}** · `{f}:{at}`"]
             if seen and order < 80:
                 out[-1] += f" — 코드는 {seen} 에 실은 것과 같다"
             else:
-                out += _fence(self.gm.lines(f), rs, wide=LIST_WIDE if title in (ASKED, USED) else 200)
+                out += _fence(self.gm.lines(f), rs, wide=200)
         if self.vers:
             out += ["", "**버전** (동작이 버전에 따라 다르다): " + " / ".join(f"`{v}`" for v in self.vers)]
         if self.lost:

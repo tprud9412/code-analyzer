@@ -161,6 +161,36 @@ def passable() -> None:
             assert "res.sendStatus(403);" in t and "await memo.deleteOne();" in t, "근거 줄이 든 다른 파일의 코드"
 
 
+def judged() -> None:
+    """검증 함수: 판정을 맡은 같은 파일의 함수가 함께 실리고, 넣어 볼 대역의 끝값은 코드가 계산해 적는다 (검토자가 저마다 고르면 답이 갈린다)"""
+    e = RP.ends("fc00::/7 unique, 172.16.0.0/12. fe80::/10 0.0.0.0/8 224.0.0.0/4 | a/b 1/2 http://x/y 12/31/2026 10.0.0.1/32 0.0.0.0/0 ::/0")
+    assert e.startswith("`fc00::/7` 안 fc00::1 · fdff::1, 밖 fbff::1 · fe00::1 / `172.16.0.0/12` 안 172.16.0.0 · 172.31.255.255, 밖 172.15.255.255 · 172.32.0.0 / `fe80::/10` 안 fe80::1 ("), e
+    assert "`0.0.0.0/8` 안 0.0.0.0 · 0.255.255.255, 밖 1.0.0.0 / `224.0.0.0/4` 안 224.0.0.0 · 239.255.255.255" in e and e.count(" 안 ") == 5 and RP.ends("a/b 1/2 http://x/y") == "", e
+    with tempfile.TemporaryDirectory() as d:
+        root, an, out = Path(d) / "src", Path(d) / "an", Path(d) / "pack"
+        root.mkdir()
+        an.mkdir()
+        (root / "net.js").write_text("function isInner(ip) {\n  if (ip.startsWith('fd')) return true;   // fc00::/7\n  return ip.startsWith('10.');           // 10.0.0.0/8\n}\n\nfunction label(ip) {\n  return 'ip ' + ip;\n}\n\n"
+                                     "function validateUrl(text) {\n  const u = new URL(text);\n  const host = u.hostname;\n  log(label(host));\n  if (host === 'localhost') {\n    throw new Error('no');\n  }\n  if (isInner(host)) {\n    throw new Error('no');\n  }\n  return u;\n}\n"
+                                     "module.exports = { validateUrl };\n", encoding="utf-8")
+        for n in ("candidates.json", "candidates_low.json"):
+            (an / n).write_text("[]", encoding="utf-8")
+        ix = RP.make(root, an, out)
+        one = {json.loads(r)["id"]: json.loads(r)["text"] for r in io.open(out / "packets.jsonl", encoding="utf-8")}
+        t = next(one[p["id"]] for p in ix["packets"] if p["name"] == "validateUrl")
+        assert "## 이어지는 코드 (판정을 맡은 함수" in t and "if (ip.startsWith('fd')) return true;" in t and t.index("if (ip.startsWith('fd'))") > t.index("return u;"), t
+        assert "대역의 끝값" in t and "`fc00::/7` 안 fc00::1 · fdff::1" in t and "`10.0.0.0/8` 안 10.0.0.0 · 10.255.255.255" in t, t
+    idx = RP.L.load()
+    assert list(RP.FV.sections_of("isBlockedIp", idx))[0] == "ssrf.ip-encoding" and not RP.FV.sections_of("loadPage", idx)           # 가장 길게 맞은 이름이 앞
+    with tempfile.TemporaryDirectory() as d:                              # 후보가 든 함수를 정확히: 여러 줄로 풀어 적은 인자, 이어 적은 절차의 콜백
+        (Path(d) / "a.ts").write_text("export const dropPost = memberProcedure\n  .input(z.object({ id: z.string() }))\n  .mutation(async ({ input: { id }, ctx }) => {\n    await db.post.delete({ where: { id } });\n    return true;\n  });\n\n"
+                                      "export const loadPost = async ({\n  id,\n  user,\n}: Props) => {\n  return db.post.find({ id });\n};\n", encoding="utf-8")
+        s = RP.Src(Path(d))
+        assert s.around("a.ts", 4) == (1, 6, "dropPost") and s.around("a.ts", 12) == (8, 13, "loadPost"), (s.around("a.ts", 4), s.around("a.ts", 12))
+    g = {"items": [{"kind": "B2", "cat": "VALIDATION", "skills": ["guard.fail-open"]}], "judge": [(1, 9, "isBlockedIp")]}
+    assert RP.cards_of(g, idx)[0] == ["ssrf.ip-encoding", "guard.fail-open"], RP.cards_of(g, idx)
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as d:
         src, an, out = Path(d) / "src", Path(d) / "an", Path(d) / "pack"
@@ -189,7 +219,13 @@ def main() -> int:
         b2 = io.open(out / "batch_02.md", encoding="utf-8").read()
         assert "`k1`" in b1 and "A 후보 판정" in b1 and "readfile" in b1 and "## 할 일" in b1 and "결론 규칙" in b1
         assert "$t_order" in b2 and "    4> " in b2 and "점검 항목" in b2 and "sqli.identifier" in b2 and "바인딩·따옴표 이스케이프로는 막을 수 없다" in b2
+        assert b2.count("## 절차 `검증 함수`") == 1 == b2.count("**sqli.identifier**") and b2.index("## 절차 `") < b2.index("# P0") and "## 할 일 — 절차 `SQL 에 끼워 넣기` · 4행" in b2      # 절차와 점검 항목은 앞머리에 한 번
+        for row in io.open(out / "packets.jsonl", encoding="utf-8"):
+            assert "\n## 할 일 — 절차 `" in json.loads(row)["text"] and "\n## 절차 `" in json.loads(row)["text"]                       # 하나씩 꺼내도 온전하다
+        assert all(p["ask"] in RP.PROCS and set(p["types"]) <= {t["id"] for t in RP.L.load()["types"]} for p in ix["packets"]), ix["packets"]
         guide = io.open(out / "00_GUIDE.md", encoding="utf-8").read()
+        assert all(w in guide for w in ("`attack`", "`stop`", "`need`", "`extra`", "결론은 바꾸지 않는다"))
+        assert not [n for n, (todo, rule) in RP.PROCS.items() if "{" in "".join(todo).replace("`{\"__proto__\": {\"x\": 1}}`", "") or not rule]
         assert "answers_NN.json" in guide and "UNSURE" in guide and "steps" in guide
         tiny = RP.make(src, an, None, budget=1, wide=True)                             # 예산이 모자라면 넣지 못한 것을 센다
         assert sum(tiny["left_out"].values()) >= 1 and len(tiny["packets"]) < len(wide["packets"]), tiny["left_out"]
@@ -202,4 +238,5 @@ def main() -> int:
 if __name__ == "__main__":
     helpers()
     passable()
+    judged()
     sys.exit(main())

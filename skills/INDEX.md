@@ -2,7 +2,7 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 27개 · 인증 안내 14개 스택 · 섹션 301개
+유형 27개 · 인증 안내 14개 스택 · 섹션 302개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
@@ -397,20 +397,21 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 ## Express · Koa · Fastify · NestJS · Next.js
 
 - `node.order` — 인증 미들웨어보다 먼저 붙인 라우터는 지나친다  (gates/node.md:8)
-- `node.per-method` — 메서드마다 따로 단다  (gates/node.md:14)
-- `node.no-return` — 401 을 보내고도 다음으로 넘어간다  (gates/node.md:20)
-- `node.path-compare` — 미들웨어가 주소를 직접 비교한다  (gates/node.md:26)
-- `node.mount-path` — 앞부분을 두고 붙인 미들웨어 안에서는 req.path 가 짧다  (gates/node.md:32)
-- `node.not-a-check` — 이름은 인증 같지만 아무도 막지 않는 미들웨어  (gates/node.md:38)
-- `node.optional` — 토큰이 없어도 지나가는 설정  (gates/node.md:44)
-- `node.trust-proxy` — 접속 주소로 허용한다  (gates/node.md:50)
-- `node.nest-guard` — 이 메서드에 걸리는 가드를 모은다  (gates/node.md:56)
-- `node.nest-roles` — 역할 표시가 없으면 통과시키는 가드  (gates/node.md:62)
-- `node.nest-order` — 역할 가드가 로그인 가드보다 먼저 돈다  (gates/node.md:68)
-- `node.next-matcher` — Next.js 미들웨어가 이 주소에서 돌기는 하나  (gates/node.md:74)
-- `node.next-version` — 미들웨어를 건너뛰는 옛 버전  (gates/node.md:80)
-- `node.next-action` — 화면에서 한 확인은 서버 액션과 route.ts 에 걸리지 않는다  (gates/node.md:86)
-- `node.fastify-scope` — Fastify 훅은 그 플러그인 안에만 걸린다  (gates/node.md:92)
+- `node.per-method` — 메서드마다 따로 단다  (gates/node.md:15)
+- `node.trpc` — tRPC 는 프로시저마다 막는 정도가 다르다  (gates/node.md:22)
+- `node.no-return` — 401 을 보내고도 다음으로 넘어간다  (gates/node.md:28)
+- `node.path-compare` — 미들웨어가 주소를 직접 비교한다  (gates/node.md:34)
+- `node.mount-path` — 앞부분을 두고 붙인 미들웨어 안에서는 req.path 가 짧다  (gates/node.md:40)
+- `node.not-a-check` — 이름은 인증 같지만 아무도 막지 않는 미들웨어  (gates/node.md:46)
+- `node.optional` — 토큰이 없어도 지나가는 설정  (gates/node.md:52)
+- `node.trust-proxy` — 접속 주소로 허용한다  (gates/node.md:58)
+- `node.nest-guard` — 이 메서드에 걸리는 가드를 모은다  (gates/node.md:64)
+- `node.nest-roles` — 역할 표시가 없으면 통과시키는 가드  (gates/node.md:70)
+- `node.nest-order` — 역할 가드가 로그인 가드보다 먼저 돈다  (gates/node.md:76)
+- `node.next-matcher` — Next.js 미들웨어가 이 주소에서 돌기는 하나  (gates/node.md:82)
+- `node.next-version` — 미들웨어를 건너뛰는 옛 버전  (gates/node.md:88)
+- `node.next-action` — 화면에서 한 확인은 서버 액션과 route.ts 에 걸리지 않는다  (gates/node.md:95)
+- `node.fastify-scope` — Fastify 훅은 그 플러그인 안에만 걸린다  (gates/node.md:101)
 
 ## Laravel · Symfony · CodeIgniter · 순수 PHP · WordPress
 

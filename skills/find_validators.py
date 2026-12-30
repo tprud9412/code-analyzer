@@ -166,9 +166,21 @@ def grid_sections(norm: str) -> dict:
     return out
 
 
+def sections_of(name: str, idx: dict) -> dict:
+    """함수 이름 → {점검 항목: 맞은 낱말}. 이름에 가장 길게 맞은 것이 앞에 온다: isBlockedIp 는 '막는다' 보다 '막힌 IP' 다"""
+    norm, secs = name.lower().replace("_", ""), {}
+    if len(name) < 5 and norm not in BARE:
+        return {}
+    for k, sids in idx["inv"]["signal"].items():
+        if k in norm:
+            for sid in sids:
+                if len(k) > len(secs.get(sid, "")):
+                    secs[sid] = k
+    secs = secs or {sid: why for sid, why in grid_sections(norm).items() if sid in idx["sections"]}
+    return dict(sorted(secs.items(), key=lambda x: (-len(x[1]), x[0])))
+
+
 def scan(root: Path, idx: dict) -> list:
-    signals = idx["inv"]["signal"]
-    keys = sorted(signals, key=len, reverse=True)
     out = []
     for d, dirs, files in L.walk(root):
         dirs[:] = into(root, d, dirs)
@@ -190,18 +202,8 @@ def scan(root: Path, idx: dict) -> list:
                 if len(line) > 400:
                     continue
                 nm = def_name(line, lang)
-                norm = nm.lower().replace("_", "")
-                if len(nm) < 5 and norm not in BARE:
-                    continue
-                secs = {}
-                for k in keys:
-                    if k in norm:
-                        for sid in signals[k]:
-                            secs.setdefault(sid, k)
-                if not secs and (len(nm) >= 5 or norm in BARE):
-                    secs = {sid: why for sid, why in grid_sections(norm).items() if sid in idx["sections"]}
-                if secs:
-                    out.append({"file": rel, "line": no, "name": nm, "lang": lang, "skills": sorted(secs),
+                if secs := sections_of(nm, idx) if nm else {}:
+                    out.append({"file": rel, "line": no, "name": nm, "lang": lang, "skills": list(secs),
                                 "matched": sorted(set(secs.values()))})
     return out
 

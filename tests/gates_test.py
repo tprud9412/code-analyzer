@@ -153,6 +153,152 @@ def told(files: dict, ctl: str) -> str:
         return "\n".join(G.group_text(gm, g).split("## 이 문을 지나는 주소")[0] + "".join(f"[{c['id']}]" for c, _n in g["cards"]) for g in gs) + "\n=====\n" + one
 
 
+# 실제 NestJS · tRPC 앱에서 엉뚱하게 붙던 것과, 붙어야 하는데 빠지던 것
+NODE = {
+    "package.json": '{"dependencies": {"@nestjs/core": "10.0.0", "@trpc/server": "11.0.0"}}\n',
+    "src/app.module.ts": """import { APP_GUARD } from '@nestjs/core';
+import { SignedInGuard } from './auth/signed-in.guard';
+@Module({
+  providers: [
+    { provide: APP_GUARD, useClass: SignedInGuard },
+  ],
+})
+export class AppModule {}
+""",
+    "src/auth/signed-in.guard.ts": """@Injectable()
+export class SignedInGuard implements CanActivate {
+  canActivate(context: ExecutionContext) {
+    return this.checkToken(context.switchToHttp().getRequest());
+  }
+
+  private checkToken(req: Request) {
+    if (!req.headers.authorization) throw new UnauthorizedException('no token here');
+    return true;
+  }
+}
+""",
+    "src/auth/google-login.guard.ts": """@Injectable()
+export class GoogleLoginGuard extends AuthGuard('google') implements CanActivate {
+  async canActivate(context: ExecutionContext) {
+    const ssoAllowed = await this.config.googleAuthEnabled();
+    return ssoAllowed && super.canActivate(context);
+  }
+}
+""",
+    "src/auth/auth.decorator.ts": """export function StaffOnly() {
+  return applyDecorators(UseGuards(StaffAuthGuard));
+}
+""",
+    "src/auth/staff-auth.guard.ts": """@Injectable()
+export class StaffAuthGuard implements CanActivate {
+  canActivate(context: ExecutionContext) {
+    return context.switchToHttp().getRequest().user.role === 'staff';
+  }
+}
+""",
+    "src/auth/signed-in.guard.spec.ts": "describe('x', () => { it('y', () => { new SignedInGuard().canActivate(ctx) }) });\nconst specAuth = 'SPEC';\n",
+    "src/store/drizzle/0001_snapshot.json": '{"ports:": "services:", "auth": "SNAP"}\n',
+    "src/live/socket.ts": "export const live = (io) => {\n  io.use((socket, next) => { if (!socket.auth) next(new Error('SOCKET')); next(); });\n  store.use('query', (ctx, done) => done(ctx.auth, 'EVENT'));\n};\n",
+    "src/http/axios.ts": "client.interceptors.request.use((config) => { config.headers.authorization = 'AXIOS'; return config; });\n",
+    "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    ports:\n      - \"5432:5432\"\n    environment:\n      AUTH: DBAUTH\n  app:\n    build: .\n    ports:\n      - \"3000:3000\"\n",
+    "src/notes/notes.controller.ts": """@Controller('notes')
+export class NotesUserController {
+  constructor(private readonly notes: NotesService) {}
+
+  @StaffOnly()
+  @ApiOperation({
+    summary: 'remove a note',
+    description: 'SWAGGER TEXT',
+  })
+  @Delete(':id')
+  async removeNote(
+    @Param('id') id: string,
+    @Query('why') why: string,
+  ): Promise<void> {
+    await this.notes.remove(id, why);
+  }
+}
+""",
+    "src/shop/shop.resolver.ts": """@Resolver(() => Shop)
+export class ShopResolver {
+  @Query(() => Shop, { description: 'mine' })
+  @UseGuards(StaffAuthGuard)
+  shop() {
+    return {};
+  }
+
+  @ResolveField(() => Number, {
+    description: 'how many',
+  })
+  async countOf(
+    @Args({ name: 'teamID', type: () => ID })
+    teamID: string,
+  ) {
+    return this.shops.countOf(teamID);
+  }
+}
+""",
+    "src/trpc.ts": """const t = initTRPC.create();
+const isSignedIn = t.middleware(({ ctx, next }) => {
+  if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' });
+  return next();
+});
+export const memberProcedure = t.procedure
+  .use(isSignedIn);
+""",
+    "src/routers/post.ts": """import { memberProcedure, createTRPCRouter } from '../trpc';
+export const postRouter = createTRPCRouter({
+  other: memberProcedure
+    .use(async ({ ctx, next }) => { if (!ctx.licensed) throw new TRPCError({ code: 'FORBIDDEN', message: 'OTHERSTEP' }); return next(); })
+    .query(() => 1),
+  drop: memberProcedure
+    .input(z.object({
+      id: z.string(),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const isAdminUser = await roleOf(ctx.user);
+      await db.post.delete({ where: { id: input.id } });
+      return isAdminUser;
+    }),
+});
+""",
+}
+
+
+def node_doors(check) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        for f, t in NODE.items():
+            (td / f).parent.mkdir(parents=True, exist_ok=True)
+            (td / f).write_text(t, encoding="utf-8", newline="\n")
+        gm = G.GateMap(td)
+        ls = gm.lines("src/routers/post.ts")
+        check(G.around(td, "src/routers/post.ts", ls, 11) == (6, 14, "drop"), f"이름 없는 콜백은 그것이 든 문장의 첫 줄부터 {G.around(td, 'src/routers/post.ts', ls, 11)}")
+        ctl = "src/notes/notes.controller.ts"
+        a = G.around(td, ctl, gm.lines(ctl), 15)
+        check(a and a[1:] == (16, "removeNote"), f"인자를 여러 줄로 풀어 적은 함수의 범위 {a}")
+
+        t = G.Request(gm, ctl, 11, 16, "DELETE", "/notes/:id").text()
+        check("모든 요청에 도는 가드 `SignedInGuard`" in t and "no token here" in t, "전역으로 건 가드와, 그것이 같은 파일의 다른 메서드에 맡긴 판단")
+        check("useClass: SignedInGuard" in t and "googleAuthEnabled" not in t, "이 요청에 걸지 않은 가드는 붙이지 않는다")
+        check("role === 'staff'" in t and "@StaffOnly()" in t, "@StaffOnly() 처럼 묶어 만든 표시 안의 가드, 여러 줄로 적은 @ApiOperation 위에 있는 표시")
+        check("SWAGGER TEXT" not in t and "class NotesUserController" in t and "검사 `NotesUserController`" not in t, "설명뿐인 표시는 첫 줄만, 검토할 함수가 든 클래스는 검사가 아니다")
+        check(not any(w in t for w in ("SPEC", "SNAP", "SOCKET", "EVENT", "AXIOS")), "시험 파일 · DB 스냅숏 · 웹소켓 · 남에게 보내는 요청은 문이 아니다")
+        check("3000:3000" not in t and "DBAUTH" not in t, "앞단도 없고 앞단이 넘긴 값도 믿지 않으면 밖에 연 포트는 붙이지 않는다")
+        check("[node.order]" not in t and "[node.nest-guard]" in t, "NestJS 컨트롤러에는 app.use 순서를 묻지 않는다")
+
+        t = G.Request(gm, "src/shop/shop.resolver.ts", 12, 17, "POST", "/graphql").text()
+        check(G.PARENT in t and "role === 'staff'" in t, "@ResolveField 에는 그 필드를 품은 값을 돌려주는 질의와 거기 걸린 가드")
+
+        t = G.Request(gm, "src/routers/post.ts", 6, 14, "POST", "/trpc/post.drop").text()
+        check("검사 `memberProcedure` 의 본문" in t and "검사 `isSignedIn` 의 본문" in t and "[node.trpc]" in t, "tRPC 절차의 본문과 그 안에서 건 검사")
+        check("OTHERSTEP" not in t and "검사 `isAdminUser`" not in t, "다른 절차에 건 .use( 와 함수 안의 지역 변수는 이 요청의 검사가 아니다")
+
+        (td / "nginx.conf").write_text("server {\n  location / {\n    auth_request /check;\n    proxy_pass http://app:3000;\n  }\n}\n", encoding="utf-8")
+        t = G.Request(G.GateMap(td), ctl, 11, 16, "DELETE", "/notes/:id").text()
+        check("3000:3000" in t and "5432" not in t and "DBAUTH" not in t and "auth_request" in t, "앞단이 있으면 앱이 밖에 연 포트만 (자료를 담는 서비스는 뺀다)")
+
+
 def main() -> int:
     fails = 0
 
@@ -167,6 +313,8 @@ def main() -> int:
     check(len(st) >= 14 and all(set(c["text"]) >= {"확인", "뚫림", "막힘"} and c["signals"] for c in cards), f"스택 {len(st)}개, 카드 {len(cards)}장: 확인·뚫림·막힘과 신호가 다 있다")
     check(all(w == w.lstrip() and w.strip() for s in st.values() for w in s["doors"] + [x for c in s["cards"] for x in c["signals"]]), "신호 낱말에 빈 것이나 앞 공백이 없다")
     check(len({c["id"] for c in cards}) == len(cards), "카드 이름이 겹치지 않는다")
+
+    node_doors(check)
 
     # ---- 열어 둘 주소가 코드가 아니라 설정 파일에 있는 문 (표본은 filled_test 와 같다)
     from filled_test import SRC

@@ -165,6 +165,7 @@ def parse_gate(path: Path) -> tuple:
         ## spring-security.first-match — 카드 제목
         > 신호: requestMatchers(        이 낱말이 보일 때만 붙인다
         > 없음: EnableMethodSecurity    저장소에 이 낱말이 없을 때만 붙인다
+        > 제외: @Controller(            검토할 함수에 이 낱말이 있으면 붙이지 않는다
         - **확인**: … / - **뚫림**: … / - **막힘**: …
     """
     stem = path.stem
@@ -183,14 +184,14 @@ def parse_gate(path: Path) -> tuple:
                 errs.append(f"{path.name}:{no} 카드 제목 형식이 아님 ('## {stem}.<이름> — 제목'): {ln[:60]}")
                 cur = None
                 continue
-            cur = {"id": sid, "type": stem, "file": info["file"], "line": no, "title": title.strip(), "signals": [], "absent": [], "text": {}}
+            cur = {"id": sid, "type": stem, "file": info["file"], "line": no, "title": title.strip(), "signals": [], "absent": [], "not": [], "text": {}}
             secs.append(cur)
         elif ln.startswith("> "):
             k, _sep, v = ln[2:].partition(":")
             if cur is None and k in keys:
                 info[keys[k]] = v.strip() if k == "순서" else int(v) if k == "층" else words(v)
-            elif cur is not None and k in ("신호", "없음"):
-                cur["signals" if k == "신호" else "absent"] = words(v)
+            elif cur is not None and k in ("신호", "없음", "제외"):
+                cur[{"신호": "signals", "없음": "absent", "제외": "not"}[k]] = words(v)
             else:
                 errs.append(f"{path.name}:{no} 모르는 항목: {ln[:40]}")
         elif cur is not None and ln.startswith("- **"):
@@ -267,15 +268,11 @@ def load() -> dict:
     return json.loads(io.open(INDEX, encoding="utf-8").read())
 
 
-def rubric(idx: dict, cat: str) -> tuple:
-    """분류(cat)에 맞는 유형의 (방어 아님, 방어). 분류를 첫 번째로 적은 유형을 먼저 고른다."""
+def type_for(idx: dict, cat: str) -> dict:
+    """분류(cat)에 맞는 유형. 분류를 첫 번째로 적은 유형을 먼저 고른다. 없으면 빈 것"""
     cat = (cat or "").upper()
-    best = None
-    for t in idx["types"]:
-        cs = [c.upper() for c in t.get("cats") or []]
-        if cat in cs and (best is None or cs.index(cat) < best[0]):
-            best = (cs.index(cat), t)
-    return (best[1].get("not_defense", ""), best[1].get("defense", "")) if best else ("", "")
+    hits = [([c.upper() for c in t["cats"]].index(cat), n) for n, t in enumerate(idx["types"]) if cat in (c.upper() for c in t.get("cats") or [])]
+    return idx["types"][min(hits)[1]] if hits else {}
 
 
 def section_text(idx: dict, sid: str) -> str:

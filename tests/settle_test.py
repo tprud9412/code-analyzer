@@ -44,6 +44,13 @@ def rules():
                                 ({"kind": "B0", "cats": []}, "FALSE_POSITIVE", "", ok), ({"kind": "A", "cats": ["SQLI"], "top": True}, "FALSE_POSITIVE", "", ok),
                                 ({"kind": "A", "cats": ["SQLI"]}, "FALSE_POSITIVE", "", none), ({"kind": "B1", "cats": ["SQLI"]}, "FALSE_POSITIVE", "3) 막는 줄 없음", ok), ({"kind": "A"}, "", "", [])]),
           "취약 · 모름 · 인가 기각 · 1순위 기각 · 없는 줄 · 앞뒤가 다른 기각 · 답 없음은 다시 본다")
+    k = S.clash
+    check(not k("CONFIRMED", {"stop": "없음", "need": "없음"}) and not k("FALSE_POSITIVE", {"stop": "a.js:4", "need": "없음"}) and not k("FALSE_POSITIVE", {"stop": "없음", "need": "폴더 안에 이미 있는 링크"})
+          and not k("UNSURE", {"stop": "없음"}) and not k("CONFIRMED", {}), "세 칸과 결론이 표와 맞으면 그대로 받는다")
+    check(not k("FALSE_POSITIVE", {"attack": "없음 — 링크를 가진 누구나 열라고 만든 것", "stop": "없음", "need": "없음"}) and k("CONFIRMED", {"attack": "없음 — 값이 상수", "stop": "없음", "need": "없음"})
+          and k("FALSE_POSITIVE", {"attack": "없는 번호를 보내 남의 것을 읽는다", "stop": "없음", "need": "없음"}), "공격할 것이 없다고 적었으면 기각이 맞다")
+    check(k("CONFIRMED", {"stop": "`a.js:4`"}) and k("CONFIRMED", {"stop": "없음", "need": "샌드박스를 빠져나가는 값"}) and k("FALSE_POSITIVE", {"stop": "없음", "need": "없음"})
+          and q({"kind": "A", "cats": ["SQLI"]}, "FALSE_POSITIVE", "", ok, "멈추는 줄이 없다고 적고 기각함") == "멈추는 줄이 없다고 적고 기각함", "세 칸과 결론이 어긋나면 다시 묻는다")
     a = lambda w, solid=True: {"verdict": w, "solid": solid}  # noqa: E731
     fin = S.final
     check(fin(a("CONFIRMED"), a("LIKELY"), None) == ("LIKELY", "independent") and fin(a("FALSE_POSITIVE"), a("FALSE_POSITIVE"), None) == ("FALSE_POSITIVE", "independent"), "둘이 같으면 그 결론")
@@ -161,6 +168,52 @@ def skill():
     shutil.rmtree(pack, ignore_errors=True)
 
 
+def aside():
+    """묻는 것이 아닌 다른 위험은 결론을 바꾸지 않고 따로 하나씩 묻는다. 후보가 여럿이면 후보마다 결론이 다를 수 있다"""
+    src, pack = TD / "s4", TD.parent / (TD.name + "_aside")
+    (src / "app").mkdir(parents=True)
+    (src / "app" / "a.js").write_text(JS + "\nfunction ping(q, r) {\n  exec('ping ' + q.query.h);\n  fetch(q.query.url);\n}\n", encoding="utf-8")
+    pack.mkdir()
+    keys = ["aaaaaa000001", "aaaaaa000002"]
+    refs = [{"id": "P001", "batch": 1, "kind": "A", "file": "app/a.js", "name": "f", "start": 3, "end": 6, "cats": ["AUTHZ"], "keys": keys, "top": False, "cards": ["authz.idor"], "types": ["authz"]},
+            {"id": "P002", "batch": 1, "kind": "A", "file": "app/a.js", "name": "ping", "start": 8, "end": 11, "cats": ["CMDI"], "keys": [], "top": False, "cards": [], "types": ["cmdi"]}]
+    (pack / "index.json").write_text(json.dumps({"source": str(src), "packets": refs}), encoding="utf-8")
+    (pack / "packets.jsonl").write_text("".join(json.dumps({"id": r["id"], "group": "A", "text": f"# {r['id']} · 묶음\n\n## 할 일 — 절차\n1. 예전\n"}) + "\n" for r in refs), encoding="utf-8")
+    out = []
+
+    def run():
+        out.clear()
+        return CC.run(pack, say=lambda x: out.append(str(x)))
+
+    def answer(sub, rows):
+        (pack / sub / "answers_01.json").write_text(json.dumps({"model": "m", "packets": rows}), encoding="utf-8")
+    x = lambda n, c, **kw: {"file": "app/a.js", "line": n, "category": c, "what": "막는 줄 없이 나간다", **kw}  # noqa: E731
+    answer("", [{"packet": "P001", "verdict": "FP", "stop": "a.js:4", "need": "없음", "steps": {"1": "a.js:4"}, "extra": [x(9, "CMDI"), x(10, "ssrf"), x(99, "PATH"), x(1, "XSS")]},
+                {"packet": "P002", "verdict": "FP", "stop": "없음", "need": "없음", "steps": {"1": "a.js:9"}, "extra": [x(11, "SSRF"), "글로 적은 것"]}])
+    run()
+    b = (pack / "second" / "batch_01.md").read_text(encoding="utf-8")
+    check("# X001 " in b and "# X002 " in b and "# X003 " not in b and "[SSRF]" in b and "[XSS]" in b and "[CMDI]" not in b, "이미 묻는 자리 · 없는 줄 · 같은 자리는 빼고 하나씩 묻는다")
+    check("# P002 " in b and any("멈추는 줄이 없다고" in t for t in out), "결론과 어긋난 세 칸은 다시 묻는다")
+    check("## 결론을 내는 법" in b and "인가 (권한·소유자 확인)" in b and "## 절차" not in b, "두 번째 검토도 같은 표와 점검 항목을 받는다")
+    answer("second", [{"packet": "P001", "verdict": "TP", "stop": "없음", "need": "없음", "keys": {keys[0]: "TP", keys[1]: "FP"}, "steps": {"1": "a.js:5"}, "finding": {"file": "app/a.js", "line": 5, "category": "AUTHZ"}},
+                      {"packet": "P002", "verdict": "TP", "stop": "없음", "steps": {"1": "a.js:9"}}, {"packet": "X001", "verdict": "FP", "stop": "a.js:1", "steps": {"1": "a.js:1"}},
+                      {"packet": "X002", "verdict": "TP", "stop": "없음", "need": "없음", "steps": {"1": "a.js:10"}, "finding": {"file": "app/a.js", "line": 10, "category": "SSRF", "why": "w"}}])
+    run()
+    s = (pack / "settle" / "batch_01.md").read_text(encoding="utf-8")
+    check("# P001 " in s and "# X0" not in s, "따로 적은 위험은 합의까지 가지 않는다")
+    answer("settle", [{"packet": "P001", "verdict": "TP", "stop": "없음", "need": "없음", "keys": {keys[0]: "TP", keys[1]: "FP"}, "steps": {"1": "a.js:5"}, "extra": [x(9, "CMDI")]},
+                      {"packet": "P002", "verdict": "TP", "stop": "없음", "steps": {"1": "a.js:9"}}])
+    c = run()
+    res = json.loads((pack / "final.json").read_text(encoding="utf-8"))
+    f = {r["packet"]: r for r in res["packets"]}
+    check(c == 0 and set(f) == {"P001", "P002", "X002"} and res["asides"] == {"asked": 2, "kept": 1} and f["X002"]["how"] == "independent" and "extra" not in f["P001"], "두 번 다 맞다고 한 것만 남는다")
+    n = {r["packet"]: sessions.norm(r, next((q for q in refs if q["id"] == r["packet"]), {})) for r in res["packets"]}
+    check(n["P001"]["keys"] == keys[:1] and n["P001"]["others"] == {keys[1]: "FALSE_POSITIVE"} and n["X002"]["file"] == "app/a.js" and n["X002"]["line"] == 10 and n["X002"]["verdict"] == "CONFIRMED", "후보마다 적은 결론이 후보마다 붙는다")
+    check(sessions.norm({"packet": "P001", "verdict": "TP", "keys": keys}, refs[0])["others"] == {} and sessions.norm({"packet": "P001", "verdict": "FP"}, refs[0])["keys"] == keys, "목록으로 적거나 안 적은 답도 그대로 읽는다")
+    import shutil
+    shutil.rmtree(pack, ignore_errors=True)
+
+
 def by_door():
     """문 점검: 둘 다 뚫린다고 해도 지나가는 주소가 다르면 다른 주소만 하나씩 정한다"""
     es = [["GET", "/orders/{id}", "a/Order.java", 10, ["/api/orders/{id}"]], ["DELETE", "/orders/{id}", "a/Order.java", 20, []], ["POST", "/login", "a/Login.java", 5, []]]
@@ -205,6 +258,7 @@ if __name__ == "__main__":
     rules()
     talks()
     skill()
+    aside()
     by_door()
     import shutil
     shutil.rmtree(TD, ignore_errors=True)

@@ -7,15 +7,23 @@
 
 ## node.order — 인증 미들웨어보다 먼저 붙인 라우터는 지나친다
 > 신호: .use(
+> 제외: @Controller(, @Resolver(, rocedure
 - **확인**: `app.use(...)` 를 적힌 순서대로 나열하고, 이 라우트를 단 줄과 인증을 단 줄 중 어느 것이 먼저인지 줄 번호로 비교한다.
 - **뚫림**: 라우트(또는 그 라우터)를 단 줄이 인증보다 위에 있다. 같은 라우터를 `/api` 와 `/v1` 처럼 두 번 달았는데 한쪽에는 인증이 없거나 인증보다 위에 있다.
 - **막힘**: 인증이 먼저이고 앞부분(`app.use('/api', auth)`)이 이 주소를 포함한다. 또는 라우트 자체에 인증이 적혀 있다.
 
 ## node.per-method — 메서드마다 따로 단다
 > 신호: .get(, .post(, .put(, .delete(, .patch(
+> 제외: @Controller(, @Resolver(, rocedure
 - **확인**: 이 라우트 한 줄에 적힌 미들웨어를 왼쪽부터 나열한다. 같은 주소의 다른 메서드에 붙은 것은 이 요청에 걸리지 않는다.
 - **뚫림**: 형제 메서드에는 `requireAdmin` 이 있는데 이 줄에는 없다.
 - **막힘**: 이 줄이나 이 라우터 전체에 붙어 있다.
+
+## node.trpc — tRPC 는 프로시저마다 막는 정도가 다르다
+> 신호: publicProcedure, protectedProcedure, authenticatedProcedure, adminProcedure, .procedure.use(, createTRPCRouter, withPermission(
+- **확인**: 이 이름에 쓴 프로시저의 본문과 그 뒤에 `.use(` 로 건 것을 적는다. 로그인만 보는지, 역할까지 보는지, 요청이 고른 번호(`input`)까지 보는지 가른다. 다른 이름에 건 `.use(` 는 이 요청에 걸리지 않는다.
+- **뚫림**: `publicProcedure` 다. 또는 로그인만 보는 프로시저인데 본문이 `input` 의 번호를 그대로 쓴다.
+- **막힘**: 이 일에 맞는 역할을 보는 프로시저다. 또는 본문이나 본문이 부르는 검사가 `input` 의 번호를 요청자의 것과 견준다.
 
 ## node.no-return — 401 을 보내고도 다음으로 넘어간다
 > 신호: status(401), status(403), sendStatus(401), sendStatus(403), next()
@@ -66,7 +74,7 @@
 - **막힘**: 메서드에 `@Roles` 가 있거나, 가드가 클래스까지 읽는다.
 
 ## node.nest-order — 역할 가드가 로그인 가드보다 먼저 돈다
-> 신호: @UseGuards(
+> 신호: RolesGuard, RoleGuard, AdminGuard, PermissionGuard, PermissionsGuard, PoliciesGuard, AclGuard, AbilityGuard
 - **확인**: `@UseGuards(A, B)` 는 왼쪽부터 돈다. 역할 가드가 읽는 `request.user` 를 누가 채우는지 본다.
 - **뚫림**: 역할 가드가 먼저 돌고, 사용자가 없을 때 통과시킨다.
 - **막힘**: 로그인 가드가 먼저이거나, 역할 가드가 사용자가 없으면 거절한다.
@@ -79,6 +87,7 @@
 
 ## node.next-version — 미들웨어를 건너뛰는 옛 버전
 > 신호: "next":, middleware.ts, middleware.js, NextResponse
+> 제외: rocedure
 - **확인**: `package.json` 의 Next.js 버전을 적는다. 12.3.5, 13.5.9, 14.2.25, 15.2.3 보다 낮으면 `x-middleware-subrequest` 헤더로 미들웨어를 건너뛰는 문제(CVE-2025-29927)가 있다.
 - **뚫림**: 낮은 버전이고, 막는 일을 미들웨어만 하며, 직접 띄운 서버다.
 - **막힘**: 고친 버전이거나 처리기가 스스로 확인한다.

@@ -106,8 +106,13 @@ def norm(a: dict, ref: dict) -> dict:
     raw = _s(a.get("verdict"), 40).strip().upper()
     v = VERDICT.get(raw.split("|")[0].strip().replace(" ", "_"), "UNSURE")
     known = [k for k in ref.get("keys") or [] if isinstance(k, str)]
-    keys = [k for k in (a.get("keys") if isinstance(a.get("keys"), list) else [a.get("key")]) if isinstance(k, str) and re.fullmatch(r"[0-9a-f]{6,40}", k)]
-    keys = [k for k in keys if not known or k in known] or known
+    given = a.get("keys")
+    keys = [k for k in (given if isinstance(given, (list, dict)) else [a.get("key")]) if isinstance(k, str) and re.fullmatch(r"[0-9a-f]{6,40}", k)]
+    keys = [k for k in keys if not known or k in known]
+    each = {k: VERDICT.get(_s(given[k], 40).strip().upper(), "UNSURE") for k in keys} if isinstance(given, dict) else {}          # 후보마다 적은 결론
+    mine = [k for k in keys if settle.side(each.get(k, v)) == settle.side(v)]
+    others = {k: each[k] for k in keys if k not in mine} if mine else {}
+    keys = mine or known
     lf, ln = _line(f.get("line", a.get("line")))
     file = _s(f.get("file") or a.get("file") or (ref.get("file") if ref else lf), 400).replace("\\", "/")
     if ref and (ref.get("fn") or lf and not file.endswith(lf)):        # 기능 목록의 line 은 막는 줄이다 → 기능이 있는 자리를 가리킨다
@@ -117,8 +122,10 @@ def norm(a: dict, ref: dict) -> dict:
         why.append("확인한 줄: " + _s(a["line"], 300))
     if f.get("input") or a.get("input"):
         why.append("통과하는 입력: " + _s(f.get("input") or a.get("input"), 1000))
-    if a.get("attack"):
-        why.append("공격 순서: " + _s(a["attack"], 1500))
+    why += [f"{name}: {_s(a[k], n)}" for k, name, n in (("attack", "공격 순서", 1500), ("stop", "멈추는 줄", 300), ("need", "더 있어야 하는 것", 600))
+            if a.get(k) and not (k == "need" and _s(a[k]).strip().startswith("없"))]
+    if isinstance(a.get("extra"), list) and (more := [x for x in a["extra"] if isinstance(x, dict) and x.get("file")]):
+        why.append("함께 적은 다른 위험 (따로 확인하기 전): " + " / ".join(f"{_s(x.get('category'), 20)} {_s(x['file'], 200)}:{_s(x.get('line'), 20)} {_s(x.get('what'), 300)}" for x in more[:6]))
     if not why[0] and isinstance(a.get("steps"), dict):
         why[0] = " / ".join(f"{k}) {_s(x, 400)}" for k, x in a["steps"].items())
     cat = _s(f.get("category") or f.get("cat") or a.get("category") or a.get("cat") or (ref.get("cats") or [ref.get("kind", "")] if ref else [""])[0], 30)
@@ -130,7 +137,7 @@ def norm(a: dict, ref: dict) -> dict:
     if how in ("independent", "judge") and v == "LIKELY":               # 혼자 본 것이 아니라 두 번 이상 확인했다
         v = "CONFIRMED"
     cs = {"consensus": {"how": how, "how_label": settle.HOW[how], "agree": how in ("independent", "judge"), "talk": a["talk"][:6]}} if how and isinstance(a.get("talk"), list) else {}
-    return {**plain.fields(a, f), **cs, **extra, "id": _s(a.get("packet") or a.get("id"), 40), "answer": raw, "verdict": v, "keys": keys, "file": file,
+    return {**plain.fields(a, f), **cs, **extra, "id": _s(a.get("packet") or a.get("id"), 40), "answer": raw, "verdict": v, "keys": keys, "others": others, "file": file,
             "line": ln or int(ref.get("start") or ref.get("line") or 0), "cat": "MOBILE" if app else cat.upper(), "fn": _s(ref.get("name") or ref.get("fn"), 200),
             "title": _s(a.get("title") or f.get("title") or (f"{app}: {ref.get('fn')}" if app else ref.get("fn") if extra else ""), 200), "reason": "\n".join(x for x in why if x)}
 
@@ -216,7 +223,7 @@ def read(rec: dict) -> dict:
     for x in items:
         n[x["verdict"]] = n.get(x["verdict"], 0) + 1
     res = {"sig": sig, "stage": stage, "items": items, "errors": errors, "counts": n, "answered": len(items),
-           "expected": len(refs) if pack else len(items), "updated": at,
+           "expected": max(len(refs), len(items)) if pack else len(items), "updated": at,
            "model": " · ".join(dict.fromkeys(m for m in models if m)) or rec.get("model", ""), "missing": bool(pack and not pack.is_dir())}
     _cache[rec["id"]] = res
     return res
@@ -281,12 +288,13 @@ def sync(state) -> str:
                                          "file": at[1], "line": x["line"], "reason": x["reason"], "priority": "P1" if x["verdict"] == "CONFIRMED" else "P2",
                                          "sid": rec["id"], "summary": x.get("summary", ""), "access": x.get("access"), "request_template": x.get("request", "")}, by=d["model"] or "AI 스킬")
                 keys, added = [c["key"]], added + 1
-            for k in keys:
+            rest = {k: w for k, w in x["others"].items() if k in state.cand_by_key and k not in keys}          # 같은 묶음에서 결론이 다른 후보
+            for k, w in [*((k, x["verdict"]) for k in keys), *rest.items()]:
                 if extra["sid"] in done and any(h.get("sid") == extra["sid"] for h in cur.get(k, {}).get("history", [])):
                     continue
                 if (cur.get(k, {}).get("current") or {}).get("source") == "manual":
                     continue                        # 사람이 정한 것은 그대로 둔다
-                r = RV.add_verdict(k, x["verdict"], x["reason"], "skill", d["model"] or "AI 스킬", "", None, extra)
+                r = RV.add_verdict(k, w, x["reason"], "skill", d["model"] or "AI 스킬", "", None, {"sid": extra["sid"], "session": rec["id"]} if k in rest else extra)
                 e = cur.setdefault(k, {"history": []})
                 e["history"].append(r)
                 e["current"] = r

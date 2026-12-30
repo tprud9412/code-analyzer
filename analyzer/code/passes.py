@@ -183,12 +183,21 @@ class Passes:
         if maker and maker.replace(".", "").replace("_", "").replace("$", "").isalnum():
             at, said, line = got
             imp = (at.get("imports") or {}).get(maker.split(".")[0])
-            if imp and imp.get("mod") and self.g.resolver._foreign(imp["mod"]):
+            hung = self._hung(at, said, line) if maker.endswith(".use") else []
+            if hung:
+                base = maker[:-4]
+                self.born[k] = hung + (self.defs(at["repo"], at["file"], base) if "." not in base else [])
+            elif imp and imp.get("mod") and self.g.resolver._foreign(imp["mod"]):
                 self.born[k] = [{"id": f"{at['id']}={segs[-1]}", "name": segs[-1], "kind": "born", "repo": at["repo"], "file": at["file"], "line": line, "end_line": line, "lang": at["lang"],
                                  "params": [], "annotations": [], "has_body": True, "said": said, "maker": maker, "mod": "" if "." in maker or S.other_job(maker) else imp["mod"]}]
             elif not S.other_job(maker):
                 self.born[k] = self.defs(at["repo"], at["file"], maker)
         return self.born[k]
+
+    def _hung(self, at: dict, said: str, line: int) -> list:
+        """const adminProcedure = t.procedure.use(({ ctx, next }) => { … }): 그 자리에 적은 확인 함수들"""
+        end = line + said.count("\n")                        # 긴 식은 앞부분만 적혀 있다: 시작한 줄만 본다
+        return [f for f in self.g.funcs_in_file(at["repo"], at["file"]) if f["kind"] == "anon" and f["name"].endswith(".use>") and line <= f["line"] <= end]
 
     def _under(self, top: dict, recv: list, n: str) -> list | None:
         """가져온 것에 딸린 이름(recv.n)의 정의. 라이브러리면 빈 목록, 가져온 것이 아니거나 어디 것인지 모르면 None"""

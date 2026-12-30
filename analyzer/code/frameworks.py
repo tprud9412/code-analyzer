@@ -187,6 +187,12 @@ class _Fw:
                         self._trpc_defs[(r, m.group(1))] = (m.group(2).split(".")[0] if m.group(2).split(".")[0] != "t" else "t",
                                                             re.findall(r"use\(\s*(\w+)", m.group(3)))
         d = self._trpc_defs.get((repo, name))
+        if not d:                                            # withPermission = (자원, 행동) => protectedProcedure.use(…)
+            for fid in self.g.by_name.get((repo, name), [])[:2]:
+                for a in (self.g.funcs[fid].get("assigns") or {}).get("<return>") or []:
+                    to = (a.get("text") or "").split("(")[0].split(".")[0].strip()
+                    if to != name and to.isidentifier() and ("rocedure" in to or (repo, to) in self._trpc_defs):
+                        return [name] + self._trpc_chain(repo, to, depth + 1)
         if not d or d[0] == name:
             return [name]
         return [name] + d[1] + self._trpc_chain(repo, d[0], depth + 1)
@@ -224,28 +230,6 @@ class _Fw:
                 if pm and hs:
                     self.add(hs[0]["id"], (mm.group(1).upper() if mm and mm.group(1) != "*" else "ANY"), re.sub(r"\{(\w+)\??\}", r"{\1}", pm.group(1)),
                              "hapi", file, c["line"], c["code"], note)
-            # tRPC: name: t.procedure.input(..).query(fn) / protectedProcedure.mutation(fn)
-            for c in calls:
-                if c["name"] not in ("query", "mutation", "subscription") or not re.search(r"(?i)procedure", c["recv"] or ""):
-                    continue
-                recv = c["recv"] or ""
-                head = re.match(r"\s*([\w.]+)", recv).group(1).split(".")[0] if re.match(r"\s*[\w.]+", recv) else ""
-                cands = [f for f in fns if f.get("kind") == "anon" and c["line"] <= f["line"] <= c["line"] + 12 and
-                         f["name"].startswith("<callback:")]
-                h = min(cands, key=lambda f: f["line"]) if cands else None
-                if h is None:
-                    continue
-                key = None
-                for ln in range(c["line"], max(0, c["line"] - 4), -1):
-                    km = re.match(r"""^\s*['"]?(\w+)['"]?\s*:\s*(\w+)""", ls[ln - 1] if ln <= len(ls) else "")
-                    if km:
-                        key = km.group(1)
-                        break
-                chain = self._trpc_chain(repo, head)
-                mws = [x for x in chain if x not in ("t", "publicProcedure", "procedure", "baseProcedure")]
-                mws += re.findall(r"\.use\(\s*(\w+)", recv)
-                self.add(h["id"], "POST" if c["name"] == "mutation" else "GET", f"/trpc/{key or c['line']}", "trpc",
-                         file, c["line"], ls[c["line"] - 1].strip() if c["line"] <= len(ls) else "", self.mw(mws))
             # Next.js Server Actions: 'use server' 파일의 export async function 은 POST 로 직접 호출 가능
             if ls and re.match(r"""^\s*['"]use server['"]""", next((x for x in ls if x.strip()), "")):
                 for f in fns:

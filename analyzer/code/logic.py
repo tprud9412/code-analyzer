@@ -24,8 +24,10 @@ from .callnos import CallNos
 from .claims import Claims, told
 from .consts import Names
 from .graph import in_process
+from .handed import Handed
 from .passes import _LIGHT, _LIGHT_ON, STOPS
 from .refs import Refs
+from .samedata import compare
 from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike, kind
 from .livewire import FRAME as LIVE, live_of
 from .proofs import proofs_of
@@ -752,7 +754,7 @@ class LogicAnalyzer:
         self._scan_cache = {}
         self._data_cache = {}
         self._work = {}
-        self.names, self.keys, self.claims, self.refs = Names(g), Keys(self, principal_at), Claims(self), Refs(self)
+        self.names, self.keys, self.claims, self.refs, self.handed = Names(g), Keys(self, principal_at), Claims(self), Refs(self), Handed(self)
         self.literal_cmp = _LiteralCmp.search
         self.learned = self._learn_checks() if learn else {}          # 저장소를 다 읽는 일이라, 진입점 몇 개만 볼 때는 건너뛴다
 
@@ -1451,7 +1453,8 @@ class LogicAnalyzer:
                 continue
             hit = [a for a in annos if a in INPUT_ANNOS]
             if hit:
-                add(pn, INPUT_ANNOS[hit[0]], f"@{hit[0]} {ptype} {pn}", typ=ptype, whole=hit[0] in BIND_ANNOS or ptype.split("<")[0] in ("Map", "MultiValueMap", "HashMap", "LinkedHashMap"))
+                one = ptype in ("string", "number", "boolean")                         # NestJS 의 @Body('orderId') orderId: string 은 본문의 한 칸이다
+                add(pn, INPUT_ANNOS[hit[0]], f"@{hit[0]} {ptype} {pn}", typ=ptype, whole=hit[0] in BIND_ANNOS and not one or ptype.split("<")[0] in ("Map", "MultiValueMap", "HashMap", "LinkedHashMap"))
             elif fn["lang"] in ("java", "kotlin") and e.get("framework") == "spring" and ptype:
                 add(pn, "query/form" if ptype in SIMPLE_TYPES else "form(객체 바인딩)", f"{ptype} {pn} (어노테이션 없음: 요청 파라미터로 바인딩)",
                     typ=ptype, whole=ptype not in SIMPLE_TYPES)
@@ -1824,7 +1827,7 @@ class LogicAnalyzer:
         self._profiles = profiles
         for p in profiles.values():
             p["signed"] = p["auth"].get("signed")
-        for step in (self._siblings, self.claims.spread):
+        for step in (self._siblings, self._same_data, self.claims.spread):
             with spared(step.__name__):
                 step(profiles)
         if ck is not None:
@@ -1968,10 +1971,21 @@ class LogicAnalyzer:
             if i["where"] in ("cookie", "cookies", "header", "headers") and not i["whole"] and "who" in (kind(i["name"]), kind(self.claims._real(fn, i["name"]))):
                 i["who"], i["id_like"] = True, False
                 agg["principal"].append(_ev("header-user", f"요청한 사람을 {'쿠키' if 'cookie' in i['where'] else '헤더'} '{wire_header(i['name'])}' 로 받는다", fn["repo"], fn["file"], i["line"] or fn["line"]))
+        fills = self.handed.fills(fn)
+        if fills and not e.get("filled_by"):
+            e["filled_by"] = fills
         if e.get("filled_by"):
             inputs = [i for i in inputs if i["name"] not in {p.split(":")[0].split("=")[0].strip() for _f, p in e["filled_by"]}]          # 서버가 채워 주는 인자는 요청 값이 아니다
+        for f, asked, role, at in self.handed.gates(fn):
+            who, held = f.get("cls") or f["name"], [i for i in inputs if i["name"] in asked and not i["whole"]]
+            for i in held:                                   # 가드가 로그인한 사람과 함께 확인한 번호는 믿어도 된다: 그 팀의 회원만 지나왔다
+                i["id_like"], i["held"] = False, who
+            if held and at:
+                agg["role"].append(_ev("guard", f"가드 {who} 가 요청의 {', '.join(i['name'] for i in held)} 을(를) 로그인한 사람과 함께 확인한다", f["repo"], f["file"], *at))
+            elif role:
+                agg["role"].append(_ev("guard", f"가드 {who} 가 역할을 확인한다", f["repo"], f["file"], *role))
         picked, scoped, reads = self.keys.of(fid, inputs)
-        uses = self.keys.uses
+        uses, covered, by_data = self.keys.uses, sorted(self.keys.covered() | {i["name"] for i in inputs if i.get("held")}), self.keys.by_data()
         have = {i["name"] for i in inputs if i["id_like"]}
         for k in picked:                                     # 요청 객체 안에 들어 있는 번호: req.orderNo
             if k["name"] not in have:
@@ -1986,7 +2000,7 @@ class LogicAnalyzer:
         for s in scoped:
             if not any((x["file"], x["line"]) == (s["file"], s["line"]) for x in agg["owner_cmp"]):
                 agg["owner_cmp"].append(_ev("key", "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
-        return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
+        return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "covered": covered, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
                 "role_failopen": failopen, **agg}
 
@@ -2123,6 +2137,10 @@ class LogicAnalyzer:
                     (id(c) in seen or first.lower().replace("_", "") in ("sql", "query", "stmt", "statement", "sqlquery", "strsql", "sqlstr", "querystring")):
                 return True
         return False
+
+    def _same_data(self, profiles):
+        """파일이 달라도 같은 자료를 번호로 고르는 기능끼리 견준다"""
+        compare(self, profiles)
 
     def _siblings(self, profiles):
         g = self.g
@@ -2304,8 +2322,9 @@ class LogicAnalyzer:
             # 로그인 사용자 값(Principal / ctx.user.id / current_user)으로 범위를 정하는 조회는 인증을 전제로 한다
             # (비로그인이면 principal 이 null → 실패). 인증 미확인 근거로 쓰지 않는다
             auth = "LIKELY"
-        # GraphQL 은 전부 POST 로 오지만 Query 는 읽기 연산
-        meth_eff = "GET" if re.search(r"#Query\.", e.get("path") or "") else main_verb(e.get("method"))
+        # GraphQL 은 전부 POST 로 오지만 Mutation 이 아닌 것(Query · Subscription · 형의 필드)은 읽기 연산
+        root, _dot, field = (e.get("path") or "").partition("#")[2].partition(".")
+        meth_eff = "GET" if field and e.get("framework") == "graphql" and "mutation" not in root.lower() else main_verb(e.get("method"))
         x = p["exposure"]
         score += {"EXTERNAL": 3, "FRONTEND_CALLED": 3, "DIRECT_FILE": 3, "UNKNOWN": 2, "NOT_ROUTED": 1, "INTERNAL": 1}.get(x, 1)
         score += {"PUBLIC": 3, "UNKNOWN": 2, "LIKELY": 1}.get(auth, 0)
@@ -2369,6 +2388,12 @@ class LogicAnalyzer:
             score += 1
             flags.append("로그인 사용자 값은 쓰지만 식별자 입력과의 소유자 비교는 보이지 않음")
         picked = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids)] if not p["owner_cmp"] else []
+        covered = p.get("covered") or []
+        bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and k["name"] not in covered] if covered and touch else []
+        if bare:                                             # 확인한 것은 부모 폴더인데 고치는 것은 요청이 보낸 다른 폴더다
+            score += 4
+            picked = bare
+            flags.append(f"확인하는 번호와 쓰는 번호가 다르다: {', '.join(covered[:3])} 은(는) 로그인한 사람의 것인지 보는데 {', '.join(dict.fromkeys(k['name'] for k in bare))} 은(는) 보지 않고 그대로 쓴다")
         if re.search(r"(?i)(^|[/_.\-])(debug|dump|internal|test|dev|backdoor|_?all_?users|actuator|phpinfo)([/_.\-]|$)",
                      e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN") and not (_error_page(e.get("path") or "") and not writes and not reads):
             score += 3
@@ -2447,6 +2472,10 @@ class LogicAnalyzer:
             if osib:
                 score += 4
                 flags.append(f"같은 식별자를 받는 형제 진입점({osib[0]['other_route']})은 소유자 조건으로 조회하는데 여기에는 소유자 확인이 없음")
+        same = next((s for s in p.get("siblings", []) if s["kind"] == "same-data" and any(i["name"] == s["ids"] for i in ids)), None)
+        if same and auth != "PUBLIC" and not public_flow and not any("형제 진입점" in f for f in flags):
+            score += 4
+            flags.append(f"같은 자료({same['shared']})를 고르는 다른 기능 {same['count']}곳은 로그인한 사람의 것인지 함께 보는데 여기는 요청이 보낸 {same['ids']} 만 본다 (본보기: {same['other_route']})")
         mw_loc = None   # 미들웨어 누락은 라우트 등록 줄에서 고친다 → 후보 위치를 그 줄로
         if p.get("mw_missing") and not public_flow and (writes or reads or p["state_actions"] or
                                                         meth_eff in ("POST", "PUT", "PATCH", "DELETE")):
@@ -2532,7 +2561,8 @@ class LogicAnalyzer:
         ev += [_ev("ref", f"요청이 보낸 {loose[2]} 을 그대로 묶어 저장한다", loose[1]["repo"], loose[1]["file"], loose[1]["line"], loose[1]["code"])] if loose else []
         ev += [x for c in said for x in self.claims.proof(c, fn["repo"], _ev)]
         for s in p.get("siblings", []):
-            ev.append({**s["evidence"], "kind": "sibling", "detail": s["detail"] + f" ({s['other_route']})"})
+            if s["kind"] != "same-data" or any(f.startswith("같은 자료(") for f in flags):
+                ev.append({**s["evidence"], "kind": "sibling", "detail": s["detail"] + f" ({s['other_route']})"})
         qs = ["이 진입점에 실제로 인증이 강제되는가? (게이트웨이/필터/어노테이션 근거 확인)",
               "어떤 역할/권한이 있어야 호출할 수 있어야 하는가? 코드에 그 검사가 있는가?"]
         if ids:

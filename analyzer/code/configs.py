@@ -430,15 +430,40 @@ def scan_deploy_env(repo_dir: Path) -> list[dict]:
 
 
 def _load_jsonc(text: str):
+    """주석과 끝 쉼표가 든 JSON. 따옴표 안은 건드리지 않는다: "@/*" 의 /* 는 주석이 아니다"""
     import json
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    text = re.sub(r"(?m)^\s*//.*$|(?<=[,{\[\s])//[^\n\"]*$", "", text)
-    text = re.sub(r",\s*([}\]])", r"\1", text)
-    try:
-        d = json.loads(text)
-    except ValueError:
-        return None
-    return d if isinstance(d, dict) else None      # 픽스처에는 배열·문자열뿐인 package.json/tsconfig 도 있다
+    for plain in (text, None):
+        try:
+            d = json.loads(_no_notes(text) if plain is None else plain)
+            return d if isinstance(d, dict) else None      # 픽스처에는 배열·문자열뿐인 package.json/tsconfig 도 있다
+        except ValueError:
+            continue
+    return None
+
+
+def _no_notes(text: str) -> str:
+    out, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif ch == "/" and text[i + 1:i + 2] in ("/", "*"):
+            j = text.find("\n" if text[i + 1] == "/" else "*/", i + 2)
+            i = n if j < 0 else j + (0 if text[i + 1] == "/" else 2)
+        else:
+            if ch in "}]":                                   # [1, 2, ] → [1, 2]
+                k = len(out) - 1
+                while k >= 0 and out[k].isspace():
+                    k -= 1
+                if k >= 0 and out[k] == ",":
+                    out[k] = ""
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def _servlet_pat(p: str) -> list[str]:

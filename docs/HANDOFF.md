@@ -2520,3 +2520,43 @@ ipa 를 푸는데 48분이 지나도 끝나지 않았다. 일꾼 하나만 일�
 - 이름을 풀면 jadx 가 짧은 패키지 이름을 고치는데(`ui` → `p163ui`), 매니페스트에서 별칭(`activity-alias`)이 가리키는 화면만 옛 이름으로 남았다. 별칭에 적힌 딥링크가 그 화면의 코드와 이어지지 않았고, 그 화면이 빠졌다는 틀린 경고가 났다(`appsurface._aliases`).
 
 시험: `read_once_test`(값은 그대로 한 벌 · 호출 번호 · 소스 줄 · 저장 건너뛰기), `appunpack_test`(난독화 정도), `appsurface_test`(별칭), `marked` 를 쓰는 표본 시험 여덟.
+
+## 70. 같은 자료를 다루는 주소끼리 견주기 (2026-12-30)
+
+IDOR 를 찾는 작은 도구 [idorbite](https://github.com/zuhairhalawa/idorbite)(TypeScript 25KB, MIT)를 읽고 우리에게 없는 것만 옮겼다. 코드는 가져오지 않았다(읽기만 했고 내려받거나 돌리지 않았다).
+그 도구의 생각: 같은 표를 다루는 주소를 **파일과 상관없이** 모아, 소유자를 확인하는 주소가 있는데 혼자 확인하지 않는 주소를 고른다. 우리는 같은 클래스 · 같은 파일의 이웃만 견주고 있었다.
+그 도구는 이름만 본다(`@UseGuards(…)` 가 있으면 확인한 것으로, `@GetUserLocale()` 도 로그인한 사람으로 친다). 이름으로 정하는 부분은 옮기지 않았다.
+
+**옮긴 것과 그러다 고친 것**
+
+| 무엇 | 어디 |
+|---|---|
+| 같은 자료를 번호로 고르는 주소끼리 견준다. 새 후보를 만들지 않고, 이미 나온 후보에 본보기를 붙이고 앞당긴다. 읽는 것은 읽는 것과만 견준다 | `samedata.py` |
+| 앞의 코드가 알아내 넘겨준 로그인한 사람의 값: 돌려주는 함수 · 파라미터 표시 · 감싼 함수 · 가드. 이름이 아니라 본문을 읽어 정한다 | `handed.py` |
+| 확인한 번호와 쓰는 번호가 다른 것: 확인은 `typebotId`, 읽는 것은 `resultId` 로만 | `keys.py`(`links` · `covered`) |
+| tRPC · oRPC · 서버 액션의 주소를 이름 사슬로: `/trpc/deployment.killProcess`, `/_action/saveAction`. 라우터가 여러 파일이어도 담은 자리를 따라 올라간다 | `rpcs.py` |
+| 그 자리에서 만든 절차 `t.procedure.use(async ({ ctx, next }) => …)` 의 로그인 확인 | `passes.py`(`_hung`) |
+| 파라미터에서 바로 꺼낸 값 `({ input: { botId }, ctx: { user } })` 가 요청의 것인지 로그인한 쪽의 것인지 | `jsplaces.sent` · `places.given` · `keys` |
+| Next.js 의 감싼 처리 함수, `const params = await props.params` | `frameworks.py` · `keys`(`carry`) |
+| **`tsconfig.json` 을 버리던 결함**: `"@/*"` 안의 `/*` 를 주석의 시작으로 읽어 파일을 통째로 버렸다. Next.js 의 기본 설정이 이 꼴이라 `@/…` 로 부른 것이 이어지지 않았다 | `configs._load_jsonc` · `resolve.py` |
+
+**잰 것**: 권고가 난 공개 저장소 아홉(hoppscotch · Taskosaur 두 판 · teable · Dokploy 두 판 · zipline · typebot · Formbricks). 권고에 적힌 주소가 정답이다. 고치기 전후를 같은 조건으로.
+
+| | 전 (`924c0474`) | 후 |
+|---|---|---|
+| 권고에 적힌 주소 63곳에 표시 | 41 (4곳은 주소로 잡히지도 않았다) | 50 |
+| 그 가운데 순위 P1 · P2 | 24 | 44 |
+| 나머지 주소에 표시 | 2,332곳 가운데 1,080 (46%) | 2,654곳 가운데 774 (29%) |
+| 나머지의 P1 · P2 | 694 | 543 |
+
+- 나머지에 붙은 표시가 모두 오탐인 것은 아니다. 권고에 없을 뿐 맞는 것이 섞여 있다. 표시가 준 만큼 사람과 AI 가 볼 것이 줄었다고 읽는다.
+- Dokploy 새 판만 55% 로 높다. 그대로 둔 까닭이 있다: 확인 함수(`checkServicePermissionAndAccess`)가 관리자 역할에서는 서비스가 제 조직의 것인지 보지 않는다.
+- 권고 주소에서 아직 놓치는 13곳(Taskosaur 옛 판 7 · 새 판 1, Dokploy 옛 판 4, zipline 1): 소유자를 **요청이 보낸** `requestUserId` 와 견주는 것 셋, 요청이 보낸 사용자 번호로 거르는 목록, 번호를 받지 않고 권한 확인만 빠진 것(`cluster.*` 넷), 지우면서 옮겨 담을 폴더만 확인하지 않는 것. **다음에 할 것은 첫째다**: 이름이 사람이어도 요청에서 온 값이면 소유자 확인으로 치지 않아야 한다.
+- 아홉 가운데 여섯은 만들면서 본 것이다. zipline · typebot · Formbricks 는 만든 뒤에 받아 쟀고, 거기서 찾은 결함도 고쳤으므로 이제는 이것도 본 것이다. 처음 보는 저장소에서는 이보다 낮을 수 있다.
+- 회귀 벤치 12종은 점수가 같다. 후보는 빠진 것 없이 셋 늘었다: `/v1/love/:beer_id` 둘은 맞는 것(남의 번호를 주소에서 받아 그대로 쓴다), `/apply_coupon` 하나는 P3 잡음.
+- 로그인 판정(`detect_auth`)이 바뀐 것은 Dokploy 의 `enterpriseProcedure` 19곳뿐이고 모두 맞게 바뀌었다(모름 → 로그인 필요).
+
+tRPC 의 주소가 `/trpc/killProcess` 에서 `/trpc/deployment.killProcess` 로 바뀌어, 그 후보에 적어 둔 지난 판정은 이어지지 않는다. `CACHE_VERSION` 302 라 첫 실행은 처음부터 읽는다.
+Formbricks 의 권고 문서는 열리지 않아 정답으로 세지 않았다.
+
+시험: `handed_test`(만든 예제 셋 · 주소 21곳 · 로그인 확인 · `tsconfig`).

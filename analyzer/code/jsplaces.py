@@ -4,6 +4,7 @@
   부르기   better-auth createAuthEndpoint · Encore api · oRPC handler · ts-rest router · Convex query/mutation/action(#파일.이름) · Meteor methods/publish · Feathers use
   파일     Astro pages · actions · Medusa api · Sails config/routes.js · n8n 노드
   클래스   routing-controllers
+  이름     tRPC · oRPC 의 절차와 서버 액션 (rpcs.py)
 
 로그인이 필요한지를 틀이 정하면 door 로 적는다 (Strapi 의 auth: false, Medusa 의 /admin, Encore 의 auth: true). 요청 값이 어느 인자로 오는지는 takes() 가 말한다.
 구문 나무로 읽고, 다른 파일에 적은 값과 처리 함수는 unroll.Unrolled 로 따라간다."""
@@ -11,6 +12,8 @@ from __future__ import annotations
 
 from ..common import fault, is_test_file, read_text
 from .libs import Libs
+from .pathrules import close, split
+from .rpcs import Rpcs
 from .unroll import Spots, Unrolled, _braces
 
 EXT = (".js", ".ts", ".mjs", ".cjs", ".tsx", ".jsx", ".mts", ".cts")
@@ -73,6 +76,12 @@ class Tree:
         name = f.child_by_field_name("property") if f is not None and f.type == "member_expression" else f
         return f, self.t(name) if name is not None else "", [a for a in args.named_children if a.type != "comment"] if args is not None else []
 
+    def exported(self, n) -> bool:
+        """내보낸 것인가: export const save = …"""
+        while n is not None and n.type not in ("export_statement", "program", "statement_block"):
+            n = n.parent
+        return n is not None and n.type == "export_statement"
+
     def name_of(self, n) -> str:
         """이 식에 붙은 이름: export const pay = … · pay: … · exports.pay = …"""
         up = n.parent
@@ -94,7 +103,7 @@ class Tree:
 class JsPlaces:
     def __init__(self, P):
         self.P, self.F, self.g = P, P.F, P.g
-        self.U, self.libs = Unrolled(P.g, P.g.handlers), Libs(P.g.root)
+        self.U, self.libs, self.rpcs = Unrolled(P.g, P.g.handlers), Libs(P.g.root), Rpcs(self)
 
     # ------------------------------------------------------------------ 공통
     def dep(self, repo: str, *names) -> bool:
@@ -156,15 +165,17 @@ class JsPlaces:
     def run(self) -> None:
         steps = (("routes", self.strapi), ("createCoreRouter", self.strapi_core), ("handler", self.tables), ("actions", self.moleculer), ("Bun.serve", self.bun), ("createAuthEndpoint", self.better_auth), ("createEndpoint", self.better_auth),
                  ("encore.dev/api", self.encore), (".handler(", self.orpc), ("@ts-rest/", self.ts_rest), ("_generated/server", self.convex), ("Meteor", self.meteor), ("ValidatedMethod", self.meteor),
-                 (".use(", self.feathers), ("defineAction", self.astro_actions), ("routes", self.sails))
+                 (".use(", self.feathers), ("defineAction", self.astro_actions), ("routes", self.sails),
+                 ("outer", self.trpc), ("rocedure", self.trpc), ("use server", self.safe_actions))
         for (repo, file), fns in sorted(self.F.by_file.items()):
             if not file.endswith(EXT) or is_test_file(file):
                 continue
             t = self.F.text(repo, file)
-            T = None
+            T, did = None, set()
             for word, step in steps:
-                if word not in t or not self.wanted(step.__name__, repo, file, t):
+                if word not in t or step.__name__ in did or not self.wanted(step.__name__, repo, file, t):
                     continue
+                did.add(step.__name__)
                 T = T or self.tree(repo, file, fns)
                 if T is None:
                     break
@@ -173,6 +184,13 @@ class JsPlaces:
                 except (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError) as ex:          # 파일 하나를 못 읽어도 나머지는 읽는다
                     fault(f"jsplaces.{step.__name__}", ex)
             self.files(repo, file, fns, t)
+        self.rpcs.done()
+
+    def trpc(self, T: Tree) -> None:
+        self.rpcs.trpc(T)
+
+    def safe_actions(self, T: Tree) -> None:
+        self.rpcs.actions(T)
 
     def wanted(self, step: str, repo: str, file: str, t: str) -> bool:
         """이 틀을 쓰는 파일일 때만 나무를 만든다"""
@@ -187,6 +205,10 @@ class JsPlaces:
             return "better-auth" in t or "better-call" in t or dep(repo, "better-auth", "better-call")
         if step == "orpc":
             return "@orpc/" in t or dep(repo, "@orpc/server")
+        if step == "trpc":                                   # 이름만 내보낸 라우터 파일도 읽어야 앞자리를 안다
+            return "rocedure" in t or ("outer(" in t or "outers(" in t) and dep(repo, "@trpc/server")
+        if step == "safe_actions":
+            return any(w in t for w in (".action(", ".stateAction(", ".createServerAction("))
         if step == "meteor":
             return "meteor/" in t or "Meteor.methods" in t or "Meteor.publish" in t
         if step == "feathers":
@@ -700,6 +722,27 @@ def _names(p: str) -> list:
     return out
 
 
+def leaves(p: str) -> list:
+    """{ orderId, memo: m, ship: { addressId }, ...rest } → [(orderId, False), (m, False), (addressId, False), (rest, True)]   (이름, 나머지를 다 담은 것인가)"""
+    out = []
+    for x in split(p[1:close(p, 0)]):
+        k, _colon, v = x.strip().partition(":")
+        v = v.strip()
+        out += leaves(v) if v.startswith("{") else [((v or k).split("=")[0].strip().lstrip(". "), k.startswith("..."))]
+    return [x for x in out if x[0].replace("$", "_").isidentifier()]
+
+
+def sent(p: str, bags: tuple) -> list:
+    """풀어 받은 인자 가운데 요청을 담은 칸: { input, ctx } → [(input, True, "")] · { input: { orderId }, ctx } → [(orderId, False, "")]"""
+    out, p = [], p.strip()
+    for x in split(p[1:close(p, 0)]) if p.startswith("{") else ():
+        k, _colon, v = x.strip().partition(":")
+        k, v = k.split("=")[0].strip(), v.strip()
+        if k in bags:
+            out += [(n, rest, "") for n, rest in leaves(v)] if v.startswith("{") else [((v or k).split("=")[0].strip(), True, "")]
+    return [x for x in out if x[0].replace("$", "_").isidentifier()]
+
+
 def takes(fn: dict, e: dict) -> list:
     """이 틀이 요청을 담아 주는 인자 → [(이름, 묶음 전체인가, 형)]"""
     fw, types = e["framework"], fn.get("param_types") or {}
@@ -731,7 +774,7 @@ def takes(fn: dict, e: dict) -> list:
     if fw == "moleculer":
         return [(f"{name(ps[0])}.params", True, "")] if ps and not ps[0].startswith("{") else []
     if fw in ("orpc", "ts-rest") and ps[:1] and ps[0].startswith("{"):
-        return [(x, True, "") for x in _names(ps[0]) if x in ("input", "body", "params", "query", "headers", "rawInput")]
+        return sent(ps[0], ("input", "body", "params", "query", "headers", "rawInput"))
     if fw == "astro" and e["path"].startswith("/_actions/"):
         return spread(ps[0], True) if ps else []
     if fw == "routing-controllers":

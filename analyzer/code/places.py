@@ -17,7 +17,7 @@ import re
 from xml.etree import ElementTree as ET
 
 from ..common import fault, load_yaml_docs, read_text
-from .jsplaces import FRAMEWORKS as JS_MADE, JsPlaces, takes
+from .jsplaces import FRAMEWORKS as JS_MADE, JsPlaces, sent, takes
 from .keys import keylike
 from .livewire import live_of
 from .moreplaces import FRAMEWORKS as MORE, MorePlaces, takes as more_takes
@@ -1304,13 +1304,15 @@ def given(fn: dict, e: dict) -> list:
     if fw == "wordpress":
         return [(ps[0].lstrip("$&"), True, str(types.get(ps[0]) or "WP_REST_Request"))] if ps and e["path"].startswith("/wp-json/") else []
     if fw == "trpc":
-        return [(x, True, "") for x in _torn(ps[:1]) if x in ("input", "rawInput")]
+        return sent("".join(ps[:1]), ("input", "rawInput"))
     if fw == "elysia":
-        return [(x, True, "") for x in _torn(ps[:1]) if x in ("body", "query", "params", "headers", "cookie")]
+        return sent("".join(ps[:1]), ("body", "query", "params", "headers", "cookie"))
     if fw in ("socketio", "ws", "websocket"):                # (주문, 응답 콜백) 이면 주문이 묶음이고, (방, 금액) 이면 하나하나가 값이다
         names = [p.lstrip("$*&").split("=")[0].split(":")[0].strip() for p in ps]
         rest = [n for n in names if n.isidentifier() and n not in _BACK and str(types.get(n) or "").rsplit(".", 1)[-1] not in _SESSION]
         return [(n, len(rest) == 1 and types.get(n) not in _NUMBERS and not keylike(n), str(types.get(n) or "")) for n in rest] + [(x, False, "") for x in _torn(ps)]
+    if fw == "nextjs" and e["path"].startswith("/_action/") and fn["name"].startswith("<callback:"):                            # next-safe-action · zsa 가 검사해서 넘긴 묶음
+        return sent("".join(ps[:1]), ("parsedInput", "clientInput", "input", "bindArgsParsedInputs", "bindArgsClientInputs"))
     if fw == "nextjs" and e["path"].startswith("/_action/"):
         out = [(p.split(":")[0].split("=")[0].strip(), str(types.get(p) or "")) for p in ps if not p.lstrip().startswith("{")]
         return [(n, t == "FormData" or n == "formData" or t[:1].isupper() or t[:1] == "{", t) for n, t in out if n not in ("prevState", "previousState", "_prevState", "state", "_") and n.isidentifier()] + [(x, False, "") for x in _torn(ps)]

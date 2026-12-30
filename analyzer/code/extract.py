@@ -405,6 +405,9 @@ def _starts_twice(ct: str) -> bool:
     return ("starts" in ct.lower() or "hasprefix" in ct.lower()) and any(w in ct for w in ("'//", '"//', "'\\\\", '"\\\\'))
 
 
+_JS_FN = frozenset(("arrow_function", "function_expression", "function", "generator_function"))
+
+
 class FileExtractor:
     def __init__(self, repo: str, rel: str, lang: str, src: bytes):
         self.repo, self.rel, self.lang, self.src = repo, rel, lang, bangs.fixed(src, lang)
@@ -2583,7 +2586,7 @@ class FileExtractor:
                         fname = _t(c.child_by_field_name("name") or c.child_by_field_name("property"), self.src)
                         tnode = c.child_by_field_name("type")
                         val = c.child_by_field_name("value")
-                        if val is not None and val.type in ("arrow_function", "function_expression", "function"):
+                        if val is not None and val.type in _JS_FN:
                             self._js_function(val, fname, "method", pending)
                         else:
                             self._js_router_decl("this." + fname, val, c)
@@ -2614,7 +2617,7 @@ class FileExtractor:
             val = node.child_by_field_name("value")
             if self._fn_stack and self._fn_stack[-1].get("kind") == "anon" and name_node is not None:                 # 콜백이 스스로 만든 이름. 나머지는 바깥 함수의 변수다
                 self._fn_stack[-1].setdefault("own", []).extend(self._js_pattern_names(name_node) if name_node.type != "identifier" else [_t(name_node, self.src)])
-            if val is not None and val.type in ("arrow_function", "function_expression", "function"):
+            if val is not None and val.type in _JS_FN:
                 saved, self._cls_stack = self._cls_stack, []
                 self._js_function(val, _t(name_node, self.src), "function")
                 self._cls_stack = saved
@@ -2657,7 +2660,7 @@ class FileExtractor:
             left = node.child_by_field_name("left")
             right = node.child_by_field_name("right")
             lt = self._bare(left)
-            if right is not None and right.type in ("arrow_function", "function_expression", "function"):
+            if right is not None and right.type in _JS_FN:
                 saved, self._cls_stack = self._cls_stack, []
                 self._js_function(right, lt.split(".")[-1], "function")
                 self._cls_stack = saved
@@ -2697,7 +2700,7 @@ class FileExtractor:
             # 객체 리터럴의 함수 값: module.exports = { getUser: async (req, res) => {...} }
             key = node.child_by_field_name("key")
             val = node.child_by_field_name("value")
-            if key is not None and val is not None and val.type in ("arrow_function", "function_expression", "function"):
+            if key is not None and val is not None and val.type in _JS_FN:
                 saved, self._cls_stack = self._cls_stack, []
                 fn = self._js_function(val, _strip_quotes(_t(key, self.src)), "function")
                 self._cls_stack = saved
@@ -2719,7 +2722,7 @@ class FileExtractor:
             elif kids and _t(kids[0], self.src) in ("href", "src", "action", "formAction") and len(kids) > 1 and \
                     kids[1].type == "jsx_expression":
                 self.add_call(node, "=" + _t(kids[0], self.src), "jsx", [kids[1]], kind="assign")
-        if ty in ("arrow_function", "function_expression", "function"):
+        if ty in _JS_FN:
             # 콜백 등 이름 없는 함수: 별도 함수 노드로 만들어 호출 관계 근거를 남긴다
             parent_call = node.parent.parent if node.parent is not None and node.parent.type == "arguments" else None
             label = "<anon>"
@@ -2727,7 +2730,7 @@ class FileExtractor:
                 to = parent_call.child_by_field_name("function")
                 said = _t(to, self.src)
                 if to is not None and to.type == "member_expression" and (len(said) > 40 or "\n" in said):             # router.get('/', f).post('/', g) 의 g → router.post
-                    said = f"{self._js_chain_top(to).split(chr(10))[0][:24]}.{_t(to.child_by_field_name('property'), self.src)}"
+                    said = f"{self._js_chain_top(to).split(chr(10))[0].strip()[:24]}.{_t(to.child_by_field_name('property'), self.src)}"
                 label = f"<callback:{said[:40]}>"
             saved, self._cls_stack = self._cls_stack, []
             fn = self._js_function(node, label, "anon")
@@ -2867,7 +2870,7 @@ class FileExtractor:
 
     def _js_stream(self, node: Node, fn: Node, recv: str) -> None:
         """req.on("data", (chunk) => { body += chunk; }): 바깥 함수의 body 에 요청 본문이 쌓인다"""
-        if fn.type not in ("arrow_function", "function_expression", "function") or not self._fn_stack:
+        if fn.type not in _JS_FN or not self._fn_stack:
             return
         own = self._js_params(fn.child_by_field_name("parameters") or fn.child_by_field_name("parameter"))[0]
         stack = [fn.child_by_field_name("body")]
@@ -2976,7 +2979,7 @@ class FileExtractor:
         more = {"bare": True} if bare else {}
         if args and call["name"] == "register":              # fastify.register(async (app) => { … }) · register(fp(async (app) => { … }))
             inner = args[-1].child_by_field_name("arguments").named_children[:1] if args[-1].type == "call_expression" else args[-1:]
-            if inner and inner[0].type in ("arrow_function", "function_expression", "function"):
+            if inner and inner[0].type in _JS_FN:
                 more["at"] = inner[0].start_point[0] + 1
         if not args or args[-1].type not in ("identifier", "member_expression", "call_expression") and "at" not in more or bare and not self._js_is_router(recv):
             return
@@ -2992,7 +2995,7 @@ class FileExtractor:
             over = None
             if n.type == "for_in_statement" and _t(n.child_by_field_name("left"), self.src).split()[-1] == one[0]:
                 over = n.child_by_field_name("right")
-            elif n.type in ("arrow_function", "function_expression", "function") and n.parent is not None and n.parent.type == "arguments":
+            elif n.type in _JS_FN and n.parent is not None and n.parent.type == "arguments":
                 ps = self._js_params(n.child_by_field_name("parameters") or n.child_by_field_name("parameter"))[0]
                 f = n.parent.parent.child_by_field_name("function")
                 if ps[:1] == one[:1] and f is not None and f.type == "member_expression" and _t(f.child_by_field_name("property"), self.src) in ("forEach", "map"):
@@ -3129,7 +3132,7 @@ class FileExtractor:
         if name == "route" and len(args) == 1:
             t, recv = _t(args[0], self.src), _t(on, self.src)
             inline = args[0].type == "object" and any(c.type == "method_definition" and _t(c.child_by_field_name("name"), self.src) == "handler" or c.type == "pair" and _t(c.child_by_field_name("key"), self.src) == "handler" and
-                                                      c.child_by_field_name("value").type in ("arrow_function", "function_expression", "function") for c in args[0].named_children)
+                                                      c.child_by_field_name("value").type in _JS_FN for c in args[0].named_children)
             if args[0].type not in ("identifier", "member_expression", "object", "array", "call_expression") or args[0].type == "object" and (inline and "url" not in t or "handler" not in t) or \
                     not (self._js_is_router(recv) or recv.split(".")[-1].lower().endswith(("server", "fastify", "app", "instance"))):
                 return False

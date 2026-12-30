@@ -147,7 +147,7 @@ class Resolver:
                 _ = pkg
                 rest = next((mod[len(a):] for a in ("@/", "~/", "$lib/", "src/") if mod.startswith(a)), "")
                 d = posixpath.dirname(file)
-                while rest and not cands:                    # 설정 파일에 적히지 않은 별칭: 위로 올라가며 src 폴더에서 찾는다
+                while rest and not any(self._exists(r, b + ext) for r, b in cands for ext in JS_EXT):          # 설정 파일에 적히지 않은 별칭: 위로 올라가며 src 폴더에서 찾는다
                     for base in (posixpath.join(d, "src", "lib" if mod.startswith("$lib/") else "", rest), posixpath.join(d, rest)):
                         if any(self._exists(repo, base + ext) for ext in JS_EXT):
                             cands.append((repo, base))

@@ -1,0 +1,409 @@
+"""앞의 코드가 알아내서 넘겨준 로그인한 사람의 값
+
+요청이 보낸 값이 아니라 서버가 세션이나 토큰으로 알아낸 것이 들어오는 자리 넷을 본다.
+  돌려주는 함수   const user = getAuthUser(req)                return { id: req.user.id, … }
+  파라미터 표시   get(@GqlUser() user)                         createParamDecorator((_, ctx) => …req.user)
+  감싼 함수       withTeam(async (req, { params, team }) => …)   감싼 함수가 세션으로 찾은 team 을 넘긴다
+  앞에 선 가드    @UseGuards(TeamMemberGuard)                  요청의 teamId 를 로그인한 사람과 함께 확인하고, 아니면 돌려보낸다
+이름이 아니라 본문을 읽어서 정한다: @GetUserLocale() 은 사람이 아니고, @BearerToken() 이 주는 것은 아직 확인하지 않은 값이다.
+"""
+from __future__ import annotations
+
+from .keys import WHO, Keys, _name, _pairs, _split, _words, kind, taken
+from .passes import STOPS
+from .reqread import chains, closing, family
+
+DEEP = 4
+_JS = ("typescript", "tsx", "javascript")
+_EMPTY = ("null", "undefined", "None", "nil", "false", "true", "False", "True", "", "{}", "[]", "()")
+# 틀이 요청의 한 부분을 그대로 담아 주는 표시
+_PLAIN = frozenset(("Param", "Params", "Query", "QueryParam", "QueryParams", "Body", "BodyParam", "RawBody", "Headers", "Header", "HeaderParam", "Req", "Request", "Res", "Response", "Args", "Arg", "Context", "Ctx", "Parent", "Root", "Info", "Session", "Ip",
+                    "HostParam", "UploadedFile", "UploadedFiles", "Next", "Inject", "InjectRepository", "InjectModel", "InjectQueue", "InjectConnection", "InjectDataSource", "Optional", "Self", "Host", "MessageBody", "ConnectedSocket", "Payload", "Cookies",
+                    "CookieParam", "PathParam", "PubSub", "State", "Attribute"))
+# 정의를 볼 수 없는 표시(라이브러리 것): 이 말들을 떼고 남는 말이 모두 사람이어야 한다
+_AROUND = frozenset(("current", "get", "req", "request", "gql", "graphql", "auth", "authenticated", "logged", "in", "login", "active", "my", "ws", "http", "rest", "api", "from", "jwt", "session", "signed", "id", "info", "ctx", "context"))
+_PERSON = frozenset(WHO | {"me", "admin", "viewer", "identity", "principal"})
+# 요청 객체에 처음부터 있는 것. 이 밖의 것은 앞의 코드가 달아 준 것이다: request.org, req.workspace
+_SENT = frozenset(("headers", "header", "cookies", "signedCookies", "query", "params", "param", "body", "ip", "ips", "url", "originalUrl", "baseUrl", "method", "path", "hostname", "host", "protocol", "raw", "rawBody", "rawHeaders", "files", "file", "res",
+                   "app", "route", "secure", "subdomains", "xhr", "get", "accepts", "is", "socket", "connection", "id", "log", "logger", "nextUrl", "geo", "json", "text", "formData", "locale", "lang", "t", "i18n", "signal", "server", "routeOptions"))
+_SIDE = frozenset(("org", "organization", "organisation", "workspace", "team", "tenant", "company", "project", "shop", "store", "account", "user", "member", "auth", "session", "apikey", "key", "membership", "customer", "principal", "admin"))
+_NOISE = ("log", "debug", "info", "warn", "error", "trace", "emit", "push", "set", "add", "track", "capture", "publish", "send", "print")
+
+
+def words(name: str) -> list:
+    return _words(name)
+
+
+class Handed:
+    def __init__(self, la):
+        self.la, self.g = la, la.g
+        self._mine, self._gives, self._marks, self._gate, self._called, self._fills, self._cmps, self._wide, self._said = {}, {}, {}, {}, {}, {}, {}, {}, {}
+        self.deep = 0
+
+    @property
+    def defs(self):
+        return self.la.names.passes().defs
+
+    # ------------------------------------------------------------------ 함수 하나
+    def _eye(self, fn: dict) -> Keys:
+        """이 함수를 읽는 눈"""
+        k = Keys(self.la, self.la.keys.principal)
+        k.fam, k.at, k.sock = family(fn.get("lang") or ""), fn, k.socket_of(fn)
+        return k
+
+    def mine(self, fn: dict) -> frozenset:
+        """이 함수에서 로그인한 사람의 값이 든 이름 (user · ctx.team)"""
+        fid = fn["id"]
+        if fid not in self._mine:
+            self._mine[fid] = frozenset()                    # 서로 부르는 함수
+            k, got = self._eye(fn), set()
+            got |= k.given(fn)
+            k._locals(fn, k.fam, {}, {}, got)
+            self._mine[fid] = frozenset(got)
+        return self._mine[fid]
+
+    def me(self, fn: dict, text: str, more=()) -> bool:
+        return self._eye(fn)._me(text, self.mine(fn).union(more))
+
+    def gives(self, fn: dict) -> bool | frozenset:
+        """이 함수가 돌려주는 것이 로그인한 사람의 값인가. 묶음의 일부만이면 그 칸 이름들"""
+        fid = fn["id"]
+        if fid in self._gives:
+            return self._gives[fid]
+        self._gives[fid] = False
+        outs = [t for a in (fn.get("assigns") or {}).get("<return>") or [] if (t := (a.get("text") or "").strip().rstrip(";")) not in _EMPTY]
+        if not outs or len(outs) > 12 or self.deep > DEEP:
+            return False
+        self.deep += 1
+        try:
+            got = [self._gave(fn, t) for t in outs]
+        finally:
+            self.deep -= 1
+        if all(x is True for x in got):
+            self._gives[fid] = True
+        elif all(got):                                       # 어떤 때는 통째로, 어떤 때는 일부만: 언제나 그 사람의 것인 칸
+            self._gives[fid] = frozenset.intersection(*[x for x in got if x is not True])
+        return self._gives[fid]
+
+    def _gave(self, fn: dict, text: str) -> bool | frozenset:
+        """돌려주거나 넘기는 식 하나. { user, params } 이면 [user]"""
+        if text.startswith("{") and text.endswith("}"):
+            ps = [(k, v) for k, v in _pairs(text) if k and not k.startswith("...")]
+            got = frozenset(k for k, v in ps if self.me(fn, v))
+            return True if got and len(got) == len(ps) else got
+        return self.me(fn, _plainer(text))
+
+    def called(self, fn: dict, a: dict) -> bool | frozenset:
+        """const user = await getAuthUser(req): 이름에 담은 것이 부른 함수가 돌려준 로그인한 사람인가"""
+        t = (a.get("text") or "").strip()
+        t = t[6:].strip() if t.startswith("await ") else t
+        i = t.find("(")
+        if i <= 0 or not t.endswith(")") or not (head := t[:i].split("<")[0]).replace(".", "").replace("_", "").replace("$", "").replace("->", "").replace("::", "").replace("?", "").isalnum():
+            return False
+        k = (fn["id"], a.get("line"), head, a.get("part"))
+        if k not in self._called:
+            self._called[k] = False
+            name, by = head.replace("->", ".").replace("::", ".").rpartition(".")[2], self.g.fwd_by_call(fn["id"])
+            for c in self.g._calls_by_caller.get(fn["id"], ()):
+                if c["name"] == name and c["line"] == a.get("line"):
+                    to = [self.g.funcs[e["dst"]] for e in by.get(self.la.nos.of(c), ()) if e["type"] == "call" and e["dst"] in self.g.funcs]
+                    got = [self.gives(f) for f in to[:3]]
+                    if got and all(got):
+                        some = [x for x in got if x is not True]
+                        got = frozenset.intersection(*some) if some else True
+                        self._called[k] = (a["part"] in got if a.get("part") else got) if got is not True else True
+                    elif not to and fn.get("lang") in _JS and (kind(a.get("part") or "") == "who" or a.get("part") in ("session", "orgId", "orgRole")):
+                        self._called[k] = bool({"auth", "session", "authenticate"}.intersection(words(head)))        # const { userId } = await auth() · 라이브러리가 확인해 준 것
+                    break
+        return self._called[k]
+
+    def compares(self, fn: dict) -> list:
+        """이 함수가 두 값을 견주는 자리들. 응답에 담으려고 견준 것(isMine: post.userId === user.id)은 막는 일이 아니다"""
+        fid = fn["id"]
+        if fid not in self._cmps:
+            self._cmps[fid] = [x for x in compares(self.la.src.inside(fn)) if ":" not in x[0].replace("::", "") or "?" in x[3]]
+        return self._cmps[fid]
+
+    # ------------------------------------------------------------------ 파라미터 표시
+    def mark(self, fn: dict, name: str) -> str | None:
+        """@name 이 붙은 인자에 로그인한 사람이 들어오는가 → 채워 주는 함수의 번호 (라이브러리 것이면 ""). 아니면 None"""
+        k = (fn["repo"], fn["file"], name)
+        if k not in self._marks:
+            self._marks[k] = None
+            self._marks[k] = self._mark(fn, name) if name not in _PLAIN and fn.get("lang") in _JS else None
+        return self._marks[k]
+
+    def _mark(self, fn: dict, name: str) -> str | None:
+        got = self.defs(fn["repo"], fn["file"], name)
+        made = next((f for f in got if f.get("kind") == "born"), None)
+        if made is None:
+            fs = [f for f in got if f.get("has_body", True)]
+            if not fs:                                       # 정의가 저장소에 없다
+                w = [x for x in words(name) if x not in _AROUND]
+                return "" if all(x in _PERSON for x in w) and (w or "user" in name.lower()) else None
+            return next((f["id"] for f in fs if self.gives(f)), None)
+        if not made["maker"].endswith("createParamDecorator"):
+            return None
+        inner = sorted((f for f in self.g.funcs_in_file(made["repo"], made["file"]) if made["line"] <= f["line"] <= made["line"] + 4 and f["name"].startswith("<callback:createParamDecorator")), key=lambda f: f["line"])[:1]
+        said = _split(made["said"][made["said"].find("("):])[:1]
+        inner = inner or (self.defs(made["repo"], made["file"], said[0]) if said and said[0].isidentifier() else [])[:1]
+        return next((f["id"] for f in inner if self.gives(f) or self._attached(f)), None)
+
+    def _attached(self, fn: dict) -> bool:
+        """앞의 코드가 요청에 달아 둔 것을 꺼내 주는가: return request.org"""
+        outs = [a.get("text") or "" for a in (fn.get("assigns") or {}).get("<return>") or [] if (a.get("text") or "").strip() not in _EMPTY]
+        asks = {v for v, lst in (fn.get("assigns") or {}).items() for a in lst if "getRequest(" in (a.get("text") or "") or "getContext(" in (a.get("text") or "")} | {"req", "request"}
+        bag = {v: a["text"].strip().rpartition(".")[2] for v, lst in (fn.get("assigns") or {}).items() for a in lst if v != "<return>" and (a.get("text") or "").strip().rpartition(".")[0] in asks}
+        for t in map(_plainer, outs):
+            on = [next((m for m, _v in mem if m not in ("req", "request", "raw")), "") if r in asks else bag.get(r, "") for r, mem, _i in chains(t) if r in asks or r in bag]
+            if not on or any(not m or m in _SENT or not _SIDE.intersection(words(m)) for m in on):
+                return False
+        return bool(outs)
+
+    # ------------------------------------------------------------------ 처리 함수가 받는 것
+    def fills(self, fn: dict) -> list:
+        """처리 함수의 인자 가운데 서버가 채워 준 로그인한 사람의 값 → [(채워 준 함수 또는 "", 이름)]. 묶음의 한 칸이면 ctx.team"""
+        fid = fn["id"]
+        if fid not in self._fills:
+            self._fills[fid] = []
+            if fn.get("lang") in _JS:
+                annos = fn.get("param_annos") or []
+                self._fills[fid] = [(by, _name(p)) for i, p in enumerate(fn.get("params") or []) for a in (annos[i] if i < len(annos) else ()) if (by := self.mark(fn, a)) is not None]
+                e = self.g.entries.get(fid)
+                if e and fn.get("params"):
+                    self._fills[fid] += self._wrapped(fn, e)
+        return self._fills[fid]
+
+    def _wrapped(self, fn: dict, e: dict) -> list:
+        """withTeam(async (req, { params, team }) => …): 감싼 함수가 부를 때 무엇을 넘기는가"""
+        note, out = e.get("note") or "", []
+        names = [fn["name"][10:-1]] if fn["name"].startswith("<callback:") else []
+        names += [x.strip().split("(")[0] for x in note[5:].split(",")] if note.startswith("미들웨어:") else []
+        for n in dict.fromkeys(names):
+            for w in self.defs(fn["repo"], e.get("file") or fn["file"], n)[:2] if n.isidentifier() else ():
+                out += [(w["id"], x) for x in self.hands(w, fn)] if w.get("kind") != "born" and w["id"] != fn["id"] else []
+        return out
+
+    def hands(self, w: dict, fn: dict) -> list:
+        """감싼 함수 w 가 처리 함수를 부르며 넘기는 것 가운데 로그인한 사람의 것 → 처리 함수 안의 이름들"""
+        ps, out = {y for p in w.get("params") or [] for y in ([nm for _k, nm in taken(p)] if p.lstrip().startswith("{") else [_name(p)])}, []
+        inside = [w, *(f for f in self.g.funcs_in_file(w["repo"], w["file"]) if f["id"] != w["id"] and f["kind"] != "file" and w["line"] <= f["line"] and (f.get("end_line") or 0) <= (w.get("end_line") or 0))]
+        for f in inside:
+            for c in self.g._calls_by_caller.get(f["id"], ()):
+                if c["recv"] or c["name"] not in ps:
+                    continue
+                more = frozenset().union(*(self.mine(x) for x in inside if x["line"] <= f["line"] and (x.get("end_line") or 0) >= (f.get("end_line") or 0)))       # 바깥 함수의 이름도 보인다
+                for a, p in zip(c["args"], fn["params"]):
+                    t = (a.get("text") or "").strip()
+                    put = (f["assigns"].get(t) or [{}])[-1].get("text") or "" if t.isidentifier() else ""
+                    t = put.strip() if put.strip().startswith("{") else t
+                    if t.startswith("{"):
+                        got = {k for k, v in _pairs(t) if k and self.me(f, v, more)}
+                        out += [y for x, y in taken(p) if x in got] if p.lstrip().startswith("{") else [f"{_name(p)}.{k}" for k in sorted(got)]
+                    elif t and self.me(f, t, more):
+                        out += [y for _x, y in taken(p)] if p.lstrip().startswith("{") else [_name(p)]
+        return list(dict.fromkeys(out))
+
+    # ------------------------------------------------------------------ 앞에 선 가드 (NestJS)
+    def gates(self, fn: dict) -> list:
+        """이 기능 앞에 선 가드가 확인하는 것 → [(가드의 함수, 로그인한 사람과 함께 확인한 요청 값의 이름들, 역할을 견주는 줄 또는 None, 확인하는 줄)]"""
+        e = self.g.entries.get(fn["id"]) or {}
+        if fn.get("lang") not in _JS or e.get("framework") not in ("nestjs", "graphql"):
+            return []
+        c, out = self.la.cls_by_fid.get(fn["id"]), []
+        worn = [*(fn.get("annotations") or []), *(x for cc in (self.g._chain_of(c) if c else []) for x in cc.get("annotations") or [])]
+        names = [(str(n).strip().removeprefix("new ").split("(")[0], fn["file"]) for a in worn if a["name"] == "UseGuards" for n in a.get("args") or []] + (self._global(fn["repo"]) if e["framework"] == "nestjs" or any(
+            a["name"] == "Resolver" for a in worn) else [])
+        for n, file in dict.fromkeys(names):
+            for f in self.defs(fn["repo"], file, n)[:2] if n.isidentifier() else ():
+                if f.get("kind") != "born" and f["name"] in ("canActivate", "handleRequest", "validateRequest") and (got := self.checks(f)) and not self._unasked(f, fn, worn):
+                    asked, role, at, key = got
+                    if key and not self._wears(fn, worn, {key}):                       # 표시(@Permissions)가 붙은 기능만 확인한다
+                        asked, at = frozenset(), None
+                    if asked or role and not key:
+                        out.append((f, asked, role, at))
+        return out
+
+    def _global(self, repo: str) -> list:
+        """앱 전체에 건 가드: { provide: APP_GUARD, useClass: PermissionGuard } → [(이름, 적은 파일)]"""
+        if repo not in self._wide:
+            self._wide[repo] = []
+            for fid in (x for (r, _f), x in self.g.file_scope.items() if r == repo):
+                fn = self.g.funcs.get(fid) or {}
+                if fn.get("lang") not in _JS or "APP_GUARD" not in (fn.get("imports") or {}):
+                    continue
+                t = "\n".join(self.g._file_lines(repo, fn["file"]) or [])
+                for w in ("useClass", "useExisting"):
+                    i = t.find(w)
+                    while i >= 0:
+                        n = t[i + len(w):i + len(w) + 80].lstrip(" :\n\t").split(",")[0].split("}")[0].strip()
+                        if n.isidentifier() and "APP_GUARD" in t[max(0, i - 60):i]:
+                            self._wide[repo].append((n, fn["file"]))
+                        i = t.find(w, i + 1)
+        return self._wide[repo]
+
+    def checks(self, f: dict) -> tuple | None:
+        """가드 하나 → (함께 확인한 요청 값의 이름들, 역할을 견주는 (줄, 글), 함께 확인하는 줄, 붙어 있어야 확인하는 표시의 열쇠)"""
+        fid = f["id"]
+        if fid not in self._gate:
+            self._gate[fid] = None
+            fs = [f]
+            for x in fs:                                     # 같은 클래스에 나눠 적은 것: this.isMember(teamId, user)
+                fs += [y for e in self.g.fwd.get(x["id"], ()) if e["type"] == "call" and (y := self.g.funcs.get(e["dst"])) and y["file"] == f["file"] and y.get("has_body", True) and all(y is not z for z in fs)] if len(fs) < 24 else []
+            src = " ".join(l for x in fs for _n, l in self.la.src.inside(x))
+            says = [(a.get("text") or "").strip() for a in (f.get("assigns") or {}).get("<return>") or []]
+            if "throw" in src or any(t not in ("true", "") for t in says):                 # 돌려보낼 수 있는 가드만
+                asked, role, at, key = set(), None, None, ""
+                for x in fs:
+                    got, line, by = self._both(x)
+                    if got and (not by or not asked):
+                        asked, at, key = (asked if not key or by else set()) | got, line if key and not by else at or line, by
+                    role = role or self._role(x)
+                self._gate[fid] = (frozenset(asked), role, at, key) if asked or role else None
+        return self._gate[fid]
+
+    def _sent(self, fn: dict) -> set:
+        """이 함수가 돌려주는 요청의 값: return req.params.baseId || req.params.tableId"""
+        k = self._eye(fn)
+        return {x[0] for a in (fn.get("assigns") or {}).get("<return>") or [] for x in k._parts(a.get("text") or "", k.fam, {}, {})[0] if x[0]}
+
+    def _both(self, fn: dict) -> tuple:
+        """요청의 번호(또는 그 번호로 찾은 것)와 로그인한 사람(또는 이 기능에 필요하다고 붙여 둔 권한)을 한 자리에서 쓰는가 → (번호 이름들, (줄, 글), 권한을 붙인 표시의 열쇠)"""
+        k, mine, sent, need = self._eye(fn), self.mine(fn), {}, {}
+        flat = sorted(((a.get("line") or 0, v, a) for v, lst in (fn.get("assigns") or {}).items() if v != "<return>" for a in lst), key=lambda x: (x[0], x[1]))
+        own = {c["name"]: got for c in self.g._calls_by_caller.get(fn["id"], ()) if (c["recv"] or "") == "this" for e in self.g.fwd_by_call(fn["id"]).get(self.la.nos.of(c), ())
+               if e["type"] == "call" and (t := self.g.funcs.get(e["dst"])) and t["file"] == fn["file"] and (got := self._sent(t))}
+        for v, lst in (fn.get("assigns") or {}).items():
+            for a in lst:
+                t = a.get("text") or ""
+                if "eflector.get" in t and "(" in t:
+                    need[v] = t[t.index("(") + 1:].split(",")[0].strip().strip("'\"()")
+
+        def asks(t: str) -> set:
+            labels, _whole = k._parts(t, k.fam, {}, {})
+            return {x[0] for x in labels if x[0]} | {n for r, m, _i in chains(t) for n in (sent.get(r) or (m and r == "this" and own.get(m[0][0])) or ())}
+        for _line, v, a in flat:
+            t = a.get("text") or ""
+            if a.get("part") and ("getArgs" in t or k._parts(t, k.fam, {}, {})[1]):            # const { teamId } = request.params · ctx.getArgs()
+                sent[v] = {a["part"]}
+            elif v not in mine and (got := asks(t)):
+                sent[v] = got
+        out, at, key = set(), None, ""
+        for c in self.g._calls_by_caller.get(fn["id"], ()):
+            if c["name"].lower().startswith(_NOISE) or c.get("kind") == "new":
+                continue
+            ts = [c["recv"] or "", *(a.get("text") or "" for a in c["args"])]
+            got = {n for t in ts for n in asks(t)}
+            me = got and any(k._me(t, mine) for t in ts)
+            by = "" if me or not got else next((need[r] for t in ts for r, _m, _i in chains(t) if r in need), "")
+            if me or by and not out:
+                out, at, key = (out if not key else set()) | got, at if at and not key else (c["line"], (c.get("code") or "").strip()), by
+        for a, b, no, line in self.compares(fn):
+            for x, y in ((a, b), (b, a)):
+                if (got := asks(y)) and k._me(x, mine):
+                    out, at, key = (out if not key else set()) | got, at if at and not key else (no, line), ""
+        return out, at, key
+
+    def _role(self, fn: dict) -> tuple | None:
+        """로그인한 사람의 역할을 견주어 돌려보내는 줄"""
+        from .logic import _ONLY_ADMIN, _ROLES, _name_words
+        body = list(self.la.src.inside(fn))
+        for i, (no, l) in enumerate(body):
+            w = _name_words(l)
+            if (_ONLY_ADMIN.intersection(w) or _ROLES.intersection(w) and any(x in l for x in ("==", "!=", ".includes(", ".some(", ".has(", ".every("))) and \
+                    ({"if", "return"}.intersection(w) or "?" in l) and STOPS.search(" ".join(x for _n, x in body[i:]) + (" throw" if "return" in w and "true" not in w else "")):
+                return no, l.strip()
+        return None
+
+    def _wears(self, fn: dict, worn: list, keys: set) -> bool:
+        """이 기능(이나 클래스)에 그 열쇠를 다는 표시가 붙어 있는가: @Permissions('x') → SetMetadata(PERMISSIONS_KEY, …)"""
+        for a in worn:
+            if a["name"] in keys or a["name"] == "SetMetadata" and str((a.get("args") or [""])[0]).strip("'\"") in keys:
+                return True
+            k = (fn["repo"], fn["file"], a["name"])
+            if k not in self._said:
+                top = self.g.funcs.get(self.g.file_scope.get((fn["repo"], fn["file"])) or "") or {}
+                got = self.g.resolver.imported.expr(top, [a["name"]]) if top else None
+                self._said[k] = " ".join([got[1] if got else "", *(l for f in self.defs(fn["repo"], fn["file"], a["name"])[:2] if f.get("kind") != "born" for _n, l in self.la.src.inside(f))])
+            if any(x in self._said[k] for x in keys):
+                return True
+        return False
+
+    def _unasked(self, guard: dict, fn: dict, worn: list) -> bool:
+        """표시가 없으면 확인하지 않는 가드인데 이 기능에 그 표시가 없는가: const roles = reflector.get('roles', …); if (!roles) return true"""
+        keys = {(x["args"][0].get("text") or "").strip().strip("'\"") for x in self.g._calls_by_caller.get(guard["id"], ()) if "eflector" in (x["recv"] or "") and x["args"]}
+        src = "\n".join(l for _n, l in self.la.src.inside(guard))
+        return bool(keys) and bool(self.la._FAILOPEN_RE.search(src)) and not self._wears(fn, worn, keys)
+
+
+def _plainer(t: str) -> str:
+    """GqlExecutionContext.create(ctx).getContext().req.user → req.req.user"""
+    for w in (".getRequest", ".getContext"):
+        i = t.rfind(w)
+        j = t.find("(", i) if i > 0 else -1
+        if j > 0 and t[(z := closing(t, j)) + 1:z + 2] in (".", "[", "?", "!"):
+            return "req" + t[z + 1:]
+    return t
+
+
+_OPS = ("!==", "===", "!=", "==")
+_EDGE = frozenset("(,;{}?&|=<>!\n")
+
+
+def compares(rows) -> list:
+    """견주는 자리마다 (왼쪽, 오른쪽, 줄, 글). 오른쪽을 다음 줄에 적은 것까지 본다"""
+    rows, out = list(rows), []
+    for i, (no, l) in enumerate(rows):
+        if "==" not in l and "!=" not in l or l.lstrip().startswith(("//", "*", "#")):
+            continue
+        at = 0
+        while (hit := min(((j, o) for o in _OPS if (j := l.find(o, at)) >= 0), key=lambda x: (x[0], -len(x[1])), default=None)):
+            j, o = hit
+            left, right = _tail(l[:j]), l[j + len(o):].strip()
+            if not right and i + 1 < len(rows):
+                right = rows[i + 1][1].strip()
+            if not left and i:                               # 연산자가 줄 앞에 온 것
+                left = _tail(rows[i - 1][1])
+            if _guards(l, o, [x for _n, x in rows[i + 1:i + 6]]):
+                out.append((left, _head(right), no, l.strip()))
+            at = j + len(o)
+    return out
+
+
+_BAD = frozenset(("left", "err", "error", "fail", "failure", "failed", "invalid", "denied", "forbidden", "conflict", "cannot", "badrequest", "reject"))
+
+
+def _guards(line: str, op: str, after: list) -> bool:
+    """남의 것이면 돌려보내는 비교인가. if (approverId === user.id) throw … 는 제 것을 막는 것이고, if (order.assignee !== user.id) notify() 는 아무도 막지 않는다"""
+    s = line.strip().lstrip("} ").removeprefix("else ").lstrip()
+    if not s.startswith("if") or any(x in s for x in ("!(", "! (", "||")):
+        return True
+    near = " ".join([s, *after])
+    end = closing(near, near.find("(")) if "(" in near else -1
+    first = near[end + 1:].strip().lstrip("{ ").split(";")[0][:240]
+    stops = bool(STOPS.search(first)) and not first.startswith("return true") or first.startswith("return") and bool(_BAD.intersection(_words(first[:80])))
+    return stops or first.startswith("return") if op[0] == "!" else not stops
+
+
+def _tail(t: str) -> str:
+    """식의 끝에 있는 한 덩이: if (!x && post.author.id → post.author.id"""
+    d, i = 0, len(t)
+    while i > 0:
+        ch = t[i - 1]
+        d += (ch in ")]") - (ch in "([")
+        if d < 0 or not d and ch in _EDGE and not (ch == "?" and t[i:i + 1] == "."):
+            break
+        i -= 1
+    return t[i:].strip().removeprefix("return ").strip()
+
+
+def _head(t: str) -> str:
+    """식의 앞에 있는 한 덩이: ctx.user.id) { → ctx.user.id"""
+    d, i = 0, 0
+    while i < len(t):
+        ch = t[i]
+        d += (ch in "([") - (ch in ")]")
+        if d < 0 or not d and ch in _EDGE and not (ch == "?" and t[i + 1:i + 2] == "."):
+            break
+        i += 1
+    return t[:i].strip()

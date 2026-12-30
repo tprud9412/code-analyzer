@@ -49,7 +49,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "300"
+CACHE_VERSION = "302"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2312,7 +2312,8 @@ class Graph:
                 word = re.split(r"[\s,()]", rest, maxsplit=1)[0]
                 inner = [x["id"] for x in self.funcs_in_file(repo, f) if x["kind"] != "file" and x["name"] == word and word.isidentifier()] or \
                     sorted((x["id"] for x in self.funcs_in_file(repo, f) if x["kind"] == "anon" and line <= x["line"] <= line + 4),
-                           key=lambda i: self.funcs[i]["line"] - self.funcs[i]["end_line"])
+                           key=lambda i: self.funcs[i]["line"] - self.funcs[i]["end_line"]) or \
+                    [x["id"] for x in self.funcs_in_file(repo, f) if rest.startswith("{") and x["name"] == "handler" and line <= x["line"] <= line + text.count("\n") + 1][:1]          # withApi({ handler: async ({ req }) => … })
                 if inner:
                     self._add_entry(inner[0], verb, path, "nextjs", f, line, f"export {'const ' + verb + ' =' if m else 'default'} {names[0]}(…) ({f})", "high", "미들웨어: " + ", ".join(names))
 

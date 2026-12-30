@@ -255,10 +255,10 @@ class Handed:
         for t, file in [(str((a.get("kv") or {}).get("dependencies") or ""), fn["file"]) for a in fn.get("annotations") or ()] + list(e.get("mws") or ()) if fn["lang"] == "python" else ():          # dependencies=[Depends(same_user)]
             for f in (f for n in _depends(t) for f in self.defs(repo, file, n)[:1] if f.get("kind") != "born"):
                 out.update({k: x for k, x in self._touches(f).items() if k not in out or x[0]})
-        for a in fn.get("annotations") or ():                # @PreAuthorize("#memberId == principal.id")
-            said = " ".join(map(str, a.get("args") or ()))
-            for name in _spel(said) if "#" in said else ():
-                me = ("==" in said or ".equals(" in said) and any(w in said for w in ("principal", "authentication"))
+        for a in fn.get("annotations") or ():                # @PreAuthorize("#memberId == principal.id") · @PreAuthorize(value = "@guard.canModify(#appId)") · @CheckOwner(id = "#orderNo")
+            said, called = " ".join(map(str, (*(a.get("args") or ()), *(a.get("kv") or {}).values()))), set(words(a["name"]))
+            for name, at in _spel(said).items() if called & _ALLOWS else ():
+                me = ("==" in said or ".equals(" in said) and any(w in said for w in ("principal", "authentication")) or not called & {"pre", "post"} or _asked_of(said, at)
                 out[name] = (me, "", f"@{a['name']} 가 요청의 {name} 이(가) 로그인한 사람의 것인지 확인한다", (repo, fn["file"], a.get("line") or fn["line"], f"@{a['name']}({said})"[:200]))
         return out
 
@@ -425,15 +425,37 @@ def _said(f: dict) -> str:
     return f"{f['cls']}.{f['name']}" if f.get("cls") else f["name"]
 
 
-def _spel(said: str) -> set:
-    """#req.memberId == principal.id → {memberId} · #id.equals(principal.id) → {id}"""
-    out = set()
-    for t in said.split("#")[1:]:
-        j = _word(t, 0)
-        while t[j:j + 1] == "." and (e := _word(t, j + 1)) > j + 1 and t[e:e + 1] != "(":
+# 들여보내도 되는지 보는 표시의 이름에 드는 말. 한 번만 받기(@RepeatSubmit) · 기록(@Log) · 저장해 두기(@Cacheable) 도 번호를 받지만 누구의 것인지는 보지 않는다
+_ALLOWS = frozenset(("authorize", "authorized", "permission", "permissions", "permit", "owner", "own", "owns", "member", "belongs"))
+
+
+def _spel(said: str) -> dict:
+    """#req.memberId == principal.id → {memberId: [0]} · hasPermission(#id, 'read') → {id: [14]}: 이름과 적힌 자리들"""
+    out, i = {}, said.find("#")
+    while i >= 0:
+        j = _word(said, i + 1)
+        while said[j:j + 1] == "." and (e := _word(said, j + 1)) > j + 1 and said[e:e + 1] != "(":
             j = e
-        out.add(t[:j].rpartition(".")[2])
-    return out - {""}
+        if name := said[i + 1:j].rpartition(".")[2]:
+            out.setdefault(name, []).append(i)
+        i = said.find("#", i + 1)
+    return out
+
+
+def _asked_of(said: str, at: list) -> bool:
+    """그 자리에 적힌 번호를 넘겨 권한을 묻는가: hasPermission(#id, 'Order', 'read') · @guard.canModify(#appId, #env)"""
+    from .owners import _ASKS                                # owners → keys
+    for i in at:
+        d, j = 0, i
+        while j and d < 1:
+            j -= 1
+            d += (said[j] == "(") - (said[j] == ")")
+        k = j
+        while k and (said[k - 1].isalnum() or said[k - 1] == "_"):
+            k -= 1
+        if d == 1 and _ASKS.intersection(words(said[k:j])):
+            return True
+    return False
 
 
 def _plainer(t: str) -> str:
@@ -455,6 +477,8 @@ def compares(rows, php: bool = False) -> list:
     """견주는 자리마다 (왼쪽, 오른쪽, 줄, 글). 오른쪽을 다음 줄에 적은 것까지 본다. php: -> 가 칸을 가리키는가. 자바에서는 x -> x.id 의 화살표다"""
     rows, out = list(rows), []
     for i, (no, l) in enumerate(rows):
+        if "quals(" in l and not l.lstrip().startswith(("//", "*")):
+            out += [(a, b, no, l.strip()) for a, op, b in _equals(l) if _guards(l, op, [x for _n, x in rows[i + 1:i + 6]])]
         if "==" not in l and "!=" not in l or l.lstrip().startswith(("//", "*", "#")):
             continue
         at = 0
@@ -468,6 +492,24 @@ def compares(rows, php: bool = False) -> list:
             if _guards(l, o, [x for _n, x in rows[i + 1:i + 6]]):
                 out.append((left, _head(right, php), no, l.strip()))
             at = j + len(o)
+    return out
+
+
+def _equals(l: str) -> list:
+    """!memo.getOwnerId().equals(me) · Objects.equals(memo.getOwnerId(), me) → [(왼쪽, 연산자, 오른쪽)]"""
+    out, i = [], 0
+    while (i := l.find("quals(", i)) >= 0:
+        j, i = l.rfind(".", 0, i), i + 6
+        if l[j + 1:i] not in ("equals(", "Equals("):
+            continue
+        left, said = _tail(l[:j]), _split(l[i - 1:closing(l, i - 1) + 1])
+        no = "!=" if l[:j][:-len(left) or None].rstrip().endswith("!") else "=="
+        if len(said) > 1 and said[-1].startswith("StringComparison."):          # C#: 대소문자를 가리는지
+            said.pop()
+        if len(said) == 1 and left:
+            out.append((left, no, said[0]))
+        elif len(said) == 2 and (left[:1].isupper() or left in ("string", "object")):
+            out.append((said[0], no, said[1]))
     return out
 
 

@@ -7,13 +7,17 @@
 이름만 보면 주인 확인이고 logic.scan 도 그렇게 적는다. 그런데 왼쪽은 보낸 번호로 찾은 기록이고 오른쪽은 보낸 값이다. 주인의 번호를 적어 보내면 누구나 지나간다.
 기능 하나를 따라가는 keys 가 함수를 지날 때마다, 그 줄에서 견주는 두 값이 어디서 왔는지 부르는 쪽까지 거슬러 올라간다.
 모두 요청에서 왔다고 밝혀진 줄만 확인에서 뺀다. 모르는 값이 하나라도 섞였으면 그대로 두고, 같은 함수를 로그인한 사람의 값으로도 부르면 그대로 둔다.
+
+사람이라는 말은 나오는데 누구의 것인지 견주지는 않는 줄도 있다 (Row.idle): 로그인했는지 · 값이 있는지만 본다, 로그인한 사람을 꺼내 담거나 다른 함수에 넘기기만 한다, 그런 사람이 없다고 알리기만 한다.
+
+제대로 견주어도 지나갈 길이 남은 것이 있다 (View.ajar): 아니라고 답만 보내고 멈추지 않는다, 요청에 값 하나를 더 보내면 견주지 않는다.
 """
 from __future__ import annotations
 
-from .anon import _CALL, _DEFINE, _IF, _INDEX, _LAMBDA, _MEMBER, _NAME, _NEW, _NIL, _NOT, _NUMBER, _QUIET, _RETURN, _STRING, _THROWS
-from .conds import _PAIR, _SAME, _UNLESS, _WHEN, Picks, literal, picks_of
+from .anon import _BINARY, _BLOCKS, _CALL, _CASE, _DEFINE, _IF, _INDEX, _LAMBDA, _MEMBER, _NAME, _NEW, _NIL, _NOT, _NUMBER, _QUIET, _RETURN, _STRING, _SWITCH, _THROWS
+from .conds import _LIFT, _PAIR, _SAME, _STOPS, _UNLESS, _WHEN, Picks, literal, picks_of
 from .each import taken as cb_names
-from .keys import _DB_DOES, _WRAP, _name, _words, kind, near, taken
+from .keys import _DB_DOES, _WRAP, ROLE, _name, _words, kind, near, taken
 from .passes import STOPS
 from .reqread import asked, family
 
@@ -41,6 +45,218 @@ _POURS = ("first", "find", "take", "last", "scan", "get", "one", "all", "select"
 _FROM = frozenset(("request", "path", "query", "form", "body", "param", "params", "args", "arg", "argument", "input", "matrix", "rest", "from", "model", "payload", "part", "field", "fields", "bean", "uploaded", "req", "message", "map",
                    "valid", "validated", "null", "nonnull", "nullable", "blank", "empty", "min", "max", "size", "pattern", "email", "positive", "digits", "length", "range", "date", "format", "schema", "parameter", "name"))
 _FILLS = frozenset(("user", "member", "login", "auth", "current", "me", "principal", "account", "jwt", "token", "session", "header", "headers", "cookie", "attribute", "customer", "admin", "claim", "claims"))
+
+
+# 값이 있는지 · 모양이 맞는지만 보는 부르기, 로그인했는지만 보는 부르기
+_LOOKS_AT = frozenset(("hastext", "haslength", "isblank", "isempty", "isnull", "isnotblank", "isnotempty", "nonnull", "isnil", "isset", "empty", "notempty", "len", "length", "size", "trim", "strip", "trimspace", "ispresent", "present", "blank", "nil",
+                       "isnan", "isinteger", "isnumber", "isstring", "isuuid", "isvalidobjectid", "isnumeric", "isnullorempty", "isnullorwhitespace", "isundefined", "isdefined", "isinstance", "is_string", "is_numeric", "is_null", "is_int", "hasattr",
+                       "bool", "boolean"))
+_LOGGED = frozenset(("isloggedin", "is_logged_in", "loggedin", "logged_in", "islogin", "isauthenticated", "is_authenticated", "authenticated", "isguest", "guest", "isanonymous", "is_anonymous", "isauth", "signed_in", "issignedin", "user_signed_in"))
+# 사람 하나를 가리키는 말. 로그인한 사람을 꺼내는 부르기의 이름과 받는 쪽에는 이런 말만 나온다. 다른 말이 섞이면(getMembership · orderService) 다른 것을 찾는 부르기다
+_PEOPLE = frozenset(("user", "member", "account", "username", "userid", "customer", "employee", "principal", "identity", "session", "auth", "authentication", "claims", "claim", "me", "uid", "operator"))
+_ASKS_FOR = _PEOPLE | frozenset(("users", "get", "find", "fetch", "load", "read", "require", "resolve", "extract", "one", "first", "unique", "by", "from", "of", "id", "name", "email", "uuid", "no", "seq", "or", "throw", "fail", "optional", "server", "my",
+                                 "the", "current", "logged", "in", "login", "active", "authenticated", "token", "request", "req", "context", "ctx", "info", "details", "detail", "data", "self", "security", "holder", "util", "utils", "service", "repo",
+                                 "repository", "dao", "mapper", "manager", "store", "db", "prisma", "this", "string", "must", "value", "c", "g", "supabase", "jwt", "helper", "helpers", "provider", "facade", "model", "code", "key", "clerk", "shared", "common"))
+_BAG = frozenset(("get", "value", "locals", "mustget", "getstring", "getint", "getint64", "getuint", "getattribute", "getheader", "header", "cookie"))          # 요청에 실어 둔 것을 이름으로 꺼낸다: c.Locals("user_id")
+_REQS = frozenset(("req", "request", "ctx", "context", "c", "r", "g", "w", "res", "response", "httprequest", "httpcontext", "exchange", "headers", "cookies", "tx", "db"))
+_SAYS = frozenset(("log", "info", "warn", "warning", "error", "debug", "trace", "fatal", "track", "audit", "printf", "println", "print"))
+_ID_WORD = frozenset(("id", "no", "seq", "idx", "uuid", "guid", "uid", "sub", "key", "code", "name", "email", "num", "string", "to", "get", "current", "login", "logged"))
+_NUMBERS = frozenset(("id", "no", "seq", "idx", "uuid", "guid", "uid", "pk"))
+_SCALAR = frozenset(("", "0", "uuid.nil", "guid.empty", "primitive.nilobjectid", "string.empty"))          # 글이나 번호가 비었다
+_MIGHT = ROLE | {"access", "allowed", "allow", "can", "scope", "scopes", "own", "owns", "level", "policy", "acl", "privileged", "rol"}
+_FINDERS = ("get", "find", "fetch", "load", "list", "select", "query", "search", "read", "lookup", "where", "filter", "exists", "count", "first", "one")
+# 응답을 보내는 부르기
+_REPLIES = frozenset(("res", "resp", "response", "reply", "rep", "w", "c", "ctx", "http", "httpservletresponse", "httpresponse"))
+_ANSWERS = frozenset(("send", "json", "status", "sendstatus", "end", "render", "redirect", "senderror", "setstatus", "sendredirect", "error", "abortwithstatus", "abortwithstatusjson", "abortwitherror", "writeheader", "string", "code", "type", "header",
+                      "http_response_code", "head", "redirect_to", "send_error", "jsonify", "jsonresponse", "make_response", "httpresponseforbidden", "httpresponsenotfound", "set", "indentedjson", "nocontent"))
+_BARE_REPLY = frozenset(("jsonify", "JsonResponse", "make_response", "http_response_code", "header", "head", "render", "redirect_to", "send_error", "HttpResponseForbidden", "HttpResponseNotFound"))
+_REFUSES = ("401", "403", "404", "forbidden", "unauthor", "notfound", "not_found", "not found", "denied", "location:", "redirect")
+_WRITES = ("assign", "init", "create", "add", "insert", "save", "update", "delete", "remove", "revoke", "send", "publish", "notify", "record", "register", "push", "mark", "store")
+_ASKING = ("is", "has", "can", "check", "verify", "validate", "ensure", "assert", "require", "authorize", "guard", "equal", "match")
+
+
+def terms(b, n, want: bool | None = None) -> list:
+    """조건을 이루는 낱낱의 것: !a && (b || c) → a, b, c. want 를 주면 그렇게 되는 데 하나만 맞아도 되는 것끼리만 나눈다: !(a && b) 는 a 가 아니기만 해도 된다"""
+    while (n.type in _LIFT or n.type in ("condition_clause", "then")) and n.named_child_count == 1:
+        n = n.named_children[0]
+    if n.type in _NOT and n.named_children and b.t(n).lstrip().startswith(("!", "not ")):
+        return terms(b, n.named_children[-1], None if want is None else not want)
+    if n.type in _BINARY:
+        a, op, z = b.two(n)
+        if a is not None and op in ("&&", "||", "and", "or") and (want is None or want == (op in ("||", "or"))):
+            return terms(b, a, want) + terms(b, z, want)
+    return [n]
+
+
+class Row:
+    """로그인한 사람이나 주인이라는 말이 나온 줄이 정말 무엇을 견주는가. mine: 로그인한 사람을 담은 이름들, me: 로그인한 사람을 가리키는 글인가"""
+
+    def __init__(self, la, fn: dict, mine, me):
+        self.la, self.fn, self.mine, self.me = la, fn, mine, me
+
+    @property
+    def b(self):
+        return picks_of(self.la).reader.of(self.fn)
+
+    def idle(self, no: int, more=()) -> bool:
+        """누구의 것인지 견주는 것이 없는 줄인가. more: 여기까지 읽으며 알게 된, 로그인한 사람을 담은 이름들. 모르면 False"""
+        b, self.mine = self.b, {*self.mine, *more}
+        if b is None or b.fam == "go":                       # Go 는 앞에 선 미들웨어가 확인하는 앱이 많은데 아직 그 안을 읽지 못한다
+            return False
+
+        def on(n) -> bool:
+            return n is not None and n.start_point[0] < no <= n.end_point[0] + 1
+        way, n = [], b.node                                  # 이 줄을 지나는 마디들, 바깥 것부터
+        while n is not None:
+            way.append(n)
+            n = next((k for k in n.named_children if on(k)), None)
+        for n in reversed(way):
+            if n.type not in _IF or not on(cond := b.split(n)[0]):
+                continue
+            _c, yes, alts = b.split(n)
+            put = n.child_by_field_name("initializer")       # Go: if user, ok := ctx.Value(key).(User); ok
+            said = [x for x in (yes, *alts) if on(x) and x.start_point[0] == no - 1 and x.start_byte > cond.end_byte and not b.leaves(x) and self.me(b.t(x)[:400]) and not self._only(x)]
+            atoms = [a for a in terms(b, cond) if on(a)]
+            return bool(atoms) and not said and all(map(self._void, atoms)) and (put is None or not on(put) or self._still(put, on))
+        if any(n.type in _THROWS or n.type in _CALL and (c := b.by.get(n.id)) and c.name.lower() in _STOPS for n in way):          # throw new UserNotFound(userId): 까닭은 앞줄의 조건에 있다
+            return not any(on(c.node) for c in b.cmps)
+        at = max(i for i, n in enumerate(way) if not i or n.type in _BLOCKS)
+        return at + 1 < len(way) and self._still(way[at + 1], on)
+
+    def _still(self, n, on) -> bool:
+        """이 줄이 하는 일이 로그인한 사람을 꺼내 담거나 넘기는 것뿐인가"""
+        b = self.b
+        calls = [c for c in b.calls if on(c.node) and n.start_byte <= c.node.start_byte and c.node.end_byte <= n.end_byte]
+        bags = [c.node for c in calls if self._bag(c)]
+        calls = [c for c in calls if not any(x.start_byte <= c.node.start_byte and c.node.end_byte < x.end_byte for x in bags)]          # r.URL.Query().Get("user_id")
+        return bool(calls) and not any(on(c.node) for c in b.cmps) and all(self._asks(c) or self._hands(c) for c in calls)
+
+    def _void(self, n) -> bool:
+        """있는지 없는지, 정해 둔 값인지만 보는가"""
+        b, t = self.b, self.b.t(n)
+        if set(_words(t[:300])) & _MIGHT:
+            return False
+        if any(c.node.id == n.id for c in b.cmps):
+            x, y = self._two(n)
+            if x is None or y is None:
+                return False
+            for one, other in ((x, y), (y, x)):
+                s = b.t(other).strip()
+                if s.strip("\"'`").lower() in _SCALAR - {"0"} and ((x := Picks._bare(one)).type in _MEMBER or x.type in _NAME and self._given(b.t(x))):          # agent.OrganizationID == uuid.Nil
+                    return True
+                if literal(s) or s.lower() in _SCALAR or other.type in _STRING or self._fixed(s):          # userId == "" · ownerId == DEFAULT_USER_ID · clientId.length === 0
+                    return self._thing(self._size(one))
+            return False
+        if n.type in _CALL:
+            c = b.by.get(n.id)
+            if c is not None and c.name.lower() in ("contains", "includes", "has") and len(c.args) == 1 and self._fixed(c.args[0]):          # userIds.contains(DEFAULT_USER_ID)
+                return True
+            return c is not None and (c.name.lower().rstrip("?") in _LOGGED or self._thing(n))
+        if " instanceof " in t:
+            return self._person(t.partition(" instanceof ")[0])
+        return self._thing(n)
+
+    @staticmethod
+    def _fixed(s: str) -> bool:
+        """이름 붙여 둔 상수인가: DEFAULT_USER_ID · Status.CLOSED"""
+        last = s.strip().rpartition(".")[2].rpartition("::")[2]
+        return last.isidentifier() and last.upper() == last and len(last) > 2
+
+    def _size(self, n):
+        """len(x) · x.length · typeof x → x"""
+        b, n = self.b, Picks._bare(n)
+        if n.type in _CALL and (c := b.by.get(n.id)) is not None and c.name.lower() in ("len", "length", "size", "count", "strlen", "trim", "typeof"):
+            return c.nodes[0] if c.nodes else b.run._parts(n)[1] or n
+        if n.type in _MEMBER and b.t(n).endswith((".length", ".size")):
+            return n.named_children[0]
+        return n.named_children[-1] if n.type in _NOT and n.named_children else n
+
+    def _thing(self, n) -> bool:
+        """있는지를 보는 것이 곧 확인이 되지는 않는 값인가: 사람의 번호 · 번호 하나 · 로그인한 사람에게 달린 값. 나와 번호로 찾은 기록(member)이면 있는지 보는 것이 곧 확인이다"""
+        b, n = self.b, Picks._bare(n)
+        if n is None:
+            return False
+        t = b.t(n).strip()
+        if n.type in _CALL:
+            c = b.by.get(n.id)
+            if c is None:
+                return False
+            if c.name.lower().rstrip("?") in _LOOKS_AT:
+                on = c.nodes or [b.run._parts(n)[1]]
+                return on[0] is not None and self._thing(on[0])
+            return self._asks(c) or not c.args and c.name.startswith("get") and (self._person(t) or bool(set(_words(c.name)) & _NUMBERS))
+        if n.type not in _NAME | _MEMBER | _INDEX or (got := Picks._head(t)) is None:
+            return literal(t)
+        if self.me(t) or t.lstrip("$") in ("ok", "found"):
+            return True
+        return (self._person(t) or bool(set(_words(got[1][-1][0] if got[1] else got[0])) & _NUMBERS)) and (bool(got[1]) or self._given(got[0]))
+
+    def _given(self, name: str) -> bool:
+        """이 이름에 담긴 것이 다른 번호로 찾아온 것은 아닌가"""
+        b, name = self.b, name.lstrip("$@")
+        for p in b.puts:
+            if p.pair or p.val is None or name not in (x.strip().lstrip("$@") for x in p.to.strip("[]{}() ").split(",")):
+                continue
+            for c in b.calls:
+                if p.val.start_byte <= c.node.start_byte and c.node.end_byte <= p.val.end_byte and not self._bag(c) and not self._asks(c) and c.name.lower().startswith(_FINDERS) and not all(map(self._only, c.nodes)):
+                    return False
+        return True
+
+    def _two(self, n) -> tuple:
+        b = self.b
+        if (c := b.by.get(n.id)) is None:
+            a, _op, z = b.two(n)
+            return a, z
+        return (b.run._parts(n)[1], c.nodes[0]) if len(c.nodes) == 1 else c.nodes[:2] if len(c.nodes) > 1 else (None, None)
+
+    def _person(self, t: str) -> bool:
+        """사람이나 사람의 번호 그 자체인가: user · req.user.id · entry.ownerId. 역할 · 소속 · 찾은 수는 아니다"""
+        if (got := Picks._head(t)) is None:
+            return False
+        names = [got[0], *(m for m, _via in got[1])]
+        while len(names) > 1 and set(_words(names[-1])) <= _ID_WORD:          # user.id → user
+            names.pop()
+        w = set(_words(names[-1].rstrip("0123456789"))) - _ID_WORD
+        return w <= _PEOPLE | {"owner", "author", "creator"} if w else names[-1] in self.mine or len(names) == 1
+
+    def _bag(self, c) -> bool:
+        """요청에 실어 둔 것을 이름으로 꺼내는가: c.Locals("user_id") · r.URL.Query().Get("user_id") · ctx.Value(userKey)"""
+        low = c.name.lower()
+        return low in _BAG and bool(c.args) and literal(c.args[0]) or low == "value" and bool(set(_words(c.recv)) & {"ctx", "context"})
+
+    def _asks(self, c) -> bool:
+        """로그인한 사람을 꺼내는 부르기인가: getUserId(req) · this.users.findOne(req.user.id). 다른 번호도 넘기면 그 번호로 거르는 것일 수 있다"""
+        if self._bag(c):
+            return True
+        w = set(_words(c.recv.replace("()", "")[-60:] + "." + c.name))
+        return bool(w & (_PEOPLE | {"users"})) and w <= _ASKS_FOR and all(map(self._only, c.nodes))
+
+    def _only(self, n) -> bool:
+        """로그인한 사람의 값과 요청과 상수뿐인가"""
+        b, n = self.b, Picks._bare(n)
+        if n is None:
+            return False
+        t = b.t(n)
+        if n.type in _PAIR:
+            return self._only(n.child_by_field_name("value") or n.named_children[-1])
+        if n.type in _OBJECT or n.type in ("array", "list"):
+            return all(self._only(k) for k in n.named_children)
+        if n.type in _CALL and (c := b.by.get(n.id)) is not None:
+            return self._asks(c)
+        return literal(t) or n.type in _STRING or n.type in _NAME | _MEMBER and (t.lower() in _REQS or t.partition(".")[0].lstrip("$") in self.mine or bool(self.me(t)))
+
+    def _hands(self, c) -> bool:
+        """넘기기만 하는 부르기인가: 칸을 채우거나 기록을 남긴다. 무엇을 하는지 읽은 함수에 넘기는 것이면 확인은 그 함수에서 찾는다"""
+        low = c.name.lower()
+        if low in _SAYS or low.startswith("set") and len(c.args) == 1:
+            return True
+        if low.startswith(_FINDERS + _ASKING) or set(_words(c.name)) & _DOOR and not low.startswith(_WRITES):
+            return False
+        g, nos = self.la.g, self.la.nos
+        for x in g._calls_by_caller.get(self.fn["id"], ()):
+            if x["line"] == c.line and x["name"].rpartition(".")[2] == c.name:
+                return any(e["type"] == "call" and e.get("confidence") != "low" and g.funcs.get(e["dst"], {}).get("has_body", True) for e in g.fwd_by_call(self.fn["id"]).get(nos.of(x), ()))
+        return False
 
 
 def proof(name: str) -> bool:
@@ -319,7 +535,10 @@ class View:
             return
         fake = {}
         for x in rows:
-            got = self._line(x["line"], x["code"]) if self.body is not None else None
+            loose = self.ajar(x["line"])
+            if loose:
+                k.open(x, *loose)
+            got = (frozenset(), "") if loose else self._line(x["line"], x["code"]) if self.body is not None else None
             self._put("owner_cmp", x, got)
             if got:
                 fake[x["line"]] = got
@@ -360,6 +579,86 @@ class View:
             return None
         got = self.of(cond)                                  # if (userId) where.userId = userId
         return ({v.lstrip(FOUND) for v in got}, "") if isinstance(got, frozenset) and got else None
+
+    # ------------------------------------------------------------------ 견주어도 지나갈 길
+    def ajar(self, no: int) -> tuple:
+        """그 줄에서 시작하는 조건이 주인을 견주어도 지나갈 길이 남는가 → (까닭, 조건이 끝나는 줄). 없거나 모르면 ()"""
+        b = self.body
+        box = next((n for n in self._at(no, _IF) if b.split(n)[0] is not None), None) if b is not None else None
+        cond, yes, alts = b.split(box) if box is not None else (None, None, None)
+        if yes is None or alts or not self._mine_in(cond):
+            return ()
+        stop, end = bool(b.leaves(yes)), cond.end_point[0] + 1
+        if not stop and self._only_says(yes) and self._goes_on(box):
+            return "아니라고 답만 보내고 멈추지 않아서 그 아래 코드가 그대로 돈다", end
+        ways = terms(b, cond, (not stop) != ("unless" in box.type))          # 하나만 맞아도 지나가는 것들
+        asks = [w for w in ways if self._mine_in(w)]
+        used = {x.lstrip(FOUND) for w in asks for x in self._sent_in(w)}
+        for w in ways if asks and len(ways) > len(asks) else ():
+            if w not in asks and isinstance(v := self.of(w), frozenset) and v and not any(x[0] == FOUND for x in v) and not v & used:
+                return f"요청에 {', '.join(sorted(v))} 값을 어떻게 적어 보내느냐에 따라 이 확인을 건너뛸 수 있다", end
+        return ()
+
+    def fork(self, at: int, to: int):
+        """앞줄을 지나가면 뒷줄은 지나가지 않게 가르는 조건. 없으면 None: if (x) { 앞줄 } else { 뒷줄 } · if (x) { 앞줄; return } 뒷줄"""
+        def on(n, no):
+            return n is not None and n.start_point[0] < no <= n.end_point[0] + 1
+        b, n = self.body, self.body.node
+        while n is not None:
+            cond, arms = None, ()
+            if n.type in _IF:
+                cond, yes, alts = b.split(n)
+                arms = (yes, *alts)
+            elif n.type in _SWITCH:
+                box = n.child_by_field_name("body") or n
+                arms = [k for k in box.named_children if k.type in _CASE]
+                cond = n.child_by_field_name("value") or n.child_by_field_name("condition") or n.child_by_field_name("subject") or next((k for k in n.named_children if k.type not in _CASE and k.id != box.id), None)
+            arm = next((k for k in arms if on(k, at)), None)
+            if cond is not None and arm is not None and not on(arm, to) and (on(n, to) or b.leaves(arm)):
+                return cond
+            n = next((k for k in n.named_children if on(k, at)), None)
+        return None
+
+    def _mine_in(self, n) -> bool:
+        """로그인한 사람과 견주는 것이 들었는가"""
+        b = self.body
+        return any(n.start_byte <= c.node.start_byte and c.node.end_byte <= n.end_byte and any(x is not None and (self.of(x) is ME or self.me(b.t(x))) for x in self._sides(c)) for c in b.cmps)
+
+    def _sent_in(self, n) -> set:
+        """이 식에 든 요청의 이름들"""
+        out, stack = set(), [n]
+        while stack:
+            x = stack.pop()
+            stack += x.named_children
+            if x.type in _NAME or x.type in _MEMBER or x.type in _INDEX:
+                out |= v if isinstance(v := self.of(x), frozenset) else NO
+        return out
+
+    def _only_says(self, yes) -> bool:
+        """아니라고 답하는 부르기뿐인가: { res.status(403).json({ … }) } · http.Error(w, "…", 403) · header('Location: …')"""
+        b, low = self.body, self.body.t(yes)[:600].lower()
+        calls = [c for c in b.calls if yes.start_byte <= c.node.start_byte and c.node.end_byte <= yes.end_byte]
+        tops = [c for c in calls if not any(x is not c and x.node.start_byte <= c.node.start_byte and c.node.end_byte <= x.node.end_byte for x in calls)]
+        stack, plain = [yes], True
+        while stack and plain:
+            x = stack.pop()
+            stack += x.named_children
+            plain = x.type not in _IF and x.type not in _LAMBDA and x.type not in _THROWS and x.type not in _RETURN
+        return plain and bool(tops) and any(w in low for w in _REFUSES) and any(map(self._reply, tops)) and all(self._reply(c) or c.name.lower() in _SAYS for c in tops)
+
+    def _reply(self, c) -> bool:
+        """응답을 보내는 부르기인가. 보내기만 할 뿐 함수가 끝나지는 않는다"""
+        root = c.recv.replace("$this->", "").replace("this.", "").replace("self.", "").partition(".")[0].partition("->")[0].partition("(")[0].lstrip("$").lower()
+        return (root in _REPLIES if c.recv and root != "self" else c.name in _BARE_REPLY) and c.name.lower() in _ANSWERS
+
+    def _goes_on(self, box) -> bool:
+        """이 조건문 아래에 하는 일이 더 있는가"""
+        b, n = self.body, box.next_named_sibling
+        while n is not None:
+            if n.type not in _QUIET and any(n.start_byte <= c.node.start_byte and c.node.end_byte <= n.end_byte and not self._reply(c) and c.name.lower() not in _SAYS for c in b.calls):
+                return True
+            n = n.next_named_sibling
+        return False
 
     def _bars(self, c, box) -> bool:
         """다르면 돌려보내거나 같을 때만 일하는 비교인가. 같으면 돌려보내는 것(이미 주인이다)은 남을 막지 않는다"""

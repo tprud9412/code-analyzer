@@ -267,6 +267,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "crypto.mode-and-key": 1,
     "crypto.password-storage": 1,
@@ -278,6 +279,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1
    },
    "CMDI": {
@@ -377,6 +379,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1
    },
    "INFO": {
@@ -429,6 +432,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1
    },
    "MEMORY": {
@@ -1128,6 +1132,7 @@
     "agent.tool-arg-sink": 1,
     "authz.body-ref": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
@@ -1174,6 +1179,7 @@
     "validation.incomplete-fix": 1
    },
    "696": {
+    "authz.passable-check": 1,
     "race.give-first": 1,
     "validation.order-of-checks": 1
    },
@@ -1351,6 +1357,7 @@
    "863": {
     "agent.confirm": 1,
     "authz.body-ref": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "code.client-method": 1,
     "guard.borrowed-token": 1,
@@ -1579,8 +1586,14 @@
    "auth-path-parsed-identity": {
     "authn.identity-source": 1
    },
+   "authz/passable": {
+    "authz.passable-check": 1
+   },
    "authz/ref": {
     "authz.body-ref": 1
+   },
+   "authz/scope": {
+    "authz.scope-confusion": 1
    },
    "bin-dangerous-import": {
     "native.binary-hardening": 1
@@ -4622,6 +4635,9 @@
    "2fevil": {
     "redirect.local-check": 1
    },
+   "2pc5": {
+    "authz.passable-check": 1
+   },
    "2개로": {
     "contract.arith": 1
    },
@@ -4695,6 +4711,7 @@
     "spring-gateway.no-stop": 5
    },
    "403": {
+    "authz.passable-check": 1,
     "node.no-return": 6,
     "node.not-a-check": 1,
     "proxy.auth-subrequest": 1
@@ -4978,6 +4995,7 @@
     "xss.sanitizer-bypass": 1
    },
    "abort": {
+    "authz.passable-check": 1,
     "go.abort": 9,
     "python.flask-before": 1
    },
@@ -5239,6 +5257,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -5906,6 +5925,7 @@
     "authz.idor": 6,
     "authz.mass-assignment": 5,
     "authz.missing-check": 5,
+    "authz.passable-check": 5,
     "authz.scope-confusion": 5,
     "authz.state-bypass": 5
    },
@@ -6260,6 +6280,7 @@
    "check": {
     "authz.idor": 1,
     "authz.missing-check": 5,
+    "authz.passable-check": 5,
     "mobile.fixed-key": 1,
     "mobile.local-check": 5,
     "node.not-a-check": 5,
@@ -7505,6 +7526,9 @@
     "guard.inner-gap": 4,
     "ssrf.ip-encoding": 4
    },
+   "fgwh": {
+    "authz.passable-check": 1
+   },
    "fiber": {
     "go.abort": 1,
     "go.skipper": 1,
@@ -7674,6 +7698,9 @@
    },
    "forbidden": {
     "spring-gateway.no-stop": 3
+   },
+   "force": {
+    "authz.passable-check": 4
    },
    "foreign": {
     "authz.body-ref": 1
@@ -7926,6 +7953,9 @@
    },
    "getuserid": {
     "identity.body-user": 1
+   },
+   "ghsa": {
+    "authz.passable-check": 1
    },
    "gift": {
     "abuse.code-guess": 3
@@ -8759,6 +8789,7 @@
    "json": {
     "agent.generated-output": 1,
     "assume.value-meaning": 1,
+    "authz.passable-check": 1,
     "code.client-method": 3,
     "deser.native": 1,
     "deser.polymorphic": 6,
@@ -9947,6 +9978,9 @@
    "orreadonly": {
     "python.drf-default": 1
    },
+   "orwhere": {
+    "authz.passable-check": 3
+   },
    "os": {
     "guard.folder-prefix": 1,
     "identity.empty-secret": 1,
@@ -10049,6 +10083,9 @@
    },
    "pass": {
     "proxy.header-pass": 5
+   },
+   "passable": {
+    "authz.passable-check": 5
    },
    "passport": {
     "node.not-a-check": 7
@@ -10963,6 +11000,7 @@
     "shiro.annotation": 3
    },
    "res": {
+    "authz.passable-check": 1,
     "node.no-return": 1,
     "node.not-a-check": 1
    },
@@ -11027,6 +11065,7 @@
     "python.drf-action": 1
    },
    "return": {
+    "authz.passable-check": 4,
     "go.abort": 1,
     "memory.unchecked-return": 6,
     "node.nest-roles": 1,
@@ -11655,6 +11694,7 @@
     "memory.bounds": 1
    },
    "skip": {
+    "authz.passable-check": 3,
     "guard.hollow-limit": 3,
     "identity.method-skip": 5,
     "mesh-apigw.oauth2-proxy": 6,
@@ -11872,6 +11912,7 @@
    },
    "status": {
     "agent.confirm": 1,
+    "authz.passable-check": 1,
     "node.no-return": 7,
     "pay.replay": 1,
     "pay.unverified": 1,
@@ -12759,6 +12800,9 @@
    "wp_redirect": {
     "php.no-exit": 3
    },
+   "wr73": {
+    "authz.passable-check": 1
+   },
    "wrap": {
     "go.wrap": 5
    },
@@ -12912,6 +12956,9 @@
    },
    "zipentry": {
     "path.zip-slip": 3
+   },
+   "zipline": {
+    "authz.passable-check": 1
    },
    "zod": {
     "validation.type-confusion": 1
@@ -13072,6 +13119,9 @@
     "xss.wrong-context": 1,
     "xxe.partial-hardening": 1
    },
+   "가게": {
+    "authz.passable-check": 1
+   },
    "가격": {
     "agent.roles": 1,
     "logic.numeric-rules": 4,
@@ -13143,6 +13193,7 @@
     "authn.recovery": 1,
     "authz.body-ref": 1,
     "authz.mass-assignment": 1,
+    "authz.passable-check": 1,
     "cmdi.shell-string": 1,
     "code.client-method": 1,
     "code.eval": 1,
@@ -13631,6 +13682,7 @@
     "abuse.send-flood": 1
    },
    "갈": {
+    "authz.passable-check": 1,
     "guard.redirect-hop": 1,
     "mobile.webview": 1,
     "php.events": 1
@@ -13642,10 +13694,17 @@
     "redirect.header-injection": 5
    },
    "갈래": {
+    "authz.passable-check": 4,
     "pay.unverified": 1
    },
    "갈래가": {
     "mobile.fixed-key": 1
+   },
+   "갈래를": {
+    "authz.passable-check": 1
+   },
+   "갈래에는": {
+    "authz.passable-check": 1
    },
    "갈래와": {
     "guard.fail-open": 1
@@ -13850,6 +13909,7 @@
     "authn.identity-source": 1,
     "authn.session": 1,
     "authn.token-verify": 5,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.env-and-path": 1,
@@ -13940,6 +14000,7 @@
     "assume.value-meaning": 1,
     "authn.identity-source": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
@@ -14158,6 +14219,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 1,
     "code.client-method": 1,
@@ -14468,6 +14530,7 @@
     "spring-gateway.no-stop": 1
    },
    "거기에": {
+    "authz.passable-check": 1,
     "contract.slots": 1
    },
    "거는지": {
@@ -15250,6 +15313,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -15680,6 +15744,7 @@
    },
    "견주는": {
     "agent.confirm": 1,
+    "authz.passable-check": 1,
     "contract.signature": 1,
     "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
@@ -15722,6 +15787,7 @@
     "race.lost-update": 1
    },
    "견주지": {
+    "authz.passable-check": 1,
     "contract.arith": 1,
     "guard.borrowed-token": 1,
     "guard.fail-open": 1,
@@ -15736,6 +15802,7 @@
     "mobile.webview": 1
    },
    "견준다": {
+    "authz.passable-check": 1,
     "contract.slots": 1,
     "guard.borrowed-token": 1,
     "mobile.local-check": 1
@@ -16232,6 +16299,7 @@
     "abuse.guess-limit": 1,
     "abuse.unlimited-use": 1,
     "agent.cost": 5,
+    "authz.passable-check": 3,
     "guard.stale-access": 6,
     "php.no-exit": 5,
     "servlet.no-return": 5,
@@ -16374,10 +16442,12 @@
    },
    "고르는": {
     "agent.key-exposure": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "mobile.dev-left": 1
    },
    "고르면": {
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "servlet.raw-uri": 1
    },
@@ -16476,12 +16546,17 @@
     "validation.incomplete-fix": 5
    },
    "고치거나": {
+    "authz.passable-check": 1,
     "contract.reenter": 1
+   },
+   "고치고": {
+    "authz.passable-check": 1
    },
    "고치기에는": {
     "authz.body-ref": 1
    },
    "고치는": {
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "contract.reenter": 1,
     "guard.borrowed-token": 1,
@@ -16494,6 +16569,7 @@
     "contract.reenter": 1
    },
    "고친": {
+    "authz.passable-check": 4,
     "guard.optional-secret": 1,
     "kubernetes.rewrite": 5,
     "node.next-version": 1
@@ -17046,6 +17122,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -17587,6 +17664,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
+    "authz.passable-check": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
@@ -17757,6 +17835,7 @@
     "agent.transport": 1,
     "assume.procedure": 1,
     "authn.session": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "config.cors": 1,
     "config.secrets": 1,
@@ -18223,6 +18302,9 @@
    "기록보다": {
     "abuse.duplicate-benefit": 1
    },
+   "기록뿐이면": {
+    "authz.passable-check": 1
+   },
    "기록에": {
     "agent.roles": 1,
     "guard.optional-secret": 1,
@@ -18420,6 +18502,7 @@
     "proxy.location-pick": 1
    },
    "길": {
+    "authz.passable-check": 1,
     "identity.both-empty": 1,
     "identity.header": 1,
     "kubernetes.inside": 1,
@@ -18437,6 +18520,7 @@
     "guard.stale-access": 1
    },
    "길로": {
+    "authz.passable-check": 1,
     "kubernetes.service-type": 1,
     "mobile.fixed-key": 1
    },
@@ -18456,6 +18540,7 @@
     "identity.header": 1
    },
    "길을": {
+    "authz.passable-check": 1,
     "guard.fetched-binary": 1,
     "guard.hollow-limit": 1,
     "identity.internal-path": 1,
@@ -18469,6 +18554,7 @@
     "assume.indistinguishable": 1,
     "assume.value-meaning": 3,
     "authn.recovery": 1,
+    "authz.passable-check": 1,
     "contract.signature": 1,
     "crypto.mode-and-key": 3,
     "crypto.weak-hash-integrity": 4,
@@ -18770,6 +18856,7 @@
     "assume.order-state": 1
    },
    "끝내는지": {
+    "authz.passable-check": 1,
     "race.once": 1
    },
    "끝내라": {
@@ -20004,6 +20091,7 @@
    "누락": {
     "authn.session": 1,
     "authz.missing-check": 4,
+    "authz.passable-check": 3,
     "config.csrf": 1,
     "race.async-state": 1,
     "validation.incomplete-denylist": 3
@@ -20283,6 +20371,7 @@
     "authz.body-ref": 9,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 4,
     "authz.scope-confusion": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
@@ -20469,6 +20558,7 @@
    },
    "다음": {
     "agent.answer-sink": 1,
+    "authz.passable-check": 1,
     "authz.state-bypass": 1,
     "guard.folder-prefix": 1,
     "guard.redirect-hop": 4,
@@ -20488,7 +20578,11 @@
     "xss.wrong-context": 1
    },
    "다음에": {
+    "authz.passable-check": 1,
     "race.state": 1
+   },
+   "다음에야": {
+    "authz.passable-check": 1
    },
    "다음으로": {
     "contract.stuck": 1,
@@ -20714,6 +20808,9 @@
    "담을": {
     "pay.overflow": 1
    },
+   "답만": {
+    "authz.passable-check": 4
+   },
    "답변": {
     "agent.answer-sink": 3
    },
@@ -20733,6 +20830,7 @@
    },
    "답을": {
     "agent.answer-sink": 6,
+    "authz.passable-check": 1,
     "contract.stuck": 1,
     "contract.visible": 1,
     "guard.redirect-hop": 1,
@@ -21227,6 +21325,7 @@
    "더": {
     "abuse.code-guess": 1,
     "assume.permission-implies": 1,
+    "authz.passable-check": 1,
     "cmdi.shell-string": 1,
     "contract.price": 1,
     "identity.settings-list": 1,
@@ -21634,6 +21733,7 @@
    },
    "돈다": {
     "agent.generated-output": 1,
+    "authz.passable-check": 1,
     "go.abort": 1,
     "identity.method-skip": 1,
     "node.nest-order": 6,
@@ -21703,6 +21803,7 @@
    "돌려주는": {
     "agent.confirm": 1,
     "agent.roles": 1,
+    "authz.passable-check": 1,
     "go.skipper": 1,
     "guard.fail-open": 1,
     "pay.unverified": 1
@@ -21957,6 +22058,7 @@
     "race.give-first": 1
    },
    "되돌리면": {
+    "authz.passable-check": 1,
     "pay.replay": 1,
     "race.check-then-act": 1,
     "race.once": 1
@@ -22189,6 +22291,7 @@
     "assume.order-state": 1,
     "assume.scope-level": 1,
     "authz.body-ref": 1,
+    "authz.passable-check": 4,
     "cmdi.template-to-shell": 1,
     "contract.access": 1,
     "contract.arith": 1,
@@ -22404,6 +22507,7 @@
     "abuse.send-flood": 1,
     "agent.arg-flag": 1,
     "agent.sandbox": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "dotnet.path-compare": 1,
     "go.skipper": 1,
@@ -22857,6 +22961,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
     "cmdi.shell-string": 1,
@@ -23039,6 +23144,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 4,
     "contract.reenter": 1,
     "dotnet.path-compare": 1,
     "go.verify-only": 1,
@@ -23605,6 +23711,7 @@
    "로그인한": {
     "agent.url-prompt": 1,
     "authz.body-ref": 1,
+    "authz.passable-check": 1,
     "dotnet.roles": 1,
     "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
@@ -24100,6 +24207,7 @@
    },
    "막지": {
     "abuse.duplicate-benefit": 1,
+    "authz.passable-check": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.inner-gap": 1,
@@ -24492,6 +24600,7 @@
     "assume.procedure": 1
    },
    "맞아도": {
+    "authz.passable-check": 1,
     "go.skipper": 1,
     "proxy.httpd-section": 1,
     "proxy.inherit": 1,
@@ -24695,6 +24804,7 @@
     "assume.order-state": 1,
     "assume.procedure": 1,
     "assume.uniqueness": 1,
+    "authz.passable-check": 3,
     "contract.reenter": 1,
     "contract.slots": 1,
     "contract.visible": 1,
@@ -24752,18 +24862,23 @@
    "멈추거나": {
     "race.give-first": 1
    },
+   "멈추고": {
+    "authz.passable-check": 1
+   },
    "멈추는": {
     "contract.access": 1,
     "go.abort": 5,
     "pay.self-transfer": 1
    },
    "멈추는지": {
+    "authz.passable-check": 1,
     "php.include": 1
    },
    "멈추면": {
     "race.check-then-act": 1
    },
    "멈추지": {
+    "authz.passable-check": 1,
     "contract.access": 1,
     "contract.arith": 1,
     "rails.halt": 1,
@@ -25143,6 +25258,7 @@
     "abuse.guess-limit": 1,
     "abuse.unlimited-use": 1,
     "authz.body-ref": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "config.tls-verify": 1,
     "contract.slots": 1,
@@ -25518,6 +25634,7 @@
    },
    "못한다": {
     "abuse.duplicate-benefit": 1,
+    "authz.passable-check": 1,
     "guard.fail-open": 1,
     "guard.fetched-binary": 1,
     "guard.host": 1,
@@ -26396,6 +26513,7 @@
     "abuse.code-guess": 1,
     "agent.key-exposure": 1,
     "assume.order-state": 1,
+    "authz.passable-check": 1,
     "guard.borrowed-token": 1,
     "guard.fetched-binary": 1,
     "guard.redirect-hop": 1,
@@ -27291,6 +27409,7 @@
     "assume.caller-checked": 1,
     "assume.procedure": 1,
     "authz.body-ref": 6,
+    "authz.passable-check": 1,
     "contract.slots": 1,
     "go.verify-only": 1,
     "guard.borrowed-token": 1,
@@ -27318,6 +27437,7 @@
    "번호만": {
     "abuse.code-guess": 1,
     "agent.data-scope": 1,
+    "authz.passable-check": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
@@ -27600,6 +27720,7 @@
     "abuse.duplicate-benefit": 1,
     "agent.answer-sink": 1,
     "agent.implicit-trust": 1,
+    "authz.passable-check": 1,
     "guard.borrowed-token": 1,
     "guard.inner-gap": 1,
     "identity.only-loads": 1,
@@ -27674,6 +27795,7 @@
     "guard.optional-secret": 1
    },
    "보내고": {
+    "authz.passable-check": 4,
     "guard.borrowed-token": 1
    },
    "보내고도": {
@@ -27704,6 +27826,7 @@
     "agent.key-exposure": 1,
     "agent.roles": 6,
     "authz.mass-assignment": 1,
+    "authz.passable-check": 1,
     "config.csrf": 1,
     "config.tls-verify": 1,
     "contract.reenter": 1,
@@ -27737,6 +27860,7 @@
     "agent.confirm": 1,
     "assume.order-state": 1,
     "assume.scope-level": 1,
+    "authz.passable-check": 1,
     "guard.borrowed-token": 1,
     "guard.hollow-limit": 1,
     "guard.host": 1,
@@ -27762,6 +27886,7 @@
     "authn.identity-source": 5,
     "authn.signature": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "contract.arith": 1,
     "contract.reenter": 5,
@@ -28016,6 +28141,7 @@
    "보지": {
     "agent.data-scope": 1,
     "assume.scope-level": 1,
+    "authz.passable-check": 1,
     "contract.price": 1,
     "contract.stuck": 1,
     "go.verify-only": 1,
@@ -28426,6 +28552,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -28606,6 +28733,7 @@
    },
    "부르기": {
     "agent.confirm": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "contract.price": 1,
     "guard.redirect-hop": 1,
@@ -28613,6 +28741,9 @@
    },
    "부르기에": {
     "guard.hollow-limit": 1
+   },
+   "부르기에서": {
+    "authz.passable-check": 1
    },
    "부르는": {
     "agent.cost": 1,
@@ -29877,6 +30008,7 @@
     "wallet.oracle": 1
    },
    "사람과": {
+    "authz.passable-check": 1,
     "cmdi.env-and-path": 1,
     "contract.signature": 1,
     "guard.optional-secret": 1,
@@ -29986,6 +30118,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -30889,6 +31022,7 @@
     "agent.roles": 1,
     "assume.identifier-origin": 1,
     "authn.session": 1,
+    "authz.passable-check": 1,
     "crypto.timing-compare": 1,
     "dos.redos": 1,
     "dos.unbounded-size": 1,
@@ -31127,6 +31261,9 @@
     "authz.scope-confusion": 1,
     "python.django-class": 5
    },
+   "섞였는지": {
+    "authz.passable-check": 1
+   },
    "섞음": {
     "agent.data-scope": 1
    },
@@ -31314,6 +31451,7 @@
    "설정이": {
     "agent.confirm": 1,
     "agent.implicit-trust": 1,
+    "authz.passable-check": 1,
     "config.secrets": 1,
     "config.tls-verify": 1,
     "deser.polymorphic": 1,
@@ -31804,6 +31942,7 @@
     "authn.session": 1,
     "authn.signature": 1,
     "authn.token-verify": 1,
+    "authz.passable-check": 5,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -32815,6 +32954,7 @@
     "abuse.guess-limit": 1,
     "agent.confirm": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "cmdi.shell-string": 1,
     "guard.fetched-binary": 1,
     "mobile.bio": 1,
@@ -33249,6 +33389,7 @@
     "assume.uniqueness": 1,
     "assume.value-meaning": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "code.eval": 1,
     "config.csrf": 1,
@@ -33276,6 +33417,7 @@
     "assume.identifier-origin": 1,
     "assume.permission-implies": 1,
     "assume.procedure": 1,
+    "authz.passable-check": 1,
     "cmdi.shell-string": 1,
     "code.client-method": 1,
     "code.ssti": 1,
@@ -33296,10 +33438,14 @@
     "ssrf.ip-encoding": 1,
     "ssrf.no-guard": 1
    },
+   "아니라고": {
+    "authz.passable-check": 1
+   },
    "아니며": {
     "php.ci-hooks": 1
    },
    "아니면": {
+    "authz.passable-check": 1,
     "crypto.password-storage": 1,
     "guard.logged-in-only": 1,
     "pay.unverified": 1,
@@ -33327,6 +33473,7 @@
     "validation.fail-open": 1
    },
    "아래": {
+    "authz.passable-check": 1,
     "node.next-matcher": 1,
     "php.no-exit": 1,
     "rails.halt": 1
@@ -33504,6 +33651,7 @@
    },
    "안에서": {
     "agent.url-prompt": 1,
+    "authz.passable-check": 1,
     "contract.arith": 1,
     "contract.price": 1,
     "deser.allowlist": 1,
@@ -33676,6 +33824,7 @@
     "assume.uniqueness": 1,
     "authn.token-verify": 1,
     "authz.body-ref": 1,
+    "authz.passable-check": 1,
     "authz.state-bypass": 1,
     "code.client-method": 1,
     "contract.slots": 1,
@@ -33720,6 +33869,7 @@
     "authz.body-ref": 6,
     "authz.idor": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.state-bypass": 1,
     "cmdi.env-and-path": 1,
     "code.client-method": 1,
@@ -34240,6 +34390,7 @@
    },
    "앞에": {
     "agent.arg-flag": 1,
+    "authz.passable-check": 1,
     "cmdi.argument": 1,
     "mobile.weak-crypto": 1,
     "php.symfony": 1,
@@ -34848,6 +34999,7 @@
     "assume.procedure": 1,
     "authn.recovery": 1,
     "authz.missing-check": 5,
+    "authz.passable-check": 1,
     "code.jndi-lookup": 1,
     "config.csrf": 6,
     "contract.access": 1,
@@ -35910,6 +36062,7 @@
     "php.events": 1
    },
    "예외로": {
+    "authz.passable-check": 1,
     "race.give-first": 1
    },
    "예외를": {
@@ -36118,6 +36271,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -36322,6 +36476,7 @@
     "assume.procedure": 3
    },
    "옮겨": {
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "contract.visible": 1,
     "guard.inner-gap": 1,
@@ -36644,6 +36799,7 @@
     "assume.procedure": 1,
     "authn.identity-source": 1,
     "authz.mass-assignment": 6,
+    "authz.passable-check": 1,
     "cmdi.env-and-path": 1,
     "config.cors": 1,
     "config.csrf": 1,
@@ -36704,6 +36860,7 @@
     "assume.scope-level": 1,
     "authn.recovery": 1,
     "authz.mass-assignment": 1,
+    "authz.passable-check": 1,
     "config.csrf": 5,
     "guard.folder-prefix": 1,
     "guard.redirect-hop": 1,
@@ -36801,6 +36958,7 @@
     "assume.identifier-origin": 1,
     "assume.uniqueness": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "code.client-method": 6,
     "config.csrf": 1,
     "dos.unbounded-size": 1,
@@ -36909,6 +37067,7 @@
    "우회": {
     "assume.caller-checked": 3,
     "authn.identity-source": 1,
+    "authz.passable-check": 3,
     "code.jndi-lookup": 1,
     "contract.signature": 1,
     "guard.source-ip": 1,
@@ -37323,6 +37482,7 @@
     "agent.implicit-trust": 1,
     "agent.tool-arg-sink": 1,
     "authz.mass-assignment": 1,
+    "authz.passable-check": 1,
     "code.ssti": 1,
     "config.csrf": 4,
     "contract.reenter": 1,
@@ -37370,6 +37530,7 @@
    "은": {
     "assume.procedure": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "cmdi.template-to-shell": 1,
     "code.client-method": 1,
     "code.eval": 1,
@@ -37562,6 +37723,7 @@
    },
    "응답을": {
     "assume.uniqueness": 1,
+    "authz.passable-check": 1,
     "config.tls-verify": 1,
     "crypto.mode-and-key": 1,
     "go.abort": 5,
@@ -37727,6 +37889,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.state-bypass": 1,
     "cmdi.env-and-path": 1,
     "cmdi.shell-string": 1,
@@ -38002,6 +38165,7 @@
    },
    "이르는": {
     "agent.cost": 1,
+    "authz.passable-check": 1,
     "code.eval": 1,
     "contract.access": 1,
     "contract.reenter": 1
@@ -38334,6 +38498,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -38525,7 +38690,11 @@
    "이어서": {
     "pay.refund": 1
    },
+   "이어져": {
+    "authz.passable-check": 1
+   },
    "이어지는": {
+    "authz.passable-check": 1,
     "cmdi.argument": 1,
     "code.jndi-lookup": 1,
     "contract.stuck": 1,
@@ -38960,6 +39129,7 @@
    "일": {
     "assume.permission-implies": 1,
     "assume.procedure": 1,
+    "authz.passable-check": 1,
     "config.csrf": 1,
     "contract.slots": 1,
     "guard.inner-gap": 1,
@@ -39521,6 +39691,7 @@
     "assume.uniqueness": 1,
     "authn.identity-source": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "code.client-method": 1,
     "config.debug-exposure": 1,
@@ -39580,6 +39751,7 @@
     "path.traversal": 1
    },
    "있는데": {
+    "authz.passable-check": 1,
     "dotnet.minimal": 1,
     "guard.hollow-limit": 5,
     "guard.inner-gap": 1,
@@ -39592,6 +39764,9 @@
     "python.middleware-list": 1,
     "rails.policy": 1,
     "spring-gateway.route-filter": 1
+   },
+   "있는데도": {
+    "authz.passable-check": 5
    },
    "있는지": {
     "abuse.code-guess": 1,
@@ -39606,6 +39781,7 @@
     "authz.body-ref": 1,
     "authz.idor": 1,
     "authz.mass-assignment": 1,
+    "authz.passable-check": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
     "cmdi.env-and-path": 1,
@@ -39759,6 +39935,7 @@
     "authn.recovery": 1,
     "authn.session": 1,
     "authn.token-verify": 1,
+    "authz.passable-check": 5,
     "authz.state-bypass": 1,
     "code.client-method": 1,
     "config.debug-exposure": 5,
@@ -39943,6 +40120,7 @@
     "assume.identifier-origin": 1,
     "assume.permission-implies": 1,
     "assume.scope-level": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "code.jndi-lookup": 1,
     "contract.access": 1,
@@ -40115,6 +40293,7 @@
     "agent.url-prompt": 1
    },
    "자료를": {
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "guard.borrowed-token": 1,
     "guard.logged-in-only": 1,
@@ -40857,6 +41036,7 @@
     "assume.permission-implies": 1,
     "assume.procedure": 5,
     "assume.value-meaning": 1,
+    "authz.passable-check": 1,
     "cmdi.template-to-shell": 1,
     "code.client-method": 1,
     "contract.access": 1,
@@ -40997,6 +41177,7 @@
     "assume.uniqueness": 1,
     "assume.value-meaning": 1,
     "authz.body-ref": 1,
+    "authz.passable-check": 1,
     "cmdi.shell-string": 1,
     "code.client-method": 1,
     "code.jndi-lookup": 1,
@@ -41292,6 +41473,7 @@
     "assume.procedure": 1,
     "assume.scope-level": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "contract.signature": 1,
     "guard.hollow-limit": 1,
     "kubernetes.ingress-annotation": 1,
@@ -41865,6 +42047,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -42053,6 +42236,7 @@
     "abuse.send-flood": 1,
     "agent.implicit-trust": 1,
     "assume.identifier-origin": 1,
+    "authz.passable-check": 1,
     "cmdi.template-to-shell": 1,
     "code.client-method": 1,
     "code.eval": 1,
@@ -42287,6 +42471,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "cmdi.argument": 1,
     "cmdi.shell-string": 1,
     "code.client-method": 1,
@@ -42487,6 +42672,7 @@
    "조건": {
     "abuse.duplicate-benefit": 4,
     "authz.idor": 1,
+    "authz.passable-check": 3,
     "dos.algorithmic": 3,
     "go.skipper": 5,
     "mobile.bio": 1,
@@ -42513,6 +42699,9 @@
     "guard.command-list": 1,
     "path.traversal": 1
    },
+   "조건문이": {
+    "authz.passable-check": 1
+   },
    "조건부": {
     "abuse.duplicate-benefit": 1,
     "config.tls-verify": 1,
@@ -42526,6 +42715,7 @@
     "assume.identifier-origin": 1,
     "assume.scope-level": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "guard.hollow-limit": 1,
     "identity.method-skip": 1,
@@ -42577,6 +42767,7 @@
    },
    "조건이": {
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "authz.state-bypass": 1,
     "contract.access": 1,
     "contract.reenter": 1,
@@ -43209,13 +43400,18 @@
     "contract.arith": 1
    },
    "주인만": {
+    "authz.passable-check": 1,
     "contract.stuck": 1
    },
    "주인으로": {
     "wallet.sign-login": 1
    },
+   "주인은": {
+    "authz.passable-check": 1
+   },
    "주인을": {
     "agent.data-scope": 1,
+    "authz.passable-check": 6,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
@@ -43329,6 +43525,7 @@
     "assume.scope-level": 1,
     "authz.body-ref": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "contract.price": 1,
     "contract.signature": 1,
     "go.use-after": 1,
@@ -43417,6 +43614,7 @@
    "줄마다": {
     "agent.data-scope": 1,
     "agent.key-exposure": 1,
+    "authz.passable-check": 1,
     "mobile.fixed-key": 1,
     "pay.self-transfer": 1
    },
@@ -43437,6 +43635,7 @@
     "redirect.header-injection": 5
    },
    "줄보다": {
+    "authz.passable-check": 1,
     "mobile.exported": 1,
     "pay.replay": 1,
     "race.check-then-act": 1
@@ -43456,6 +43655,7 @@
     "abuse.code-guess": 1,
     "agent.sandbox": 1,
     "assume.uniqueness": 1,
+    "authz.passable-check": 1,
     "contract.access": 1,
     "contract.reenter": 1,
     "dotnet.roles": 1,
@@ -43497,6 +43697,7 @@
     "guard.command-list": 1
    },
    "줄은": {
+    "authz.passable-check": 1,
     "go.wrap": 1,
     "php.htaccess": 1,
     "spring-security.http-method": 1
@@ -43517,6 +43718,7 @@
     "assume.scope-level": 1,
     "assume.uniqueness": 1,
     "assume.value-meaning": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "contract.access": 1,
     "contract.reenter": 1,
@@ -43561,6 +43763,7 @@
    },
    "줄의": {
     "agent.transport": 1,
+    "authz.passable-check": 1,
     "contract.reenter": 1,
     "dotnet.minimal": 1,
     "guard.redirect-hop": 1,
@@ -43578,6 +43781,7 @@
     "assume.procedure": 1,
     "authz.body-ref": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 6,
     "code.client-method": 1,
     "contract.arith": 1,
     "contract.slots": 1,
@@ -43875,6 +44079,9 @@
     "shiro.version": 5,
     "spring-security.pattern": 1
    },
+   "지나갈": {
+    "authz.passable-check": 5
+   },
    "지나감을": {
     "guard.inner-gap": 1
    },
@@ -43885,6 +44092,7 @@
    },
    "지나지": {
     "authz.body-ref": 1,
+    "authz.passable-check": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "servlet.filter-pattern": 1
@@ -43961,6 +44169,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -44153,6 +44362,7 @@
     "guard.folder-prefix": 1
    },
    "지우는": {
+    "authz.passable-check": 1,
     "mobile.store": 1,
     "wallet.sign-login": 1
    },
@@ -44174,8 +44384,12 @@
     "proxy.inherit": 5,
     "xss.sanitizer-bypass": 1
    },
+   "지울": {
+    "authz.passable-check": 1
+   },
    "지움": {
-    "assume.scope-level": 1
+    "assume.scope-level": 1,
+    "authz.passable-check": 3
    },
    "지워": {
     "redirect.local-check": 1
@@ -44698,6 +44912,7 @@
     "agent.confinement": 1,
     "agent.transport": 1,
     "authz.mass-assignment": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "code.jndi-lookup": 1,
     "code.ssti": 1,
@@ -44726,6 +44941,7 @@
    },
    "찾는다": {
     "agent.answer-sink": 1,
+    "authz.passable-check": 1,
     "deser.allowlist": 1,
     "identity.header": 1,
     "identity.internal-path": 1,
@@ -45849,6 +46065,7 @@
     "assume.value-meaning": 1,
     "authn.session": 1,
     "authn.signature": 1,
+    "authz.passable-check": 1,
     "deser.config-objects": 1,
     "guard.inner-gap": 1,
     "guard.redirect-hop": 1,
@@ -46395,6 +46612,7 @@
     "authz.idor": 1,
     "authz.mass-assignment": 1,
     "authz.missing-check": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "authz.state-bypass": 1,
     "cmdi.argument": 1,
@@ -46904,6 +47122,7 @@
    },
    "트랜잭션": {
     "abuse.duplicate-benefit": 3,
+    "authz.passable-check": 1,
     "pay.replay": 4,
     "race.check-then-act": 3,
     "race.give-first": 7,
@@ -47676,6 +47895,7 @@
     "validation.prefix-suffix": 1
    },
    "폴더를": {
+    "authz.passable-check": 1,
     "guard.folder-prefix": 1,
     "mobile.shared-file": 1,
     "path.symlink": 1,
@@ -47701,6 +47921,7 @@
    "폴더의": {
     "agent.implicit-trust": 1,
     "assume.procedure": 1,
+    "authz.passable-check": 1,
     "cmdi.env-and-path": 1,
     "guard.folder-prefix": 1,
     "path.symlink": 1
@@ -47929,6 +48150,7 @@
    },
    "프레임워크가": {
     "agent.answer-sink": 1,
+    "authz.passable-check": 1,
     "redirect.host-header": 1,
     "validation.partial-coverage": 1,
     "validation.type-confusion": 1
@@ -48418,6 +48640,7 @@
     "assume.permission-implies": 1,
     "assume.procedure": 1,
     "authz.idor": 1,
+    "authz.passable-check": 1,
     "config.csrf": 1,
     "config.tls-verify": 1,
     "contract.price": 1,
@@ -48529,6 +48752,7 @@
     "assume.permission-implies": 6,
     "assume.procedure": 1,
     "assume.value-meaning": 1,
+    "authz.passable-check": 1,
     "authz.scope-confusion": 1,
     "cmdi.shell-string": 1,
     "cmdi.template-to-shell": 1,
@@ -48831,6 +49055,7 @@
     "assume.order-state": 1,
     "assume.procedure": 1,
     "authz.body-ref": 1,
+    "authz.passable-check": 1,
     "code.client-method": 1,
     "contract.access": 1,
     "contract.price": 1,
@@ -49572,6 +49797,7 @@
     "abuse.duplicate-benefit": 1,
     "assume.procedure": 1,
     "authn.session": 1,
+    "authz.passable-check": 1,
     "memory.unchecked-return": 1,
     "mobile.leak": 1,
     "path.traversal": 1,
@@ -49788,6 +50014,7 @@
     "authn.token-verify": 1,
     "authz.idor": 4,
     "authz.missing-check": 4,
+    "authz.passable-check": 6,
     "authz.state-bypass": 4,
     "code.reflection": 1,
     "config.csrf": 1,
@@ -49999,6 +50226,7 @@
     "assume.permission-implies": 1,
     "assume.scope-level": 1,
     "authz.idor": 1,
+    "authz.passable-check": 5,
     "authz.state-bypass": 1,
     "contract.arith": 1,
     "guard.hollow-limit": 1,
@@ -51642,7 +51870,7 @@
     "연결",
     "묶어 저장"
    ],
-   "line": 42,
+   "line": 51,
    "rules": [
     "authz/ref"
    ],
@@ -51757,6 +51985,39 @@
    "title": "진입점에 권한 확인이 없다",
    "type": "authz"
   },
+  "authz.passable-check": {
+   "cats": [
+    "AUTHZ",
+    "AUTH",
+    "IDOR",
+    "MASS_ASSIGN"
+   ],
+   "cwe": [
+    "639",
+    "696",
+    "863"
+   ],
+   "file": "types/authz.md",
+   "keywords": [
+    "확인 우회",
+    "return 누락",
+    "답만 보내고 계속",
+    "또는 조건",
+    "orWhere",
+    "force",
+    "skip",
+    "먼저 지움",
+    "고친 뒤 확인",
+    "다른 갈래"
+   ],
+   "line": 33,
+   "rules": [
+    "authz/passable"
+   ],
+   "signals": [],
+   "title": "주인을 확인하는 줄이 있는데도 지나갈 수 있다",
+   "type": "authz"
+  },
   "authz.scope-confusion": {
    "cats": [
     "AUTHZ",
@@ -51780,8 +52041,10 @@
     "토큰 범위",
     "scope"
    ],
-   "line": 33,
-   "rules": [],
+   "line": 42,
+   "rules": [
+    "authz/scope"
+   ],
    "signals": [
     "checkscope",
     "hasscope",
@@ -51813,7 +52076,7 @@
     "승인",
     "순서"
    ],
-   "line": 51,
+   "line": 60,
    "rules": [],
    "signals": [
     "checkstate",
@@ -58693,11 +58956,12 @@
    "defense": "세션·토큰에서 꺼낸 신원과 **이 대상**의 소유자·역할을 비교해 실패하면 거절; 조회 조건에 소유자를 넣은 질의; 진입점 전체에 걸린 정책·미들웨어(이 경로가 실제로 그 아래인지 확인)",
    "file": "types/authz.md",
    "id": "authz",
-   "not_defense": "로그인 여부만 확인; 화면에서 버튼을 숨김; 요청이 보낸 역할·조직·소유자 값을 그대로 믿음; 같은 조직·테넌트인지만 확인(대상 하나하나의 소유자는 아님); 다른 동작의 권한으로 대신함(읽기 권한으로 쓰기·공유·내려받기); 목록 화면에서만 거름; 추측하기 어려운 id",
+   "not_defense": "로그인 여부만 확인; 화면에서 버튼을 숨김; 요청이 보낸 역할·조직·소유자 값을 그대로 믿음; 같은 조직·테넌트인지만 확인(대상 하나하나의 소유자는 아님); 다른 동작의 권한으로 대신함(읽기 권한으로 쓰기·공유·내려받기); 목록 화면에서만 거름; 추측하기 어려운 id; 아니라고 답만 보내고 멈추지 않는 확인; 고친 다음에 하는 확인; 요청에 값을 더 보내면 건너뛰는 확인; `또는` 으로 이어져 번호만 맞아도 되는 조건",
    "sections": [
     "authz.missing-check",
     "authz.idor",
     "authz.mass-assignment",
+    "authz.passable-check",
     "authz.scope-confusion",
     "authz.body-ref",
     "authz.state-bypass"

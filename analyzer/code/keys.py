@@ -185,6 +185,7 @@ class Keys:
         self.pairs, self.carry = {}, set()                   # 번호와 로그인 값을 함께 담은 묶음 · { params } 를 담은 인자
         self.sent, self.fake, self.kept, self.passed, self.asks, self._looks = {}, {}, set(), set(), set(), {}          # 이름만 주인 확인인 줄 (whose). asks: 본문을 모르는 확인 함수에 넘긴 이름
         self.front = {}                                      # 앞에서 채우거나 확인한 요청의 칸 → (로그인한 사람의 것인가, 어디에서)
+        self.onpath, self.done, self.ajar, self.eyes = frozenset(), [], {}, {}         # 주소에 든 이름 · 번호만으로 고친 자리 · 견주어도 지나갈 길이 남은 줄 · 함수마다 읽던 눈
 
     # ------------------------------------------------------------------ 바깥에서 부르는 것
     def of(self, fid: str, inputs: list, also: frozenset = frozenset(), front: dict | None = None) -> tuple:
@@ -193,6 +194,7 @@ class Keys:
         self.fam, self.sock = family(fn.get("lang") or ""), self.socket_of(fn)
         self.front = {nm: x[:2] for nm, x in (front or {}).items()}
         self.told = {i["name"] for i in inputs if not i["whole"] and not i.get("who") and self.principal(i["name"])}      # 요청이 보낸 loginUser 는 로그인한 사람이 아니다
+        self.onpath, self.done, self.ajar, self.eyes = frozenset(i["name"] for i in inputs if i["where"] == "path"), [], {}, {}
         objs, ids, mine = {}, {}, set()
         for i in inputs:
             nm = i["name"].rstrip("()")
@@ -201,7 +203,7 @@ class Keys:
             elif i["whole"]:
                 objs[nm] = _Obj(i["where"], self._fronted(i["where"]))
             elif i["id_like"]:
-                ids[nm] = (nm, i["where"])
+                ids[nm] = (self._named(nm, i["where"]), i["where"])
         from .conds import picks_of                          # conds → abuse → keys 로 되돌아오는 고리가 있어 여기서 부른다
         for nm, where in picks_of(self.la).of(fid).objs.items():                       # 풀거나 검사해서 담은 묶음: const dto = schema.parse(await req.json())
             if nm.isidentifier() and nm not in ids:
@@ -221,29 +223,70 @@ class Keys:
                     objs.setdefault(nm, _Obj(_PART[k], self._fronted(_PART[k])))
                 elif k in _CARRY and nm not in ids and nm not in mine:
                     self.carry.add(nm)
-        self.found, self.scoped, self.seen, self.steps, self.reads, self.uses, self.pairs, self.links, self.hits, self.blank = {}, [], set(), 0, {}, {}, {}, set(), set(), []
+        self.found, self.scoped, self.seen, self.steps, self.reads, self.uses, self.pairs, self.links, self.hits, self.blank = {}, [], set(), 0, {}, {}, {}, [], set(), []
         from .whose import sent
         self.sent, self.fake, self.kept, self.passed, self.asks = sent(fn, inputs, self.front), {}, set(), set(), set()
         self._walk(fn, objs, ids, mine, 0)
         return [v for v in self.found.values() if v], self.scoped, list(self.reads.items())
 
-    def covered(self) -> set:
-        """방금 읽은 기능에서 로그인한 사람의 것인지 확인한 번호들. 확인한 번호와 같은 조건에 쓰거나 서로 견준 번호까지"""
-        out = {n for s in self.scoped for n in s["ids"]}
-        while out and (more := {n for l in self.links if l & out for n in l} - out):
+    def covered(self, fid: str = "", line: int = 0) -> set:
+        """방금 읽은 기능에서 로그인한 사람의 것인지 확인한 번호들. 확인한 번호와 같은 조건에 쓰거나 서로 견준 번호까지. fid · line 을 주면 그 함수의 그 줄보다 뒤에서 본 것은 빼고 센다"""
+        out = {n for s in self.scoped if s["fid"] != fid or s["line"] <= line for n in s["ids"]}
+        links = [l for l, f, no in self.links if f != fid or no <= line]
+        while out and (more := {n for l in links if l & out for n in l} - out):
             out |= more
         return out
+
+    def late(self) -> list:
+        """누구의 것인지 보기는 하는데 보지 않고 고치는 길이 있는 자리. seen: 그때까지 확인한 번호들, way: 확인하지 않는 갈래로 가게 하는 조건 (없으면 고친 뒤에야 본다)"""
+        ok, out = self.covered(), {}
+        for nm, row in self.done:
+            if nm in ok and nm not in out and nm not in (seen := self.covered(row["fid"], row["line"])) and (way := self._way(nm, row)) is not None:
+                out[nm] = {**row, "seen": sorted(seen), "way": way}
+        return list(out.values())
+
+    def _way(self, nm: str, row: dict) -> dict | None:
+        """고친 자리에서 확인하는 자리까지 가는가. 고친 뒤에 본다 → {} · 요청이 고르는 다른 갈래에서만 본다 → 그 조건 · 서버가 고르는 갈래이거나, 거래(transaction)라서 되돌아간다 → None"""
+        from .whose import FOUND
+        fid, view = row["fid"], self.eyes.get(row["fid"])
+        rest = {s["line"] for s in self.scoped if s["fid"] == fid} | {no for _l, f, no in self.links if f == fid}
+        no = next((x for x in sorted(rest) if x > row["line"] and nm in self.covered(fid, x)), None)
+        cond = view.fork(row["line"], no) if no and view is not None and view.body is not None else None
+        if cond is None:
+            return None if any(self._undone(self.g.funcs[f]) for f in {m[0] for m in self.seen} if f in self.g.funcs) else {}
+        v = view.of(cond)
+        return {"line": cond.start_point[0] + 1, "code": view.body.t(cond)[:200]} if isinstance(v, frozenset) and any(x[0] != FOUND and x != nm.partition("@")[0] for x in v) else None
+
+    def _undone(self, fn: dict) -> bool:
+        """거래로 묶은 함수인가: @Transactional · prisma.$transaction(…) · with transaction.atomic() · db.session.commit()"""
+        own = self.g.resolver.own_class(fn) if fn.get("cls") else []
+        said = " ".join(a["name"] for x in (fn, *own) for a in x.get("annotations") or ()) + " " + (self.g._fn_src(fn) or "")
+        return any(w in said.lower() for w in _TX)
+
+    def open(self, x: dict, why: str, end: int = 0) -> None:
+        """end: 그 확인이 끝나는 줄. 여기 적힌 근거는 확인으로 치지 않는다"""
+        self.ajar.setdefault((x["file"], x["line"]), {k: x[k] for k in ("repo", "file", "line", "code")} | {"why": why, "end": max(end, x["line"])})
+
+    def _till(self, fn: dict, c: dict) -> int:
+        """이 부르기가 끝나는 줄"""
+        from .conds import picks_of                          # conds → abuse → keys
+        b, last = picks_of(self.la).reader.of(fn), c["name"].rpartition(".")[2]
+        return max((x.node.end_point[0] + 1 for x in b.calls if x.line == c["line"] and x.name.rpartition(".")[2] == last), default=0) if b is not None else 0
+
+    def _named(self, nm: str, where: str) -> str:
+        """주소에도 같은 이름의 번호가 있으면 어디에서 온 것인지 붙인다: DELETE /folders/:id 의 본문에 든 id → id@body"""
+        return f"{nm}@{where}" if nm in self.onpath and where in ("query", "body", "form", "query/form") else nm
 
     def by_data(self) -> dict:
         """방금 읽은 기능이 번호로 고른 자료 → {"safe": [(자료, 읽는가 쓰는가)], "bare": [(자료, 읽는가 쓰는가, 번호의 이름)]}. safe 는 로그인한 사람의 것인지 함께 본 것"""
         ok, safe, bare = self.covered(), {(s["what"], s["op"]) for s in self.scoped if s.get("what")}, set()
         for what, op, name in self.hits:
-            safe.add((what, op)) if name in ok else bare.add((what, op, name))
+            safe.add((what, op)) if name in ok else bare.add((what, op, name.partition("@")[0]))
         return {"safe": sorted(safe), "bare": sorted(bare)}
 
     def feigned(self) -> tuple:
         """방금 읽은 기능에서 이름만 주인 확인인 것 → ({(종류, 파일, 줄)} 빼야 할 근거, [근거 + name] 기록의 주인을 요청이 보낸 번호와 견주어 돌려보내는 줄)"""
-        ok, gone, told = self.covered() | self.asks, set(), []
+        ok, gone, told = {n.partition("@")[0] for n in self.covered() | self.asks}, set(), []
         for at, (fid, names, name, x) in self.fake.items():
             if at in self.kept or fid in self.passed or ok & set(names):          # 보낸 번호가 본인의 것인지 따로 확인했으면 그 번호와 견주는 것도 확인이다
                 continue
@@ -316,6 +359,7 @@ class Keys:
         return any(w in low for w in ("login", "authuser", "currentuser", "principal", "sessionattribute")) or t.split(".")[-1] in ("Principal", "Authentication", "OidcUser", "ClaimsPrincipal", "HttpSession") or t.endswith("UserDetails")
 
     def _key(self, name: str) -> bool:
+        name = name.partition("@")[0]
         return keylike(name) or name in self.also
 
     def _const(self, fn: dict, v: str) -> str:
@@ -374,7 +418,7 @@ class Keys:
                 else:
                     whole.append((root, objs[root]))
             elif root in ids and not mem:
-                labels.append((*ids[root][:1], ids[root][0], ids[root][1], at))
+                labels.append((ids[root][0], ids[root][0].partition("@")[0], ids[root][1], at))
             elif root in ids:
                 continue
             else:
@@ -387,13 +431,13 @@ class Keys:
                     whole.append((root, _Obj("query/form")))
                 elif fam == "ruby" and root.endswith("_params") and names:
                     labels.append((names[-1], ".".join(names), "query/form", at))
-        return labels, whole
+        return [(self._named(x[0], x[2]), *x[1:]) for x in labels] if self.onpath else labels, whole
 
     @staticmethod
     def _plain(text: str) -> bool:
         """겉껍데기만 씌운 식인가 (다른 함수가 만든 값이 아니다). findOrder(body.orderId) 는 번호가 아니라 찾아 온 것이다"""
         text = uncast(text)
-        return all(r in _WRAP and not (r in ("this", "self") and m and m[-1][1] == "()") or not m and not (r.lower().startswith(_FETCH) and text[i + len(r):i + len(r) + 1] == "(") or m and m[-1][1] != "()" for r, m, i in chains(text)) and text.count("(") <= 4
+        return all(r in _WRAP and not (r in ("this", "self") and m and m[-1][1] == "()") or not m and not (r.lower().startswith(_FETCH) and text[i + len(r):i + len(r) + 1] == "(") or m and m[-1][1] != "()" and " " not in m[-1][0] for r, m, i in chains(text)) and text.count("(") <= 4          # pool.query("SELECT … ", [id]) 의 글은 칸의 이름이 아니다
 
     # ------------------------------------------------------------------ 함수 안에서 이름 바꾸기
     def _locals(self, fn: dict, fam: str, objs: dict, ids: dict, mine: set) -> None:
@@ -430,7 +474,7 @@ class Keys:
                     if part in whole[0][1].mine:
                         mine.add(v)
                     else:
-                        ids[v] = (part, whole[0][1].where)
+                        ids[v] = (self._named(part, whole[0][1].where), whole[0][1].where)
                     continue
                 made = _built(t) if labels or whole else None
                 if made is not None:                         # X.builder().orderNo(req.getOrderNo()).memberNo(user.getNo()).build(), { id: body.id, userId: me }
@@ -485,6 +529,7 @@ class Keys:
             self.passed.update((fn["id"],) if mark not in self.seen else ())
             return
         self.seen.add(mark)
+        self.eyes[fn["id"]] = view
         self._back(view)
         self._locals(fn, fam, objs, ids, mine)
         view.vals.clear()
@@ -495,8 +540,12 @@ class Keys:
                     self.reads.setdefault(path, where)
         by_call, data = g.fwd_by_call(fn["id"]), {id(d["call"]): d["op"] for d in self.la.data_calls(fn["id"])}
         self._used(fn, fam, objs, ids, data)
-        rec = self._looked_up(fn, fam, objs, ids, mine, rec)
+        rec, n = self._looked_up(fn, fam, objs, ids, mine, rec), len(self.scoped)
         self._compared(fn, ids, mine, rec)
+        for s in self.scoped[n:]:
+            if got := view.ajar(s["line"]):
+                self.open(s, *got)
+                self.scoped.remove(s)
         view.weigh()
         for c in g._calls_by_caller.get(fn["id"], []):
             idx = self.la.nos.of(c)
@@ -570,12 +619,12 @@ class Keys:
             if not (rec or ids or same):
                 continue
             x, y, me, my = self._from(a, rec, ids), self._from(b, rec, ids), self._me(a, mine), self._me(b, mine)
-            if same and me != my and fn.get("lang") != "go" and (at := self.la.blanks.open(fn, same, int(bool(my)), no)):          # 소속이 없는 사람끼리는 같다고 나온다
+            if same and me != my and fn.get("lang") != "go" and "quals(" not in line and (at := self.la.blanks.open(fn, same, int(bool(my)), no)):          # 소속이 없는 사람끼리는 같다고 나온다
                 self.blank.append({"repo": fn["repo"], "file": fn["file"], "line": no, "code": line[:200], **at})
             if me != my and (y if me else x):
-                self.scoped.append({"repo": fn["repo"], "file": fn["file"], "line": no, "code": line[:200], "ids": y if me else x})
+                self.scoped.append({"repo": fn["repo"], "file": fn["file"], "fid": fn["id"], "line": no, "code": line[:200], "ids": y if me else x})
             elif x and y and x != y:                         # if (link.projectId !== projectId) throw …
-                self.links.add(frozenset(x | y))
+                self.links.append((frozenset(x | y), fn["id"], no))
 
     def _enter(self, fn: dict, c: dict, t: dict, fam: str, objs: dict, ids: dict, mine: set, depth: int, rec: dict, view) -> None:
         """부르는 함수의 인자를 받는 함수의 이름으로 바꿔 들어간다"""
@@ -631,17 +680,20 @@ class Keys:
         """picks: [(이름, 전체 이름, 어디에서)]. mine: 같은 조건에 로그인 값이 있다. of: 같은 조건에 든, 다른 번호로 찾은 것의 번호들. what · op: 어떤 자료를 읽는가 쓰는가"""
         if not picks and not (mine and of):
             return
-        at = {"repo": fn["repo"], "file": fn["file"], "line": c["line"], "code": (c.get("code") or "")[:200], "what": what or thing(c["recv"] or "", c["name"], c["args"]), "op": op or does(c["name"])}
+        at = {"repo": fn["repo"], "file": fn["file"], "fid": fn["id"], "line": c["line"], "code": (c.get("code") or "")[:200], "what": what or thing(c["recv"] or "", c["name"], c["args"]), "op": op or does(c["name"])}
         all_ = {x[0] for x in picks if x[0]} | set(of)
         if mine:
             self.scoped.append({**at, "ids": all_})
         elif len(all_) > 1:
-            self.links.add(frozenset(all_))
+            self.links.append((frozenset(all_), fn["id"], c["line"]))
         if at["what"] and not mine:
             self.hits.update((at["what"], at["op"], nm) for nm, _p, _w in picks if nm)
         for nm, path, where in picks:
-            if nm and (not mine or self.found.get(path)):
-                self.found.setdefault(path, {"name": nm, "path": path, "where": where, "how": how, **at})
+            k, row = nm if "@" in nm else path, {"name": nm.partition("@")[0], "key": nm, "path": path, "where": where, "how": how, **at}
+            if nm and at["op"] == "write" and not mine:
+                self.done.append((nm, row))
+            if nm and (not mine or self.found.get(k)):
+                self.found.setdefault(k, row)
 
     def _mapper(self, fn: dict, c: dict, stmt: dict, face: dict | None, fam: str, objs: dict, ids: dict, mine: set) -> None:
         """매퍼 호출: WHERE 에 적힌 이름마다 어느 인자(또는 그 안의 필드)인지 찾는다"""
@@ -667,7 +719,7 @@ class Keys:
                 if last in whole[0][1].mine:
                     me = True
                 elif self._key(last) or keylike(col):
-                    picks.append((last, last, whole[0][1].where))
+                    picks.append((self._named(last, whole[0][1].where), last, whole[0][1].where))
             elif len(labels) == 1 and (self._key(labels[0][0]) or keylike(col)):
                 picks.append(labels[0][:3])
             field += 1
@@ -703,21 +755,31 @@ class Keys:
                     if nm in whole[0][1].mine or nm[:1].lower() + nm[1:] in whole[0][1].mine:
                         me = True
                     elif keylike(nm):
-                        picks.append((nm, nm, whole[0][1].where))
+                        picks.append((self._named(nm, whole[0][1].where), nm, whole[0][1].where))
                 picks += [x[:3] for x in labels if self._key(x[0]) and (x[0] in names or any(k in names for k, v in _pairs(t) if x[0] in v))]
                 me = me or self._me(t, mine)
+            put = {k: v for t in rest if t[:1] == "{" for k, v in _pairs(t)}                  # {"id": memo_id, "me": current_user.id}
+            sides = [self._side(" , ".join(put.get(n, n) for _c, _op, n in sqlkeys.names(x)), fam, objs, ids, mine) for x in _split_or(sql[at:])] if me and put else []
         else:
             flat = [x for t in rest for x in (_split(t) if t.lstrip()[:1] in "[({" else [t])]
             before, total = _marks(sql[:at]), _marks(sql)
             if total and len(flat) >= total:
                 flat = flat[len(flat) - total:][before:] if "$1" not in sql else flat
-            for t in flat:
-                me = me or self._me(t, mine)
-                picks += [x[:3] for x in self._parts(t, fam, objs, ids)[0] if self._key(x[0])]
+            arms, sides = [i for i, x in enumerate(_split_or(sql[at:])) for _ in range(_marks(x))], {}
+            for i, t in enumerate(flat):
+                own, got = self._me(t, mine), [x[:3] for x in self._parts(t, fam, objs, ids)[0] if self._key(x[0])]
+                me, picks = me or own, picks + got
+                s = sides.setdefault(arms[i] if i < len(arms) else -1, [False, False])
+                s[0], s[1] = s[0] or own, s[1] or bool(got)
+            sides = [*sides.values()]
         for t, i in ((sql, at),):                            # "… where id = " + req.getId()
             labels, _w = self._parts(t, fam, objs, ids)
             picks += [x[:3] for x in labels if x[3] > i and self._key(x[0])]
-            me = me or self._me(t[i:], mine) and bool(self._read(t[i:]))
+            if self._me(t[i:], mine) and self._read(t[i:]):
+                me, sides = True, sides or [self._side(x, fam, objs, ids, mine) for x in _split_or(t[i:])]
+        if me and _either(sides):                            # WHERE id = ? OR owner_id = ?
+            me = False
+            self.open({"repo": fn["repo"], "file": fn["file"], "line": c["line"], "code": (c.get("code") or "")[:200]}, _OR, self._till(fn, c))
         self._hit(fn, c, picks, me, "SQL 의 WHERE", what=table(sql), op=self.la._sql_op(sql) or "read")
 
     @staticmethod
@@ -729,7 +791,7 @@ class Keys:
         nm = c["name"].rpartition(".")[2].lower()
         if inner or nm.startswith(_NEW) and not nm.startswith(("getset", "setwhere")) or not nm.startswith(_PICK):
             return
-        picks, me, of = [], self._me(c["recv"] or "", mine), set()                     # current_user.orders.find(…)
+        picks, me, of, loose = [], self._me(c["recv"] or "", mine), set(), False        # current_user.orders.find(…)
         for a in c["args"][:1] if nm in ("updateone", "updatemany", "replaceone", "findoneandupdate", "findoneandreplace", "findbyidandupdate") else c["args"]:
             t = a.get("text") or ""
             if t.lstrip().startswith("{") and "where" in t:
@@ -739,21 +801,75 @@ class Keys:
                     len(c["args"]) > 1 and a is c["args"][0 if fam != "php" else -1] and not any("where:" in (x.get("text") or "") for x in c["args"])):
                 continue                                     # 몽고의 updateOne({ _id: id }, { … }) 는 앞이 조건이고, PHP 의 update("orders", […], ["id" => $id]) 는 뒤가 조건이다
             labels, _whole = self._parts(t, fam, objs, ids)
-            me = me or self._me(t, mine) or any(x[2] == "나" for x in labels)            # userId: args.userId — 부르는 쪽이 로그인한 사람의 번호를 담아 넘겼다
+            own = self._me(t, mine) or any(x[2] == "나" for x in labels)                 # userId: args.userId — 부르는 쪽이 로그인한 사람의 번호를 담아 넘겼다
+            if own and self._open(t, fam, objs, ids, mine):
+                own, loose = False, True
+            me = me or own
             picks += [x[:3] for x in labels if self._key(x[0])]
             picks += [x for r, m, _i in self._read(t) if not m for x in self.pairs.get((fn["id"], r)) or ()] if self.pairs else []
             of |= self._from(t, rec) if rec else set()       # members.find({ where: { teamId: doc.teamId, userId: user.id } })
-        # 같은 줄에 이어 적은 다른 조건: .eq("id", id).eq("member_id", user.id)
-        self._hit(fn, c, picks, me or bool(picks) and self._me(self._chain_text(fn, c), mine), f"{c['name']}() 의 조건", of)
+        if picks and not me and not loose and self._me(line := self._chain_text(fn, c), mine):          # 같은 줄에 이어 적은 다른 조건: .eq("id", id).eq("member_id", user.id)
+            loose = _either([self._side(x, fam, objs, ids, mine) for x in _split_or(line, chain=True)])
+            me = not loose
+        if loose and not me:
+            self.open({"repo": fn["repo"], "file": fn["file"], "line": c["line"], "code": (c.get("code") or "")[:200]}, _OR, self._till(fn, c))
+        self._hit(fn, c, picks, me, f"{c['name']}() 의 조건", of)
+
+    def _side(self, t: str, fam: str, objs: dict, ids: dict, mine: set) -> tuple:
+        """조건의 한 갈래 → (로그인한 사람의 값이 들었는가, 보낸 번호가 들었는가)"""
+        return self._me(t, mine), any(self._key(x[0]) for x in self._parts(t, fam, objs, ids)[0])
+
+    def _open(self, t: str, fam: str, objs: dict, ids: dict, mine: set) -> bool:
+        """보낸 번호만 맞아도 찾는 갈래가 있는가: { OR: [{ id }, { ownerId: me }] } · or(eq(memos.id, id), eq(memos.ownerId, me)) · Q(id=pk) | Q(owner=me) · m => m.Id == id || m.OwnerId == me"""
+        from .owners import _ors                            # owners → keys
+        rest, ors = _ors(t)
+        one = t[1:-1] if t[:1] == "(" and closing(t, 0) == len(t) - 1 else t
+        ors += [x for x in ([_split_or(one, "|")] if fam == "python" else [_split_or(t.partition("=>")[2] or t.partition("->")[2] or t, "||"), _split_or(t, chain=True)]) if len(x) > 1]
+        return bool(ors) and not (self._me(rest, mine) if rest != t else False) and any(_either([self._side(x, fam, objs, ids, mine) for x in arms]) for arms in ors)
 
     def _chain_text(self, fn: dict, c: dict) -> str:
-        """이 호출이 든 문장 전체"""
+        """이 호출이 든 문장 전체. 담는 이름은 뗀다: const user = await prisma.user.findFirst({ where: { id } })"""
         for lst in (fn.get("assigns") or {}).values():
             for a in lst:
                 t = a.get("text") or ""
                 if c["name"] + "(" in t and any((x.get("text") or "\0") in t for x in c["args"][:1]):
-                    return t
-        return c.get("code") or ""
+                    return _right(t)
+        return _right(c.get("code") or "")
+
+
+_TX = ("transaction", "atomic", "rollback", "session.commit", "unitofwork")
+_OR = "조건이 '또는' 으로 이어져 있어서 보낸 번호만 맞아도 찾는다"
+
+
+def _right(t: str) -> str:
+    """문장에서 담는 이름을 뗀다: user = find(id) → find(id)"""
+    d = 0
+    for i, ch in enumerate(t):
+        d += (ch in "([{") - (ch in ")]}")
+        if ch == "=" and not d and t[i + 1:i + 2] not in ("=", ">", "~") and t[i - 1:i] not in ("=", "!", "<", ">", "+", "-", "*", "/", "%", "|", "&", "^", "?"):
+            return t[i + 1:]
+    return t
+
+
+def _either(sides) -> bool:
+    """갈래마다 (로그인한 사람의 값, 보낸 번호) → 보낸 번호만 맞아도 되는 갈래가 있는가"""
+    sides = list(sides)
+    return len(sides) > 1 and any(me for me, _p in sides) and any(p and not me for me, p in sides)
+
+
+def _split_or(t: str, by: str = " or ", chain: bool = False) -> list:
+    """괄호 밖의 '또는' 에서 나눈다: id = ? OR owner_id = ? · Q(a) | Q(b). chain: where(a).orWhere(b) · where(a).or(where(b)). .or('…') 와 .or([…]) 는 앞의 조건에 더하는 묶음이라 나누지 않는다"""
+    low, out, d, last, i = t.lower(), [], 0, 0, 0
+    while i < len(t):
+        ch = t[i]
+        d += (ch in "([{") - (ch in ")]}")
+        if not d and (chain and t[i - 1:i] in (".", ">") and (low.startswith(("orwhere", "or_where"), i) or low.startswith("or(", i) and t[i + 3:i + 4] not in ("'", '"', "`", "["))
+                      or not chain and low.startswith(by, i) and (by == "||" or t[i:i + 2] != "||" and t[i - 1:i] != "|")):
+            out.append(t[last:i])
+            last = i = i + len(by if not chain else "or")
+            continue
+        i += 1
+    return [*out, t[last:]]
 
 
 def _label(t: str, a: int, z: int) -> bool:

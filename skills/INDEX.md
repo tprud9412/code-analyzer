@@ -2,7 +2,7 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 27개 · 인증 안내 14개 스택 · 섹션 300개
+유형 27개 · 인증 안내 14개 스택 · 섹션 301개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
@@ -10,7 +10,7 @@
 | [AI 챗봇 · 에이전트 · MCP 도구 서버](types/agent.md) | AGENT, LLM | 14 |
 | [개발자 가정 (코드가 참이라고 믿고 쓰는 것)](types/assume.md) | ASSUME | 9 |
 | [인증 (신원 확인 · 세션 · 토큰 · 서명)](types/authn.md) | AUTH, TRUST, CONFIG | 5 |
-| [인가 (권한·소유자 확인)](types/authz.md) | AUTHZ, AUTH, IDOR, MASS_ASSIGN | 6 |
+| [인가 (권한·소유자 확인)](types/authz.md) | AUTHZ, AUTH, IDOR, MASS_ASSIGN | 7 |
 | [명령 주입](types/cmdi.md) | CMDI | 4 |
 | [코드 실행 (eval · 템플릿 · 리플렉션 · JNDI)](types/code.md) | CODE, SSTI, REFLECT, JNDI | 5 |
 | [보안 설정 (CSRF · CORS · TLS · 디버그 · 비밀값)](types/config.md) | CONFIG, LOG | 5 |
@@ -94,9 +94,10 @@
 - `authz.missing-check` — 진입점에 권한 확인이 없다  (types/authz.md:6)
 - `authz.idor` — 식별자만으로 남의 데이터에 접근한다  (types/authz.md:15)
 - `authz.mass-assignment` — 요청 객체를 통째로 저장한다  (types/authz.md:24)
-- `authz.scope-confusion` — 확인한 범위와 실행한 범위가 다르다  (types/authz.md:33)
-- `authz.body-ref` — 본문에 적은 다른 자료의 번호를 확인하지 않는다  (types/authz.md:42)
-- `authz.state-bypass` — 단계·상태 확인을 건너뛴다  (types/authz.md:51)
+- `authz.passable-check` — 주인을 확인하는 줄이 있는데도 지나갈 수 있다  (types/authz.md:33)
+- `authz.scope-confusion` — 확인한 범위와 실행한 범위가 다르다  (types/authz.md:42)
+- `authz.body-ref` — 본문에 적은 다른 자료의 번호를 확인하지 않는다  (types/authz.md:51)
+- `authz.state-bypass` — 단계·상태 확인을 건너뛴다  (types/authz.md:60)
 
 ## 명령 주입
 

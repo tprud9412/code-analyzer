@@ -613,6 +613,7 @@ def blind_spots(g, findings) -> dict:
     notes = []
     faults = list(dict.fromkeys([*getattr(g, "faults", ()), *FAULTS]))
     if faults:
+        print(f"[blind] 분석기가 코드를 읽다가 실패해 건너뛴 자리 {len(faults)}곳 (그 자리에는 후보가 없어도 안전하다는 뜻이 아니다): " + " · ".join(x[:160] for x in faults[:3]))
         notes.append({"repo": "", "level": "high", "msg": f"분석기가 코드를 읽다가 실패해 건너뛴 자리 {len(faults)}곳. 그 자리에는 후보가 없어도 안전하다는 뜻이 아니다"})
         notes += [{"repo": x.rpartition(" — ")[2] if " — " in x else "", "level": "mid", "msg": x.rpartition(" — ")[0] or x} for x in faults[:30]]
     for repo, r in per_repo.items():

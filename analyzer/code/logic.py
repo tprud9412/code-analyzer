@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..common import CHANGING, FAULTS, main_verb, read_source, spared, trial
 from . import sinks as S
-from .abuse import words_of as _words_of
+from .abuse import code_only, words_of as _words_of
 from .benign import not_state_change
 from .bound import bound_of
 from .callnos import CallNos
@@ -29,7 +29,7 @@ from .handed import Handed
 from .passes import _LIGHT, _LIGHT_ON, STOPS
 from .refs import Refs
 from .samedata import compare
-from .whose import BESIDE, NAMED, USED
+from .whose import BESIDE, NAMED, USED, Row
 from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike, kind, near
 from .livewire import FRAME as LIVE, live_of
 from .proofs import proofs_of
@@ -250,7 +250,8 @@ def principal_at(st: str):
     st = uncast(st) if " as " in st or "(<" in st else st
     for m in PRINCIPAL_RE.finditer(st):
         w = m.group(0).lower()
-        if not (w in ("principal", "authentication") and _written(st, m.start()) or w.startswith("getuserid(") and not _asks_me(st, m.start())):
+        if not (w in ("principal", "authentication") and _written(st, m.start()) or w.startswith("getuserid(") and not _asks_me(st, m.start()) or
+                w.startswith("user.findfirst") and "User.FindFirst" not in m.group(0)):          # C# 의 User.FindFirst("sub") 이지 prisma.user.findFirst({ … }) 가 아니다
             return m
     return None
 
@@ -936,10 +937,13 @@ class LogicAnalyzer:
         fam, sent = family(fn.get("lang") or ""), {_bare(p) for p in fn.get("params") or [] if self.g._class(fn["repo"], str((fn.get("param_types") or {}).get(p) or "").split("<")[0].split(".")[-1])}
         theirs = {x for n in told(fn) for x in ((n,) if principal_at(n) else (f"{n}.getUserId",))}          # 이름만 loginUser 인 요청 값 · @RequestBody User user 의 user.getUserId()
         theirs |= {f"{n}.getUserId" for n in sent if n in ("req", "request")}                               # OrderRequest request 의 request.getUserId()
+        row = Row(self, fn, mine, principal_at)
         for no, line in self.src.inside(fn):
             st = mask(line.strip(), theirs)
             if not st or st.startswith(("//", "#", "*", "/*")):
                 continue
+            if fam != "go" and ("//" in st or " # " in st):  # revoke(id) // 회원이 아니어도 된다. Go 는 앞에 선 미들웨어를 읽게 된 뒤에
+                st = code_only([st], lower=False).rstrip()
             if OBJ_PERM_RE.search(st):
                 # 객체를 넘기는 권한 검사 = 객체 단위(소유/접근) 검사: denyAccessUnlessGranted('access', $customer),
                 # $this->authorize('update', $post), has_perm('x', obj), can?(:update, @ticket), policy.allows(user, obj)
@@ -996,10 +1000,10 @@ class LogicAnalyzer:
                 # {"user_id": user.id})은 생성·기록용 값 전달이지 대상 객체를 거르는 조건이 아니다 (CVE-2026-44504 Aegra)
                 cmp_ctx = self._cmp_context(st)
                 if not owner_assign and not self_excl and not _LITERAL_CMP_RE.search(st) and cmp_ctx and \
-                        (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)) and not only_role(st, mine):
+                        (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)) and not only_role(st, mine) and not row.idle(no, pvars):
                     r["owner_cmp"].append(_ev("code", BESIDE, fn["repo"], fn["file"], no, st))
             elif OWNER_CMP_RE.search(_STR_LIT.sub('""', st)) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
-                    not _LITERAL_CMP_RE.search(st) and not self._presence_only(st):
+                    not _LITERAL_CMP_RE.search(st) and not self._presence_only(st) and not row.idle(no, pvars):
                 r["owner_cmp"].append(_ev("code", NAMED, fn["repo"], fn["file"], no, st))          # 정말 로그인한 사람을 보는지는 profile 이 whose 에 다시 묻는다
             elif pvars and self._pvar_owner_cmp(st, pvars, prev) and not _LITERAL_CMP_RE.search(st):
                 # 로그인 사용자에서 꺼낸 지역 변수와 객체 소유자 필드 비교 ($profile = Auth::user()->profile; …
@@ -2069,6 +2073,8 @@ class LogicAnalyzer:
         picked, scoped, reads = self.keys.of(fid, inputs, front=front)
         away = {k["name"]: (x[1], k["where"]) for k in picked if (x := front.get(k["name"])) and x[0] and not near(k["where"], x[1])}          # 주소의 id 를 확인해 놓고 본문의 id 를 쓴다
         uses, covered, by_data = self.keys.uses, sorted(self.keys.covered() | {i["name"] for i in inputs if i.get("held")}), self.keys.by_data()
+        late, ajar = self.keys.late(), list(self.keys.ajar.values())
+        agg["owner_cmp"] = [x for x in agg["owner_cmp"] if not any(x["file"] == y["file"] and y["line"] <= x["line"] <= y["end"] for y in ajar)]             # 견주어도 지나갈 길이 남은 확인
         outer = (e.get("method") or "").upper() not in _INNER and (g.exposure.get(fid) or {}).get("status") not in ("INTERNAL", "NOT_ROUTED")
         gone, feigned = self.keys.feigned() if outer else ((), ())                   # 이름은 주인 확인인데 요청이 보낸 값끼리 견준 줄. 안에서 부르는 기능이면 부른 서버가 확인해서 넘긴 번호일 수 있다
         for k, says in (("owner_cmp", (NAMED, BESIDE)), ("principal", (USED,)), ("role", ("deny",))) if gone else ():
@@ -2091,7 +2097,7 @@ class LogicAnalyzer:
                 agg["owner_cmp"].append(_ev("key", "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
         return {"fid": fid, "entry": e, "filled": filled, "inputs": inputs, "picked": picked, "covered": covered, "away": away, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
-                "role_failopen": failopen, "feigned": feigned, "blank": self.keys.blank, **agg}
+                "role_failopen": failopen, "feigned": feigned, "blank": self.keys.blank, "late": late, "ajar": ajar, **agg}
 
     _ROLE_META_RE = re.compile(r"@(Roles|HasRoles?|RequireRoles?|RequiresRoles?|Permissions?|RequirePermissions?|Scopes|SetMetadata)\s*\(")
     _FAILOPEN_RE = re.compile(r"(?s)if\s*\(\s*(!\s*\w+|\w+\s*\.\s*length\s*===?\s*0|!\s*\w+\s*(\|\||\?\?)\s*\w+\s*\.\s*length\s*===?\s*0|"
@@ -2462,7 +2468,14 @@ class LogicAnalyzer:
         if _scope_dep and not p["owner_cmp"]:
             ids = []
         touch = writes or reads or any(i["name"] == k["name"] for k in p.get("picked") or [] for i in ids)
-        if ids and touch and not p["principal"] and not p["owner_cmp"]:
+        covered, away = p.get("covered") or [], p.get("away") or {}
+        bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and ((k.get("key") or k["name"]) not in covered or k["name"] in away)] if covered and touch else []
+        ajar = next(iter(p.get("ajar") or ()), None) if ids and touch and (bare or not p["owner_cmp"]) else None
+        late = next((k for k in p.get("late") or [] if any(i["name"] == k["name"] for i in ids)), None) if touch and not bare and not ajar else None
+        if ajar:                                             # 견주기는 한다
+            score += 4
+            flags.append(f"주인인지 확인하는 줄이 있지만 그래도 지나갈 수 있다: {ajar['why']}")
+        elif ids and touch and not p["principal"] and not p["owner_cmp"]:
             score += 3
             flags.append(f"식별자 입력({', '.join(i['name'] for i in ids[:4])})이 데이터 접근까지 가는데 로그인 사용자 사용/비교가 보이지 않음 (IDOR 후보)")
             given = sorted(x for x in self.keys.given(fn, bag=False) if not x.startswith("_"))
@@ -2492,12 +2505,16 @@ class LogicAnalyzer:
             score += 4
             flags.append(f"{blank['what']} 이(가) 같은지 비교하는데 둘 다 비어 있으면 통과한다: {blank['model']} 은(는) 비어 있을 수 있는 칸이다 ({blank['at']})")
         picked = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids)] if not p["owner_cmp"] else []
-        covered, away = p.get("covered") or [], p.get("away") or {}
-        bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and (k["name"] not in covered or k["name"] in away)] if covered and touch else []
-        if bare:                                             # 확인한 것은 부모 폴더인데 고치는 것은 요청이 보낸 다른 폴더다
+        if late:
+            score += 4
+            flags.append(f"요청에 무엇을 적어 보내느냐에 따라 {late['name']} 이(가) 로그인한 사람의 것인지 보지 않고 고치는 갈래로 간다" if late["way"]
+                         else f"{late['name']} 이(가) 로그인한 사람의 것인지 보기 전에 먼저 고친다: 뒤에서 아니라고 답해도 이미 고친 뒤다")
+        if bare and not ajar:                                # 확인한 것은 부모 폴더인데 고치는 것은 요청이 보낸 다른 폴더다
             score += 4
             picked = bare
-            a, b = ([(_PLACES.get(away[n][i], "") if n in away else "") + n for n in names] for i, names in enumerate((covered[:3], dict.fromkeys(k["name"] for k in bare))))
+            twice = {n.partition("@")[0] for k in bare for n in (*covered, k.get("key") or k["name"]) if "@" in n}          # 주소의 id 와 본문의 id
+            a, b = ([(_PLACES.get(away[n][i], "") if n in away else _PLACES.get(n.partition("@")[2] or "path", "") if n.partition("@")[0] in twice else "") + n.partition("@")[0] for n in names]
+                    for i, names in enumerate((covered[:3], dict.fromkeys(k.get("key") or k["name"] for k in bare))))
             flags.append(f"확인하는 번호와 쓰는 번호가 다르다: {', '.join(a)} 은(는) 로그인한 사람의 것인지 보는데 {', '.join(b)} 은(는) 보지 않고 그대로 쓴다")
         if re.search(r"(?i)(^|[/_.\-])(debug|dump|internal|test|dev|backdoor|_?all_?users|actuator|phpinfo)([/_.\-]|$)",
                      e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN") and not (_error_page(e.get("path") or "") and not writes and not reads):
@@ -2665,6 +2682,9 @@ class LogicAnalyzer:
         ev += [_ev("key", f"요청이 보낸 {k['path']} 만으로 자료를 고른다: {k['how']}", k["repo"], k["file"], k["line"], k["code"]) for k in picked[:3]]
         ev += [_ev("ref", f"요청이 보낸 {loose[2]} 을 그대로 묶어 저장한다", loose[1]["repo"], loose[1]["file"], loose[1]["line"], loose[1]["code"])] if loose else []
         ev += [_ev("feigned", f"기록의 주인을 요청이 보낸 {x['name']} 와 비교한다", x["repo"], x["file"], x["line"], x["code"]) for x in (p.get("feigned") or [])[:3] if touch]
+        ev += [_ev("ajar", ajar["why"], ajar["repo"], ajar["file"], ajar["line"], ajar["code"])] if ajar else []
+        ev += [_ev("late", f"요청이 보낸 {late['path']} 만으로 고친다: {late['how']}", late["repo"], late["file"], late["line"], late["code"])] if late else []
+        ev += [_ev("late", "이 조건에 따라 확인하지 않는 갈래로 간다", late["repo"], late["file"], late["way"]["line"], late["way"]["code"])] if late and late["way"] else []
         ev += [_ev("blank", f"둘 다 비어 있으면 같다고 나온다 ({blank['model']})", blank["repo"], blank["file"], blank["line"], blank["code"])] if blank else []
         ev += [x for c in said for x in self.claims.proof(c, fn["repo"], _ev)]
         for s in p.get("siblings", []):
@@ -2675,6 +2695,8 @@ class LogicAnalyzer:
         if ids:
             qs.append(f"{', '.join(i['name'] for i in ids[:4])} 를 다른 사용자의 값으로 바꾸면 남의 데이터에 접근/변경되는가? "
                       "조회/수정 쿼리 조건에 로그인 사용자 식별자가 들어가는가?")
+        if ajar or late:
+            qs.append("주인이 아니라고 본 다음에 실행되는 줄은 어디인가? 그 확인을 지나지 않고 자료를 고치거나 읽는 길이 있는가?")
         if loose:
             qs.append(f"다른 묶음(회사·팀)의 {loose[2]} 를 적어 보내도 저장되는가? 저장한 뒤 그 자료의 이름이나 내용이 응답에 딸려 나오는가?")
         if p.get("siblings"):
@@ -2686,7 +2708,7 @@ class LogicAnalyzer:
             "repo": fn["repo"], "file": mw_loc[0] if mw_loc else fn["file"], "line": mw_loc[1] if mw_loc else fn["line"],
             "fid": fid, "fn": self.label(fid),
             "entry": self._entry_info(fid, p), "flags": flags, "evidence": ev,
-            "facts": {"baseline": baseline, **({"rule": "ref"} if loose else {}), "inputs": p["inputs"], "id_inputs": [i["name"] for i in ids],
+            "facts": {"baseline": baseline, **({"rule": "ref" if loose else "passable" if ajar or late else "scope"} if loose or ajar or late or bare else {}), "inputs": p["inputs"], "id_inputs": [i["name"] for i in ids],
                       "role_checks": len(p["role"]), "principal_uses": len(p["principal"]), "owner_compares": len(p["owner_cmp"]),
                       "data_writes": len(writes), "data_reads": len(reads), "state_actions": [a["detail"] for a in p["state_actions"]],
                       "session_reads": sorted({x["key"] for x in p["sess_r"]}), "session_writes": sorted({x["key"] for x in p["sess_w"]}),

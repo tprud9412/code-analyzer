@@ -140,6 +140,27 @@ def helpers() -> None:
         assert {k for p in lists for k in p["keys"]} == {c["key"] for c in many}      # 후보 key 는 하나도 빠지지 않는다
 
 
+def passable() -> None:
+    """확인하는 줄이 있는데 지나갈 수 있는 후보: 맞는 카드와 질문이 붙고, 다른 파일에 있는 그 줄의 코드가 함께 실린다"""
+    with tempfile.TemporaryDirectory() as d:
+        root, an, out = Path(d) / "src", Path(d) / "an", Path(d) / "pack"
+        root.mkdir()
+        an.mkdir()
+        (root / "routes.js").write_text("const memos = require('./memos');\nmodule.exports = (app) => {\n  app.delete('/memos/:id', (req, res) => memos.remove(req, res));\n};\n", encoding="utf-8")
+        (root / "memos.js").write_text("const { Memo } = require('./models');\n\nasync function remove(req, res) {\n  const memo = await Memo.findById(req.params.id);\n"
+                                       "  if (memo.userId !== req.user.id) {\n    res.sendStatus(403);\n  }\n  await memo.deleteOne();\n}\nmodule.exports = { remove };\n", encoding="utf-8")
+        c = {"key": "k1", "type": "AUTHZ", "cat": "AUTHZ", "priority": "P1", "score": 9, "file": "routes.js", "line": 3, "title": "DELETE /memos/:id — 인가 검토", "flags": ["그래도 지나갈 수 있다"],
+             "entry": {"method": "DELETE", "path": "/memos/:id"}, "evidence": [{"kind": "ajar", "detail": "답만 보낸다", "file": "memos.js", "line": 5}]}
+        for rule, card in (("passable", "authz.passable-check"), ("scope", "authz.scope-confusion"), ("", "authz.idor")):
+            (an / "candidates.json").write_text(json.dumps([{**c, "facts": {"rule": rule} if rule else {}}]), encoding="utf-8")
+            (an / "candidates_low.json").write_text("[]", encoding="utf-8")
+            RP.make(root, an, out, only="A")
+            t = io.open(out / "batch_01.md", encoding="utf-8").read()
+            assert f"**{card}**" in t, (rule, card)
+            assert "(라)" in t and "그다음에 실행되는 줄" in t and "(라)에 " in t.partition("결론 규칙")[2], t[-1500:]
+            assert "res.sendStatus(403);" in t and "await memo.deleteOne();" in t, "근거 줄이 든 다른 파일의 코드"
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as d:
         src, an, out = Path(d) / "src", Path(d) / "an", Path(d) / "pack"
@@ -180,4 +201,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     helpers()
+    passable()
     sys.exit(main())

@@ -334,7 +334,7 @@ iOS 의 기계어를 되짚을 때 함수 하나가 30초를 넘기면 그 함�
 |---|---|
 | 주입/위험 함수 | sink 역추적 결과 전부 (끊긴 체인, sanitizer 처리 포함) |
 | 템플릿 출력 | JSP `<%= %>`/EL, Thymeleaf `th:utext`, Blade `{!! !!}`, Jinja `\|safe`, Vue `v-html`, EJS `<%-`, FreeMarker 등 |
-| 인증·인가 | **모든 진입점**: 인증 근거, 외부 입력(경로/쿼리/본문/헤더), 식별자 입력, 로그인 사용자 사용, 소유자 비교(비교하는 값까지 요청이 보낸 것이면 확인으로 치지 않고, 둘 다 비어 있으면 통과하는 비교를 가려낸다), 도달하는 데이터 조회/변경, 역할 검사, 같은 기능을 하는 다른 진입점과의 보호 차이 |
+| 인증·인가 | **모든 진입점**: 인증 근거, 외부 입력(경로/쿼리/본문/헤더), 식별자 입력, 로그인 사용자 사용, 소유자 비교(비교하는 값까지 요청이 보낸 것이면 확인으로 치지 않고, 둘 다 비어 있으면 통과하는 비교를 가려낸다. 앞에 건 Express · Koa · Hono · Fastify 미들웨어가 하는 비교도 읽는다), 도달하는 데이터 조회/변경, 역할 검사, 같은 기능을 하는 다른 진입점과의 보호 차이 |
 | 필드 추가 요청 | 요청 객체 전체 바인딩(`@RequestBody`, `req.body`, `$request->all()` 등) → 복사/저장까지 가는 경로, DTO 필드, 제외 필드(`@JsonIgnore`, READ_ONLY), **프론트가 실제로 보내는 필드와의 차이** |
 | 클라이언트 상태값 | `verified`, `step`, `status` 같은 요청 값으로 분기하는 코드 |
 | 단계 우회 / 단계 흐름 | 결제·승인·환불 같은 상태 변경 전 확인이 안 보이는 진입점, 세션 값으로 이어지는 앞/뒤 단계 |
@@ -596,7 +596,7 @@ API 키는 이 DB 에 넣지 않는다 (`~/.code-analyzer/settings.env`). DB 에
 | 어노테이션/데코레이터 | `@PreAuthorize`, `@Secured`, `@RolesAllowed`, `@PermitAll`, Sa-Token `@SaCheckLogin`/`@SaCheckRole`, `@Anonymous`/`@PassToken`/`@IgnoreAuth`, NestJS `@UseGuards`, `@login_required`, FastAPI `Depends(get_current_user)`, DRF `permission_classes`, JAX-RS 이름 바인딩 필터 어노테이션 |
 | 보안 설정 경로 규칙 | Spring Security `requestMatchers(..).permitAll()` / `anyRequest().authenticated()`, `<intercept-url>`, `security="none"`, Apache Shiro `filterChainDefinitionMap.put("/api/**", "authc")`·`shiro.ini [urls]`, web.xml `<security-constraint>`, Quarkus/Micronaut/Symfony/CI4 설정, ASP.NET `FallbackPolicy`·`AuthorizeFilter`·`MapControllers().RequireAuthorization()` |
 | 필터/인터셉터 | `addInterceptor(..).addPathPatterns/excludePathPatterns` (상수 경로 포함, 경로 지정 없으면 전체), `<mvc:interceptor>`, web.xml 인증 필터, `FilterRegistrationBean.addUrlPatterns`, `@WebFilter`, JAX-RS `ContainerRequestFilter` |
-| 미들웨어 | Express 라우트 미들웨어(`router.route(..).post(validateToken, h)` 포함), `router.use(auth)`, Laravel `->middleware('auth'/'admin'/'can:..'/'verified')`, 그룹, 생성자 |
+| 미들웨어 | Express 라우트 미들웨어(`router.route(..).post(validateToken, h)` 포함), `router.use(auth)`, Fastify `preHandler` · `onRequest`, 주소 옆에 바로 적은 함수, Laravel `->middleware('auth'/'admin'/'can:..'/'verified')`, 그룹, 생성자 |
 | 생성자/초기화 훅 | `__construct`/`__init__`/`beforeAction` 에서 인증 호출(`$this->api->auth()`) 또는 로그인 확인 후 거부 |
 | 본문 첫머리 검사 | `if (!session/user) return 401/redirect('login')`, `if (cannot('view', ..)) abort(403)`, `if request.user.is_anonymous: return HttpResponseForbidden()`, `StpUtil.checkLogin()` |
 | 게이트웨이 | SCG 필터/default-filters, Kong jwt/key-auth/oauth2 플러그인, nginx `auth_request`/`auth_basic` |

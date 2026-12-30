@@ -91,6 +91,7 @@ class Spared(tuple):
     """먼저 도는 함수가 이 주소는 그냥 보낸다 → (빼 두었다, 맞은 글)"""
 
 
+_HUNG = frozenset(("onRequest", "preParsing", "preValidation", "preHandler", "beforeHandle"))          # Fastify 의 선택 사항에 바로 적은 함수의 이름 (extract._JS_HOOKS)
 ANYWHERE = "*"                                               # 주소를 읽지 않고 나온 답이 놓이는 자리: 모든 주소가 같이 쓴다
 _BUSY = (None, FALL | STOP | THROW, False, None)             # 돌려 보는 중에 다시 불렸다 (서로 부르는 함수)
 
@@ -136,8 +137,9 @@ class Passes:
             return []
         if (repo, file, name) in g.mw_refs:
             return [f for f in map(g.funcs.get, g.mw_refs[(repo, file, name)]) if f["has_body"]]
-        if name.startswith("func@"):                         # ->add(function ($request, $handler) { … })
-            return [f for f in g.funcs_in_file(repo, file) if f["kind"] == "anon" and str(f["line"]) == name[5:]][:1]
+        if name.startswith("func@"):                         # ->add(function ($request, $handler) { … }) · { preHandler: async (request, reply) => { … } }
+            fs = [f for f in g.funcs_in_file(repo, file) if str(f["line"]) == name[5:] and (f["kind"] == "anon" or f["name"] in _HUNG)]
+            return ([f for f in fs if f["id"] not in g.entries] or fs)[:1]          # 한 줄에 처리 함수까지 적었으면 그것은 앞에 선 함수가 아니다
         n, recv = segs[-1], segs[:-1]
         top = g.funcs.get(g.file_scope.get((repo, file)) or "") or {}
         if name.startswith("$") and top.get("lang") == "php" and not recv:                    # $lock = new Lock(); … ->add($lock)
@@ -217,7 +219,10 @@ class Passes:
     def dotted(name: str) -> list:
         """new kr.shop.LoginFilter(x) → [kr, shop, LoginFilter]"""
         head = re.split(r"[()\s,\[\]]", (name or "").strip().removeprefix("new ").lstrip(":("))[0].replace("::", ".").replace("->", ".").replace("\\", ".")
-        return [x for x in head.lstrip("$").split(".") if x and x not in ("this", "self")]
+        segs = [x for x in head.lstrip("$").split(".") if x]
+        while segs and segs[0] in ("this", "self"):          # guards.self 의 self 는 이름이다
+            segs = segs[1:]
+        return segs
 
     def bare(self, name: str) -> str:
         """new kr.shop.LoginFilter(x) → LoginFilter"""

@@ -1286,7 +1286,7 @@ class AuthDetector:
                 evid.append(_ev("route-middleware", f"{am[0]} 에 건너뛰는 조건이 있다 — 이 주소가 거기 드는지 알 수 없다", e["file"], e["line"], repo, e["code"]))
                 am = [m for m in am if m not in left or left[m] is False]
             if am:
-                return result("REQUIRED", self._stands(_ev("route-middleware", f"라우트 미들웨어 {', '.join(am)}", e["file"], e["line"], repo, e["code"]), repo, None, am, of))
+                return result("REQUIRED", self._stands(_ev("route-middleware", f"라우트 미들웨어 {', '.join(f'{m[5:]}줄에 적은 함수' if m.startswith('func@') else m[:60] for m in am)}", e["file"], e["line"], repo, e["code"]), repo, None, am, of))
             if pub and not am:
                 return result("PUBLIC", _ev("route-middleware", f"로그인하지 않아도 부르게 둔 라우트 {', '.join(pub)}", e["file"], e["line"], repo, e["code"]))
         if e["framework"] in ("laravel", "php-router"):

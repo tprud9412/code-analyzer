@@ -64,7 +64,7 @@ def before(use: list, route: list, always: bool = False) -> tuple:
 
 class Mounts:
     def __init__(self, g):
-        self.g, self.res, self.memo, self.near = g, g.resolver, {}, {}
+        self.g, self.res, self.memo, self.near, self._lists = g, g.resolver, {}, {}, {}
         self.decls: dict[tuple, list] = defaultdict(list)    # (레포, 파일, 이름) → 라우터를 만든 줄들
         self.lines: dict[tuple, dict] = {}                   # (레포, 파일, 줄, 이름의 끝) → 라우터를 만든 줄
         self.where: dict[tuple, list] = defaultdict(list)    # (레포, 파일, 이름, 태어난 함수) → 그 라우터를 단 자리들
@@ -280,13 +280,35 @@ class Mounts:
         return out
 
     def real(self, repo: str, file: str, line: int, mws: list) -> list:
-        """인자로 받은 미들웨어를 넘긴 쪽의 이름으로 바꾼다: mountDocks(app, lock) 안의 guard → lock. [(미들웨어, 적은 파일)]"""
+        """인자로 받은 미들웨어를 넘긴 쪽의 이름으로 바꾸고, 배열로 묶어 둔 것은 하나씩 푼다: mountDocks(app, lock) 안의 guard → lock. [(미들웨어, 적은 파일)]"""
         out = []
         for x in mws:
             at = next((f for f in self.inside(repo, file, line) if x in f["params"]), None) if x.isidentifier() else None
             got = {(t, f) for f, _n, t in self.given(at["id"], x)} if at else ()
-            out.append(got.pop() if len(got) == 1 else (x, file))
+            out += self.listed(repo, *(got.pop() if len(got) == 1 else (x, file)))
         return out
+
+    def listed(self, repo: str, x: str, file: str, depth: int = 0) -> list:
+        """export const guarded = [requireLogin, lock] → [(requireLogin, 적은 파일), (lock, 적은 파일)]. 배열이 아니면 그대로"""
+        n, k = x.removeprefix("...").strip(), (repo, x, file)
+        if k not in self._lists:
+            self._lists[k] = [(x, file)]
+            top = self.top(repo, file)
+            named = top and top.get("lang") in JS and n.replace(".", "").replace("_", "").replace("$", "").isalnum()
+            at, said, no = named and self.g.resolver.imported.expr(top, n.split(".")) or (None, "", 0)
+            if said.startswith("[") and at["repo"] == repo and depth < 4:
+                t = "\n".join((self.g._file_lines(repo, at["file"]) or [])[no - 1:no + 60])
+                i = t.find(said.split("\n")[0][:40])
+                out, seek = [], i + 1
+                for s in split(t[i + 1:close(t, i)]) if i >= 0 else ():
+                    s = "\n".join(y for y in s.split("\n") if not y.strip().startswith("//")).strip()
+                    seek = max(seek, t.find(s, seek))
+                    if s.startswith(("(", "async ", "async(", "function")):          # 그 자리에 적은 함수
+                        out.append((f"func@{no + t[:seek].count(chr(10))}", at["file"]))
+                    elif s:
+                        out += self.listed(repo, s, at["file"], depth + 1)
+                self._lists[k] = out or self._lists[k]
+        return self._lists[k]
 
     def ways(self, repo: str, file: str, var: str, line: int = 0, depth: int = 0) -> list:
         """이 라우터에 이르는 길마다 (앞 주소, [(걸린 미들웨어, 그것을 적은 파일)], [지나온 자리])"""

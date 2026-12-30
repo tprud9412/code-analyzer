@@ -39,11 +39,18 @@ class Handed:
     def __init__(self, la):
         self.la, self.g = la, la.g
         self._mine, self._gives, self._marks, self._gate, self._called, self._fills, self._cmps, self._wide, self._said, self._front = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
-        self.deep = 0
+        self.deep, self._owners = 0, None
 
     @property
     def defs(self):
         return self.la.names.passes().defs
+
+    @property
+    def owners(self):
+        if self._owners is None:
+            from .owners import Owners                       # owners → conds → abuse → keys
+            self._owners = Owners(self.la)
+        return self._owners
 
     # ------------------------------------------------------------------ 함수 하나
     def _eye(self, fn: dict) -> Keys:
@@ -230,6 +237,7 @@ class Handed:
         """이 기능 앞에서 도는 함수가 손댄 요청의 칸 → {이름: (로그인한 사람의 것인가, 어디에서, 무엇이 어떻게, (저장소, 파일, 줄, 글))}.
           req.body.userId = decoded.id            로그인한 사람의 값으로 채운다
           if (req.user.id !== req.params.id) …    로그인한 사람의 것인지 견주어 아니면 돌려보낸다
+          if (memo.ownerId !== req.user.id) …     보낸 번호로 찾은 기록의 주인을 확인한다 (owners)
           req.plotNo = decoded.plotNo             토큰을 확인한 미들웨어가 요청에 달아 둔다. 보낸 칸이 아니라서 이름 앞에 점을 붙인다: .plotNo
         앱 전체에 걸려 이 주소 앞에서도 도는지 모르거나 무엇으로 채우는지 모르면 False: 보낸 값인지 아닌지 모른다"""
         repo, out = fn["repo"], {}
@@ -241,6 +249,9 @@ class Handed:
                 if name not in out or me:
                     out[name] = (me, *x[1:])
         e = self.g.entries.get(fn["id"]) or {}
+        for name, (where, wide, f, no) in self.owners.of(fn).items():
+            if not wide or e.get("method") in ("GET", "HEAD"):                         # 모두에게 연 기록이라도 고치는 것은 주인만이어야 한다
+                out[name] = (True, where, f"앞에 선 {_said(f)} 이(가) 요청의 {name} 이(가) 로그인한 사람의 것인지 확인한다", (f["repo"], f["file"], no, self._line(f, no)))
         for t, file in [(str((a.get("kv") or {}).get("dependencies") or ""), fn["file"]) for a in fn.get("annotations") or ()] + list(e.get("mws") or ()) if fn["lang"] == "python" else ():          # dependencies=[Depends(same_user)]
             for f in (f for n in _depends(t) for f in self.defs(repo, file, n)[:1] if f.get("kind") != "born"):
                 out.update({k: x for k, x in self._touches(f).items() if k not in out or x[0]})

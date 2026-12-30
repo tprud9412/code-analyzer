@@ -160,8 +160,40 @@ def _package(name: str, text: str, j: int) -> tuple | None:
     return ("request", [(lit, "param") if lit else ("params", ".")], end + 1) if lit or not comma and head.strip() else None
 
 
+_LEADS = frozenset(("return", "await", "if", "while", "typeof", "void", "in", "of", "case", "else", "throw", "yield", "not", "and", "or", "is", "when", "unless", "elif", "delete"))          # 이 말 뒤의 괄호는 부르기가 아니다
+
+
+def uncast(text: str) -> str:
+    """타입만 바꿔 읽는 껍데기를 벗긴다: (req as any).user!.id → req.user!.id · (<any>req).user → req.user"""
+    i = 0
+    while " as " in text and (i := text.find(" as ", i)) >= 0:
+        j = i
+        while j and (text[j - 1].isalnum() or text[j - 1] in "_$.?!"):
+            j -= 1
+        k = len(text[:max(0, j - 1)].rstrip())
+        w = k
+        while w and (text[w - 1].isalnum() or text[w - 1] in "_$"):
+            w -= 1
+        if j < i and text[j - 1:j] == "(" and (w == k and text[k - 1:k] not in (")", "]", ">") or text[w:k] in _LEADS) and (end := closing(text, j - 1)) < len(text):
+            text, i = text[:j - 1] + text[j:i] + text[end + 1:], j - 1          # ((req as any).user as User).id 의 바깥 것도 본다
+        else:
+            i += 4
+    i = 0
+    while "(<" in text and (i := text.find("(<", i)) >= 0:
+        j = text.find(">", i)
+        k = j + 1
+        while j > 0 and k < len(text) and (text[k].isalnum() or text[k] in "_$.?!"):
+            k += 1
+        if j > 0 and k > j + 1 and text[k:k + 1] == ")" and text[i + 2:j].replace(".", "").replace("_", "").isalnum():
+            text = text[:i] + text[j + 1:k] + text[k + 1:]
+        else:
+            i += 2
+    return text
+
+
 def chains(text: str, deep: int = 0) -> list:
     """→ [(변수, [(속성, 읽은 방법), …], 시작 자리)]. 읽은 방법: "." · "[" · 메서드 이름. 뒤에 다른 메서드가 붙어 값이 달라지면 마지막에 (이름, "()") 가 붙는다"""
+    text = uncast(text) if not deep and (" as " in text or "(<" in text) else text
     out, i, n = [], 0, len(text)
     while i < n:
         ch = text[i]

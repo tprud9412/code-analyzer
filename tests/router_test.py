@@ -2395,6 +2395,118 @@ def check(td: Path, src: dict, want: dict, only: list) -> tuple:
     return bad, n
 
 
+# Express: 점 앞에서 줄을 바꿔 이어 적은 라우터와, 주소 옆에 바로 적은 미들웨어
+SRC["lines"] = r'''
+=== package.json
+{"dependencies": {"express": "^4.18.0", "passport": "^0.7.0"}}
+=== src/app.js
+const express = require('express');
+const app = express();
+app.use(express.json());
+app.use('/boats', require('./boats'));
+app.use('/docks', require('./docks'));
+app.listen(3000);
+=== src/lock.js
+const jwt = require('jsonwebtoken');
+exports.lock = (req, res, next) => {
+  try {
+    req.user = jwt.verify(req.headers.authorization, process.env.KEY);
+    next();
+  } catch (e) {
+    res.sendStatus(401);
+  }
+};
+exports.crew = (role) => (req, res, next) => {
+  if (!req.user || req.user.role !== role) return res.sendStatus(403);
+  next();
+};
+=== src/boats.js
+const { lock } = require('./lock');
+const boats = require('./store');
+const router = require('express').Router();
+const list = (req, res) => res.json(boats.all());
+const show = (req, res) => res.json(boats.one(req.params.id));
+const add = (req, res) => res.json(boats.add(req.body));
+const drop = (req, res) => res.json(boats.drop(req.params.id));
+const ID = '/:id';
+
+router
+  .route('/')
+  .get(list)
+  .post(lock, add);
+
+router
+  // 한 척
+  .route(`${ID}/keep`)
+  .all(function (req, res, next) {
+    if (!req.session.user) return res.sendStatus(401);
+    next();
+  })
+  .get(show)
+  .delete(drop);
+
+router.route(ID)
+  .get(show)
+  .delete(lock, drop);
+module.exports = router;
+=== src/docks.js
+const passport = require('passport');
+const { lock, crew } = require('./lock');
+const boats = require('./store');
+const router = require('express').Router();
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const move = (req, res) => res.json(boats.move(req.params.id, req.body.dock));
+
+router.put('/same/:id', (req, res, next) => lock(req, res, next), move);
+router.put('/made/:id', (req, res, next) => crew('chief')(req, res, next), move);
+router.put('/lib/:id', (req, res, next) => {
+  return passport.authenticate('jwt', { session: false })(req, res, next);
+}, move);
+router.put('/ask/:id', (req, res, next) => {
+  if (req.session && req.session.userId) {
+    return next();
+  }
+  return res.status(401).json({ error: 'login' });
+}, move);
+router.put('/short/:id', (req, res, next) => (req.user ? next() : res.sendStatus(401)), move);
+router.put('/wrapped/:id', wrap(async (req, res, next) => {
+  if (!req.user) return res.sendStatus(401);
+  next();
+}), move);
+router.put('/many/:id', [(req, res, next) => {
+  if (!req.user) return res.sendStatus(401);
+  next();
+}], move);
+router.put('/marked/:id', (req, res, next) => {
+  req.authenticated = !!req.user;
+  next();
+}, move);
+router.put('/noted/:id', wrap(async (req, res, next) => {
+  console.log('auth', req.user);
+  next();
+}), move);
+module.exports = router;
+=== src/store.js
+const db = require('better-sqlite3')('boats.db');
+exports.all = () => db.prepare('SELECT * FROM boats').all();
+exports.one = (id) => db.prepare('SELECT * FROM boats WHERE id = ?').get(id);
+exports.add = (b) => db.prepare('INSERT INTO boats (name) VALUES (?)').run(b.name);
+exports.drop = (id) => db.prepare('DELETE FROM boats WHERE id = ?').run(id);
+exports.move = (id, dock) => db.prepare('UPDATE boats SET dock = ? WHERE id = ?').run(dock, id);
+'''
+WANT["lines"] = {
+    "GET /boats": (U, "src/boats.js list"),
+    "POST /boats": (R, "src/boats.js add"),
+    "GET /boats/:id": (U, "src/boats.js show"),
+    "DELETE /boats/:id": (R, "src/boats.js drop"),
+    "ALL /boats/:id/keep": (R, "src/boats.js <callback:router.all>"),
+    "GET /boats/:id/keep": (R, "src/boats.js show"),
+    "DELETE /boats/:id/keep": (R, "src/boats.js drop"),
+    **{f"PUT /docks/{x}/:id": (R, "src/docks.js move") for x in ("same", "made", "lib", "ask", "short", "wrapped", "many")},
+    **{f"PUT /docks/{x}/:id": (U, "src/docks.js move") for x in ("marked", "noted")},
+}
+
+
 def main() -> int:
     td, only = tmpdir.make("ca_router_"), sys.argv[1:]
     bad, n = check(td, SRC, WANT, only)

@@ -103,11 +103,38 @@ _BORN = frozenset(("__construct", "initialize", "_initialize", "init", "Initiali
 _ROUTE_MARKS = {"route", "get", "post", "put", "delete", "patch", "head", "options", "api_view", "action", "websocket", "expose", "api_route"}
 
 
+_PICK = frozenset(("some", "any", "or", "either", "one", "except", "unless", "optional", "maybe", "when", "skip", "if"))
+
+
+def _slots(path: str) -> set:
+    """/teams/:teamId/members → {teamId}"""
+    out = set()
+    for seg in path.split("/"):
+        _, colon, name = seg.partition(":")
+        n = next((i for i, ch in enumerate(name) if not (ch.isalnum() or ch == "_")), len(name))
+        out |= {name[:n]} if colon and n else set()
+    return out
+
+
+def _picks(text: str) -> bool:
+    """여럿 가운데 하나만 맞으면 되거나 건너뛰는 때가 있는 것인가: some(a, b) · lock.unless({ … }) · fastify.auth([a, b])"""
+    i = text.find("(")
+    while i >= 0 and not text.lstrip().startswith(("(", "async", "function")):
+        j = i
+        while j and (text[j - 1].isalnum() or text[j - 1] in "_$"):
+            j -= 1
+        if _PICK.intersection(S.words_in(text[j:i])) or text[j:i] == "auth" and text[i + 1:i + 2] == "[" and "," in text[i:] and "and" not in S.words_in(text[i:]):
+            return True
+        i = text.find("(", i + 1)
+    return False
+
+
 class Before:
     def __init__(self, det):
         self.det, self.g, self.ps, self.sv = det, det.g, det.off.passes, det.sv
         self.got, self.defd, self.deep, self.hit, self.placed = {}, {}, {}, defaultdict(set), set()
         self.each, self.wide = None, set()                   # 어느 기능 앞에서 도는지 모두 아는 함수 · 앱 전체에 건 함수
+        self.fore, self.hung = defaultdict(set), None        # 함수 → 반드시 그 뒤에 도는 주소들 · fastify.decorate('이름', 함수) 로 틀에 달아 둔 것
         g = self.g
         # 한 함수를 여러 주소에 등록했으면 주소마다 하나: (진입점 함수, 몇 번째 다른 주소인가 — 대표 주소면 -1)
         self.http = sorted(((fid, i) for fid, e in g.entries.items() if fid in g.funcs and fid in g.auth for i in range(-1, len(e.get("alts") or ())) if self._web(self.at((fid, i)))), key=self._rank)
@@ -135,6 +162,9 @@ class Before:
 
     # ------------------------------------------------------------------ 담기
     def inside(self, fns: list) -> list:
+        return [f for f in self._inner(fns) if f["id"] not in self.g.entries]
+
+    def _inner(self, fns: list) -> list:
         """틀이 부르는 것은 돌려받은 안쪽 함수다: loadBy('name') → (req, res, next) => { … } · def deco(fn): def inner(…) · func trace(next) { return http.HandlerFunc(func(w, r) { … }) }"""
         g, out = self.g, []
         for f in fns:
@@ -144,13 +174,13 @@ class Before:
                 own = not deep or self.asks(f)
                 self.deep[f["id"]] = ([f] if own else []) + [x for x in deep if all(e["src"] == f["id"] and not own for e in g.rev.get(x["id"], ()))]
             out += self.deep[f["id"]]
-        return [f for f in out if f["id"] not in g.entries]
+        return out
 
     @staticmethod
     def asks(f: dict) -> bool:
         """요청을 받는 함수인가"""
         ps = [str(p).lstrip("$*&").split("=")[0].split(":")[0].strip().lower() for p in f.get("params") or []]
-        return f["lang"] == "ruby" or any(p in _ASKS for p in ps) or any(w in str(t) for t in (f.get("param_types") or {}).values() for w in ("Request", "Context", "Exchange"))
+        return f["lang"] == "ruby" or any(p in _ASKS for p in ps) or any(w in str(t) for t in (f.get("param_types") or {}).values() if "=>" not in str(t) for w in ("Request", "Context", "Exchange"))          # 요청을 받는 함수를 받는 것은 공장이다: ownerBy(pick: (req: Request) => string)
 
     def put(self, fns: list, eid: tuple, why: str, at: tuple, code: str = "", sure: bool = True, path: str = "", itself: bool = False) -> None:
         """at: 거기 걸어 둔 자리 (repo, file, line) · path: 그 아래에 라우트가 없는 주소에 걸었으면 그 주소 · itself: 요청 객체를 받지 않아도 이 함수를 바로 부른다"""
@@ -204,21 +234,35 @@ class Before:
             if n.startswith(w):
                 n = n[len(w):].split(",")[0].rstrip(") ").strip()
         root, top = n.split(".")[0].split("(")[0].removeprefix("new ").strip(), self.g.funcs.get(self.g.file_scope.get((repo, file)) or "") or {}
-        if "." in n.split("(")[0] and FAM.get(top.get("lang")) == "js" and root not in ("this", "require", "exports", "module") and \
-                root not in (top.get("imports") or {}) and root not in (top.get("assigns") or {}) and not self.g.classes.get((repo, root)):
+        if "." in n and FAM.get(top.get("lang")) == "js" and (got := self._hangs(repo, n.split("(")[0].rpartition(".")[2])):
+            return got
+        lone = "." in n.split("(")[0] and FAM.get(top.get("lang")) == "js" and root not in ("this", "require", "exports", "module") and \
+            root not in (top.get("imports") or {}) and root not in (top.get("assigns") or {}) and not self.g.classes.get((repo, root))
+        if lone and "(" not in n:
             return []                                        # 가져온 줄이 없는 조각 코드다: 같은 이름의 다른 함수에 잇지 않는다
         n = n.split(".bind(")[0]
-        got = self.ps.defs(repo, file, n)
+        got = self.ps.defs(repo, file, n) if not lone else []          # fastify.auth([a, b], { relation: 'and' }): 넘긴 것만 읽는다
+        if FAM.get(top.get("lang")) == "js" and "(" not in n and not any(self.asks(f) for f in got if f["id"] in self.g.funcs):
+            got = got + self._made(top, n)
         if "(" in n and not n.startswith(("new ", "func@", "function", "async", "(")) and FAM.get(top.get("lang")) in ("js", "go", "py"):
             # loadBy('name'): 부른 것은 앱을 띄울 때 한 번 돌고, 돌려받은 함수가 요청마다 돈다. asyncHandler(load): 감싼 함수도 돈다
             i = n.find("(")
             got = [f for f in got if not self.asks(f) and any(x["id"] != f["id"] for x in self.inside([f]))] + \
-                [f for a in PR.split(n[i + 1:PR.close(n, i)]) if a.strip()[:1] not in "'\"`{[0123456789" for f in (self.defs(repo, file, a.strip()) if a.strip() and a.strip() != n else []) if self.asks(f)]
+                [f for a in PR.split(n[i + 1:PR.close(n, i)]) if a.strip().removeprefix("[").strip()[:1] not in "'\"`{[]0123456789" for f in (self.defs(repo, file, a.strip()) if a.strip() and a.strip() != n else []) if self.asks(f)]
         if not got and file.endswith(".php"):                # 'load' · 'role:admin' · Trace::class → Kernel.php 에 적은 클래스
             short = n.strip("'\"").split(":")[0] if n[:1] in "'\"" or "::class" not in n else n.split("::class")[0]
             cls = self.det.lara_names(repo).get(short, short).split("\\")[-1]
             got = [f for c in self.g.classes.get((repo, cls), []) for f in self.ps._of_class(c)]
         return got
+
+    def _made(self, top: dict, n: str) -> list:
+        """const ownsMemo = asyncHandler(async (req, res, next) => { … }): 감싸는 부르기에 넘긴 함수가 요청마다 돈다"""
+        got = self.g.resolver.imported.expr(top, n.split(".")) if n.replace(".", "").replace("_", "").replace("$", "").isalnum() else None
+        if not got or "(" not in got[1] or not ("=>" in got[1] or "function" in got[1]):
+            return []
+        at, _said, line = got
+        fs = [f for f in self.g.funcs_in_file(at["repo"], at["file"]) if f["name"].startswith("<callback:") and line <= f["line"] <= line + 2 and self.asks(f)]
+        return sorted(fs, key=lambda f: (f["line"], -(f.get("end_line") or 0)))[:1]
 
     # ------------------------------------------------------------------ 어디에 거는가를 아는 것
     def run(self) -> dict:
@@ -232,7 +276,35 @@ class Before:
             b["on"] = (self.each or {}).get(k) if k not in self.wide else None
             w = set(S.words_in(f"{self.g.funcs[k].get('cls') or ''} {self.g.funcs[k]['name']}"))
             b["pre"] = b["why"] == LOGIN or bool(w & _WHO) and not w & _MAY and "확인하는" not in b["why"]
+        for f, on in self.fore.items():
+            got = self.g.fore[f] = defaultdict(set)
+            for fid, i in on:
+                got[fid].add(i)
         return self.got
+
+    def _every(self, on: set) -> dict:
+        """주소들 → {기능: 그 기능의 모든 주소인가}"""
+        n = defaultdict(int)
+        for fid, _i in on:
+            n[fid] += 1
+        return {fid: x > len(self.g.entries[fid].get("alts") or ()) for fid, x in n.items()}
+
+    # ------------------------------------------------------------------ 반드시 먼저 도는 것
+    def _runs(self, repo: str, file: str, line: int, text: str) -> list:
+        """이 글을 걸면 요청마다 반드시 도는 함수들. some(a, b) · lock.unless(…) 에 넘긴 것은 돌지 않을 수도 있다"""
+        if text[:1] in ("{", "["):                           # { onRequest: [a], preHandler: b } · [a, b]
+            hung = [(x.partition(":")[2] or x).strip() if text[0] == "{" else x.strip() for x in PR.split(text[1:].rstrip()[:-1])]
+            return [f for x in hung if x for f in self._runs(repo, file, line, x)]
+        return self._inner(self._here(repo, file, line, text if not _picks(text) else text[:text.find("(")] + "()"))
+
+    def _hangs(self, repo: str, name: str) -> list:
+        """fastify.decorate('ownsTask', async function (request, reply) { … }) 로 틀에 달아 둔 함수"""
+        if self.hung is None:
+            self.hung = defaultdict(list)
+            for c in self.g.calls:
+                if c["name"] == "decorate" and len(c["args"]) > 1 and c["args"][0]["literal"] and (at := self.g.funcs.get(c["caller"])):
+                    self.hung[(at["repo"], c["args"][0]["text"].strip("'\"`"))].append((at["file"], c["line"], c["args"][1]["text"].strip()))
+        return [f for file, line, t in self.hung.get((repo, name), ()) for f in self._here(repo, file, line, t)]
 
     def _routes(self) -> None:
         g = self.g
@@ -241,6 +313,8 @@ class Before:
             repo, at = fn["repo"], (fn["repo"], x["file"], x["line"])
             for m, f in x.get("mws") or ():
                 self.put(self.defs(repo, f, m), k, "이 주소에 건 미들웨어", at, x["code"])
+                for y in self._runs(repo, f, x["line"], m) if FAM.get(fn["lang"]) == "js" else ():
+                    self.fore[y["id"]].update((k,) if y["id"] != k[0] else ())
             if fn["lang"] != "php":
                 continue
             for c in self.det.calls_at(*at):          # Route::get(…)->middleware('load', Trace::class)
@@ -255,10 +329,7 @@ class Before:
         """여기까지는 주소나 기능에 하나씩 건 것이라 어느 기능 앞에서 도는지 모두 안다 → {기능: 그 기능의 모든 주소에 걸었는가}. 이 뒤로 앱 전체에 건 것은 보기 하나만 잇는다"""
         self.each = {}
         for k, on in self.hit.items():
-            n = self.each[k] = defaultdict(int)
-            for fid, _i in on:
-                n[fid] += 1
-            self.each[k] = {fid: x > len(self.g.entries[fid].get("alts") or ()) for fid, x in n.items()}
+            self.each[k] = self._every(on)
 
     def _chain(self, fn: dict) -> list:
         c = (self.g.resolver.own_class(fn) or [None])[0] if fn.get("cls") else None
@@ -330,6 +401,20 @@ class Before:
                     ev = w["ev"]
                     self.put(w["fns"], fid, "요청마다 먼저 도는 함수", (ev["repo"], ev["file"], ev["line"]), ev["code"], maybe is not fid)
 
+    def _looks(self, f: dict) -> bool:
+        """요청이 보낸 번호나 로그인한 사람을 보는 함수인가. cors() 처럼 상관없는 것까지 모든 주소와 견주지 않는다"""
+        t = "\n".join((self.g._file_lines(f["repo"], f["file"]) or [])[f["line"] - 1:f.get("end_line") or f["line"]])
+        return any(w in t for w in (".param", ".query", ".body", ".user", ".auth", ".session", "locals", ".state", ".get(", ".var."))
+
+    def _blind(self, x: str, repo: str, mws: list, there: dict, seat: str, k: tuple) -> bool:
+        """router.use(check) 에 건 함수는 그 뒤에 적은 주소의 번호를 보지 못한다: check 안의 req.params.teamId 가 비어 있다. use('/:teamId', check) 이거나 mergeParams 를 켠 라우터면 본다"""
+        if not there.get("use") or ":" not in self.at(k)["path"]:
+            return False
+        near = any(w in ln for ln in self.g._file_lines(repo, there["file"]) or () for w in ("mergeParams", "hono", "koa"))
+        hid, f = _slots(self.at(k)["path"]) - _slots(seat if near else there["pfx"]), self.g.funcs[x]
+        t = " ".join([*mws, *(self.g._file_lines(f["repo"], f["file"]) or [])[f["line"] - 1:f.get("end_line") or f["line"]]])
+        return "aram" in t and any(ch in t for ch in hid) and bool(hid.intersection("".join(ch if ch.isalnum() or ch == "_" else " " for ch in t).split()))
+
     def _here(self, repo: str, file: str, line: int, text: str) -> list:
         """그 자리에 적은 함수이거나 이름이 가리키는 함수"""
         one = self.det.js._inline(repo, file, line, text)[0]
@@ -344,6 +429,11 @@ class Before:
             if not fns:
                 continue
             there, maybe = {**there, "trail": g.routed.trail(repo, file, there["recv"], c["line"])}, None
+            if close := [f["id"] for m in mws for f in self._runs(repo, file, c["line"], m) if self._looks(f)]:
+                for k in self.by_repo.get(repo, ()):
+                    if FAM.get(g.funcs[k[0]]["lang"]) == "js" and (got := passed(there, self.at(k), self.at(k)["path"]))[0] is True:
+                        for x in close:
+                            self.fore[x].update((k,) if x != k[0] and not self._blind(x, repo, mws, there, got[1], k) else ())
             for fid in self.by_repo.get(repo, ()):
                 if FAM.get(g.funcs[fid[0]]["lang"]) != "js" or not self.sv.same(repo, file, g.funcs[fid[0]]["file"]):
                     continue
@@ -369,6 +459,10 @@ class Before:
             if c["name"] not in _JS_CALLS:
                 continue
             fid = self.best(repo, file, fn["lang"], (lambda x, p=c["args"][0]["text"].strip("'\"`"): ":" + p in self.at(x)["path"] or "{" + p + "}" in self.at(x)["path"]) if c["name"] == "param" else None)
+            name = c["args"][0]["text"].strip("'\"`") if c["name"] == "param" and c["args"][0]["literal"] else ""
+            for f in (f for a in c["args"][1:] for f in self._runs(repo, file, c["line"], a["text"].strip())) if name else ():          # app.param('memoId', load) 은 그 파일에 적은 /memos/:memoId 앞에서만 돈다
+                self.g.takes[f["id"]] = name
+                self.fore[f["id"]] |= {k for k in self.by_repo.get(repo, ()) if self.at(k)["file"] == file and f":{name}" in self.at(k)["path"].replace("?", "/").split("/")}
             for a in c["args"] if fid else ():
                 if not a["literal"]:
                     t = a["text"].strip()

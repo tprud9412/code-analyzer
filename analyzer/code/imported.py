@@ -45,7 +45,7 @@ class Imported:
 
     @staticmethod
     def _last(fn: dict, name: str) -> dict | None:
-        return next((a for a in reversed(fn["assigns"].get(name) or []) if not a.get("dead")), None)
+        return next((a for a in reversed(fn["assigns"].get(name) or []) if not a.get("dead") and not a.get("into")), None)          # router.put('/x', h) 의 h 는 router 에 붙은 식이 아니다
 
     # ------------------------------------------------------------ 이름 → 붙은 식
     def expr(self, top: dict | None, segs: list, depth: int = 0) -> tuple | None:

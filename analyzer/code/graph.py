@@ -49,7 +49,7 @@ from .respbody import Bodies
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "302"
+CACHE_VERSION = "306"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -720,6 +720,8 @@ class Graph:
         self._compose_at, self._modn, self._rmods = None, {}, {}
         self.mw_refs: dict[tuple, list] = {}      # (레포, 파일, 미들웨어 이름) → 그 함수들 (Go)
         self.before: dict[str, dict] = {}         # 틀이 부르는 함수 → 그 함수가 도는 주소 (before.py)
+        self.fore: dict[str, dict] = {}           # 함수 → {반드시 그 뒤에 도는 기능: 몇 번째 주소들에서 그런가 (대표 주소는 -1)} (before.py)
+        self.takes: dict[str, str] = {}           # app.param('memoId', load) 의 load → memoId
         self._mount_lost: dict[tuple, dict] = {}  # (레포, 파일) → 바깥 앱의 dependencies 가 걸리지 않는 하위 앱
         self._sls_ways: dict[str, list] = {}      # 서버리스 함수 → 배포 설정에 적힌 길들
         self._sls_fronts: dict[str, list] = {}    # 레포 → 통째로 올린 앱(serverless-http · Mangum …) 앞에 놓인 길들

@@ -34,7 +34,7 @@ from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike
 from .livewire import FRAME as LIVE, live_of
 from .proofs import proofs_of
 from .places import given, OWN
-from .reqread import asked, boxed, chains, family, fields, has, mask, named, pulled, shut, wire_header
+from .reqread import asked, boxed, chains, family, fields, has, mask, named, pulled, shut, uncast, wire_header
 from .words import fold, may
 
 # ----------------------------------------------------------------------------- 패턴
@@ -70,6 +70,7 @@ _ROLES = frozenset(("role", "roles", "permission", "permissions", "privilege", "
 _MEETS = ("==", "!=", ".includes(", ".contains(", "contains(", "in_array(", ".indexof(", ".has(", ".equals(", " in ", " range ", " of ")
 _ANYBODY = frozenset(("user", "member", "customer", "guest", "buyer", "subscriber", "client"))          # 보통 회원의 역할
 _INNER = frozenset(("EVENT", "MQ", "GRPC", "RPC", "CRON", "CLI", "TASK", "JOB"))          # 다른 서버나 우리 쪽이 부르는 기능
+_PLACES = {"path": "주소의 ", "query": "쿼리의 ", "body": "본문의 ", "form": "본문의 ", "query/form": "보낸 값의 "}
 _PLACE = frozenset(("path", "route", "url", "uri", "controller", "module", "prefix", "area", "page", "segment", "segments", "namespace", "folder", "host", "domain"))          # 누구인지가 아니라 어디인지를 묻는 말
 _DQ_VERBS = ("find", "get", "delete", "exists", "count", "read", "query", "remove", "stream")
 _DQ_OWNER = ("Owner", "User", "CreatedBy", "Creator", "Author", "Account", "Tenant", "Member", "Customer", "Principal")
@@ -246,6 +247,7 @@ def principal_at(st: str):
     """로그인한 사용자를 가리키는 자리. 'Authentication failed' 처럼 안내 글에 적힌 낱말은 아니다"""
     if "authInfo" in st and (st == "authInfo" or any(w in st for w in (".authInfo", "authInfo.", "authInfo?."))):          # MCP 도구: extra.authInfo?.clientId
         return True
+    st = uncast(st) if " as " in st or "(<" in st else st
     for m in PRINCIPAL_RE.finditer(st):
         w = m.group(0).lower()
         if not (w in ("principal", "authentication") and _written(st, m.start()) or w.startswith("getuserid(") and not _asks_me(st, m.start())):
@@ -710,7 +712,7 @@ class SourceCache:
         no, l = got[0]
         top = None if fn["name"].startswith("<") else _declared([x for _n, x in got[:60]], fn["name"])
         if top is None:                                      # 이름 없는 함수: (req, res) => {…}, function (req, res) {…}, func(c *gin.Context) {…}
-            i = l.find("=>")
+            i = _own_arrow(l, fn["name"])[1]
             at = i + 2 if i >= 0 else l.find("{", max(l.find("func"), 0)) + 1
         else:
             got = got[top[0]:]
@@ -724,6 +726,32 @@ class SourceCache:
                     return [(no, l[min(ends) + 1:].removeprefix(">"))] + got[k + 1:]
             return [(got[end[0]][0], "")] + got[end[0] + 1:]
         return [(no, l[at:].removeprefix(">") if at > 0 else "")] + got[1:]
+
+
+def _own_arrow(l: str, name: str) -> tuple:
+    """이름 없는 함수가 이 줄에서 시작하는 자리와 그 화살표. 한 줄에 여럿이면 바로 넘긴 것 가운데 마지막이다: app.put('/x', ownerBy((req) => req.query.id), async (req, res) => { … })"""
+    i, first = l.find(name[10:-1] + "(") if name.startswith("<callback:") else -1, l.find("=>")
+    if i < 0 or first < 0 or l.find("=>", first + 2) < 0:
+        return 0, first
+    d, got, at, comma, j = 0, -1, 0, 0, i + len(name) - 11
+    while j < len(l):
+        ch = l[j]
+        if ch in "'\"`":
+            j = l.find(ch, j + 1)
+            if j < 0:
+                break
+        elif ch in "([{":
+            d += 1
+        elif ch in ")]}":
+            d -= 1
+            if d <= 0:
+                break
+        elif d == 1 and ch == ",":
+            comma = j + 1
+        elif d == 1 and l.startswith("=>", j):
+            got, at = j, comma
+        j += 1
+    return (at, got) if got >= 0 else (0, first)
 
 
 # 부품으로 넣어 주는 인자(보내는 값이 아니다)와, 저장소의 자료형이 아닌 흔한 값 하나짜리 형
@@ -1446,10 +1474,11 @@ class LogicAnalyzer:
             if name == "pk" and ("get_object(" in _src[0] or "super()." in _src[0] or fn["name"] == "<기본 동작>"):
                 return True                                  # 제네릭 뷰: 주소의 pk 로 대상을 찾는 일은 get_object() 가 한다
             n = re.escape(name)
-            # Laravel findOrFail/findOrNew · Sequelize findByPk · Mongoose findByIdAnd* · Flask-SQLAlchemy get_or_404 / query.get
+            if any(name in re.findall(r"\w+", s.partition("(")[2].split(",")[0].split(")")[0]) for s in _src[0].split("findByIdAnd")[1:]):
+                return True                                  # Mongoose findByIdAndUpdate(번호, { name: 바꿀 값 }): 첫 인자만 번호다
+            # Laravel findOrFail/findOrNew · Sequelize findByPk · Flask-SQLAlchemy get_or_404 / query.get
             return bool(re.search(r"\b(pk|id|\w+_id)\s*=\s*" + n + r"\b|\b(findById|findOne|getById|getOne|find|find_by_id|get_object_or_404|"
-                                  r"findOrFail|findOrNew|findByPk|findByIdAndUpdate|findByIdAndDelete|findByIdAndRemove|"
-                                  r"get_or_404|query\.get)\("
+                                  r"findOrFail|findOrNew|findByPk|get_or_404|query\.get)\("
                                   r"[^)]*\b" + n + r"\b", _src[0]))
 
         def add(name, where, detail, line=None, typ="", whole=False, under=""):
@@ -1543,6 +1572,8 @@ class LogicAnalyzer:
                         add(pn, "graphql", f"GraphQL 인자 {pn}", whole=bool(re.match(r"(?i)^(input|data|patch|attrs|values|changes)$", pn)))
         fam = "js" if fn["lang"] in ("typescript", "tsx", "javascript") else fn["lang"]
         said = [(no, self.names.fill(fn, l)) for no, l in self.src.body(fn)]
+        if fam == "js" and said and fn["name"].startswith("<callback:"):          # 같은 줄의 앞쪽에 적은 미들웨어가 읽는 값은 처리 함수가 받는 값이 아니다
+            said[0] = (said[0][0], said[0][1][_own_arrow(said[0][1], fn["name"])[0]:])
         for no, line in said:
             for rx, where in NAMED_INPUT_RES.get(fam, []):
                 for m in rx.finditer(line):
@@ -2026,12 +2057,19 @@ class LogicAnalyzer:
                 agg["role"].append(_ev("guard", f"가드 {who} 가 요청의 {', '.join(i['name'] for i in held)} 을(를) 로그인한 사람과 함께 확인한다", f["repo"], f["file"], *at))
             elif role:
                 agg["role"].append(_ev("guard", f"가드 {who} 가 역할을 확인한다", f["repo"], f["file"], *role))
+        for nm, where, kept, f, no in self.handed.owners.stead(fn, not data):          # 앞에 선 미들웨어가 대신 한 일: req.memo = await Memo.findById(req.params.id)
+            op, said = ("read", f"(으)로 찾아 둔 기록 {kept} 을(를) 쓴다") if kept else ("write", "이(가) 가리키는 기록을 고친다")
+            data.append({"op": op, "fid": f["id"], "depth": 0, "args": [nm], "via": [],
+                         **_ev("data-" + op, f"{self.label(f['id'])} 가 요청의 {nm} {said}", f["repo"], f["file"], no, (g._file_lines(f["repo"], f["file"])[no - 1:no] or [""])[0].strip())})
+            if not any(i["name"] == nm for i in inputs) and ID_NAME_RE.search(nm) and not _no_id(nm):
+                inputs.append({"name": nm, "where": where, "type": "", "detail": "앞에 선 미들웨어가 꺼내 쓰는 값", "line": no, "id_like": True, "whole": False, "state_like": False})
         front = self.handed.front(fn)
         for i in inputs if front else ():                    # 앞에 선 미들웨어가 로그인한 사람의 값으로 채우거나 확인한 번호
             if (x := front.get(i["name"])) and x[0] and not i["whole"] and near(i["where"], x[1]):
                 i["id_like"], i["held"] = False, x[2]
                 agg["principal"].append(_ev("front", x[2], *x[3]))
         picked, scoped, reads = self.keys.of(fid, inputs, front=front)
+        away = {k["name"]: (x[1], k["where"]) for k in picked if (x := front.get(k["name"])) and x[0] and not near(k["where"], x[1])}          # 주소의 id 를 확인해 놓고 본문의 id 를 쓴다
         uses, covered, by_data = self.keys.uses, sorted(self.keys.covered() | {i["name"] for i in inputs if i.get("held")}), self.keys.by_data()
         outer = (e.get("method") or "").upper() not in _INNER and (g.exposure.get(fid) or {}).get("status") not in ("INTERNAL", "NOT_ROUTED")
         gone, feigned = self.keys.feigned() if outer else ((), ())                   # 이름은 주인 확인인데 요청이 보낸 값끼리 견준 줄. 안에서 부르는 기능이면 부른 서버가 확인해서 넘긴 번호일 수 있다
@@ -2053,7 +2091,7 @@ class LogicAnalyzer:
         for s in scoped:
             if not any((x["file"], x["line"]) == (s["file"], s["line"]) for x in agg["owner_cmp"]):
                 agg["owner_cmp"].append(_ev("key", "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
-        return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "covered": covered, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
+        return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "covered": covered, "away": away, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
                 "role_failopen": failopen, "feigned": feigned, "blank": self.keys.blank, **agg}
 
@@ -2095,10 +2133,11 @@ class LogicAnalyzer:
         if d.get("kind") != "route-middleware" or "라우트 미들웨어 " not in d.get("detail", ""):
             return None
         for m in d["detail"].partition("라우트 미들웨어 ")[2].split(", "):
+            at = f"func@{m.partition('줄에')[0]}" if m.endswith("줄에 적은 함수") else m
             if _ONLY_ADMIN.intersection(_name_words(m)):
                 return _ev("route-middleware", f"라우트 권한 미들웨어 {m}", d["repo"], d["file"], d["line"], d.get("code", ""))
-            for f in self.names.passes().defs(e["repo"], (e.get("mw_at") or {}).get(m) or e["file"], m)[:2]:
-                if self.names.passes().sees(f):
+            for f in self.names.passes().defs(e["repo"], (e.get("mw_at") or {}).get(at) or e["file"], at)[:2]:
+                if self.names.passes().sees(f) or self.handed.owners.others(f):          # 본인이거나 관리자면 지나가는 것은 관리자만 지나가는 것이 아니다
                     continue
                 for no, l in self.src.inside(f):
                     w = _name_words(l)
@@ -2455,12 +2494,13 @@ class LogicAnalyzer:
             score += 4
             flags.append(f"{blank['what']} 이(가) 같은지 비교하는데 둘 다 비어 있으면 통과한다: {blank['model']} 은(는) 비어 있을 수 있는 칸이다 ({blank['at']})")
         picked = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids)] if not p["owner_cmp"] else []
-        covered = p.get("covered") or []
-        bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and k["name"] not in covered] if covered and touch else []
+        covered, away = p.get("covered") or [], p.get("away") or {}
+        bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and (k["name"] not in covered or k["name"] in away)] if covered and touch else []
         if bare:                                             # 확인한 것은 부모 폴더인데 고치는 것은 요청이 보낸 다른 폴더다
             score += 4
             picked = bare
-            flags.append(f"확인하는 번호와 쓰는 번호가 다르다: {', '.join(covered[:3])} 은(는) 로그인한 사람의 것인지 보는데 {', '.join(dict.fromkeys(k['name'] for k in bare))} 은(는) 보지 않고 그대로 쓴다")
+            a, b = ([(_PLACES.get(away[n][i], "") if n in away else "") + n for n in names] for i, names in enumerate((covered[:3], dict.fromkeys(k["name"] for k in bare))))
+            flags.append(f"확인하는 번호와 쓰는 번호가 다르다: {', '.join(a)} 은(는) 로그인한 사람의 것인지 보는데 {', '.join(b)} 은(는) 보지 않고 그대로 쓴다")
         if re.search(r"(?i)(^|[/_.\-])(debug|dump|internal|test|dev|backdoor|_?all_?users|actuator|phpinfo)([/_.\-]|$)",
                      e.get("path", "") + " " + fn["name"]) and auth in ("PUBLIC", "UNKNOWN") and not (_error_page(e.get("path") or "") and not writes and not reads):
             score += 3
@@ -3866,13 +3906,17 @@ class LogicAnalyzer:
                 by_file[(g.funcs[fid]["repo"], e.get("file"))].append(fid)
         if not by_file:
             return []
-        groups = defaultdict(list)                   # (repo, 부모 파일) → [(마운트, 자식 파일)]
+        groups = defaultdict(list)                   # (repo, 부모 파일) → [(마운트, 자식 파일, 자식 라우터의 이름)]
+        whole = defaultdict(set)                     # (repo, 파일) → {(라우터, 그 라우터에 통째로 건 미들웨어)}: router.use(requireAuth)
         for m in g.mounts:
             if m.get("kind") != "mount" or not m.get("target"):
                 continue
-            for rr, ff, _v in g._target_files(m["repo"], m["file"], m["target"]):
-                if (rr, ff) in by_file and ff != m["file"]:
-                    groups[(m["repo"], m["file"])].append((m, ff))
+            got = [(m, ff, v) for rr, ff, v in g._target_files(m["repo"], m["file"], m["target"]) if (rr, ff) in by_file and ff != m["file"]]
+            if got:
+                groups[(m["repo"], m["file"])] += got
+            elif not m.get("prefix"):
+                whole[(m["repo"], m["file"])].update((m.get("var"), str(x)) for x in (m["target"], *(m.get("middlewares") or ())))
+        on = lambda f: next((x[1] for x in profiles[f]["entry"].get("on") or () if x[0] == profiles[f]["entry"].get("file")), None)          # 이 라우트를 적은 라우터
         out = []
         for (repo, pfile), kids in groups.items():
             done = set()
@@ -3880,13 +3924,14 @@ class LogicAnalyzer:
             # "삭제 라우트를 가진 형제 대부분은 삭제에 권한 미들웨어를 쓰는데 여기만 없음" 을 잡는다
             for verb in (None, "DELETE", "PUT", "PATCH", "POST"):
                 stat = []
-                for m, ff in kids:
-                    fids = [f for f in by_file[(repo, ff)] if verb is None or
-                            verb in (profiles[f]["entry"].get("method") or "").upper().split(",")]
+                for m, ff, v in kids:
+                    mine = [f for f in by_file[(repo, ff)] if on(f) == v] or by_file[(repo, ff)]          # 한 파일에 라우터가 여럿이면 여기 마운트한 것만
+                    fids = [f for f in mine if verb is None or verb in (profiles[f]["entry"].get("method") or "").upper().split(",")]
                     if not fids:
                         continue
+                    vs = {on(f) for f in fids}
                     mws = set(x for f in fids for x in self._entry_mw(profiles[f]["entry"]))
-                    mws |= {str(x).split("(")[0].split(".")[-1] for x in (m.get("middlewares") or [])}
+                    mws |= {str(x).split("(")[0].split(".")[-1] for x in (*(m.get("middlewares") or ()), *(x for r, x in whole.get((repo, ff), ()) if r in vs))}
                     has = any(self._perm_mw(x) for x in mws)
                     stat.append((m, ff, fids, has, sorted(x for x in mws if self._perm_mw(x))))
                 judged = [s for s in stat if not self._PUBLIC_PREFIX.search(s[0].get("prefix") or "")]

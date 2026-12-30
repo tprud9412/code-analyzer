@@ -367,7 +367,7 @@ def abuse_candidates(L, fid: str, p: dict) -> list[dict]:
     if tops:
         above.append(code_only(reversed(block[:tops[-1] + 1])))
     ctx = (str(e.get("note") or "") + " " + head + " " + " ".join(above) + " " + str(e.get("code") or "")).lower()
-    if (mws := [str(m[0]) for m in e.get("mws") or () if m]) and any(m.rpartition(".")[2].strip("()") in limiter_names(L, fn["repo"]) for m in mws):          # app.post('/login', strict, login) 의 strict 가 횟수 제한이다
+    if (mws := [str(m[0])[:60] for m in e.get("mws") or () if m]) and any(m.rpartition(".")[2].strip("()") in limiter_names(L, fn["repo"]) for m in mws):          # app.post('/login', strict, login) 의 strict 가 횟수 제한이다
         ctx += " ratelimit"
     text = ctx + "\n" + "\n".join(code_only([l for _n, l in b]) for b in bodies.values())
     names = ctx + "\n" + "\n".join(code_only([l for _n, l in b], strings=False) for b in bodies.values())

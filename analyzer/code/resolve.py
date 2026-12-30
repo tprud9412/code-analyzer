@@ -32,6 +32,7 @@ from .modules import services
 
 LOMBOK = {"Data", "Getter", "Setter", "Value", "Builder", "AllArgsConstructor", "Entity", "Getter_", "Setter_"}
 JS_EXT = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
+_BUILT = {"js": ("ts", "tsx"), "jsx": ("tsx",), "mjs": ("mts",), "cjs": ("cts",)}          # 타입스크립트(ESM)는 빌드한 뒤의 이름으로 적는다: './access.js' 는 access.ts 다
 
 
 # 타입 이름 자리에 와도 어떤 클래스인지 말해 주지 않는 것
@@ -116,6 +117,11 @@ class Resolver:
     def _exists(self, repo: str, path: str) -> bool:
         return path in self.g.repo_files.get(repo, set())
 
+    def _js_file(self, repo: str, base: str) -> str:
+        """가져오는 줄에 적은 자리의 파일: ./access → access.ts · ./access/index.ts · ./access.js 인데 그런 파일이 없으면 access.ts"""
+        files, (stem, _dot, end) = self.g.repo_files.get(repo, ()), base.rpartition(".")
+        return next((base + x for x in JS_EXT if base + x in files), "") or next((f"{stem}.{x}" for x in _BUILT.get(end, ()) if f"{stem}.{x}" in files), "")
+
     # ------------------------------------------------------------ 모듈 해석
     def resolve_module(self, fn: dict, mod: str) -> list[tuple[str, str]]:
         repo, file, lang = fn["repo"], fn["file"], fn["lang"]
@@ -147,9 +153,9 @@ class Resolver:
                 _ = pkg
                 rest = next((mod[len(a):] for a in ("@/", "~/", "$lib/", "src/") if mod.startswith(a)), "")
                 d = posixpath.dirname(file)
-                while rest and not any(self._exists(r, b + ext) for r, b in cands for ext in JS_EXT):          # 설정 파일에 적히지 않은 별칭: 위로 올라가며 src 폴더에서 찾는다
+                while rest and not any(self._js_file(r, b) for r, b in cands):          # 설정 파일에 적히지 않은 별칭: 위로 올라가며 src 폴더에서 찾는다
                     for base in (posixpath.join(d, "src", "lib" if mod.startswith("$lib/") else "", rest), posixpath.join(d, rest)):
-                        if any(self._exists(repo, base + ext) for ext in JS_EXT):
+                        if self._js_file(repo, base):
                             cands.append((repo, base))
                             break
                     if not d:
@@ -157,11 +163,8 @@ class Resolver:
                     d = posixpath.dirname(d)
             out = []
             for r, base in cands:
-                base = base.lstrip("./") if base.startswith("./") else base
-                for ext in JS_EXT:
-                    if self._exists(r, base + ext):
-                        out.append((r, base + ext))
-                        break
+                if got := self._js_file(r, base.lstrip("./") if base.startswith("./") else base):
+                    out.append((r, got))
             return out[:2]
         if lang == "python":
             if mod.startswith("."):

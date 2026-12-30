@@ -10,12 +10,17 @@
 더하기 · ?: · 앞에 붙인 빼기보다 느슨하게 묶어 (a + f)<T>(x) 로도 읽으므로 그 자리에서는 괄호로 묶는다.
 
 `open(x)` → `(open(x))` (Kotlin)
-open · internal 같은 낱말은 선언 앞에 붙는 말이기도 해서, 문장 맨 앞에 오면 선언으로 읽다가 실패하고 부르기가 사라진다."""
+open · internal 같은 낱말은 선언 앞에 붙는 말이기도 해서, 문장 맨 앞에 오면 선언으로 읽다가 실패하고 부르기가 사라진다.
+
+`a !== b!.c` → `a !== b.c` (TypeScript)
+비어 있지 않다고 적는 `!` 가 붙으면 앞의 연산자까지 한데 묶어 (a !== b)!.c 로 읽는다. !b!.c() 는 (!b)!.c() 가 된다. 조건이 조건으로 보이지 않고 부르는 쪽 이름도 "a && b!" 가 된다."""
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 
 LANGS = ("kotlin", "swift")
+_SURE = re.compile(rb"[\w$)\]]![^=]")                         # TypeScript: user!.id · items![0] · find()!
 _STOP = re.compile("[\"'/!]")
 _TOKEN = re.compile(r"\w+|\?\.|\?:|!!|::|\.\.|->|!in\b|[^\s\w]|\n")
 _BOX = re.compile("[\"'/()\\[\\]{}]")
@@ -231,7 +236,30 @@ def _ended(prev: str) -> bool:
     return prev[:1].isalnum() and prev not in _KEYS or prev[:1] in ("_", "`", "\"", ")", "]", "}") or prev == "!!"
 
 
+@lru_cache(None)
+def _marks(lang: str) -> tuple:
+    from tree_sitter import Query
+
+    from .extract import _parser
+    p = _parser(lang)
+    return p, Query(p.language, '(non_null_expression "!" @at)')
+
+
+def _surely(src: bytes, lang: str) -> bytes:
+    """TypeScript 의 비어 있지 않다는 표시를 지운다. 글자 안의 ! 와 헷갈리지 않게 나무에서 자리를 찾는다"""
+    from tree_sitter import QueryCursor
+    p, q = _marks(lang)
+    got = QueryCursor(q).captures(p.parse(src).root_node).get("at") or ()
+    out, last = [], 0
+    for n in sorted(got, key=lambda n: n.start_byte):
+        out.append(src[last:n.start_byte])
+        last = n.end_byte
+    return b"".join([*out, src[last:]])
+
+
 def fixed(src: bytes, lang: str) -> bytes:
+    if lang in ("typescript", "tsx"):
+        return _surely(src, lang) if _SURE.search(src) else src
     odd = lang == "kotlin" and (b">(" in src or b"> {" in src or _MARKED.search(src))
     if lang not in LANGS or b"!" not in src and not odd:
         return src

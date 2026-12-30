@@ -2757,12 +2757,11 @@ class FileExtractor:
             call = self.add_call(node, name, recv, arg_nodes, kind="new" if ty == "new_expression" else "call")
             # 자식 방문 (콜백 익명함수 생성) 후 라우트 판단
             self._last_anon = None
-            anon_ids, made = [], {}
+            made = {}
             for a in arg_nodes:
                 self._last_anon = None
                 self.visit_js(a)
                 if self._last_anon:
-                    anon_ids.append(self._last_anon)
                     made[a.id] = self._last_anon
             if fnode is not None:
                 self.visit_js(fnode)
@@ -2776,7 +2775,7 @@ class FileExtractor:
             if name in ("on", "once", "addListener") and recv in self._JS_ASKED and len(arg_nodes) > 1 and _strip_quotes(_t(arg_nodes[0], self.src)) == "data":
                 self._js_stream(node, arg_nodes[1], recv)
             if call is None or not arg_nodes or ty == "new_expression" or not self._js_each(node, fnode, call, arg_nodes):
-                self._js_route_call(call, arg_nodes, anon_ids, self._js_chain_top(fnode))
+                self._js_route_call(call, arg_nodes, made.get(arg_nodes[-1].id, "") if arg_nodes else "", self._js_chain_top(fnode), self._js_route_of(fnode))
             return
         self.visit_children(node, self.visit_js)
 
@@ -2963,7 +2962,7 @@ class FileExtractor:
             args, prefix = args[1:], self._js_path_text(first) or _strip_quotes(_t(first, self.src))
         elif first.type == "member_expression" and len(args) > 1 and (got := self._js_table_mounts(args)):
             for p, target in got:                            # routes.forEach((r) => app.use(r.path, r.router))
-                self._mount(kind="mount", var=recv, target=target, prefix=p, middlewares=[_t(a, self.src)[:60] for a in args[1:-1]], line=call["line"])
+                self._mount(kind="mount", var=recv, target=target, prefix=p, middlewares=self._js_mws(args[1:-1]), line=call["line"])
             return
         else:
             bare = True
@@ -2983,7 +2982,7 @@ class FileExtractor:
                 more["at"] = inner[0].start_point[0] + 1
         if not args or args[-1].type not in ("identifier", "member_expression", "call_expression") and "at" not in more or bare and not self._js_is_router(recv):
             return
-        self._mount(kind="mount", var=recv, target=_t(args[-1], self.src)[:120], prefix=prefix, middlewares=[_t(a, self.src)[:60] for a in args[:-1]], line=call["line"], **more)
+        self._mount(kind="mount", var=recv, target=_t(args[-1], self.src)[:120], prefix=prefix, middlewares=self._js_mws(args[:-1]), line=call["line"], **more)
 
     def _js_table_mounts(self, args: list) -> list:
         """const routes = [{ path: '/boats', route: boats }, …]; routes.forEach((r) => router.use(r.path, r.route)) → [(앞 주소, 라우터)]"""
@@ -3164,7 +3163,23 @@ class FileExtractor:
                             "code": call["code"], "repo": self.repo, "middlewares": []})
         return True
 
-    def _js_route_call(self, call: dict | None, arg_nodes: list[Node], anon_ids: list[str], top: str = ""):
+    def _js_route_of(self, fnode: Node | None) -> tuple | None:
+        """router.route('/x').all(lock).get(a).put(b) 의 put 이면 (router, '/x' 를 적은 마디, [lock]). all 에 적은 것도 put 보다 먼저 돈다. 점 앞에서 줄을 바꾸어도 같다"""
+        first, n = [], fnode.child_by_field_name("object") if fnode is not None and fnode.type == "member_expression" else None
+        while n is not None and n.type == "call_expression":
+            f, args = n.child_by_field_name("function"), n.child_by_field_name("arguments")
+            if f is None or f.type != "member_expression" or args is None or args.type != "arguments":
+                return None
+            name, given = _t(f.child_by_field_name("property"), self.src), [c for c in args.named_children if c.type != "comment"]
+            n = f.child_by_field_name("object")
+            if name == "route":
+                on = "".join(_t(n, self.src).split())
+                return (on, given[0], first) if len(given) == 1 and on.replace(".", "").replace("_", "").replace("$", "").isalnum() else None
+            first = given + first if name == "all" else first
+        return None
+
+    def _js_route_call(self, call: dict | None, arg_nodes: list[Node], handler_id: str, top: str = "", of: tuple | None = None):
+        """handler_id: 마지막 인자에 바로 적은 함수. 앞에 적은 함수들은 처리하는 함수가 아니라 미들웨어다"""
         if call is None:
             return
         recv = top or call["recv"]
@@ -3174,12 +3189,8 @@ class FileExtractor:
             self._js_mount(recv, call, arg_nodes)
         if call["name"] == "setGlobalPrefix" and arg_nodes and arg_nodes[0].type == "string":
             self._mount(kind="global", prefix=_strip_quotes(_t(arg_nodes[0], self.src)), line=call["line"])
-        # router.route('/x').get(h)
-        mroute = re.match(r"^([\w$.]+)\.route\(\s*['\"`]([^'\"`]+)['\"`]\s*\)", recv or "")
-        if mroute and call["name"] in self._HTTP_VERBS:
-            path = mroute.group(2)
-            recv = mroute.group(1)
-            arg_nodes = [None] + list(arg_nodes)
+        if of and call["name"] in self._HTTP_VERBS and (path := self._js_path_text(of[1])) is not None:
+            recv, arg_nodes = of[0], [None, *of[2], *arg_nodes]
         else:
             if call["name"] not in self._HTTP_VERBS or not self._js_is_router(recv):
                 return
@@ -3200,11 +3211,9 @@ class FileExtractor:
         paths = [x for x in (path if isinstance(path, list) else [path]) if x.startswith("/") or x == "*"]
         if not paths:
             return
-        handler_ref, handler_id, handler_qual, handler = "", "", "", ""
+        handler_ref, handler_qual, handler = "", "", ""
         last = arg_nodes[-1]
-        if anon_ids:
-            handler_id = anon_ids[-1]
-        elif last is not None and last.type in ("identifier", "member_expression"):
+        if not handler_id and last is not None and last.type in ("identifier", "member_expression"):
             handler = _t(last, self.src)
             parts = handler.split(".")
             handler_ref = parts[-1]
@@ -3225,12 +3234,46 @@ class FileExtractor:
                                      "require", "bind", "next"):
                     handler_ref, handler_qual = parts[-1], (parts[-2] if len(parts) >= 2 else "")
                     handler, factory = mf.group(1), True
-        middlewares = [_t(a, self.src)[:60] for a in self._js_flat([a for a in arg_nodes[1:-1] if a is not None])]
+        middlewares = self._js_mws(arg_nodes[1:-1])
         for path in paths:
             self.routes.append({"framework": "fastify" if "fastify" in recv.lower() else "express", "method": call["name"].upper(),
                             "path": path, "handler_ref": handler_ref, "handler_id": handler_id, "handler_cls": "",
                             "handler_qual": handler_qual, "handler": handler, "middlewares": middlewares, "recv": recv, "factory": factory,
                             "file": self.rel, "line": call["line"], "code": call["code"], "repo": self.repo})
+
+    _JS_HOOKS = ("onRequest", "preParsing", "preValidation", "preHandler", "beforeHandle")
+    _JS_WRAPS = ("async", "wrap", "catch", "try", "safe", "handler", "middleware")
+
+    def _js_mws(self, nodes: list) -> list:
+        """미들웨어 자리에 적은 것들. 배열과 Fastify 의 { onRequest: [a, b], preHandler: c } 는 하나씩 풀고, 그 자리에 적은 함수는 줄로 적는다: func@12"""
+        out = []
+        for n in self._js_flat([x for x in nodes if x is not None]):
+            hung = [(c, c.child_by_field_name("value") or c) for c in n.named_children if _t(c.child_by_field_name("key") or c, self.src).strip("'\"") in self._JS_HOOKS] if n.type == "object" else []
+            if hung:
+                out += self._js_mws([v for _c, v in hung])
+                continue
+            fn = n if n.type in _JS_FN else None
+            if n.type == "call_expression" and any(w in _t(n.child_by_field_name("function"), self.src).lower() for w in self._JS_WRAPS):          # asyncHandler(async (req, res, next) => { … })
+                fn = next((x for x in n.child_by_field_name("arguments").named_children if x.type in _JS_FN), None)
+            if fn is not n:                                  # 감싼 이름만: 안에 적은 함수의 글은 이름이 아니다
+                out.append((_t(n, self.src) if fn is None else _t(n.child_by_field_name("function"), self.src) + "()")[:240])          # 끝까지: fastify.auth([a, b], { relation: 'and' })
+            if fn is not None:
+                out.append(f"func@{fn.start_point[0] + 1}" if (same := self._js_same(fn)) is None else _t(same, self.src)[:240])
+        return out
+
+    def _js_same(self, fn: Node) -> Node | None:
+        """(req, res, next) => lock('a')(req, res, next) 는 lock('a') 를 그대로 건 것이다: 받은 것을 그대로 넘기기만 하는 함수면 그 함수"""
+        body, ps = fn.child_by_field_name("body"), self._js_params(fn.child_by_field_name("parameters") or fn.child_by_field_name("parameter"))[0]
+        if body is not None and body.type == "statement_block":
+            said = [c for c in body.named_children if c.type != "comment"]
+            body = said[0] if len(said) == 1 and said[0].type in ("expression_statement", "return_statement") else None
+        while body is not None and body.type in ("expression_statement", "return_statement", "await_expression", "parenthesized_expression"):
+            body = body.named_children[0] if body.named_child_count == 1 else None
+        args = body.child_by_field_name("arguments") if body is not None and body.type == "call_expression" else None
+        if args is None or args.type != "arguments" or not ps or [_t(c, self.src) for c in args.named_children if c.type != "comment"] != ps:
+            return None
+        to = body.child_by_field_name("function")
+        return to if _t(to, self.src).split(".")[0].split("(")[0] not in ps else None
 
     # =================================================================== PHP
     def _php_params(self, plist: Node | None) -> tuple[list[str], dict]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from . import sqlkeys
 from .samedata import does, table, thing
-from .reqread import _word, asked, chains, closing, family, mask
+from .reqread import _word, asked, chains, closing, family, mask, uncast
 
 DEPTH = 4
 _LAST = {"id", "ids", "no", "nos", "seq", "idx", "uuid", "guid", "num", "sn", "srl", "pk"}
@@ -116,7 +116,7 @@ def kind(name: str) -> str:
 
 _ON = {"js": ("req", "request", "ctx", "res", "context", "c"), "python": ("request", "g"), "java": ("request", "req", "exchange", "httpServletRequest", "httpRequest", "serverRequest"), "kotlin": ("request", "req", "exchange", "call"),
        "csharp": ("HttpContext", "context", "httpContext", "Context"), "go": ("c", "ctx"), "php": ("request", "req")}
-_BOX = ("state", "locals", "Items", "attributes", "raw", "HttpContext", "request", "req", "context", "res", "switchToHttp")
+_BOX = ("state", "locals", "var", "Items", "attributes", "raw", "HttpContext", "request", "req", "context", "res", "switchToHttp")
 _ASK = ("[", "get", "Get", "getAttribute", "GetString", "MustGet", "GetInt", "GetInt64", "GetUint", "Locals")
 _KEEPER = ("Context", "Holder", "Session", "Auth", "Login", "Security", "Current", "Principal")
 
@@ -329,7 +329,7 @@ class Keys:
 
     # ------------------------------------------------------------------ 식 읽기
     def _read(self, text: str) -> list:
-        text = self.la.names.fill(self.at, text) if self.at else text
+        text = uncast(self.la.names.fill(self.at, text) if self.at else text)
         got = self._chains.get(text)
         if got is None:
             got = self._chains[text] = [x for x in chains(text) if x[1] or not _label(text, x[2], x[2] + len(x[0]))]
@@ -392,6 +392,7 @@ class Keys:
     @staticmethod
     def _plain(text: str) -> bool:
         """겉껍데기만 씌운 식인가 (다른 함수가 만든 값이 아니다). findOrder(body.orderId) 는 번호가 아니라 찾아 온 것이다"""
+        text = uncast(text)
         return all(r in _WRAP and not (r in ("this", "self") and m and m[-1][1] == "()") or not m and not (r.lower().startswith(_FETCH) and text[i + len(r):i + len(r) + 1] == "(") or m and m[-1][1] != "()" for r, m, i in chains(text)) and text.count("(") <= 4
 
     # ------------------------------------------------------------------ 함수 안에서 이름 바꾸기

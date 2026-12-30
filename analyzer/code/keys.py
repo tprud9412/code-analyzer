@@ -221,7 +221,7 @@ class Keys:
                     objs.setdefault(nm, _Obj(_PART[k], self._fronted(_PART[k])))
                 elif k in _CARRY and nm not in ids and nm not in mine:
                     self.carry.add(nm)
-        self.found, self.scoped, self.seen, self.steps, self.reads, self.uses, self.pairs, self.links, self.hits = {}, [], set(), 0, {}, {}, {}, set(), set()
+        self.found, self.scoped, self.seen, self.steps, self.reads, self.uses, self.pairs, self.links, self.hits, self.blank = {}, [], set(), 0, {}, {}, {}, set(), set(), []
         from .whose import sent
         self.sent, self.fake, self.kept, self.passed, self.asks = sent(fn, inputs, self.front), {}, set(), set(), set()
         self._walk(fn, objs, ids, mine, 0)
@@ -563,8 +563,14 @@ class Keys:
 
     def _compared(self, fn: dict, ids: dict, mine: set, rec: dict) -> None:
         """번호로 찾은 것을 로그인한 사람의 값과 견주어 돌려보내는가: if (app.orgId !== ctx.session.orgId) throw …"""
-        for a, b, no, line in self.la.handed.compares(fn) if rec or ids else ():
+        from .blanks import twins                            # blanks → stores → conds → abuse → keys
+        for a, b, no, line in self.la.handed.compares(fn):
+            same = twins(a, b)
+            if not (rec or ids or same):
+                continue
             x, y, me, my = self._from(a, rec, ids), self._from(b, rec, ids), self._me(a, mine), self._me(b, mine)
+            if same and me != my and fn.get("lang") != "go" and (at := self.la.blanks.open(fn, same, int(bool(my)), no)):          # 소속이 없는 사람끼리는 같다고 나온다
+                self.blank.append({"repo": fn["repo"], "file": fn["file"], "line": no, "code": line[:200], **at})
             if me != my and (y if me else x):
                 self.scoped.append({"repo": fn["repo"], "file": fn["file"], "line": no, "code": line[:200], "ids": y if me else x})
             elif x and y and x != y:                         # if (link.projectId !== projectId) throw …

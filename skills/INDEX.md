@@ -2,7 +2,7 @@
 
 자동 생성 (`python skills/build_index.py`). 직접 고치지 말 것.
 
-유형 27개 · 인증 안내 14개 스택 · 섹션 299개
+유형 27개 · 인증 안내 14개 스택 · 섹션 300개
 
 | 유형 | 분류 | 섹션 |
 |---|---|---|
@@ -367,10 +367,11 @@ XML 파서가 문서 안의 외부 엔티티·DTD 를 읽는다. 파서마다 �
 - `identity.internal-path` — 내부용이라 확인을 안 한 주소  (gates/identity.md:19)
 - `identity.empty-secret` — 비밀값이 비어 있으면 통과한다  (gates/identity.md:25)
 - `identity.body-user` — 요청이 보낸 사용자 번호를 쓴다  (gates/identity.md:31)
-- `identity.settings-list` — 열어 둘 주소가 코드가 아니라 설정 파일에 있다  (gates/identity.md:37)
-- `identity.only-loads` — 누구인지 읽기만 하고 거절하지 않는 검사  (gates/identity.md:43)
-- `identity.method-skip` — 요청 방식에 따라 검사를 건너뛴다  (gates/identity.md:49)
-- `identity.other-door` — 같은 일을 하는 다른 문  (gates/identity.md:55)
+- `identity.both-empty` — 둘 다 비어 있으면 같다고 나온다  (gates/identity.md:37)
+- `identity.settings-list` — 열어 둘 주소가 코드가 아니라 설정 파일에 있다  (gates/identity.md:43)
+- `identity.only-loads` — 누구인지 읽기만 하고 거절하지 않는 검사  (gates/identity.md:49)
+- `identity.method-skip` — 요청 방식에 따라 검사를 건너뛴다  (gates/identity.md:55)
+- `identity.other-door` — 같은 일을 하는 다른 문  (gates/identity.md:61)
 
 ## Kubernetes Ingress · Service
 

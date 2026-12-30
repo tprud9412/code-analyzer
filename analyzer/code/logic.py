@@ -24,6 +24,7 @@ from .callnos import CallNos
 from .claims import Claims, told
 from .consts import Names
 from .graph import in_process
+from .blanks import Blanks
 from .handed import Handed
 from .passes import _LIGHT, _LIGHT_ON, STOPS
 from .refs import Refs
@@ -790,7 +791,7 @@ class LogicAnalyzer:
         self._scan_cache = {}
         self._data_cache = {}
         self._work = {}
-        self.names, self.keys, self.claims, self.refs, self.handed = Names(g), Keys(self, principal_at), Claims(self), Refs(self), Handed(self)
+        self.names, self.keys, self.claims, self.refs, self.handed, self.blanks = Names(g), Keys(self, principal_at), Claims(self), Refs(self), Handed(self), Blanks(self)
         self.literal_cmp = _LiteralCmp.search
         self.learned = self._learn_checks() if learn else {}          # 저장소를 다 읽는 일이라, 진입점 몇 개만 볼 때는 건너뛴다
 
@@ -2054,7 +2055,7 @@ class LogicAnalyzer:
                 agg["owner_cmp"].append(_ev("key", "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
         return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "covered": covered, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
-                "role_failopen": failopen, "feigned": feigned, **agg}
+                "role_failopen": failopen, "feigned": feigned, "blank": self.keys.blank, **agg}
 
     _ROLE_META_RE = re.compile(r"@(Roles|HasRoles?|RequireRoles?|RequiresRoles?|Permissions?|RequirePermissions?|Scopes|SetMetadata)\s*\(")
     _FAILOPEN_RE = re.compile(r"(?s)if\s*\(\s*(!\s*\w+|\w+\s*\.\s*length\s*===?\s*0|!\s*\w+\s*(\|\||\?\?)\s*\w+\s*\.\s*length\s*===?\s*0|"
@@ -2449,6 +2450,10 @@ class LogicAnalyzer:
         if p.get("feigned") and touch and not public_flow and not (admin_like and p["role"]):
             score += 4
             flags.append(f"주인인지 비교는 하는데 비교하는 값({', '.join(dict.fromkeys(x['name'] for x in p['feigned']))})을 요청이 보낸다: 주인의 번호를 적어 보내면 누구나 통과한다")
+        blank = next(iter(p.get("blank") or ()), None) if touch else None          # 로그인한 사람의 값과 비교하므로 로그인 전의 기능이 아니다
+        if blank:
+            score += 4
+            flags.append(f"{blank['what']} 이(가) 같은지 비교하는데 둘 다 비어 있으면 통과한다: {blank['model']} 은(는) 비어 있을 수 있는 칸이다 ({blank['at']})")
         picked = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids)] if not p["owner_cmp"] else []
         covered = p.get("covered") or []
         bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and k["name"] not in covered] if covered and touch else []
@@ -2622,6 +2627,7 @@ class LogicAnalyzer:
         ev += [_ev("key", f"요청이 보낸 {k['path']} 만으로 자료를 고른다: {k['how']}", k["repo"], k["file"], k["line"], k["code"]) for k in picked[:3]]
         ev += [_ev("ref", f"요청이 보낸 {loose[2]} 을 그대로 묶어 저장한다", loose[1]["repo"], loose[1]["file"], loose[1]["line"], loose[1]["code"])] if loose else []
         ev += [_ev("feigned", f"기록의 주인을 요청이 보낸 {x['name']} 와 비교한다", x["repo"], x["file"], x["line"], x["code"]) for x in (p.get("feigned") or [])[:3] if touch]
+        ev += [_ev("blank", f"둘 다 비어 있으면 같다고 나온다 ({blank['model']})", blank["repo"], blank["file"], blank["line"], blank["code"])] if blank else []
         ev += [x for c in said for x in self.claims.proof(c, fn["repo"], _ev)]
         for s in p.get("siblings", []):
             if s["kind"] != "same-data" or any(f.startswith("같은 자료(") for f in flags):

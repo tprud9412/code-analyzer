@@ -35,6 +35,7 @@
     "identity.internal-path",
     "identity.empty-secret",
     "identity.body-user",
+    "identity.both-empty",
     "identity.settings-list",
     "identity.only-loads",
     "identity.method-skip",
@@ -5446,6 +5447,9 @@
    "allowloadlocalinfile": {
     "code.jndi-lookup": 1
    },
+   "allownull": {
+    "identity.both-empty": 3
+   },
    "allowoverride": {
     "php.htaccess": 1,
     "proxy.httpd-section": 4
@@ -5472,7 +5476,8 @@
     "authz.scope-confusion": 1,
     "cmdi.env-and-path": 5,
     "crypto.mode-and-key": 5,
-    "guard.logged-in-only": 3
+    "guard.logged-in-only": 3,
+    "identity.both-empty": 1
    },
    "android_id": {
     "mobile.fixed-key": 4
@@ -6119,6 +6124,9 @@
    "borrowed": {
     "guard.borrowed-token": 5
    },
+   "both": {
+    "identity.both-empty": 5
+   },
    "boundary": {
     "proxy.boundary": 5
    },
@@ -6423,6 +6431,12 @@
    },
    "commonprefix": {
     "guard.folder-prefix": 3
+   },
+   "company_id": {
+    "identity.both-empty": 3
+   },
+   "companyid": {
+    "identity.both-empty": 3
    },
    "compare": {
     "crypto.timing-compare": 5,
@@ -6953,6 +6967,7 @@
     "xss.file-content": 4
    },
    "django": {
+    "identity.both-empty": 1,
     "python.django-class": 5,
     "python.login-required-middleware": 1
    },
@@ -6968,6 +6983,9 @@
     "servlet.filter-pattern": 1,
     "servlet.jsp-direct": 1,
     "servlet.raw-uri": 1
+   },
+   "doc": {
+    "identity.both-empty": 1
    },
    "docker": {
     "proxy.direct-port": 1
@@ -7133,6 +7151,7 @@
    },
    "empty": {
     "go.empty-user": 5,
+    "identity.both-empty": 5,
     "identity.empty-secret": 5
    },
    "enable_hooks": {
@@ -8318,6 +8337,7 @@
    "identity": {
     "authn.identity-source": 5,
     "identity.body-user": 5,
+    "identity.both-empty": 5,
     "identity.client-ip": 5,
     "identity.empty-secret": 5,
     "identity.header": 5,
@@ -8338,6 +8358,7 @@
     "authn.signature": 1,
     "guard.optional-secret": 1,
     "identity.body-user": 1,
+    "identity.both-empty": 1,
     "identity.empty-secret": 1,
     "node.nest-roles": 1,
     "node.no-return": 1,
@@ -8589,6 +8610,9 @@
    },
    "ip별": {
     "abuse.send-flood": 1
+   },
+   "is": {
+    "identity.both-empty": 1
    },
    "is_admin": {
     "authz.mass-assignment": 4,
@@ -9064,6 +9088,7 @@
     "servlet.login-param": 3
    },
    "long": {
+    "identity.both-empty": 1,
     "pay.overflow": 1
    },
    "lookup": {
@@ -9205,7 +9230,8 @@
    },
    "me": {
     "authn.session": 3,
-    "guard.borrowed-token": 4
+    "guard.borrowed-token": 4,
+    "identity.both-empty": 1
    },
    "meaning": {
     "assume.value-meaning": 5
@@ -9588,6 +9614,7 @@
     "authn.token-verify": 4,
     "guard.fail-open": 1,
     "guard.hollow-limit": 3,
+    "identity.both-empty": 1,
     "mesh-apigw.function-url": 1,
     "mesh-apigw.serverless-authorizer": 1,
     "php.htaccess": 1,
@@ -9611,6 +9638,7 @@
     "validation.type-confusion": 1
    },
    "not": {
+    "identity.both-empty": 1,
     "node.not-a-check": 5,
     "sqli.nosql-operator": 4
    },
@@ -9642,6 +9670,7 @@
     "guard.fail-open": 3,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 4,
+    "identity.both-empty": 4,
     "logic.prototype-pollution": 1,
     "memory.lifetime": 1,
     "memory.unchecked-return": 4,
@@ -9650,6 +9679,9 @@
     "sqli.nosql-operator": 1,
     "validation.fail-open": 4,
     "validation.type-confusion": 4
+   },
+   "nullable": {
+    "identity.both-empty": 10
    },
    "numeric": {
     "logic.numeric-rules": 5
@@ -9878,10 +9910,18 @@
    },
    "org_id": {
     "assume.scope-level": 1,
-    "authz.scope-confusion": 1
+    "authz.scope-confusion": 1,
+    "identity.both-empty": 1
+   },
+   "organization_id": {
+    "identity.both-empty": 3
+   },
+   "organizationid": {
+    "identity.both-empty": 3
    },
    "orgid": {
-    "assume.identifier-origin": 3
+    "assume.identifier-origin": 3,
+    "identity.both-empty": 4
    },
    "orgs": {
     "assume.scope-level": 1
@@ -10363,6 +10403,7 @@
    },
    "prisma": {
     "code.client-method": 3,
+    "identity.both-empty": 1,
     "sqli.nosql-operator": 4
    },
    "private": {
@@ -11446,6 +11487,9 @@
     "race.once": 1,
     "redirect.header-injection": 3
    },
+   "set_null": {
+    "identity.both-empty": 1
+   },
    "set_real_ip_from": {
     "proxy.client-ip": 3
    },
@@ -11871,6 +11915,7 @@
    "string": {
     "cmdi.shell-string": 5,
     "go.skipper": 1,
+    "identity.both-empty": 1,
     "memory.format-string": 5,
     "sqli.concat": 3,
     "sqli.nosql-operator": 1
@@ -11983,6 +12028,12 @@
    "target": {
     "kubernetes.rewrite": 4
    },
+   "team_id": {
+    "identity.both-empty": 3
+   },
+   "teamid": {
+    "identity.both-empty": 3
+   },
    "template": {
     "cmdi.template-to-shell": 5
    },
@@ -11990,7 +12041,8 @@
     "agent.data-scope": 3
    },
    "tenantid": {
-    "assume.identifier-origin": 3
+    "assume.identifier-origin": 3,
+    "identity.both-empty": 3
    },
    "teredo": {
     "ssrf.ip-encoding": 4
@@ -12028,7 +12080,8 @@
     "agent.data-scope": 3
    },
    "throw": {
-    "identity.body-user": 1
+    "identity.body-user": 1,
+    "identity.both-empty": 1
    },
    "timeout": {
     "validation.fail-open": 3
@@ -12142,6 +12195,7 @@
     "config.debug-exposure": 3,
     "dotnet.roles": 1,
     "go.skipper": 1,
+    "identity.both-empty": 13,
     "kubernetes.service-type": 1,
     "mesh-apigw.envoy": 1,
     "mesh-apigw.function-url": 4,
@@ -12221,6 +12275,9 @@
    "typeof": {
     "code.client-method": 1,
     "validation.type-confusion": 1
+   },
+   "typeorm": {
+    "identity.both-empty": 1
    },
    "typescript": {
     "mesh-apigw.azure-level": 1
@@ -12922,6 +12979,7 @@
     "guard.folder-prefix": 1,
     "guard.optional-secret": 1,
     "guard.redirect-hop": 1,
+    "identity.both-empty": 1,
     "identity.internal-path": 1,
     "kubernetes.ingress-annotation": 1,
     "kubernetes.rewrite": 1,
@@ -13344,6 +13402,9 @@
     "abuse.send-flood": 1,
     "authn.recovery": 5,
     "authz.missing-check": 1
+   },
+   "가입하거나": {
+    "identity.both-empty": 1
    },
    "가입하지": {
     "abuse.send-flood": 1
@@ -14062,6 +14123,7 @@
     "wallet.oracle": 1
    },
    "같다고": {
+    "identity.both-empty": 6,
     "identity.empty-secret": 1
    },
    "같으면": {
@@ -14203,6 +14265,7 @@
     "authn.signature": 1,
     "contract.arith": 1,
     "deser.config-objects": 1,
+    "identity.both-empty": 1,
     "mobile.deeplink": 1,
     "mobile.local-check": 1,
     "pay.self-transfer": 1,
@@ -14585,6 +14648,7 @@
    "거절한다": {
     "go.verify-only": 1,
     "identity.body-user": 1,
+    "identity.both-empty": 1,
     "identity.empty-secret": 1,
     "identity.only-loads": 1,
     "mesh-apigw.istio-no-token": 1,
@@ -17559,6 +17623,7 @@
     "guard.source-ip": 1,
     "guard.stale-access": 1,
     "identity.body-user": 1,
+    "identity.both-empty": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
     "identity.method-skip": 1,
@@ -18144,6 +18209,7 @@
     "sqli.second-order": 1
    },
    "기록과": {
+    "identity.both-empty": 1,
     "race.check-then-act": 1
    },
    "기록됨": {
@@ -18354,6 +18420,7 @@
     "proxy.location-pick": 1
    },
    "길": {
+    "identity.both-empty": 1,
     "identity.header": 1,
     "kubernetes.inside": 1,
     "kubernetes.service-type": 5,
@@ -18944,9 +19011,13 @@
    "나온다": {
     "assume.procedure": 1,
     "authz.body-ref": 1,
+    "identity.both-empty": 5,
     "mobile.weak-crypto": 1,
     "race.lost-update": 1,
     "spring-gateway.actuator": 1
+   },
+   "나와": {
+    "identity.both-empty": 1
    },
    "나중에": {
     "code.ssti": 1,
@@ -20123,6 +20194,7 @@
     "authn.token-verify": 1,
     "dotnet.roles": 1,
     "guard.fail-open": 1,
+    "identity.both-empty": 6,
     "identity.client-ip": 1,
     "node.next-action": 1,
     "pay.binding": 1,
@@ -21317,6 +21389,7 @@
     "code.ssti": 1,
     "deser.native": 1,
     "deser.polymorphic": 1,
+    "identity.both-empty": 1,
     "logic.graphql": 1
    },
    "데이터가": {
@@ -22080,6 +22153,7 @@
     "dotnet.path-compare": 1,
     "dotnet.roles": 1,
     "go.verify-only": 1,
+    "identity.both-empty": 6,
     "identity.settings-list": 5,
     "node.next-action": 1,
     "node.path-compare": 1,
@@ -22187,6 +22261,7 @@
     "guard.folder-prefix": 1,
     "guard.source-ip": 1,
     "guard.stale-access": 1,
+    "identity.both-empty": 1,
     "native.shell-quoting": 1,
     "node.no-return": 1,
     "path.traversal": 1,
@@ -22969,6 +23044,7 @@
     "go.verify-only": 1,
     "guard.folder-prefix": 1,
     "guard.redirect-hop": 1,
+    "identity.both-empty": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
     "identity.method-skip": 1,
@@ -23074,6 +23150,9 @@
    },
    "라는": {
     "agent.key-exposure": 1
+   },
+   "라라벨": {
+    "identity.both-empty": 1
    },
    "라면": {
     "agent.roles": 1
@@ -24623,6 +24702,7 @@
     "go.use-after": 1,
     "guard.inner-gap": 1,
     "guard.optional-secret": 1,
+    "identity.both-empty": 1,
     "kubernetes.inside": 1,
     "mesh-apigw.istio-policy": 1,
     "mesh-apigw.traefik": 1,
@@ -25033,7 +25113,8 @@
     "agent.cost": 1,
     "agent.key-exposure": 1,
     "agent.roles": 1,
-    "guard.stale-access": 1
+    "guard.stale-access": 1,
+    "identity.both-empty": 1
    },
    "모델의": {
     "agent.answer-sink": 6,
@@ -25072,6 +25153,7 @@
     "guard.fail-open": 1,
     "guard.inner-gap": 1,
     "guard.stale-access": 1,
+    "identity.both-empty": 1,
     "identity.only-loads": 1,
     "kubernetes.rewrite": 1,
     "logic.graphql": 1,
@@ -28083,6 +28165,7 @@
     "guard.logged-in-only": 5,
     "guard.optional-secret": 5,
     "guard.redirect-hop": 1,
+    "identity.both-empty": 1,
     "identity.client-ip": 1,
     "identity.empty-secret": 1,
     "identity.header": 1,
@@ -29255,11 +29338,15 @@
     "node.path-compare": 1,
     "spring-gateway.whitelist": 1
    },
+   "비교하기": {
+    "identity.both-empty": 1
+   },
    "비교하는": {
     "abuse.guess-limit": 1,
     "agent.transport": 1,
     "authz.idor": 1,
     "identity.body-user": 1,
+    "identity.both-empty": 1,
     "identity.empty-secret": 1,
     "identity.settings-list": 1,
     "node.path-compare": 1,
@@ -29457,6 +29544,7 @@
     "authn.token-verify": 1,
     "config.csrf": 1,
     "contract.signature": 1,
+    "identity.both-empty": 9,
     "identity.empty-secret": 6,
     "identity.only-loads": 1,
     "validation.fail-open": 1
@@ -29815,6 +29903,7 @@
    },
    "사람을": {
     "guard.logged-in-only": 1,
+    "identity.both-empty": 1,
     "identity.client-ip": 5,
     "php.wp-hook": 1
    },
@@ -29842,6 +29931,7 @@
     "contract.visible": 1,
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
+    "identity.both-empty": 1,
     "identity.header": 1,
     "mobile.leak": 1,
     "mobile.store": 1,
@@ -30288,6 +30378,9 @@
     "authz.missing-check": 1,
     "contract.slots": 3,
     "path.zip-slip": 1
+   },
+   "삭제의": {
+    "identity.both-empty": 1
    },
    "삭제하면서": {
     "authz.idor": 1
@@ -31501,7 +31594,14 @@
     "guard.borrowed-token": 1
    },
    "소속": {
-    "authz.idor": 1
+    "authz.idor": 1,
+    "identity.both-empty": 1
+   },
+   "소속을": {
+    "identity.both-empty": 1
+   },
+   "소속이": {
+    "identity.both-empty": 1
    },
    "소수": {
     "logic.numeric-rules": 1
@@ -31734,6 +31834,7 @@
     "guard.host": 1,
     "guard.inner-gap": 1,
     "guard.source-ip": 1,
+    "identity.both-empty": 4,
     "kubernetes.inside": 6,
     "kubernetes.service-type": 1,
     "logic.graphql": 1,
@@ -33635,6 +33736,7 @@
     "guard.inner-gap": 1,
     "guard.redirect-hop": 5,
     "identity.body-user": 1,
+    "identity.both-empty": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
     "identity.method-skip": 1,
@@ -34393,7 +34495,8 @@
    },
    "양쪽": {
     "crypto.timing-compare": 1,
-    "identity.body-user": 1
+    "identity.body-user": 1,
+    "identity.both-empty": 1
    },
    "양쪽을": {
     "crypto.timing-compare": 1,
@@ -34692,6 +34795,7 @@
     "guard.folder-prefix": 1,
     "guard.hollow-limit": 1,
     "guard.stale-access": 1,
+    "identity.both-empty": 1,
     "logic.info-exposure": 1,
     "logic.prototype-pollution": 1,
     "logic.trust-of-client": 3,
@@ -34751,6 +34855,7 @@
     "dotnet.minimal": 1,
     "dotnet.no-attribute": 1,
     "go.skipper": 1,
+    "identity.both-empty": 1,
     "identity.internal-path": 1,
     "identity.other-door": 1,
     "identity.settings-list": 1,
@@ -34966,6 +35071,7 @@
     "guard.hollow-limit": 1,
     "guard.host": 1,
     "guard.redirect-hop": 1,
+    "identity.both-empty": 1,
     "identity.header": 1,
     "kubernetes.ingress-annotation": 1,
     "mesh-apigw.oauth2-proxy": 1,
@@ -35109,6 +35215,7 @@
     "go.abort": 1,
     "guard.logged-in-only": 1,
     "guard.source-ip": 1,
+    "identity.both-empty": 1,
     "identity.header": 1,
     "memory.lifetime": 1,
     "mesh-apigw.envoy": 1,
@@ -35485,6 +35592,7 @@
     "agent.transport": 1,
     "deser.config-objects": 1,
     "dotnet.roles": 1,
+    "identity.both-empty": 1,
     "mobile.bio": 1,
     "node.nest-guard": 1,
     "path.symlink": 1,
@@ -35691,6 +35799,7 @@
     "contract.access": 1,
     "dotnet.path-compare": 1,
     "guard.inner-gap": 1,
+    "identity.both-empty": 1,
     "identity.only-loads": 1,
     "identity.settings-list": 5,
     "node.path-compare": 1,
@@ -37660,6 +37769,7 @@
     "guard.redirect-hop": 1,
     "guard.source-ip": 1,
     "identity.body-user": 1,
+    "identity.both-empty": 1,
     "identity.client-ip": 1,
     "identity.header": 1,
     "identity.internal-path": 1,
@@ -38101,6 +38211,7 @@
     "guard.command-list": 1,
     "guard.folder-prefix": 1,
     "guard.inner-gap": 1,
+    "identity.both-empty": 1,
     "mobile.fixed-key": 1,
     "mobile.weak-crypto": 1,
     "pay.self-transfer": 1,
@@ -39185,6 +39296,9 @@
     "contract.visible": 1,
     "native.shell-quoting": 1
    },
+   "잃는": {
+    "identity.both-empty": 1
+   },
    "잃는다": {
     "guard.command-list": 1,
     "servlet.struts": 5
@@ -39358,6 +39472,7 @@
     "go.verify-only": 1,
     "guard.fetched-binary": 1,
     "guard.logged-in-only": 1,
+    "identity.both-empty": 1,
     "memory.bounds": 1,
     "mesh-apigw.istio-policy": 1,
     "mesh-apigw.kong": 1,
@@ -39426,6 +39541,7 @@
     "guard.host": 1,
     "guard.redirect-hop": 1,
     "guard.source-ip": 1,
+    "identity.both-empty": 3,
     "kubernetes.inside": 1,
     "logic.graphql": 1,
     "logic.numeric-rules": 1,
@@ -39524,6 +39640,7 @@
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "guard.redirect-hop": 1,
+    "identity.both-empty": 1,
     "kubernetes.ingress-annotation": 1,
     "kubernetes.inside": 1,
     "kubernetes.service-type": 1,
@@ -39613,6 +39730,7 @@
     "agent.implicit-trust": 1,
     "crypto.timing-compare": 1,
     "guard.inner-gap": 1,
+    "identity.both-empty": 1,
     "spring-gateway.whitelist": 1,
     "wallet.oracle": 1
    },
@@ -39843,6 +39961,7 @@
     "guard.logged-in-only": 1,
     "guard.optional-secret": 1,
     "identity.body-user": 1,
+    "identity.both-empty": 6,
     "identity.empty-secret": 6,
     "identity.only-loads": 1,
     "identity.settings-list": 1,
@@ -39906,6 +40025,7 @@
     "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "guard.source-ip": 1,
+    "identity.both-empty": 4,
     "race.state": 1,
     "servlet.egov": 5,
     "servlet.interceptor-annotation": 1
@@ -40802,6 +40922,7 @@
     "guard.inner-gap": 1,
     "guard.source-ip": 1,
     "identity.body-user": 1,
+    "identity.both-empty": 1,
     "identity.only-loads": 1,
     "identity.other-door": 1,
     "identity.settings-list": 1,
@@ -41234,6 +41355,7 @@
     "guard.inner-gap": 1,
     "guard.optional-secret": 1,
     "guard.stale-access": 1,
+    "identity.both-empty": 1,
     "mobile.exported": 1,
     "mobile.store": 1,
     "mobile.webview": 1,
@@ -42514,7 +42636,8 @@
     "assume.scope-level": 4,
     "authz.body-ref": 1,
     "authz.idor": 1,
-    "authz.scope-confusion": 4
+    "authz.scope-confusion": 4,
+    "identity.both-empty": 1
    },
    "조직은": {
     "authz.body-ref": 1
@@ -43362,6 +43485,7 @@
     "guard.folder-prefix": 1,
     "guard.host": 1,
     "guard.redirect-hop": 1,
+    "identity.both-empty": 1,
     "identity.only-loads": 1,
     "mobile.bio": 1,
     "pay.binding": 1,
@@ -44071,6 +44195,7 @@
     "mobile.shared-file": 1
    },
    "지점": {
+    "identity.both-empty": 1,
     "sqli.escape-insufficient": 1,
     "validation.order-of-checks": 1,
     "xss.raw-output": 1,
@@ -45468,6 +45593,7 @@
    },
    "칸": {
     "contract.slots": 1,
+    "identity.both-empty": 3,
     "memory.bounds": 1,
     "mobile.store": 1,
     "race.once": 1
@@ -45493,10 +45619,14 @@
     "identity.body-user": 1
    },
    "칸이": {
+    "identity.both-empty": 1,
     "mobile.store": 1,
     "race.check-then-act": 1,
     "race.lost-update": 1,
     "xxe.partial-hardening": 1
+   },
+   "칸이라도": {
+    "identity.both-empty": 1
    },
    "칸인지": {
     "race.check-then-act": 1
@@ -45832,6 +45962,7 @@
     "authz.body-ref": 1
    },
    "코틀린": {
+    "identity.both-empty": 1,
     "pay.overflow": 1
    },
    "콘솔": {
@@ -46222,6 +46353,9 @@
    },
    "탈취로": {
     "redirect.open": 1
+   },
+   "탈퇴": {
+    "identity.both-empty": 1
    },
    "탐지": {
     "abuse.code-guess": 1,
@@ -46851,6 +46985,9 @@
    },
    "틈은": {
     "ssrf.ip-encoding": 1
+   },
+   "팀": {
+    "identity.both-empty": 1
    },
    "파드가": {
     "kubernetes.inside": 1
@@ -48511,7 +48648,8 @@
     "logic.numeric-rules": 5
    },
    "한쪽": {
-    "assume.indistinguishable": 1
+    "assume.indistinguishable": 1,
+    "identity.both-empty": 1
    },
    "한쪽에": {
     "python.fastapi-scope": 1
@@ -49958,6 +50096,7 @@
     "authz.missing-check": 1,
     "authz.state-bypass": 1,
     "guard.redirect-hop": 5,
+    "identity.both-empty": 1,
     "identity.other-door": 1,
     "memory.bounds": 5,
     "memory.unchecked-return": 6,
@@ -50115,6 +50254,7 @@
    },
    "회사": {
     "guard.borrowed-token": 1,
+    "identity.both-empty": 1,
     "wallet.deposit": 1
    },
    "회사가": {
@@ -53617,6 +53757,32 @@
    "title": "요청이 보낸 사용자 번호를 쓴다",
    "type": "gate"
   },
+  "identity.both-empty": {
+   "cats": [],
+   "cwe": [],
+   "file": "gates/identity.md",
+   "keywords": [],
+   "line": 37,
+   "rules": [],
+   "signals": [
+    "null=True",
+    "nullable=True",
+    "nullable: true",
+    "allowNull: true",
+    "->nullable()",
+    "비어 있을 수 있는 칸",
+    "organizationId",
+    "organization_id",
+    "orgId",
+    "teamId",
+    "team_id",
+    "tenantId",
+    "companyId",
+    "company_id"
+   ],
+   "title": "둘 다 비어 있으면 같다고 나온다",
+   "type": "gate"
+  },
   "identity.client-ip": {
    "cats": [],
    "cwe": [],
@@ -53702,7 +53868,7 @@
    "cwe": [],
    "file": "gates/identity.md",
    "keywords": [],
-   "line": 49,
+   "line": 55,
    "rules": [],
    "signals": [
     "\"OPTIONS\"",
@@ -53722,7 +53888,7 @@
    "cwe": [],
    "file": "gates/identity.md",
    "keywords": [],
-   "line": 43,
+   "line": 49,
    "rules": [],
    "signals": [
     "req.user =",
@@ -53745,7 +53911,7 @@
    "cwe": [],
    "file": "gates/identity.md",
    "keywords": [],
-   "line": 55,
+   "line": 61,
    "rules": [],
    "signals": [
     "v1",
@@ -53767,7 +53933,7 @@
    "cwe": [],
    "file": "gates/identity.md",
    "keywords": [],
-   "line": 37,
+   "line": 43,
    "rules": [],
    "signals": [
     "위 문이 묻는 설정",

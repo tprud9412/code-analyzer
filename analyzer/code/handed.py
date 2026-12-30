@@ -122,7 +122,7 @@ class Handed:
         """이 함수가 두 값을 견주는 자리들. 응답에 담으려고 견준 것(isMine: post.userId === user.id)은 막는 일이 아니다"""
         fid = fn["id"]
         if fid not in self._cmps:
-            self._cmps[fid] = [x for x in compares(self.la.src.inside(fn)) if ":" not in x[0].replace("::", "") or "?" in x[3]]
+            self._cmps[fid] = [x for x in compares(self.la.src.inside(fn), fn.get("lang") == "php") if ":" not in _outside(x[0]).replace("::", "") or "?" in x[3]]
         return self._cmps[fid]
 
     # ------------------------------------------------------------------ 파라미터 표시
@@ -436,11 +436,12 @@ def _plainer(t: str) -> str:
 
 
 _OPS = ("!==", "===", "!=", "==")
-_EDGE = frozenset("(,;{}?&|=<>!\n")
+_EDGE = frozenset(",;{}?&|=<>!\n")                          # 괄호는 짝이 맞지 않을 때만 끝이다: post.author.toString() 의 ( 에서 끊지 않는다
+_JOINS = (" and ", " or ")                                   # 파이썬 · 루비 · PHP 의 && 와 ||
 
 
-def compares(rows) -> list:
-    """견주는 자리마다 (왼쪽, 오른쪽, 줄, 글). 오른쪽을 다음 줄에 적은 것까지 본다"""
+def compares(rows, php: bool = False) -> list:
+    """견주는 자리마다 (왼쪽, 오른쪽, 줄, 글). 오른쪽을 다음 줄에 적은 것까지 본다. php: -> 가 칸을 가리키는가. 자바에서는 x -> x.id 의 화살표다"""
     rows, out = list(rows), []
     for i, (no, l) in enumerate(rows):
         if "==" not in l and "!=" not in l or l.lstrip().startswith(("//", "*", "#")):
@@ -448,13 +449,13 @@ def compares(rows) -> list:
         at = 0
         while (hit := min(((j, o) for o in _OPS if (j := l.find(o, at)) >= 0), key=lambda x: (x[0], -len(x[1])), default=None)):
             j, o = hit
-            left, right = _tail(l[:j]), l[j + len(o):].strip()
+            left, right = _tail(l[:j], php), l[j + len(o):].strip()
             if not right and i + 1 < len(rows):
                 right = rows[i + 1][1].strip()
             if not left and i:                               # 연산자가 줄 앞에 온 것
-                left = _tail(rows[i - 1][1])
+                left = _tail(rows[i - 1][1], php)
             if _guards(l, o, [x for _n, x in rows[i + 1:i + 6]]):
-                out.append((left, _head(right), no, l.strip()))
+                out.append((left, _head(right, php), no, l.strip()))
             at = j + len(o)
     return out
 
@@ -477,25 +478,41 @@ def _guards(line: str, op: str, after: list) -> bool:
     return stops or first.startswith("return") if op[0] == "!" else not stops
 
 
-def _tail(t: str) -> str:
+def _outside(t: str) -> str:
+    """괄호 밖의 글자만: (await find({ where: { id } })).ownerId → ().ownerId"""
+    d, out = 0, ""
+    for ch in t:
+        d -= ch in ")]}"
+        out += ch if d <= 0 else ""
+        d += ch in "([{"
+    return out
+
+
+def _tail(t: str, php: bool = False) -> str:
     """식의 끝에 있는 한 덩이: if (!x && post.author.id → post.author.id"""
     d, i = 0, len(t)
     while i > 0:
         ch = t[i - 1]
+        if php and t[i - 2:i] == "->":
+            i -= 2
+            continue
         d += (ch in ")]") - (ch in "([")
-        if d < 0 or not d and ch in _EDGE and not (ch == "?" and t[i:i + 1] == "."):
+        if d < 0 or not d and (ch in _EDGE and not (ch == "?" and (t[i:i + 1] == "." or t[i:i + 2] == "->")) or t.endswith(_JOINS, 0, i)):
             break
         i -= 1
     return t[i:].rpartition(" if ")[2].rpartition(" unless ")[2].strip().removeprefix("return ").strip()          # head :forbidden if a.id != b.id
 
 
-def _head(t: str) -> str:
+def _head(t: str, php: bool = False) -> str:
     """식의 앞에 있는 한 덩이: ctx.user.id) { → ctx.user.id"""
     d, i = 0, 0
     while i < len(t):
         ch = t[i]
+        if php and t[i:i + 2] == "->":
+            i += 2
+            continue
         d += (ch in "([") - (ch in ")]")
-        if d < 0 or not d and ch in _EDGE and not (ch == "?" and t[i + 1:i + 2] == "."):
+        if d < 0 or not d and (ch in _EDGE and not (ch == "?" and (t[i + 1:i + 2] == "." or t[i + 1:i + 3] == "->")) or t.startswith(_JOINS, i)):
             break
         i += 1
     return t[:i].strip()

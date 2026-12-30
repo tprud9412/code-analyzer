@@ -34,6 +34,12 @@
 - **뚫림**: 요청이 보낸 번호로 찾거나 바꾸고, 로그인한 사람의 번호와 비교하지 않는다. 찾아 온 기록의 주인을 요청이 보낸 번호와 비교한다(`if (entry.userId !== requestUserId) throw …`): 주인의 번호를 적어 보내면 지나간다.
 - **막힘**: 세션·토큰의 번호를 쓰거나, 요청의 번호를 세션·토큰의 번호와 비교해 다르면 거절한다. 앞의 미들웨어가 그 칸을 토큰의 번호로 덮어써도(`req.body.userId = decoded.id`) 막힌 것이다.
 
+## identity.both-empty — 둘 다 비어 있으면 같다고 나온다
+> 신호: null=True, nullable=True, nullable: true, allowNull: true, ->nullable(), 비어 있을 수 있는 칸, organizationId, organization_id, orgId, teamId, team_id, tenantId, companyId, company_id
+- **확인**: 소속(회사 · 팀 · 조직 · 지점)이 같은지 비교하는 줄에서, 그 칸이 **양쪽 모두** 비어 있을 수 있는지 데이터 모델을 열어 적는다: Django `null=True`, Prisma `String?`, TypeORM `nullable: true`, 라라벨 `->nullable()`, 코틀린 `Long?`. 소속 없이 가입하거나 소속을 잃는 길(탈퇴 · 조직 삭제의 `SET_NULL`)이 있는지도 본다.
+- **뚫림**: 둘 다 비어 있을 수 있고 먼저 확인하지 않는다. `if (me.orgId !== doc.orgId) throw …` 에서 둘 다 `null` 이면 같다고 나와, 소속이 없는 사람이 소속이 없는 기록과 사람을 모두 연다.
+- **막힘**: 비교하기 전에 비어 있으면 거절한다(`if (!me.orgId) throw …`, `me.org_id is not None and …`). 또는 한쪽 칸이라도 비어 있을 수 없다(`NOT NULL`, `String` 뒤에 `?` 가 없다).
+
 ## identity.settings-list — 열어 둘 주소가 코드가 아니라 설정 파일에 있다
 > 신호: 위 문이 묻는 설정, 저장소의 설정 파일에서 못 찾은 설정
 - **확인**: 문의 코드가 목록을 이름으로만 묻는다: `@Value("${auth.open}")`, `@ConfigurationProperties`, `getInitParameter`, `config('gate.open')`, `GetSection("Auth:Open")`, `IOptions<…>`, `process.env.OPEN_PATHS`, `settings.OPEN_PATHS`, `viper.GetStringSlice`. 그 이름이 적힌 설정 줄을 찾아, 적힌 주소를 하나씩 이 주소에 대 본다. 비교하는 방법은 코드에서 읽는다(똑같은지, 앞부분만인지, `*`·`**` 모양인지). 환경마다 파일이 따로 있으면(`application-prod.yml`, `appsettings.Production.json`, `.env.production`) 그 값이 앞의 것을 덮어쓴다.

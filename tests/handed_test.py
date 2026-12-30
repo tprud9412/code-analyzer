@@ -37,8 +37,9 @@ import { DocsController } from './docs.controller';
 import { TeamsController } from './teams.controller';
 import { BoardsController } from './boards.controller';
 import { ReportsController } from './reports.controller';
+import { InvitesController } from './invites.controller';
 
-@Module({ controllers: [DocsController, TeamsController, BoardsController, ReportsController] })
+@Module({ controllers: [DocsController, TeamsController, BoardsController, ReportsController, InvitesController] })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) { consumer.apply(AuthMiddleware).forRoutes('*'); }
 }
@@ -51,6 +52,51 @@ export class AuthMiddleware implements NestMiddleware {
     req.user = verify(req.headers.auth, process.env.JWT_SECRET!);
     req.org = { id: req.user.organizationId };
     next();
+  }
+}
+""", "src/invites.controller.ts": """import { CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, Param, Post, UseGuards } from '@nestjs/common';
+import { PrismaService } from './prisma.service';
+
+@Injectable()
+export class InviteeGuard implements CanActivate {
+  constructor(private prisma: PrismaService) {}
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    const invite = await this.prisma.invite.findUnique({ where: { id: request.params.inviteId } });
+    if (invite.email.toLowerCase() !== request.user.email.toLowerCase()) throw new ForbiddenException();
+    return true;
+  }
+}
+
+@Injectable()
+export class ShortGuard implements CanActivate {
+  constructor(private prisma: PrismaService) {}
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest();
+    if ((await this.prisma.invite.findUnique({ where: { id: request.params.inviteId } })).userId !== request.user.id) throw new ForbiddenException();
+    return true;
+  }
+}
+
+@Controller('invites')
+export class InvitesController {
+  constructor(private prisma: PrismaService) {}
+
+  @Post('ok/:inviteId/accept')
+  @UseGuards(InviteeGuard)
+  async accept(@Param('inviteId') inviteId: string) {
+    return this.prisma.invite.update({ where: { id: inviteId }, data: { accepted: true } });
+  }
+
+  @Post('ok/:inviteId/close')
+  @UseGuards(ShortGuard)
+  async close(@Param('inviteId') inviteId: string) {
+    return this.prisma.invite.update({ where: { id: inviteId }, data: { closed: true } });
+  }
+
+  @Get('bad/:inviteId')
+  read(@Param('inviteId') inviteId: string) {
+    return this.prisma.invite.findUnique({ where: { id: inviteId } });
   }
 }
 """, "src/auth/marks.ts": """import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
@@ -392,8 +438,8 @@ def main() -> int:
             bad.append(f"풀어 받은 두 번호를 가르지 못했다: {said[:200]}")
     if login.get("/trpc/bot.paid") != "REQUIRED" or login.get("/trpc/bot.timed") in ("REQUIRED", "LIKELY"):
         bad.append(f"그 자리에 적은 확인: paid {login.get('/trpc/bot.paid')} · timed {login.get('/trpc/bot.timed')}")
-    if n != 21:
-        bad.append(f"판정할 주소 21개를 기대했는데 {n}개: {sorted(c['entry']['path'] for c in rows)}")
+    if n != 24:
+        bad.append(f"판정할 주소 24개를 기대했는데 {n}개: {sorted(c['entry']['path'] for c in rows)}")
     if lost := PATHS - {c["entry"]["path"] for c in rows}:
         bad.append(f"빠진 주소: {sorted(lost)} / 있는 것 {sorted(c['entry']['path'] for c in rows if 'trpc' in c['repo'] or '_action' in c['entry']['path'])}")
     bad += units()
@@ -415,6 +461,18 @@ def units() -> list:
                        ("if (a.ownerId === id)\n  return left(ERROR)", 0), ("if (\n  a.ownerId !==\n  user.id) throw new Error()", 1)):
         if len(compares(rows(text))) != want:
             bad.append(f"견주기 {text!r}: {compares(rows(text))}")
+    # 어느 쪽이든 함수 호출이면 통째로 읽는다
+    for text, left, right in (("if (post.author.toString() !== req.user.id) {", "post.author.toString()", "req.user.id"), ("if (ok && getUser(req).id !== post.authorId) {", "getUser(req).id", "post.authorId"),
+                              ("if (String(req.user.id) !== String(post.author)) {", "String(req.user.id)", "String(post.author)"), ("if (session.getUser().getId() != post.getUserId()) {", "session.getUser().getId()", "post.getUserId()"),
+                              ("if (!seen(a) || find(x, y).owner !== me.id) {", "find(x, y).owner", "me.id"), ("if (!(post.author.id === ctx.user.id)) {", "post.author.id", "ctx.user.id"),
+                              ("if ($request->user()->mill_id !== $loom->mill_id) {", "$request->user()->mill_id", "$loom->mill_id"), ("if ($post?->user_id != $me?->id) {", "$post?->user_id", "$me?->id"),
+                              ("if (list.stream().anyMatch(x -> x.orgId != me.orgId)) {", "x.orgId", "me.orgId"), ("if (list.stream().anyMatch(x->x.getOrgId() != me.orgId)) {", "x.getOrgId()", "me.orgId"),
+                              ("    if request.user.has_perm('gym.manage') and member.gym != request.user.gym:", "member.gym", "request.user.gym:"),
+                              ("    if not note or note.owner_id != current_user.id or note.closed:", "note.owner_id", "current_user.id"),
+                              ("    if find(a and b).owner != user.id:", "find(a and b).owner", "user.id:")):
+        got = [x[:2] for x in compares(rows(text + "\n  throw new Error()"), "$" in text)]
+        if got != [(left, right)]:
+            bad.append(f"견주기의 양쪽 {text!r}: {got}")
     for recv, name, args, want in (("prisma.post", "findFirst", [], "post"), ("this.orderRepository", "findOne", [], "order"), ("db.query.mariadb", "findFirst", [], "mariadb"), ("db.update(orders).set({ a })", "where", [], "order"), ("db.select().from(schema.orderItems)", "where", [], "orderitem"),
                                    ("session", "get", [{"text": "Order"}], "order"), ("this.prisma", "get", [], ""), ("Order.objects", "get", [], "order"), ("supabase.from('team_members').select('*')", "eq", [], "teammember")):
         if thing(recv, name, args) != want:

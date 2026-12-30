@@ -2506,6 +2506,58 @@ WANT["lines"] = {
     **{f"PUT /docks/{x}/:id": (U, "src/docks.js move") for x in ("marked", "noted")},
 }
 
+# Symfony: 앞에 / 가 없는 경로, Request::METHOD_GET, 클래스에 적은 앞부분, 말마다 다른 경로, 자리표시에 붙은 조건, 문서 주석
+SRC["symfony"] = r'''
+=== composer.json
+{"require": {"symfony/framework-bundle": "^6.4"}}
+=== src/Controller/BoatController.php
+<?php
+namespace App\Controller;
+
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Attribute\Route;
+
+#[Route('/api', name: 'boat_')]
+class BoatController extends AbstractController
+{
+    #[Route(path: 'boats/list', name: 'list')]
+    public function list(): JsonResponse { return $this->json([]); }
+
+    #[Route(path: '/boats/{id}', name: 'show', requirements: ['id' => '\d+'], methods: [Request::METHOD_GET, Request::METHOD_HEAD])]
+    public function show(int $id): JsonResponse { return $this->json(['id' => $id]); }
+
+    #[Route('/boats/{id<\d+>}/{page?1}', methods: 'DELETE')]
+    public function drop(int $id): JsonResponse { return $this->json([]); }
+
+    #[Route(path: ['en' => '/about', 'ko' => '/intro'], name: 'about', methods: ['GET'])]
+    public function about(): JsonResponse { return $this->json([]); }
+}
+=== src/Controller/DockController.php
+<?php
+namespace App\Controller;
+
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\Routing\Annotation\Route;
+
+class DockController extends AbstractController
+{
+    /**
+     * @Route("/docks/{id}", methods={"PUT", "PATCH"})
+     */
+    public function save(int $id): JsonResponse { return $this->json([]); }
+}
+'''
+WANT["symfony"] = {
+    "ANY /api/boats/list": (U, "src/Controller/BoatController.php BoatController.list"),
+    "GET,HEAD /api/boats/{id}": (U, "src/Controller/BoatController.php BoatController.show"),
+    "DELETE /api/boats/{id}/{page}": (U, "src/Controller/BoatController.php BoatController.drop"),
+    "GET /api/about": (U, "src/Controller/BoatController.php BoatController.about"),
+    "PUT,PATCH /docks/{id}": (U, "src/Controller/DockController.php DockController.save"),
+}
+
 
 def main() -> int:
     td, only = tmpdir.make("ca_router_"), sys.argv[1:]

@@ -490,6 +490,23 @@ def _seg_match(a: str, b: str) -> bool:
     return a == b or _is_var_seg(a) or _is_var_seg(b)
 
 
+def _symfony(a: dict) -> tuple:
+    """#[Route(path: 'admin/api/stopwords', methods: [Request::METHOD_GET])] · @Route("/x", methods={"GET"}) → (경로, 메서드들). 경로 앞의 / 는 적지 않아도 된다"""
+    said, path = {k: " ".join(v) if isinstance(v, list) else str(v) for k, v in (a.get("kv") or {}).items()}, None
+    for x in map(str, a.get("args") or ()):
+        k, colon, v = x.partition(":")
+        if colon and k.strip().isidentifier() and v[:1] != ":":
+            said[k.strip()] = v
+        elif path is None:
+            path = x
+    path = (said.get("path") or path or "").strip()
+    if path[:1] in "[{(" and path:                           # 말마다 다른 경로: ['en' => '/about', 'ko' => '/소개']
+        path = path.partition("=>")[2].partition(",")[0].strip(" ])}")
+    path = "" if "::" in path or "$" in path else re.sub(r"\{!?(\w+)(?:[<?:][^{}]*)?\}", r"{\1}", path.strip("'\""))          # {id<\d+>} · {page?1} · {slug:post}
+    verbs = [w.upper() for w in re.findall(r"[A-Za-z]+", said.get("methods", ""))]
+    return path and "/" + path.lstrip("/"), ",".join(dict.fromkeys(w for w in verbs if w in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")))
+
+
 def join_path(*parts: str) -> str:
     segs = []
     for p in parts:
@@ -2227,19 +2244,9 @@ class Graph:
                 if ra:
                     c = classes_by_fid.get(fid)
                     cr = next((a for a in (c["annotations"] if c else []) if a["name"] == "Route"), None)
-
-                    def _p(a):
-                        for x in a.get("args") or []:
-                            x = str(x)
-                            mm = re.match(r"^(?:path\s*:\s*)?['\"]?(/[^'\"]*)['\"]?$", x.strip())
-                            if mm:
-                                return mm.group(1)
-                        return ""
-                    # methods: ['GET'] / methods={"GET","POST"} → "GET,POST" ("METHODS" 단어까지 대문자로 붙던 버그 수정)
-                    meth = next((re.sub(r"[^A-Z,]", "", re.sub(r"(?i)methods\s*[:=]", "", str(x)).upper())
-                                 for x in ra.get("args") or [] if "methods" in str(x)), "ANY")
-                    self._add_entry(fid, meth or "ANY", join_path(_p(cr) if cr else "", _p(ra)), "symfony", f, ra["line"],
-                                    "#[Route]", "high")
+                    path, verbs = _symfony(ra)
+                    base, over = _symfony(cr) if cr else ("", "")
+                    self._add_entry(fid, verbs or over or "ANY", join_path(base, path), "symfony", f, ra["line"], "#[Route]", "high")
         # fastify.route({ method, url, handler })
         for c in self.calls:
             if c["name"] != "route" or not c["args"]:

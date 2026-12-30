@@ -2712,6 +2712,9 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
                 drop, r = r["_drop"], None
             elif r is None:
                 drop = {"reason": "탈락 (이전 버전 저장분 — 사유 미기록)"}
+            elif r.pop("_own", False):                       # 처음 돌릴 때 결과의 sink 가 곧 그래프의 sink 였다. 다시 이어 두어야 추적하며 덧붙이는 설명이 양쪽에 남는다
+                s.update({k: v for k, v in r["sink"].items() if isinstance(v, (str, int, float))})
+                r["sink"] = s
         else:
             if ck is not None:
                 ck.start(keys[i])
@@ -2748,7 +2751,7 @@ def trace_all(g: Graph, ckpt_dir=None) -> list[dict]:
                 drop = {"reason": "SQL 에 끼워진 값이 설정 식별자(테이블·스키마 이름)뿐이고 호출자가 없음", "verdict": r.get("verdict")}
                 r = None
             if ck is not None and not failed:                # 실패한 자리는 다음에 다시 따라간다
-                ck.add(keys[i], r if r is not None else {"_drop": drop})
+                ck.add(keys[i], {**r, "_own": r["sink"] is s} if r is not None else {"_drop": drop})
         if r:
             out.append(r)
         elif drop is not None:

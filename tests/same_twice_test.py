@@ -4,6 +4,7 @@
    목록을 앞에서 몇 개만 남기는 곳에서는 내용까지 달라진다. 순서를 정하는 씨앗을 달리해 돌린 결과를 서로 비교한다.
    함께 일하는 일꾼의 수, 폴더를 읽는 차례(윈도우는 이름순이지만 맥과 리눅스는 아니다)도 돌릴 때마다 달리한다.
 2. 같은 결과 폴더에 다시 돌리면 중간 저장을 쓴다. 메모리에만 두고 저장하지 않은 것은 이때 사라진다. 절반쯤 하다가 멈춘 것처럼 만든 뒤에도 이어서 돌려 본다.
+3. 추적과 판정은 그래프를 고치지 않아야 한다. 고친 것은 저장해 둔 그래프에 없으므로 이어서 돌리면 결과가 달라진다. 끝난 뒤의 그래프를 저장해 둔 것과 칸마다 견준다.
 
 표본은 이 시험을 위해 지어낸 것이다.
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import re
 import sqlite3
 import subprocess
@@ -91,6 +93,8 @@ app.post("/pay", login, async (req, res) => {
   if (user.balance >= req.body.amount) { user.balance -= req.body.amount; await user.save(); }
   res.redirect(req.query.next);
 });
+const prefs = {};
+app.post("/prefs", login, (req, res) => { prefs[req.body.group][req.body.key] = req.body.value; res.json(prefs); });
 app.get("/ping", (req, res) => cp.exec("ping " + req.query.host, (e, out) => res.send("<b>" + req.query.host + "</b>" + out)));
 app.listen(3000);
 """,
@@ -99,13 +103,32 @@ app.listen(3000);
 @RestController
 public class OrderController {
     @Autowired JdbcTemplate jdbc;
+    @Autowired RestTemplate rest;
     @PostMapping("/coupon/use")
     public String use(@RequestBody Map<String, String> body, HttpServletRequest req) {
 """ + "".join(f'        String {n} = body.get("{n}");\n' for n in FIELDS) + """        jdbc.update("update coupon set used = 1 where code = '" + memo + "' and owner = '" + email + "'");
         return jdbc.queryForObject("select name from t where id = " + req.getParameter("id"), String.class);
     }
+    @GetMapping("/stock")
+    public String stock(@RequestParam String code) { return rest.getForObject("https://stock.example.com/items/" + code, String.class); }
     @GetMapping("/file")
     public byte[] file(@RequestParam String name) throws Exception { return Files.readAllBytes(Paths.get("/data/" + name)); }
+}
+""",
+    "java/src/main/java/a/SheetReader.java": """package a;
+public class SheetReader {
+    public Document read(InputStream in) throws Exception {
+        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+        return f.newDocumentBuilder().parse(in);
+    }
+}
+""",
+    "java/src/main/java/a/Menu.java": """package a;
+public class Menu {
+    void load() throws Exception {
+        InputStream in = Menu.class.getResourceAsStream("/menu.xml");
+        new SheetReader().read(in);
+    }
 }
 """,
     "php/composer.json": '{"name": "a/b"}\n',
@@ -163,6 +186,28 @@ export const {verb} = withAuth({{
 SRC["spec/requirements.txt"] = "connexion\n"
 SRC["spec/api.py"] = "import db\n" + "".join(f"\n\ndef get_{n}(item_id):\n    return db.one('select * from {n} where id = %s' % item_id)\n" for n in ("cats", "dogs", "birds", "fish"))
 SRC.update({f"spec/{n}.yaml": f"openapi: 3.0.0\npaths:\n  /{n}/{{item_id}}:\n    get:\n      operationId: api.get_{n}\n" for n in ("cats", "dogs", "birds", "fish")})
+
+# 서버가 채워 주는 인자: 판정하면서 알아낸 것을 그래프에 적으면 이어서 돌릴 때 사라진다
+SRC["nest/package.json"] = '{"name": "memo", "dependencies": {"@nestjs/common": "11", "@nestjs/graphql": "13", "@prisma/client": "6"}}\n'
+SRC["nest/src/me.decorator.ts"] = """import { createParamDecorator, ExecutionContext } from "@nestjs/common";
+import { GqlExecutionContext } from "@nestjs/graphql";
+export const Me = createParamDecorator((data: unknown, context: ExecutionContext) => GqlExecutionContext.create(context).getContext().req.user);
+"""
+SRC["nest/src/memo.resolver.ts"] = """import { Resolver, Query, Mutation, Args } from "@nestjs/graphql";
+import { UseGuards } from "@nestjs/common";
+import { GqlAuthGuard } from "./gql-auth.guard";
+import { Me } from "./me.decorator";
+@Resolver()
+export class MemoResolver {
+  constructor(private readonly prisma: PrismaService) {}
+  @Query(() => Memo)
+  @UseGuards(GqlAuthGuard)
+  async memo(@Me() user: User, @Args("id") id: string) { return this.prisma.memo.findUnique({ where: { id } }); }
+  @Mutation(() => Boolean)
+  @UseGuards(GqlAuthGuard)
+  async dropMemo(@Me() user: User, @Args("id") id: string) { await this.prisma.memo.delete({ where: { id } }); return true; }
+}
+"""
 
 # 씨앗 → 일꾼 수. 마지막 것은 폴더를 읽는 차례도 흩트린다
 SEEDS = {1: 1, 2: 3, 3: 1}
@@ -253,6 +298,40 @@ def stop_halfway(out) -> None:
         con.close()
 
 
+def changed(a, b, at: str, out: set, deep: int = 0) -> None:
+    """두 자료의 다른 칸 → 칸의 이름들"""
+    if type(a) is not type(b):
+        out.add(at)
+    elif isinstance(a, dict):
+        for k in a.keys() | b.keys():
+            under = f"{at}.{k}" if deep and isinstance(k, str) and k.isidentifier() else at
+            out.add(under) if k not in a or k not in b else changed(a[k], b[k], under, out, deep + 1)
+    elif isinstance(a, (list, tuple)) and len(a) == len(b):
+        for x, y in zip(a, b):
+            changed(x, y, at, out, deep + 1)
+    elif a != b and (isinstance(a, (list, tuple, set, frozenset, str, int, float, bool))):
+        out.add(at)
+
+
+def touched(src: str, out: str) -> int:
+    """한 번 분석하고, 저장해 둔 그래프에 없는 고친 자리를 적는다"""
+    sys.path.insert(0, str(ROOT))
+    from analyzer.code import gsnap, run
+    keep, got = gsnap.save_state, set()
+
+    def look(to, g):
+        with open(to / gsnap.SNAP, "rb") as fh:
+            was = vars(pickle.load(fh))
+        for k, v in vars(g).items():
+            if k in was and k[0] != "_" and k != "dropped":   # _ 로 시작하는 것은 다시 만들 수 있는 색인, dropped 는 추적이 처음부터 다시 적는 목록
+                changed(v, was[k], k, got)
+        return keep(to, g)
+    gsnap.save_state = look
+    run.analyze(tmpdir.Path(src), tmpdir.Path(out), 1)
+    print("고친 자리:", *sorted(got - {"sinks.detail", "sinks.sev", "sinks.lib_fallback"}))                # 위험한 자리의 설명은 저장분을 다시 읽을 때 잇는다 (trace_all)
+    return 0
+
+
 def unsorted() -> list:
     """폴더를 읽은 그대로 쓰는 자리: 윈도우에서는 늘 이름순이라 돌려 봐서는 모른다"""
     out = []
@@ -273,8 +352,12 @@ def main() -> int:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
     runs = {s: start(td, s) for s in SEEDS}
+    look = subprocess.Popen([sys.executable, __file__, "--touched", str(td / "src"), str(td / "look")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     got = {s: done(td, s, r)[0] for s, r in runs.items()}
     first = got[1]
+    said = next((x for x in look.communicate()[0].decode("utf-8", "replace").splitlines()[::-1] if x.startswith("고친 자리:")), "")
+    if said.strip() != "고친 자리:":
+        bad.append(f"추적이나 판정이 그래프를 고친다 (이어서 돌리면 사라진다): {said.partition(':')[2] or '확인하지 못했다'}")
     bad += differ("씨앗 · 일꾼 수를 바꿔", first, got[2])
     bad += differ("씨앗 · 폴더를 읽는 차례를 바꿔", first, got[3])
     again, text = done(td, 1, start(td, 1))
@@ -290,6 +373,11 @@ def main() -> int:
     n = len(rows)
     if not any("모든 네트워크 주소에 여는 줄" in f for c in rows for f in c["flags"]):
         bad.append("처음 찾은 근거를 적는 후보가 표본에서 나오지 않는다")
+    for said in ("같은 레포의 오염 가젯 후보", "보호 설정 없는 파서로 파싱", "호스트 고정"):         # 추적하다가 덧붙이는 설명: 이어서 돌려도 화면의 코드 탐색에 똑같이 남아야 한다
+        if said not in first["findings.json"]:
+            bad.append(f"추적하며 덧붙이는 설명이 표본에서 나오지 않는다: {said}")
+    if '"Me"' not in first["findings.json"] and "MemoResolver" not in first["entries.csv"] + first["candidates.json"]:
+        bad.append("서버가 채워 주는 인자가 있는 주소가 표본에서 나오지 않는다")
     if n < 12 or first["entries.csv"].count(",nextjs,") != 8 or first["entries.csv"].count("/{item_id},") != 4 or "handler" not in first["unresolved_calls.csv"]:
         bad.append(f"표본이 비어 같아도 뜻이 없다: 후보 {n}개, 주소 {first['entries.csv'].count(chr(10))}개, 못 이은 부르기 {first['unresolved_calls.csv'].count(chr(10))}개")
     print("\n".join(bad))
@@ -298,4 +386,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(touched(*sys.argv[2:4]) if sys.argv[1:2] == ["--touched"] else main())

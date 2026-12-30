@@ -166,7 +166,7 @@ class Claims:
             for rf in p["reached"]:
                 if rf != fid:
                     users[rf].append(fid)
-            for rf in [f for f, _p in p["entry"].get("filled_by") or [] if f] + (p["entry"].get("deps") or []):               # @LoginUser 를 채워 주는 resolveArgument, Depends(current_user)
+            for rf in [f for f, _p in p.get("filled") or [] if f] + (p["entry"].get("deps") or []):               # @LoginUser 를 채워 주는 resolveArgument, Depends(current_user)
                 users[rf].append(fid)
         g.claim_lines = {(g.funcs[f]["repo"], c["file"], c["line"]) for f, p in live.items() for c in p.get("claims") or []}         # 글을 보는 규칙이 같은 줄을 또 적지 않게
         spots = defaultdict(list)                            # (저장소, 어디에서, 이름) → [(함수, 근거, 기대는 기능들, 곧바로 읽는 기능인가)]

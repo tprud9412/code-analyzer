@@ -2044,11 +2044,9 @@ class LogicAnalyzer:
             if i["where"] in ("cookie", "cookies", "header", "headers") and not i["whole"] and "who" in (kind(i["name"]), kind(self.claims._real(fn, i["name"]))):
                 i["who"], i["id_like"] = True, False
                 agg["principal"].append(_ev("header-user", f"요청한 사람을 {'쿠키' if 'cookie' in i['where'] else '헤더'} '{wire_header(i['name'])}' 로 받는다", fn["repo"], fn["file"], i["line"] or fn["line"]))
-        fills = self.handed.fills(fn)
-        if fills and not e.get("filled_by"):
-            e["filled_by"] = fills
-        if e.get("filled_by"):
-            inputs = [i for i in inputs if i["name"] not in {p.split(":")[0].split("=")[0].strip() for _f, p in e["filled_by"]}]          # 서버가 채워 주는 인자는 요청 값이 아니다
+        filled = e.get("filled_by") or self.handed.fills(fn)          # 그래프의 진입점에 적어 두면 이어서 돌릴 때 사라진다
+        if filled:
+            inputs = [i for i in inputs if i["name"] not in {p.split(":")[0].split("=")[0].strip() for _f, p in filled}]          # 서버가 채워 주는 인자는 요청 값이 아니다
         for f, asked, role, at in self.handed.gates(fn):
             who, held = f.get("cls") or f["name"], [i for i in inputs if i["name"] in asked and not i["whole"]]
             for i in held:                                   # 가드가 로그인한 사람과 함께 확인한 번호는 믿어도 된다: 그 팀의 회원만 지나왔다
@@ -2091,7 +2089,7 @@ class LogicAnalyzer:
         for s in scoped:
             if not any((x["file"], x["line"]) == (s["file"], s["line"]) for x in agg["owner_cmp"]):
                 agg["owner_cmp"].append(_ev("key", "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
-        return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "covered": covered, "away": away, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
+        return {"fid": fid, "entry": e, "filled": filled, "inputs": inputs, "picked": picked, "covered": covered, "away": away, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
                 "role_failopen": failopen, "feigned": feigned, "blank": self.keys.blank, **agg}
 

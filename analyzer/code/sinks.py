@@ -1371,7 +1371,7 @@ def load_custom_rules(rules_dir: Path) -> None:
         for r in yaml.safe_load(f.read_text(encoding="utf-8")) or []:
             t = r.get("type", "sink")
             if t == "sanitizer":
-                sanitizer(r["id"], r["fam"], r["names"], r.get("cats", list(NUMERIC)), recv=r.get("recv"),
+                sanitizer(r["id"], r["fam"], r["names"], r.get("cats", sorted(NUMERIC)), recv=r.get("recv"),
                           text=r.get("text"))
             elif t == "auth":
                 AUTH_WORDS.extend(re.escape(n) for n in r["names"])

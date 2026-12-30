@@ -2,6 +2,7 @@
 
 1. 파이썬의 set 은 실행할 때마다 순서가 다르다. set 을 그대로 훑어 목록을 만들면 요청 예시의 칸 순서나 근거 줄이 실행마다 바뀌고,
    목록을 앞에서 몇 개만 남기는 곳에서는 내용까지 달라진다. 순서를 정하는 씨앗을 달리해 돌린 결과를 서로 비교한다.
+   함께 일하는 일꾼의 수, 폴더를 읽는 차례(윈도우는 이름순이지만 맥과 리눅스는 아니다)도 돌릴 때마다 달리한다.
 2. 같은 결과 폴더에 다시 돌리면 중간 저장을 쓴다. 메모리에만 두고 저장하지 않은 것은 이때 사라진다. 절반쯤 하다가 멈춘 것처럼 만든 뒤에도 이어서 돌려 본다.
 
 표본은 이 시험을 위해 지어낸 것이다.
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -135,27 +137,107 @@ func main() {
 }
 """,
 }
-SEEDS = (1, 2, 3)
-FILES = ("candidates.json", "candidates_low.json", "findings.json", "authz_inventory.json", "entry_facts.json", "entries.csv", "dropped.jsonl")
+# 감싸서 내보낸 주소: 한 파일의 네 가지를 늘 같은 차례로 적어야 한다. handler 라는 함수가 많아 부르는 곳을 잇지 못하는 것도 늘 같은 수라야 한다
+SRC["next/package.json"] = '{"name": "web", "dependencies": {"next": "15", "@prisma/client": "6"}}\n'
+SRC["next/lib/wrap.ts"] = """import { getSession } from "./session";
+export const withAuth = (params) => {
+  const { handler } = params;
+  return async (req, props): Promise<Response> => {
+    if (!(await getSession(req))) return Response.json({ error: "login" }, { status: 401 });
+    const result = await other.handler({ req, props });
+    return result.response;
+  };
+};
+"""
+for _n in ("notes", "files"):
+    SRC[f"next/app/api/{_n}/[id]/route.ts"] = 'import { withAuth } from "@/lib/wrap";\nimport { db } from "@/lib/db";\n' + "".join(f"""
+export const {verb} = withAuth({{
+  handler: async ({{ req, props }}) => {{
+    const {{ id }} = await props.params;
+    return {{ response: Response.json(await db.{_n}.{what}) }};
+  }},
+}});
+""" for verb, what in (("GET", "findUnique({ where: { id } })"), ("POST", "create({ data: await req.json() })"), ("PUT", "update({ where: { id }, data: await req.json() })"),
+                       ("DELETE", "delete({ where: { id } })")))
+# 주소와 함수를 적은 문서가 여러 개: 폴더를 읽는 차례가 결과에 남기 쉬운 곳
+SRC["spec/requirements.txt"] = "connexion\n"
+SRC["spec/api.py"] = "import db\n" + "".join(f"\n\ndef get_{n}(item_id):\n    return db.one('select * from {n} where id = %s' % item_id)\n" for n in ("cats", "dogs", "birds", "fish"))
+SRC.update({f"spec/{n}.yaml": f"openapi: 3.0.0\npaths:\n  /{n}/{{item_id}}:\n    get:\n      operationId: api.get_{n}\n" for n in ("cats", "dogs", "birds", "fish")})
+
+# 씨앗 → 일꾼 수. 마지막 것은 폴더를 읽는 차례도 흩트린다
+SEEDS = {1: 1, 2: 3, 3: 1}
+SHUFFLE = """import os, random
+_r, _scan, _list = random.Random(5), os.scandir, os.listdir
+
+
+class _Mixed:
+    def __init__(self, it):
+        with it:
+            self.x = list(it)
+        _r.shuffle(self.x)
+        self.i = iter(self.x)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self.i)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def close(self):
+        pass
+
+
+def _mixed(p="."):
+    x = _list(p)
+    _r.shuffle(x)
+    return x
+
+
+os.scandir, os.listdir = (lambda p=".": _Mixed(_scan(p))), _mixed
+"""
+SKIP = ("run.json", "hang_trace.txt")                        # 언제 돌렸는지를 적는 파일
+STAMP = re.compile(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d")
 
 
 def start(td, s: int):
-    return subprocess.Popen([sys.executable, str(ROOT / "cli.py"), "analyze", str(td / "src"), "--out", str(td / f"o{s}"), "--workers", "1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            env={**os.environ, "PYTHONHASHSEED": str(s), "PYTHONIOENCODING": "utf-8"})
+    env = {**os.environ, "PYTHONHASHSEED": str(s), "PYTHONIOENCODING": "utf-8"}
+    if s == 3:
+        env["PYTHONPATH"] = str(td / "mix")
+    return subprocess.Popen([sys.executable, str(ROOT / "cli.py"), "analyze", str(td / "src"), "--out", str(td / f"o{s}"), "--name", "twice", "--workers", str(SEEDS[s])],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+
+
+def shot(out) -> dict:
+    """결과 폴더의 글 파일 전부. 폴더 이름과 돌린 시각만 가린다"""
+    got = {}
+    for p in sorted(out.rglob("*")):
+        rel = p.relative_to(out).as_posix()
+        if p.is_file() and p.suffix in (".json", ".jsonl", ".csv", ".md", ".sarif", ".js", ".html") and not rel.startswith("cache/") and rel not in SKIP:
+            t = p.read_text(encoding="utf-8", errors="replace")
+            for a in (str(out).replace("\\", "\\\\"), str(out), out.as_posix()):
+                t = t.replace(a, "<out>")
+            got[rel] = STAMP.sub("<시각>", t)
+    return got
 
 
 def done(td, s: int, run) -> tuple[dict, str]:
     text = run.communicate()[0].decode("utf-8", "replace")
     if run.returncode or "Traceback" in text or "판정을 돕는 함수가" in text:
         raise SystemExit(f"분석이 실패했다 (씨앗 {s}): {text[-1500:]}")
-    return {f: (td / f"o{s}" / f).read_text(encoding="utf-8") for f in FILES}, text
+    return shot(td / f"o{s}"), text
 
 
 def differ(what: str, a: dict, b: dict) -> list:
     out = []
-    for f in FILES:
-        if a[f] != b[f]:
-            x, y = a[f].splitlines(), b[f].splitlines()
+    for f in sorted(a.keys() | b.keys()):
+        if a.get(f) != b.get(f):
+            x, y = a.get(f, "").splitlines(), b.get(f, "").splitlines()
             u, v = next(((p, q) for p, q in zip(x, y) if p != q), (f"{len(x)}줄", f"{len(y)}줄"))
             out.append(f"{what}: {f} 가 다르다\n    {u.strip()[:200]}\n    {v.strip()[:200]}")
     return out
@@ -171,17 +253,30 @@ def stop_halfway(out) -> None:
         con.close()
 
 
+def unsorted() -> list:
+    """폴더를 읽은 그대로 쓰는 자리: 윈도우에서는 늘 이름순이라 돌려 봐서는 모른다"""
+    out = []
+    for p in sorted((ROOT / "analyzer" / "code").glob("*.py")):
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if any(w in code for w in (".glob(", ".rglob(", "os.listdir(", "os.scandir(")) and not any(w in code for w in ("sorted(", "any(", "sum(")) and not re.search(r"""["'][^"']*\.r?glob\(""", code):
+                out.append(f"차례를 정하지 않고 폴더를 읽는다: {p.name}:{i} {line.strip()[:120]}")
+    return out
+
+
 def main() -> int:
-    td, bad, n = tmpdir.make("ca_twice_"), [], 0
+    td, bad, n = tmpdir.make("ca_twice_"), unsorted(), 0
+    (td / "mix").mkdir()
+    (td / "mix" / "sitecustomize.py").write_text(SHUFFLE, encoding="utf-8")
     for rel, text in SRC.items():
         p = td / "src" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
     runs = {s: start(td, s) for s in SEEDS}
     got = {s: done(td, s, r)[0] for s, r in runs.items()}
-    first = got[SEEDS[0]]
-    for s in SEEDS[1:]:
-        bad += differ(f"씨앗 {SEEDS[0]} 과 {s}", first, got[s])
+    first = got[1]
+    bad += differ("씨앗 · 일꾼 수를 바꿔", first, got[2])
+    bad += differ("씨앗 · 폴더를 읽는 차례를 바꿔", first, got[3])
     again, text = done(td, 1, start(td, 1))
     bad += differ("같은 폴더에 다시", first, again)
     if "저장된 최종 후보" not in text:
@@ -195,10 +290,10 @@ def main() -> int:
     n = len(rows)
     if not any("모든 네트워크 주소에 여는 줄" in f for c in rows for f in c["flags"]):
         bad.append("처음 찾은 근거를 적는 후보가 표본에서 나오지 않는다")
-    if n < 12:                                               # 표본이 비면 같아도 뜻이 없다
-        bad.append(f"표본의 후보가 {n}개뿐이다")
+    if n < 12 or first["entries.csv"].count(",nextjs,") != 8 or first["entries.csv"].count("/{item_id},") != 4 or "handler" not in first["unresolved_calls.csv"]:
+        bad.append(f"표본이 비어 같아도 뜻이 없다: 후보 {n}개, 주소 {first['entries.csv'].count(chr(10))}개, 못 이은 부르기 {first['unresolved_calls.csv'].count(chr(10))}개")
     print("\n".join(bad))
-    print(f"같은 소스를 {len(SEEDS)}번, 같은 폴더에 다시, 멈췄다가 이어서: 후보 {n}개, 파일 {len(FILES)}가지, 다른 것 {len(bad)}")
+    print(f"같은 소스를 {len(SEEDS)}번, 같은 폴더에 다시, 멈췄다가 이어서: 후보 {n}개, 파일 {len(first)}가지, 다른 것 {len(bad)}")
     return 1 if bad else 0
 
 

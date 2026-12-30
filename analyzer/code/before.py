@@ -624,7 +624,7 @@ class Before:
         if not todo:
             return
         names = {n for _r, n, _c, _x in todo}
-        by, short = defaultdict(list), {n.removesuffix("Attribute"): n for n in names}
+        by, short = defaultdict(list), {n.removesuffix("Attribute"): n for n in sorted(names)}
         for repo in dict.fromkeys(r for r, _n, _c, _x in todo):
             for fid in self.by_repo[repo]:
                 for w in self._words(fid):

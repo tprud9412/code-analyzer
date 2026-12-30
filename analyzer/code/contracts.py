@@ -456,7 +456,7 @@ class Eye:
                 r = self.assigned(fr.f, s.a, s.z) if s.k == "expr" else None
                 if r and any(k.name in ("ecrecover", "recover", "tryRecover") for k in self.calls(fr.f, *r[2])):
                     got |= {n for n, _t, _st in self.declared(fr.f, *r[0])} or {fr.f.T[r[0][1] - 1]}
-            fr.types[key] = "\0".join(got)
+            fr.types[key] = "\0".join(sorted(got))
         return set(filter(None, fr.types[key].split("\0")))
 
     @staticmethod
@@ -1500,7 +1500,7 @@ class Contracts:
             if st.k != "loop" or st.fr.fn is not fn:
                 continue
             f, T = st.fr.f, st.fr.f.T
-            of = next((n for n in lists if n in T[st.a:st.z] and "length" in T[st.a:st.z]), "")
+            of = next((n for n in sorted(lists) if n in T[st.a:st.z] and "length" in T[st.a:st.z]), "")
             if not of:
                 continue
             inner = [s for s in steps[i + 1:] if s.loops > st.loops]

@@ -78,7 +78,7 @@ def split_libraries(dest: Path, package: str) -> int:
     own = package.replace(".", "/")
     moved = 0
     tops: dict[str, list] = {}                          # 원래 이름 → 지금 폴더 이름들 (jadx 가 pNNN 을 붙였을 수 있다)
-    for d in src.iterdir():
+    for d in sorted(src.iterdir()):
         if d.is_dir():
             tops.setdefault(strip_jadx(d.name), []).append(d.name)
     todo = []
@@ -158,7 +158,7 @@ def split_obfuscated_libraries(dest: Path, anchors: set) -> tuple[int, int]:
     if not src.is_dir():
         return 0, 0
     files = {}
-    for p in src.rglob("*.java"):
+    for p in sorted(src.rglob("*.java")):
         rel = p.relative_to(src)
         files[".".join(rel.with_suffix("").parts)] = (p, rel)
     alias = {}                                          # jadx 가 바꾸기 전 이름 → 지금 이름 (매니페스트는 옛 이름을 쓴다)
@@ -290,7 +290,7 @@ def split_third_party(dest: Path, package: str) -> dict[str, int]:
         return {}
     own_tokens = {t for t in package.lower().split(".") if t not in GENERIC_SEG and len(t) > 2}
     roots: dict[str, list] = {}
-    for p in src.rglob("*.java"):
+    for p in sorted(src.rglob("*.java")):
         rel = p.relative_to(src)
         if obf_placed(rel.parts) or len(rel.parts) < 3:
             continue

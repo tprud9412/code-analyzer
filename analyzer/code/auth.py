@@ -555,7 +555,7 @@ class AuthDetector:
                     evid.append(_ev("param", f"파라미터 @{named} (로그인 사용자 주입)", fn["file"], fn["line"], repo))
                 continue
             c, _, f = hit
-            what = "@" + (named or next(iter(hit[1].intersection(an)), "")) if named or hit[1].intersection(an) else t
+            what = "@" + (named or min(hit[1].intersection(an), default="")) if named or hit[1].intersection(an) else t
             if not self.unwired.said(c["name"]):
                 lost = True
                 self._off.append(_ev("not-registered", f"{what} 를 채워 주는 {c['name']} 가 등록되어 있지 않다(addArgumentResolvers 에 이 이름이 없다) — 스프링은 이런 파라미터를 요청 값으로 채우므로 "
@@ -1424,8 +1424,8 @@ class AuthDetector:
                 if call["kind"] == "include":
                     # include 대상 파일이 실제로 세션 확인 후 종료(exit/die)하면 확정
                     bm = re.search(r"([\w.-]+\.php)", " ".join(a["text"] for a in call["args"]))
-                    for f2 in ({f["file"] for f in g.funcs_in_repo(repo) if f["kind"] == "file" and
-                                bm and f["file"].split("/")[-1] == bm.group(1)} if bm else set()):
+                    for f2 in sorted({f["file"] for f in g.funcs_in_repo(repo) if f["kind"] == "file" and
+                                      f["file"].split("/")[-1] == bm.group(1)} if bm else ()):
                         t2 = "\n".join(g._file_lines(repo, f2) or [])
                         if re.search(r"(?is)if\s*\(\s*(!|empty\(|!isset\().{0,80}(\$_SESSION|is_?log|auth|user).{0,200}?\b(exit|die)\b", t2):
                             return result("REQUIRED", _ev("php-include", f"include {f2}: 세션 확인 후 종료", fn["file"], call["line"], repo, call["code"]))

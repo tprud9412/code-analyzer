@@ -143,7 +143,7 @@ class App:
         self.mine = {m.sel for c in (*self.meta.classes.values(), *self.meta.cats) for m in c.meths}
         self.ivars, self.offs, self.shown, self.kinds = {}, defaultdict(dict), defaultdict(dict), defaultdict(dict)
         for c in every:
-            for n, t in c.props:                               # 속성의 값을 두는 변수: V_password → password
+            for n, t in sorted(c.props):                               # 속성의 값을 두는 변수: V_password → password
                 if ",V" in t:
                     self.shown[c.name][t.rsplit(",V", 1)[1]] = n
         for c in self.meta.classes.values():

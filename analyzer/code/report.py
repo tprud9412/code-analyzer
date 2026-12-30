@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import shutil
-import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -26,7 +25,7 @@ C_HEAVY = ("evidence", "facts", "questions", "request_template", "request_note",
 
 
 def _gzb64(obj) -> bytes:
-    return base64.b64encode(gzip.compress(dumps_bytes(obj), compresslevel=3))
+    return base64.b64encode(gzip.compress(dumps_bytes(obj), compresslevel=3, mtime=0))
 
 
 def _split_parts(data: dict) -> dict:
@@ -200,7 +199,7 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     sinks_by = defaultdict(list)
     for s in g.sinks:
         sinks_by[s["fid"]].append(s)
-    for fid in nodes:
+    for fid in sorted(nodes):
         fn = g.funcs.get(fid)
         if not fn:
             continue
@@ -354,7 +353,8 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
     #   CA_REPORT_SINGLE=1 이면 예전처럼 한 파일에 모두 넣는다 (파일 하나로 전달해야 할 때)
     parts = _split_parts(data)
     single = os.environ.get("CA_REPORT_SINGLE", "0") == "1"
-    token = hashlib.sha1(f"{out_dir.resolve()}|{time.time()}".encode()).hexdigest()[:16]
+    packed = {} if single else {name: _gzb64(obj) for name, obj in parts.items()}
+    token = hashlib.sha1(b"".join([dumps_bytes(data["stats"]), *packed.values()])).hexdigest()[:16]          # 조각이 이 화면의 것인지 맞춰 보는 표
     core = {k: data[k] for k in ("stats", "services", "coverage", "blind", "apps")}
     core.update({"token": token, "split": not single, "part_dir": PART_DIR + "/"})
     pd = out_dir / PART_DIR
@@ -365,8 +365,8 @@ def build_report(g: Graph, findings: list[dict], out_dir: Path, root: Path, inve
         core["parts"] = parts
     else:
         pd.mkdir(parents=True, exist_ok=True)
-        for name, obj in parts.items():
-            body = b'__CA_PART("' + token.encode() + b'","' + name.encode() + b'","' + _gzb64(obj) + b'");\n'
+        for name, text in packed.items():
+            body = b'__CA_PART("' + token.encode() + b'","' + name.encode() + b'","' + text + b'");\n'
             (pd / f"{name}.js").write_bytes(body)
             total += len(body)
     # 데이터를 먼저 넣으면 vendor 코드 안의 우연한 문자열과 충돌할 수 있으므로 자리표시자를 분리해서 치환

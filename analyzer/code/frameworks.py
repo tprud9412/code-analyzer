@@ -866,10 +866,10 @@ class _Fw:
         g = self.g
         # gqlgen 스키마 디렉티브: runJob(name: String!): String! @isAuthenticated → 해당 resolver 메서드
         repos = {e["repo"] for e in g.entries.values() if e["framework"] == "graphql" and e["file"].endswith(".go")}
-        for repo in repos:
+        for repo in sorted(repos):
             prot = {}
             try:
-                files = [p for ext in ("*.graphqls", "*.graphql", "*.gql") for p in (g.root / repo).rglob(ext)][:50]
+                files = [p for ext in ("*.graphqls", "*.graphql", "*.gql") for p in sorted((g.root / repo).rglob(ext))][:50]
             except OSError:
                 files = []
             for p in files:

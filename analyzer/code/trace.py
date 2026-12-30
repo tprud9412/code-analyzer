@@ -1432,7 +1432,7 @@ def _from_inside(res: dict, fn: dict, name: str, cat: str, depth: int, uline: in
         if c2["sources"] or mine:
             res["sources"].update(c2["sources"])
             res["params"].update(mine)
-            for pi in mine:
+            for pi in sorted(mine):
                 _take(res, pi, c2["spots"].get((fn["id"], pi)) or ("",))
             res["via"].append({"var": name, "line": a["line"], "text": a["text"], "calls": a.get("calls")})
             res["via"].extend(c2["via"][:4])

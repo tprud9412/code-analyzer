@@ -676,7 +676,7 @@ class GateOff:
                     seen.add(x["dst"])
                     todo.append((x["dst"], d + 1))
         hook = [f for f in reads if g.funcs[f]["name"] in HOOKS or "<callback:use>" in g.funcs[f]["name"]]
-        return list(dict.fromkeys(x for f in [*seen, *hook] if f in reads and self.sv.same(repo, g.funcs[f]["file"], at) for x in reads[f]))
+        return list(dict.fromkeys(x for f in [*sorted(seen), *hook] if f in reads and self.sv.same(repo, g.funcs[f]["file"], at) for x in reads[f]))
 
     def _gw_headers(self, repo: str) -> dict:
         """게이트웨이(Spring Cloud Gateway)의 필터 코드가 다루는 요청 헤더: 소문자 이름 → (늘 지우거나 덮어쓰는가, 파일, 줄, 필터 이름)"""

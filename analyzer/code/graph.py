@@ -851,7 +851,7 @@ class Graph:
             for nm in [d["workload"]] + d.get("images", []):
                 for v in _alias_variants(nm):
                     targets |= self.alias_to_repo.get(v, set())
-            for repo in targets:
+            for repo in sorted(targets):
                 if repo != d["repo"]:
                     self._deploy_links = getattr(self, "_deploy_links", []) + [(d["repo"], repo)]
                 if d["workload"] not in self.aliases.get(repo, set()):
@@ -1050,6 +1050,7 @@ class Graph:
         from .resolve import Resolver
         self.resolver = Resolver(self)
         self.call_how: list[str] = [""] * len(self.calls)
+        self.linking = True                                  # 이을 때 못 이은 것만 적는다. 판정하면서 다시 물은 것까지 적으면 이어서 할 때와 수가 다르다
         for idx, call in enumerate(self.calls):
             try:
                 targets, conf, reason, how = self.resolver.resolve(idx)
@@ -1068,6 +1069,7 @@ class Graph:
                 self._add_edge(call["caller"], t, "call", call_idx=idx, file=caller["file"], line=call["line"],
                                code=call["code"], confidence=conf, reason=sys.intern(reason), repo=caller["repo"], how=how,
                                **({"all_params": True} if call.get("mref") else {}))
+        self.linking = False
         print(f"[graph] 호출 엣지 {len(self.edges):,} / 모호해서 연결 안 한 호출 {len(self.unresolved):,}")
 
     # ------------------------------------------------------------- MyBatis
@@ -1255,7 +1257,7 @@ class Graph:
                 if comp["type"] != "service" or not comp["exported"] or comp["strength"] == "strong":
                     continue
                 name, here = comp["name"].rsplit(".", 1)[-1], self.funcs_in_file(repo, file)
-                own = [c for n in {f["cls"] for f in here if f["cls"]} for c in self.classes.get((repo, n), ()) if c["file"] == file]
+                own = [c for n in sorted({f["cls"] for f in here if f["cls"]}) for c in self.classes.get((repo, n), ()) if c["file"] == file]
                 made = {x["name"].rsplit(".", 1)[-1] for x in self.calls_in_file(repo, file) if x["kind"] == "new"} | {t for c in own for t in c["fields"].values()}      # 만드는 것 · 담아 두는 것
                 out.update((f["id"], name) for f in here if f.get("via") == "binder")
                 for c in own + [c for n in sorted(made) for c in self.classes.get((repo, n), ()) if c["file"] != file]:
@@ -1611,9 +1613,9 @@ class Graph:
         """connexion / OpenAPI 스펙: paths./x.get.operationId: pkg.module.func → 그 함수가 진입점"""
         n = 0
         repos = {fn["repo"] for fn in self.funcs.values() if fn["lang"] == "python"}
-        for repo in repos:
+        for repo in sorted(repos):
             rp = self.root / repo
-            specs = [p for p in list(rp.glob("**/*.y*ml"))[:400] + list(rp.glob("**/*.json"))[:200]
+            specs = [p for p in sorted(rp.glob("**/*.y*ml"))[:400] + sorted(rp.glob("**/*.json"))[:200]
                      if "node_modules" not in p.parts and p.stat().st_size < 2_000_000]
             for sp in specs:
                 try:
@@ -2300,7 +2302,7 @@ class Graph:
                 continue
             if m:
                 path = "/" + re.sub(r"\(([^)]*)\)/?", "", m.group(1)).replace("[", "{").replace("]", "}")
-                todo = [(v, a.get("line") or 0, a.get("text") or "") for v in self._NEXT_VERBS for a in (fs.get("assigns") or {}).get(v, [])[:1]]
+                todo = [(v, a.get("line") or 0, a.get("text") or "") for v in sorted(self._NEXT_VERBS) for a in (fs.get("assigns") or {}).get(v, [])[:1]]
             else:
                 path = "/api/" + re.sub(r"/?index$", "", old.group(1)).replace("[", "{").replace("]", "}")
                 todo = [("ANY", n, l.split("export default", 1)[1].strip()) for n, l in enumerate(self._file_lines(repo, f) or [], 1) if l.startswith("export default") and "(" in l and "function" not in l][:1]
@@ -2563,7 +2565,7 @@ class Graph:
         if repo not in self._modn:
             sv, got = services(self), {}
             dirs = {sv.near(repo, e.get("file") or self.funcs[fid]["file"]) for fid, e in self.entries.items() if e["repo"] == repo}
-            for d in dirs if len(dirs) > 1 else ():
+            for d in sorted(dirs) if len(dirs) > 1 else ():
                 top, base = repo.rsplit("/", 1)[-1], d.rpartition("/")[2]
                 names = {base, f"{top}-{base}"} if d else {top}
                 try:
@@ -3430,7 +3432,7 @@ class Graph:
         raw = defaultdict(list)                    # repo → 이스케이프 없이 출력되는 뷰 변수 이름
         for repo in dict.fromkeys(f["repo"] for f in self.funcs.values() if f["lang"] == "php"):
             rp = self.root / repo
-            for vp in list(rp.glob("**/views/**/*.php"))[:800] + list(rp.glob("**/templates/**/*.php"))[:400]:
+            for vp in sorted(rp.glob("**/views/**/*.php"))[:800] + sorted(rp.glob("**/templates/**/*.php"))[:400]:
                 if "vendor" in vp.parts:
                     continue
                 try:
@@ -4861,7 +4863,7 @@ class Graph:
                 continue
             if fn["repo"] not in res:
                 vals = {}
-                for p in list((self.root / fn["repo"]).glob("**/res/values*/strings.xml"))[:20]:
+                for p in sorted((self.root / fn["repo"]).glob("**/res/values*/strings.xml"))[:20]:
                     try:
                         for k, v in re.findall(r"<string\s+name=\"(\w+)\"[^>]*>([^<]*)</string>", read_source(p)):
                             vals.setdefault(k, v)
@@ -5236,7 +5238,7 @@ class Graph:
             names = ("pom.xml", "build.gradle", "build.gradle.kts", "gradle/libs.versions.toml")
             dirs = [rp / mod, *(rp / x for x in Path(mod).parents)] if mod else [rp]
             if not mod or any((rp / n).is_file() for n in names[:3]):
-                dirs += [p.parent for n in names[:3] for p in list(rp.glob("*/" + n))[:20]]
+                dirs += [p.parent for n in names[:3] for p in sorted(rp.glob("*/" + n))[:20]]
             for p in dict.fromkeys(d / n for d in dirs for n in names):
                 try:
                     txt.append(read_source(p)[:400000])
@@ -7491,7 +7493,7 @@ class Graph:
             cnt = Counter(g for gs in gof.values() for g in gs)
             for g, k in cnt.items():
                 gdef = {t["id"] for t in defs.get((repo, g), [])}                 # 검사 함수 자신의 구현은 모집단에서 뺀다
-                rest = [f for f in fids if g not in gof[f] and f not in gdef]
+                rest = [f for f in sorted(fids) if g not in gof[f] and f not in gdef]
                 if k < 2 or len(rest) > 2 or k < 2 * len(rest) or not rest:
                     continue
                 for f in rest:

@@ -193,7 +193,7 @@ def server_routes(nodes: list, up: list, jk: dict) -> list:
                         st.update(auth=r.auth, ip=r.ip, any=r.any_ok, line=r.line)
             return st
         drop = to == "!"
-        pts = [] if rx or drop else sorted({r.path.rstrip("/") or "/" for r in rules if not r.rx and _under(r.path, p) and r.path.rstrip("/") != p.rstrip("/")}, key=len, reverse=True)
+        pts = [] if rx or drop else sorted({r.path.rstrip("/") or "/" for r in rules if not r.rx and _under(r.path, p) and r.path.rstrip("/") != p.rstrip("/")}, key=lambda x: (-len(x), x))
         rest = [] if drop else [r.path for r in rules if r.rx]
         base = "" if rx else to.split("://", 1)[-1].partition("/")[1] + to.split("://", 1)[-1].partition("/")[2]
         for m, (q, isrx) in enumerate([(q, True) for q in rest] + [(q, False) for q in pts] + [(p, rx)]):

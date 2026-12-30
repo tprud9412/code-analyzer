@@ -492,7 +492,7 @@ class MorePlaces:
             marks, b, ms, name = self.marks(c), {str(x).split("<")[0].rsplit(".", 1)[-1] for x in c["bases"]}, None, c["name"]
             said = lambda k: any(k in ln for ln in self.F.lines(c["repo"], c["file"])[:60])
             own = lambda: [m for m in self.F.methods_of(c) if m["name"] not in ("<init>", name) and m.get("has_body", True) and not {"private", "protected"} & set(self.head(m).split())]
-            ports = [x for y in b for x in self.g.classes.get((c["repo"], y)) or () if any(a["name"] == "WebService" for a in x.get("annotations") or ())]
+            ports = [x for y in sorted(b) for x in self.g.classes.get((c["repo"], y)) or () if any(a["name"] == "WebService" for a in x.get("annotations") or ())]
             if "WebService" in marks and own() or ports:
                 names = {m["name"] for x in ports for m in self.F.methods_of(x)}
                 for m in own():
@@ -523,7 +523,7 @@ class MorePlaces:
                     if str((self.marks(m).get("RestResource") or {}).get("kv", {}).get("exported")) != "false" and m["params"]:
                         self.put(m, "GET", f"/{path}/search/{m['name']}", "data-rest")
             elif "RemoteServiceServlet" in b:
-                ifs = [x for y in b for x in self.g.classes.get((c["repo"], y)) or () if any(str(z).endswith("RemoteService") for z in x["bases"])]
+                ifs = [x for y in sorted(b) for x in self.g.classes.get((c["repo"], y)) or () if any(str(z).endswith("RemoteService") for z in x["bases"])]
                 rel = next((_said(" ".join(map(str, a.get("args") or [])))[:1] or [str((a.get("args") or [""])[0])] for x in ifs for a in x.get("annotations") or () if a["name"] == "RemoteServiceRelativePath"), [""])[0]
                 names = {m["name"] for x in ifs for m in self.F.methods_of(x)}
                 for m in own():

@@ -97,7 +97,7 @@ def _routes(lines: list) -> list:
         return []
     count = {}
     for _, names, _ in rows:
-        for nm in names:
+        for nm in sorted(names):
             count[nm] = count.get(nm, 0) + 1
     out = []
     for nm, c in count.items():

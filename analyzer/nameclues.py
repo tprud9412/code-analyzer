@@ -448,7 +448,7 @@ def _between(ks: dict, packs: dict) -> dict:
     마지막 마디는 알 수 없어 지금 이름을 그대로 둔다. 앞뒤가 두 마디(com.x)도 같지 않으면 모르는 것이다"""
     there = {c.rpartition(".")[0] for c in ks if "$" not in c}
     known, left, out = defaultdict(list), defaultdict(list), {}
-    for p in there:
+    for p in sorted(there):
         up, _, s = p.rpartition(".")
         if libnames.gone_package(s) and (at := _place(s)):
             (known if p in packs else left)[up].append((at, packs.get(p, ""), p))

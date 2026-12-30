@@ -154,7 +154,7 @@ class Pay(Base):
                 if x.type not in _STRING and x.type not in ("template_string", "encapsed_string", "string_value"):
                     continue
                 s = " ".join(c.args[i].lower().split())
-                got = next(((v, o) for v in BALANCE for o in ("-", "+") if f"{v} {o} " in s or f"{v}{o}" in s or f"{v}` {o} " in s or f'{v}" {o} ' in s), None)
+                got = next(((v, o) for v in sorted(BALANCE, key=lambda v: (-len(v), v)) for o in ("-", "+") if f"{v} {o} " in s or f"{v}{o}" in s or f"{v}` {o} " in s or f'{v}" {o} ' in s), None)
                 if got and ("update " in s or w & {"raw", "literal", "expr", "text", "expression", "sql", "unprepared"}):
                     nodes, up = list(c.nodes[i:i + 6]), c.node.parent             # execute(text("… - :amount"), {"amount": x}) · createQuery("… - :a").setParameter("a", x)
                     for _ in range(8):
@@ -437,7 +437,7 @@ class Pay(Base):
         """값의 틀(DTO · 검증 규칙)에 아래쪽 끝이나 부호 없는 형이 적혀 있는가"""
         g, fn = self.g, self.g.funcs[fid]
         eid, flat, boxes = self.entry(fid), key.lower().replace("_", ""), []
-        for f in {fid, eid} - {None}:                        # 받는 틀을 알면 그 틀만 본다: 다른 요청의 amount 에 적힌 조건은 이 요청을 막지 않는다
+        for f in sorted({fid, eid} - {None}):                        # 받는 틀을 알면 그 틀만 본다: 다른 요청의 amount 에 적힌 조건은 이 요청을 막지 않는다
             x = g.funcs[f]
             for t in {str(v) for v in [*(x.get("param_types") or {}).values(), *(x.get("local_types") or {}).values()]}:
                 c = g._class(fn["repo"], t.split("<")[0].split("[")[-1 if t.startswith("Annotated") else 0].split(".")[-1].split(",")[0].strip("*&?$[] "))

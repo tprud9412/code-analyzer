@@ -82,7 +82,7 @@ def compare(la, profiles: dict) -> None:
                 like = (both if op == "write" else good.get("read", set())) - {fid}
                 if not like or any(s["kind"] == "same-data" for s in profiles[fid]["siblings"]):
                     continue
-                o = min(like, key=lambda f: (la.g.funcs[f]["file"] == la.g.funcs[fid]["file"], la.g.funcs[f]["file"], la.g.funcs[f]["line"]))
+                o = min(like, key=lambda f: (la.g.funcs[f]["file"] == la.g.funcs[fid]["file"], la.g.funcs[f]["file"], la.g.funcs[f]["line"], f))
                 op_ = profiles[o]
                 profiles[fid]["siblings"].append({"kind": "same-data", "other": o, "other_label": la.label(o), "other_route": f"{op_['entry']['method']} {op_['entry']['path']}", "shared": k[1], "ids": name, "count": len(like),
                                                   "evidence": la._shown(o, op_), "detail": f"같은 자료({k[1]})를 고르는 {la.label(o)} 은(는) 로그인한 사람의 것인지 함께 본다"})

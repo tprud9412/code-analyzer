@@ -130,7 +130,7 @@ class Claims:
                 if n < no or not s or s.startswith(("//", "#", "*", "/*")):
                     continue
                 bare = _bare(s) if any(v in s for v in vs) else ""
-                hit = [v for v in vs if has(bare, v)] or ([nm] if not var and has(s, nm) and not _picks(s) else [])
+                hit = [v for v in sorted(vs) if has(bare, v)] or ([nm] if not var and has(s, nm) and not _picks(s) else [])
                 if hit and (how := self._cond(s, hit, k, nm)):
                     uses.append((how, n, s[:200]))
             uses += self._stores(fn, vs, nm, var, no)

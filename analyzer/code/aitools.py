@@ -269,7 +269,7 @@ class _Finder:
                         t = a["text"].strip()
                         if t.isidentifier():
                             h = self.named(repo, file, t)
-                        for key in _JS_RUN if h is None else ():
+                        for key in sorted(_JS_RUN) if h is None else ():
                             p = t.find(key + ":")
                             if p >= 0 and (q := t[p + len(key) + 1:].split(",")[0].split("}")[0].strip()).replace(".", "_").isidentifier():
                                 h = self.named(repo, file, q)

@@ -412,7 +412,7 @@ class Cut:
     def _php(self, name, recv, args, n):
         if name == "strtr":
             a, b = (self.word(args[1]), self.word(args[2])) if len(args) == 3 else (None, None)
-            return (args[0], ALL - set(a), "".join(set(b))) if a and b and len(a) == len(b) else None
+            return (args[0], ALL - set(a), "".join(sorted(set(b)))) if a and b and len(a) == len(b) else None
         if len(args) != 3:                                   # 넷째 인자는 몇 번 바꿀지다
             return None
         if name in ("str_replace", "str_ireplace"):

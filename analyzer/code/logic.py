@@ -1501,10 +1501,10 @@ class LogicAnalyzer:
             pn = p.lstrip("$*&").split("=")[0].strip()
             if fn["lang"] == "python" and any(n == pn and all_ for n, all_, _t in gave):
                 continue
-            annos = set((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else [])
+            annos = dict.fromkeys((fn.get("param_annos") or [[]] * 99)[i] if i < len(fn.get("param_annos") or []) else [])          # 적힌 차례대로
             ptype = (fn.get("param_types") or {}).get(p, "") or (fn.get("param_types") or {}).get(pn, "")
             dv = (fn.get("param_defaults") or {}).get(p, "")
-            if annos & INJECTED_ANNOS or ptype in NOT_INPUT_TYPES:
+            if annos.keys() & INJECTED_ANNOS or ptype in NOT_INPUT_TYPES:
                 continue
             if fn["lang"] == "csharp" and e.get("framework") == "graphql" and ptype and not annos:                       # HotChocolate: 서비스([Service])가 아닌 인자는 모두 질의에 적어 보낸 값이다
                 add(pn, "graphql", f"{ptype} {pn} (GraphQL 인자)", typ=ptype, whole=ptype not in SIMPLE_TYPES and self._cs_param(fn["repo"], ptype) == "body")
@@ -1513,7 +1513,7 @@ class LogicAnalyzer:
                 if how := self._cs_param(fn["repo"], ptype):
                     add(pn, how, f"{ptype} {pn} (특성 없음: {'요청 본문' if how == 'body' else '쿼리'}으로 바인딩)", typ=ptype, whole=how == "body")
                 continue
-            if fn["lang"] not in ("java", "kotlin") and not (annos & set(INPUT_ANNOS)) and (
+            if fn["lang"] not in ("java", "kotlin") and not annos.keys() & INPUT_ANNOS.keys() and (
                     pn in NOT_INPUT_TYPES or pn in ("req", "res", "resp", "request", "response", "ctx", "next", "reply")):
                 continue
             if "Depends(" in dv or fn["lang"] == "python" and ("Depends(" in ptype or "Security(" in ptype):          # user: Annotated[User, Depends(get_user)]
@@ -2353,7 +2353,7 @@ class LogicAnalyzer:
             ents = {i.get("type") or "" for i in p["inputs"] if i["where"] in ("path", LIVE)}
             # ParamConverter/모델 바인딩 자동 조회 기록: {id} → Customer $customer
             ents |= {(d.get("code") or "").split(" ")[0] for d in p["data"] if "자동 조회" in (d.get("detail") or "")}
-            for t in ents:
+            for t in sorted(ents):
                 if re.match(r"^[A-Z]\w*$", t) and t not in SIMPLE_TYPES:
                     by_ent[(g.funcs[fid]["repo"], t)].append(fid)
         for (repo, t), fids in by_ent.items():
@@ -3846,7 +3846,7 @@ class LogicAnalyzer:
         for repo, fids in by_repo.items():
             files = {f["file"] for f in g.funcs.values() if f["repo"] == repo and f["file"].endswith(".php")}
             failopen, acl = None, set()
-            for file in files:
+            for file in sorted(files):
                 ls = self.src.lines(repo, file) or []
                 for i, l in enumerate(ls):
                     if failopen is None and self._ACL_FAILOPEN.search(l):

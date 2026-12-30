@@ -804,7 +804,7 @@ def _struts_actions(repo: str, rel: str, path: Path, text: str) -> list[dict]:
         if not rm:
             continue
         cls = m.group(1).replace(".", "/") + ".java"
-        hits = list(root.glob("**/" + cls))[:1]
+        hits = sorted(root.glob("**/" + cls))[:1]
         if not hits:
             continue
         crel = hits[0].relative_to(root).as_posix()

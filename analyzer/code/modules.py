@@ -45,7 +45,7 @@ class Services:
         if k not in self._has:
             p = self.root / repo / d
             try:
-                names = os.listdir(p)
+                names = sorted(os.listdir(p))
             except OSError:
                 names = []
             self._has[k] = any(n in MANIFESTS or n in ("Gemfile", "project.json", "tsconfig.app.json", "tsconfig.lib.json", "build.xml") or n.endswith((".csproj", ".vbproj")) for n in names)

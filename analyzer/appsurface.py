@@ -267,7 +267,7 @@ def _aliases(comps: list[dict]) -> None:
     from .appunpack import dex_name
     names = {c["name"] for c in comps}
     odd = [c for c in comps if c.get("target") and c["target"] not in names]
-    now = {dex_name(n): n for n in names} if odd else {}
+    now = {dex_name(n): n for n in sorted(names)} if odd else {}
     for c in odd:
         c["target"] = now.get(dex_name(c["target"]), c["target"])
 
@@ -310,12 +310,12 @@ def source_index(dest: Path) -> dict[str, Path]:
     for base in (dest / "sources", dest / "vendor" / "java"):
         if not base.is_dir():
             continue
-        for p in base.rglob("*.java"):
+        for p in sorted(base.rglob("*.java")):
             rel = p.relative_to(base).with_suffix("")
             idx.setdefault(".".join(rel.parts), p)
     src = dest / "sources"
     if src.is_dir():
-        for p in src.rglob("*.java"):
+        for p in sorted(src.rglob("*.java")):
             try:
                 with open(p, "r", encoding="utf-8", errors="replace") as fh:
                     head = fh.read(4000)

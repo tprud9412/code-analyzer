@@ -864,7 +864,7 @@ class Resolver:
         if 2 <= len(cands) <= 4:
             return cands, "low", f"이름 '{name}' 일치 후보 {len(cands)}개 (정적 해석 불가)", "name_multi"
         if len(cands) > 4:
-            g.unresolved.append({**{k: call[k] for k in ("caller", "name", "recv", "line", "code")},
-                                 "reason": f"후보 {len(cands)}개로 모호"})
+            if getattr(g, "linking", False):
+                g.unresolved.append({**{k: call[k] for k in ("caller", "name", "recv", "line", "code")}, "reason": f"후보 {len(cands)}개로 모호"})
             return [], "", "", "ambiguous"
         return [], "", "", ""

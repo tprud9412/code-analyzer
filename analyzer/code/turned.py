@@ -373,7 +373,7 @@ def folded(n, src: bytes, fam: str, words) -> list:
     verbs = _verbs(_said(left, src, words), fam)
     if right.type == "dictionary":
         by = {_text(p.child_by_field_name("key"), src).strip("'\""): p.child_by_field_name("value") for p in right.named_children if p.type == "pair"}
-        return [by[k] for k in {a for a, _v in verbs or ()} if k in by and all(v in _NUMS[fam] for a, v in verbs if a == k)]
+        return [by[k] for k in dict.fromkeys(a for a, _v in verbs or ()) if k in by and all(v in _NUMS[fam] for a, v in verbs if a == k)]
     return _match(verbs, right.named_children if right.type in ("tuple", "array") else [right], src, _NUMS[fam])
 
 

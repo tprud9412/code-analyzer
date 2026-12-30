@@ -77,7 +77,7 @@ def secret_of(*names) -> str:
             continue
         hit = ws & _SECRET
         if hit:
-            return max(hit, key=len)
+            return max(sorted(hit), key=len)
     return ""
 
 

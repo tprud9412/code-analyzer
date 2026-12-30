@@ -364,7 +364,7 @@ class CloneDB:
             g["_key"] = key
             self.by_key.setdefault((fam, key), []).append(g)
             # 사전 거름: 그 줄의 긴 낱말 몇 개가 원문에 다 있어야 한다 (낱말은 정규화해도 바뀌지 않으므로 놓치는 것이 없다)
-            g["_anchors"] = sorted(set(words(key)), key=len, reverse=True)[:4]
+            g["_anchors"] = sorted(set(words(key)), key=lambda w: (-len(w), w))[:4]
             self.by_lang.setdefault(fam, []).append(g)
             self.sigs.append(g)
         self.langs = set(g["lang"] for g in self.sigs)
@@ -394,7 +394,7 @@ class CloneDB:
         lset = set(t for t, _ in nl)
         cands: list[dict] = []
         seen = set()
-        for l in lset:
+        for l in dict.fromkeys(t for t, _ in nl):
             for g in self.by_key.get((fam, l), ()):
                 if id(g) not in seen:
                     seen.add(id(g))

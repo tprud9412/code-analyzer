@@ -1313,7 +1313,7 @@ class Handler(BaseHTTPRequestHandler):
                         frontier.append((nxt, d + 1))
                     if len(nodes) >= limit:
                         break
-        out_nodes = [st.node_info(n) for n in nodes if n in g.funcs]
+        out_nodes = [st.node_info(n) for n in sorted(nodes) if n in g.funcs]
         extra_nodes, extra_edges = [], []
         for n in out_nodes:
             ex = g.exposure.get(n["id"])

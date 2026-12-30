@@ -180,7 +180,7 @@ class SourceView:
             if p.startswith(pre):
                 k = p[len(pre):].split("/")[0]
                 count[k] = count.get(k, 0) + len(ms)
-        key = str.lower
+        key = lambda n: (n.lower(), n)
         dirs = [n for n in dirs if _has_file(d / n)]
         gone = self._erased(d, dirs)
         out = {"path": base, "name": self.root.name, "dirs": [{"name": n, "marks": count.get(n, 0)} for n in sorted(set(dirs) - set(gone), key=key)],

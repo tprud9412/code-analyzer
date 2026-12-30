@@ -273,11 +273,11 @@ def feature_list(L) -> list[dict]:
         if not found:
             continue
         # 부르는 쪽 (깊이 3) — 어느 진입점의 기능인지, 거기에 제한이 보이는지
-        seen, cur, entries = {fid}, [fid], []
+        seen, cur, entries = {fid: 1}, [fid], []          # 가까운 것부터
         for _ in range(4):
             entries += [f for f in cur if f in g.entries]
             cur = [s for f in cur for s in dict.fromkeys(e["src"] for e in g.rev.get(f, []) if e["type"] == "call" and e.get("confidence") != "low") if s not in seen][:40]
-            seen.update(cur)
+            seen.update(dict.fromkeys(cur))
         texts = {f: code_only([l for _n, l in L.src.body(g.funcs[f])], strings=False) for f in list(seen)[:30] if f in g.funcs and g.funcs[f]["name"] != "<file>"}
         texts[fid] = code_only([l for _n, l in body], strings=False)
         notes = " ".join((str(g.entries[e].get("note") or "") + " " + str(g.entries[e].get("code") or "")).lower() for e in entries[:6])

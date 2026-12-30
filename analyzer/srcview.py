@@ -6,13 +6,16 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .appunpack import strip_jadx
 from .common import decode, nfc, walk
+from .libnames import gone_package
 
 HIDE = {".git", ".svn", ".hg", "__pycache__", "__MACOSX", ".DS_Store"}
 MAX_FILE = 4 * 1024 * 1024
@@ -37,6 +40,30 @@ def _has_word(line: str, q: str) -> bool:
             return True
         i = line.find(q, i + 1)
     return False
+
+
+def _has_file(d) -> bool:
+    """파일이 하나라도 든 폴더인가"""
+    try:
+        with os.scandir(d) as it:
+            rows = [e for e in it if e.name not in HIDE and not e.name.startswith("._")]
+        return any(not e.is_dir(follow_symlinks=False) for e in rows) or any(_has_file(e.path) for e in rows)
+    except OSError:
+        return True                                            # 열지 못하는 폴더는 숨기지 않는다
+
+
+def _nameless(d) -> bool:
+    """안의 폴더도 모두 짧은 이름인가 (a/b/X.java). kr/co/bank 처럼 안에 이름이 남은 폴더가 있으면 그 위의 짧은 이름도 본디 것이다"""
+    with os.scandir(d) as it:
+        rows = [e for e in it if e.is_dir()]
+    return all(gone_package(strip_jadx(e.name)) and _nameless(e.path) for e in rows)
+
+
+def _made_up(name: str) -> bool:
+    """앱을 풀며 새로 지은 클래스 이름인가 (C0123a · AbstractC0123a · InterfaceC0123a)"""
+    for head in ("Abstract", "Interface", "Enum"):
+        name = name.removeprefix(head)
+    return name[:1] == "C" and name[1:5].isdigit()
 
 
 def renamed(lines: list[str]) -> dict[int, str]:
@@ -112,7 +139,29 @@ class SourceView:
         return "", rel
 
     # ------------------------------------------------------------- 트리 · 파일 찾기
+    def _erased(self, d: Path, dirs: list[str]) -> list[str]:
+        """푼 앱의 하위 폴더 가운데 원래 이름이 지워진 패키지 (a1 · ca). 폴더 이름에 뜻이 없다"""
+        app = next((p for p in (d, *d.parents) if self.root in (p, *p.parents) and (p / "APP_UNPACK.json").is_file()), None)
+        at = d.relative_to(app).parts if app else ()
+        if at[:1] == ("sources",):
+            at = at[1:]
+        elif at[:2] == ("vendor", "java"):
+            at = at[3:] if at[2:3] == ("_obf",) else at[2:]
+        else:
+            return []
+        try:
+            info = json.loads((app / "APP_UNPACK.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        gone = (info.get("names_clues") or {}).get("unnamed")
+        if gone is not None:                                   # 새로 지은 이름이 본디 있던 이름과 같을 수 있다: me 와 me.zhanghai
+            return [n for n in dirs if ".".join(map(strip_jadx, (*at, n))) in gone and _nameless(d / n)]
+        if at or not info.get("deobfuscated"):
+            return []
+        return [n for n in dirs if gone_package(strip_jadx(n)) and _nameless(d / n)]          # 목록을 남기지 않던 때 푼 앱: 맨 위의 짧은 폴더
+
     def tree(self, rel: str) -> dict:
+        """폴더 하나의 안. 빈 폴더는 뺀다. loose: 이름이 지워진 패키지들의 클래스만 모은 것"""
         d = self.path(rel)
         if not d.is_dir():
             raise ValueError("폴더 없음")
@@ -132,8 +181,16 @@ class SourceView:
                 k = p[len(pre):].split("/")[0]
                 count[k] = count.get(k, 0) + len(ms)
         key = str.lower
-        return {"path": base, "name": self.root.name, "dirs": [{"name": n, "marks": count.get(n, 0)} for n in sorted(dirs, key=key)],
-                "files": [{"name": n, "marks": count.get(n, 0)} for n in sorted(files, key=key)][:5000], "more": max(0, len(files) - 5000)}
+        dirs = [n for n in dirs if _has_file(d / n)]
+        gone = self._erased(d, dirs)
+        out = {"path": base, "name": self.root.name, "dirs": [{"name": n, "marks": count.get(n, 0)} for n in sorted(set(dirs) - set(gone), key=key)],
+               "files": [{"name": n, "marks": count.get(n, 0)} for n in sorted(files, key=key)][:5000], "more": max(0, len(files) - 5000)}
+        if gone:
+            rows = [(f, Path(dp).relative_to(d).as_posix() + "/" + f) for n in gone for dp, _dn, fn in walk(d / n) for f in fn if f not in HIDE]
+            rows.sort(key=lambda r: (_made_up(r[0]), r[0].lower(), r[1]))
+            out["loose"] = {"packs": len(gone), "marks": sum(count.get(n, 0) for n in gone), "more": max(0, len(rows) - 5000),
+                            "files": [{"name": f, "path": p, "marks": len(self.marks.get(pre + p, ()))} for f, p in rows[:5000]]}
+        return out
 
     def files(self) -> list[str]:
         if self._files is None:

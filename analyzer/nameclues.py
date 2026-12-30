@@ -7,6 +7,7 @@ R8 은 클래스 · 메서드 · 필드의 이름을 a, b, c 로 바꾸지만 �
   Kotlin 메타데이터      속성의 이름과 그 필드 · 꺼내는 메서드, data class 의 componentN · copy
   다리 메서드           invoke(Object) 가 부르는 invoke(User) 처럼 컴파일러가 이름을 그대로 물려준 짝
   틀에 박힌 코드         enum 의 getEntries, 화면 묶음(XxxBinding)의 inflate · bind, Dagger 가 만든 create · newInstance · injectXxx
+  이름을 매긴 차례       R8 은 원래 이름의 글자 차례대로 새 이름을 매긴다 → 이름이 남지 않은 꾸러미도 앞뒤 꾸러미를 보면 어디에 들어 있었는지 안다
 함께 묶인 공개 라이브러리(AndroidX · Kotlin · OkHttp …)의 이름은 사전과 견줘 찾는다 (libnames).
 같은 메서드를 물려받아 고쳐 쓴 것들은 이름도 같다: 구현에서 찾은 이름을 인터페이스와 다른 구현에도 붙인다.
 
@@ -28,6 +29,8 @@ from .dexread import STATIC, SYNTHETIC
 
 PRIVATE, BRIDGE, ENUM = 0x2, 0x40, 0x4000
 SYN = "R8$$SyntheticClass"                                     # R8 이 스스로 만든 클래스: 원래 이름이 없다
+HILT = "hilt_aggregated_deps"                                  # Hilt 가 앱 전체에서 모은 것의 목록을 만들어 두는 꾸러미
+_HILT = ("_GeneratedInjector.java", "_HiltModules_BindsModule.java", "_HiltModules_KeyModule.java")
 _ENCL, _ENCM, _INNER = "Ldalvik/annotation/EnclosingClass;", "Ldalvik/annotation/EnclosingMethod;", "Ldalvik/annotation/InnerClass;"
 
 
@@ -159,6 +162,10 @@ class Names:
         self.methods: dict = {}                                # (클래스, 이름, 꼴) → (원래 이름, 근거)
         self.fields: dict = {}
         self.clash = 0                                         # 근거가 서로 달라 쓰지 않은 것
+        self.packs: dict = {}                                  # 이름이 바뀐 꾸러미 → 원래 꾸러미
+        self.placed: dict = {}                                 # 이름을 모르는 꾸러미 → 원래 들어 있던 곳 아래의 지금 이름
+        self.short: set = set()                                # 짧지만 본디 그 이름인 꾸러미
+        self.unnamed: list = []                                # 끝내 이름을 모르는 꾸러미의 맨 바깥 (옮겼으면 옮긴 이름으로)
 
     def write(self, out: Path) -> dict:
         """Tiny v2. 안쪽 클래스는 바깥 클래스의 새 이름을 따른다"""
@@ -316,7 +323,8 @@ def _by_file(ks: dict, have: dict) -> dict:
         left = [c for c in left if c.kind not in (2, 3, 4, 5) and c.name not in out]
         mixed = any(c.kind in (2, 4, 5) for c in cs) or any(not bare(c) or c.name in have for c in cs if c.kind not in (2, 3))
         # 함수 묶음이나 다른 클래스가 같이 든 파일은 이름이 그쪽의 것일 수 있다. 이름 없는 클래스 · 소문자로 시작하는 파일도 그 이름이 아니다
-        if len(left) == 1 and word(base) and base not in taken and base[0].isupper() and left[0].called != "":
+        # _com_x_LoginViewModel_HiltModules_BindsModule.java: Hilt 가 만드는 자바 파일에는 그 이름의 클래스 하나뿐이다
+        if len(left) == 1 and word(base) and base not in taken and (base[0].isupper() or base[0] == "_" and src.endswith(".java")) and left[0].called != "":
             out[left[0].name] = (base, "mixed" if mixed else "file")
         elif word(base):
             for c in left:
@@ -390,7 +398,74 @@ def _packages(ks: dict, have: dict) -> dict:
     for c, o in have.items():
         if "$" not in c:
             votes[c.rpartition(".")[0]][o.rpartition(".")[0]] += 1
-    return {p: o for p, v in votes.items() if len(v) == 1 and (o := next(iter(v))) and o != p and libnames.gone_package(p)}
+    packs = {p: o for p, v in votes.items() if len(v) == 1 and (o := next(iter(v))) and o != p and libnames.gone_package(p)}
+    made = defaultdict(set)
+    for c in ks.values():
+        if "$" not in c.name and c.src != SYN and (p := c.name.rpartition(".")[0]) not in votes and libnames.gone_package(p):
+            made[p].add(c.src or "")
+    return packs | {p: HILT for p, s in made.items() if all(x[:1] == "_" and x.endswith(".java") for x in s) and any(x.endswith(_HILT) for x in s)}
+
+
+def _turn(s: str, r8: bool) -> int:
+    """이름을 짓는 도구가 이 짧은 이름을 몇 번째로 짓는가: R8 은 a … z, a0 … z0, a1 …, ProGuard 는 a … z, aa, ab …. R8 인지 모르면 빠른 쪽"""
+    order = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if len(s) < 2 or not s.isascii() or not s.isalnum() or not s.islower() or not s[0].isalpha():
+        return 0
+    if len(s) > 2:
+        return 26 + 26 * 26                                    # 두 글자를 다 쓴 뒤
+    at = 26 + order.index(s[1]) * 26 + ord(s[0]) - 97
+    return at if r8 or s[1].isdigit() else min(at, 26 + (ord(s[0]) - 97) * 26 + ord(s[1]) - 97)
+
+
+def true_short(classes) -> set:
+    """짧지만 본디 그 이름인 꾸러미 (com.x.ui · com.x.di · android.support.v4). 짧은 이름은 차례대로 지으므로, 곁에 그만큼 많은 짧은 이름이 없으면 지은 것이 아니다
+    맨 위의 것(kr · io)은 제 클래스가 없고 그 안에 이름이 남은 꾸러미가 있을 때만"""
+    kids, home = defaultdict(set), {c.partition("$")[0].rpartition(".")[0] for c in classes}
+    for p in home:
+        while p and p.rpartition(".")[2] not in kids[up := p.rpartition(".")[0]]:
+            kids[up].add(p.rpartition(".")[2])
+            p = up
+    out = set()
+    for up, ns in kids.items():
+        short = [n for n in ns if libnames.gone_package(n)]
+        r8 = any(n[1:2].isdigit() for n in short)               # ProGuard 는 숫자를 쓰지 않는다
+        out |= {f"{up}.{n}" for n in short if up and _turn(n, r8) > 2 * len(short) + 26}
+    return out | {t for t in kids.get("", ()) if libnames.gone_package(t) and t not in home and any(not libnames.gone_package(n) or f"{t}.{n}" in out for n in kids[t])}
+
+
+def _erased(p: str, short: set) -> str:
+    """이름이 지워진 꾸러미면 지워지기 시작한 마디까지 (a.b.c → a, com.x.b.c → com.x.b), 아니면 ''
+    본디 짧은 마디(short)와, 뒤에 이름이 남은 마디가 있는 것(me.zhanghai)은 지워진 것이 아니다"""
+    at = ""
+    while p and libnames.gone_package(p.rpartition(".")[2]) and p not in short:
+        at, p = p, p.rpartition(".")[0]
+    return at
+
+
+def _between(ks: dict, packs: dict) -> dict:
+    """이름을 모르는 꾸러미 → 원래 들어 있던 곳 아래의 지금 이름 (ca → com.x.ui.ca)
+    R8 은 꾸러미의 새 이름도 원래 이름의 글자 차례대로 매긴다. 앞뒤의 두 꾸러미가 모두 com.x.ui 아래의 것이면 그 사이의 것도 그 아래에 있었다.
+    마지막 마디는 알 수 없어 지금 이름을 그대로 둔다. 앞뒤가 두 마디(com.x)도 같지 않으면 모르는 것이다"""
+    there = {c.rpartition(".")[0] for c in ks if "$" not in c}
+    known, left, out = defaultdict(list), defaultdict(list), {}
+    for p in there:
+        up, _, s = p.rpartition(".")
+        if libnames.gone_package(s) and (at := _place(s)):
+            (known if p in packs else left)[up].append((at, packs.get(p, ""), p))
+    for up, rows in left.items():
+        line = _stem(sorted(known.get(up, ())), packs, {})
+        for at, _o, p in rows if line else ():
+            i = bisect_right(line, (at,))
+            if not 0 < i < len(line):
+                continue
+            same = []
+            for a, b in zip(line[i - 1][1].split("."), line[i][1].split(".")):
+                if a != b:
+                    break
+                same.append(a)
+            if len(same) >= 2 and (o := ".".join([*same, p.rpartition(".")[2]])) not in there and o != p:
+                out[p] = o
+    return out
 
 
 def _nested(ks: dict, have: dict, how: dict) -> dict:
@@ -436,7 +511,7 @@ def _classes(ks: dict, names: Names, have: dict, how: dict, packs: dict) -> None
             home = have[c].rpartition(".")[0] or home if libnames.gone_package(p) or not p else p
         elif c in byfile:
             new, why = byfile[c]
-        elif home != p and ks[c].src != SYN:
+        elif home != p:                                        # R8 이 스스로 만든 클래스(람다)도 그것을 쓰는 클래스와 같은 꾸러미에 둔 것이다
             new, why = s, "package"
         else:
             continue
@@ -750,6 +825,10 @@ def solve(app: Path | None, ks: dict | None = None) -> Names:
     packs = _packages(ks, have)
     _classes(ks, first, have, how, packs)
     lib = _library(app, ks, first, have, how, packs)
-    _classes(ks, names, have, how, packs)
+    names.packs, names.placed = packs, _between(ks, packs)
+    _classes(ks, names, have, how, packs | names.placed)
+    names.short = true_short([*ks, *(o + "." for o in packs.values())])
+    there = {c.rpartition(".")[0] for c in ks if "$" not in c} - set(packs)
+    names.unnamed = sorted({names.placed.get(p) or _erased(p, names.short) for p in there} - {""})
     _methods(ks, names, fns, lib)
     return names

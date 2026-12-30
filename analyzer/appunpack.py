@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from . import appchecks, appnames, dexcalc, dxshield, iosapp
+from . import appchecks, appnames, dexcalc, dxshield, iosapp, ktnote
 
 TOOLS = Path.home() / ".code-analyzer" / "tools"
 VENDOR = Path(__file__).resolve().parent.parent / "vendor"
@@ -59,6 +59,8 @@ LIB_PACKAGES = (
     "org/reactivestreams", "org/webrtc", "org/threeten", "org/objectweb", "org/codehaus", "org/yaml", "net/sqlcipher", "net/jcip",
     "timber", "rx", "junit", "org/junit", "org/hamcrest", "org/mockito", "defpackage/android", "j$", "dagger", "javax", "coil", "coil3",
     "com/braze", "com/appsflyer", "com/journeyapps", "com/afollestad", "com/mikepenz", "org/jsoup", "com/auth0", "me/zhanghai",
+    "hilt_aggregated_deps",                             # Hilt 가 빌드할 때 만드는 목록 (앱의 클래스마다 빈 클래스 하나)
+    "_COROUTINE",                                       # 코틀린 코루틴이 오류 자취에 끼워 넣는 표식
 )
 GENERIC_SEG = {"com", "co", "kr", "net", "org", "io", "app", "apps", "android", "mobile", "www", "me", "dev", "jp", "cn", "us", "uk", "de"}
 
@@ -206,6 +208,14 @@ def split_obfuscated_libraries(dest: Path, anchors: set) -> tuple[int, int]:
         except OSError:
             pass
     return kept, moved
+
+
+def drop_empty(top: Path) -> None:
+    """라이브러리를 vendor/ 로 옮기고 남은 빈 폴더를 지운다"""
+    for d, _dirs, files in os.walk(top, topdown=False):
+        if not files and Path(d) != top:
+            with contextlib.suppress(OSError):                  # 아래에 남은 것이 있으면 지워지지 않는다
+                os.rmdir(d)
 
 
 # 패커·보호 솔루션: dex 를 암호화해 두고 실행 때 푼다 → 정적으로는 껍데기만 보인다 (네이티브 라이브러리 이름으로 알아본다)
@@ -516,8 +526,8 @@ def java_env() -> dict | None:
     return {} if java and java != "/usr/bin/java" else None
 
 
-def lean_java(jadx: str, heap_mb: int, env: dict) -> list[str]:
-    """jadx 를 적은 메모리로 끝까지 돌리는 JadxLean 을 부르는 명령의 앞부분. jadx 의 jar 가 있는 곳을 모르면 []"""
+def lean_java(jadx: str, heap_mb: int, env: dict, keep: Path | None = None) -> list[str]:
+    """jadx 를 적은 메모리로 끝까지 돌리는 JadxLean 을 부르는 명령의 앞부분. jadx 의 jar 가 있는 곳을 모르면 []. keep: 짧지만 본디 그 이름인 꾸러미를 적은 파일"""
     home = Path(shutil.which(jadx) or jadx).resolve().parent.parent
     lib = next((d for d in (home / "lib", home / "libexec" / "lib") if any(d.glob("jadx*.jar"))), None)        # 뒤의 것은 Homebrew
     if not lib:
@@ -526,7 +536,7 @@ def lean_java(jadx: str, heap_mb: int, env: dict) -> list[str]:
     # 사용자가 JAVA_OPTS 를 정했으면 그것만 따른다. 새로 만든 것을 두는 자리(-Xmn)를 작게 잡아야 오래 남는 앱의 뼈대가 들어갈 자리가 넓다
     memory = shlex.split(env["JAVA_OPTS"]) if env.get("JAVA_OPTS") else ["-XX:+UseParallelGC", f"-Xmx{heap_mb}m", f"-Xmn{heap_mb // 8}m"]
     # -Xss: 식이 깊은 메서드는 스택 1MB 를 넘겨 풀리지 않는다
-    return [java, "-XX:+IgnoreUnrecognizedVMOptions", "-Djdk.util.zip.disableZip64ExtraFieldValidation=true", "-Xss4m", *memory, "-cp", os.pathsep.join((str(lib / "*"), str(LEAN))), "JadxLean"]
+    return [java, "-XX:+IgnoreUnrecognizedVMOptions", "-Djdk.util.zip.disableZip64ExtraFieldValidation=true", "-Xss4m", *memory, *([f"-Djadxlean.keep={keep}"] if keep else []), "-cp", os.pathsep.join((str(lib / "*"), str(LEAN))), "JadxLean"]
 
 
 @contextlib.contextmanager
@@ -567,7 +577,7 @@ def lean_result(log_file: Path) -> tuple[int, int, dict] | None:
 
 
 def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 7200, log=print, deobf: bool = False, extra=(),
-             no_res: bool = False, heap_mb: int = 4096, no_src: bool = False, table: Path | None = None, clues: bool = False) -> tuple[int, int, dict]:
+             no_res: bool = False, heap_mb: int = 4096, no_src: bool = False, table: Path | None = None, clues: bool = False, keep: Path | None = None) -> tuple[int, int, dict]:
     """apk → dest/sources(Java), dest/resources(AndroidManifest.xml·res·assets·lib). 일부 메서드 복원 실패는 정상이다(종료 코드 무시).
     → (푼 클래스, 전체, {못 푼 클래스: 까닭}). 보조 프로그램을 쓸 수 없는 jadx 면 그 수를 알 수 없어 (0, 0, {})
     deobf: 난독화로 짧아진 이름(a, b, c …)을 앱 전체에서 겹치지 않는 이름으로 바꾼다 (C0123a, m45a, f67b — 원래 이름은 주석으로 남음).
@@ -594,7 +604,7 @@ def run_jadx(apk: Path, dest: Path, jadx: str, workers: int = 4, timeout: int = 
     cmd.append(str(apk))
     cmd += [str(x) for x in extra]
     env = {**os.environ, **(java_env() or {})}
-    lean = lean_java(jadx, heap_mb, env)
+    lean = lean_java(jadx, heap_mb, env, keep)
     env.setdefault("JAVA_OPTS", f"-Xmx{max(1024, heap_mb)}m")
     dest.mkdir(parents=True, exist_ok=True)
     for start in (lean, ["cmd", "/c", jadx] if os.name == "nt" and jadx.lower().endswith(".bat") else [jadx]):
@@ -890,6 +900,7 @@ def clue_table(apk: Path, dest: Path, log=print) -> tuple[Path | None, dict, dic
     try:
         names = nameclues.solve(apk)
         got = names.write(out)
+        (dest / "_short.txt").write_text("\n".join(["j$", *sorted(names.short)]), encoding="utf-8")          # j$: 옛 안드로이드를 위해 함께 넣는 자바 표준 라이브러리
     except Exception as e:                                    # 단서를 못 읽어도 앱은 푼다 (jadx 의 짐작으로)
         log(f"[app]   남은 단서로 이름을 찾지 못했습니다: {type(e).__name__}: {e}")
         return None, {}, {}
@@ -897,7 +908,7 @@ def clue_table(apk: Path, dest: Path, log=print) -> tuple[Path | None, dict, dic
         return None, {}, {}
     sure, near = nameclues.split_count(got)
     log(f"[app]   앱에 남은 단서로 원래 이름을 되찾았습니다: 클래스 {sure['classes']:,}개 · 메서드 {sure['methods']:,}개 · 필드 {sure['fields']:,}개")
-    return out, {**sure, "near": near, "by": got}, {c: names.now(c) for c in names.classes}
+    return out, {**sure, "near": near, "by": got, "packages": len(names.packs), "placed": len(names.placed), "unnamed": names.unnamed}, {c: names.now(c) for c in names.classes}
 
 
 def unshield(apk: Path, dest: Path, log=print) -> tuple[Path, dict]:
@@ -939,21 +950,24 @@ def name_resources(dest: Path) -> int:
     except (OSError, ET.ParseError):
         return 0
     names = {str(int(p.get("id"), 16)).encode(): f"R.{p.get('type')}.{p.get('name').replace('.', '_')}".encode() for p in table.iter("public") if p.get("id", "").startswith("0x7f") and (p.get("name") or "").replace(".", "_").isidentifier()}
-    done = 0
 
-    def say(m):
-        nonlocal done
-        got = names.get(m.group())
-        done += got is not None
-        return got or m.group()
+    def one(p: Path) -> int:
+        raw, done = p.read_bytes(), 0
 
-    for p in (dest / "sources").rglob("*.java") if names else ():
-        raw = p.read_bytes()
+        def say(m):
+            nonlocal done
+            got = names.get(m.group())
+            done += got is not None
+            return got or m.group()
+
         if (b"213" in raw or b"214" in raw) and raw.count(b"static final int ") < 40:          # 번호를 적어 둔 표(R) 자체는 그대로 둔다
             new = _RESNUM.sub(say, raw)
-            if new != raw:
+            if done:
                 p.write_bytes(new)
-    return done
+        return done
+
+    with ThreadPoolExecutor(8) as ex:
+        return sum(ex.map(one, list((dest / "sources").rglob("*.java")) if names else ()))
 
 
 def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given: Path | None = None) -> dict:
@@ -980,13 +994,15 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
     if dex_mb * 70 > heap:
         log(f"[app]   메모리에 앱이 다 올라가지 않아(dex {dex_mb}MB, 힙 {os.environ.get('JAVA_OPTS') or f'{heap:,}MB'}) 다 푼 클래스를 내려놓아 가며 풉니다 — 시간이 더 걸립니다")
     try:
-        got = run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, heap_mb=heap, table=table, clues=bool(clues))
+        got = run_jadx(apk, dest, jadx, workers, log=log, deobf=deobf, extra=extra, heap_mb=heap, table=table, clues=bool(clues), keep=dest / "_short.txt" if clues else None)
     except NoMemory:
         if deobf:
             raise
         got = run_grouped(apk, dest, jadx, workers, heap, extra, log, table)
     done, all_, left = got or (0, 0, {})
     open_once(dest)
+    if notes := ktnote.sweep(dest / "sources"):
+        log(f"[app]   Kotlin 이 클래스마다 압축해 붙여 둔 기록 {notes:,}개를 읽을 수 있는 글로 바꿨습니다")
     lost = lost_classes(dest, where)
 
     info = {"kind": "apk", "java_files": sum(1 for _ in (dest / "sources").rglob("*.java")) if (dest / "sources").exists() else 0}
@@ -1015,7 +1031,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
         info["names_map"] = restored
     if clues:
         info["names_clues"] = clues
-    for p in (dest / "_names.txt", dest / "_names.tiny"):
+    for p in (dest / "_names.txt", dest / "_names.tiny", dest / "_short.txt"):
         p.unlink(missing_ok=True)
     if ratio >= 0.05:
         from . import appsurface
@@ -1026,6 +1042,7 @@ def unpack_apk(apk: Path, dest: Path, jadx: str, workers: int, log=print, given:
         info["obf_library_files"] = moved
         info["library_files"] += moved
         info["java_files"] -= moved
+    drop_empty(dest / "sources")
     if named := name_resources(dest):
         info["named_resources"] = named
         log(f"[app]   숫자로 남은 리소스 번호 {named:,}곳을 이름으로 바꿨습니다")
@@ -1257,6 +1274,9 @@ def describe(info: dict) -> list[str]:
             libs = [sum(v for k, v in (by.get(x) or {}).items() if k == "lib") for x in ("classes", "methods", "fields")]
             out.append(f"  앱에 남은 단서(소스 파일 이름 · 코루틴 표식 · Kotlin 메타데이터)와 공개 라이브러리 이름 사전으로 원래 이름을 되찾았습니다: 클래스 {nc['classes']:,}개 · 메서드 {nc['methods']:,}개 · "
                        f"필드 {nc['fields']:,}개" + (f" (그 가운데 사전으로 찾은 것: 클래스 {libs[0]:,} · 메서드 {libs[1]:,} · 필드 {libs[2]:,})" if any(libs) else "") + (f". 한 파일에 여럿이라 어느 것인지 모르는 클래스 {nc['near']:,}개는 파일 이름에 지금 이름을 붙여 두었습니다(Wallet_r 꼴)" if nc.get("near") else ""))
+            if nc.get("packages") or nc.get("placed"):
+                out.append(f"  이름이 바뀐 패키지(폴더) {nc['packages']:,}개를 원래 이름으로 되돌리고, {nc['placed']:,}개는 원래 들어 있던 곳 아래로 옮겼습니다"
+                           + (f". {len(nc['unnamed']):,}개는 이름이 앱에 남아 있지 않아, 소스 메뉴에서 폴더 대신 클래스만 모아 보여 줍니다" if nc.get("unnamed") else ""))
         if info.get("deobfuscated") and not (nm and not nm.get("why")):
             out.append(("  나머지 이름은" if nc else "  원래 이름은") + " 앱 안에 없습니다. 앱을 만든 쪽의 mapping.txt 를 앱 파일 옆에 두고 다시 돌리면 모두 원래 이름으로 풀립니다")
         sh = info.get("shield") or {}

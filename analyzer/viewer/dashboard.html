@@ -314,6 +314,8 @@ pre.log{background:var(--code-bg);border:1px solid var(--line);border-radius:8px
 .trow.on{background:var(--accent-soft)}
 .trow .tw{width:14px;flex:0 0 14px;text-align:center;color:var(--muted);font-size:10px}
 .trow .nm{overflow:hidden;text-overflow:ellipsis}
+.trow .in{color:var(--muted);font-size:10.5px;flex:0 0 auto}
+.trow .no{color:var(--muted)}
 .trow .mk{margin-left:auto;background:var(--orange-soft);color:var(--orange);border-radius:8px;padding:0 6px;font-size:10.5px;line-height:16px;font-weight:600}
 .ctabsbar{display:flex;overflow-x:auto;background:var(--panel2);border-bottom:1px solid var(--line);flex:none;min-height:32px}
 .ftab{display:flex;gap:6px;align-items:center;padding:6px 6px 6px 12px;border-right:1px solid var(--line);cursor:pointer;white-space:nowrap;color:var(--muted);font-size:12.5px}
@@ -1678,6 +1680,12 @@ function drawTree(){
   const rows = [], walk = (p, d) => {
     const t = CO.tree.get(p); if (!t) return; const j = n => p ? p + "/" + n : n, mk = x => x.marks ? `<span class="mk" title="검토 대상 ${x.marks}건">${x.marks}</span>` : "";
     t.dirs.forEach(x => { const q = j(x.name), o = CO.open.has(q); rows.push(`<div class="trow" data-d="${esc(q)}" style="padding-left:${d * 12 + 4}px"><span class="tw">${o ? "▾" : "▸"}</span><span class="nm">${esc(x.name)}</span>${mk(x)}</div>`); if (o) walk(q, d + 1); });
+    if (t.loose) {      // 원래 이름이 지워진 패키지: 폴더 이름(a1, ca)에 뜻이 없어 클래스만 모아 보여 준다
+      const l = t.loose, g = j("*"), o = CO.open.has(g), pad = (d + 1) * 12 + 18;
+      rows.push(`<div class="trow" data-g="${esc(g)}" title="앱에 원래 이름이 남아 있지 않은 패키지(폴더) ${l.packs}개입니다. 폴더 이름에 뜻이 없어 그 안의 클래스만 모았습니다. 흐린 글자가 실제 폴더입니다" style="padding-left:${d * 12 + 4}px"><span class="tw">${o ? "▾" : "▸"}</span><span class="nm no">이름이 지워진 패키지의 클래스 ${(l.files.length + l.more).toLocaleString()}개</span>${mk(l)}</div>`);
+      if (o) l.files.forEach(x => { const q = j(x.path); rows.push(`<div class="trow${q === CO.cur ? " on" : ""}" data-f="${esc(q)}" title="${esc(q)}" style="padding-left:${pad}px"><span class="nm">${esc(x.name)}</span><span class="in">${esc(x.path.slice(0, -x.name.length - 1))}</span>${mk(x)}</div>`); });
+      if (o && l.more) rows.push(`<div class="small" style="padding-left:${pad}px">… 파일 ${l.more}개 더 (${keys("Ctrl+P")} 로 찾기)</div>`);
+    }
     t.files.forEach(x => { const q = j(x.name); rows.push(`<div class="trow${q === CO.cur ? " on" : ""}" data-f="${esc(q)}" title="${esc(q)}" style="padding-left:${d * 12 + 18}px"><span class="nm">${esc(x.name)}</span>${mk(x)}</div>`); });
     if (t.more) rows.push(`<div class="small" style="padding-left:${d * 12 + 18}px">… 파일 ${t.more}개 더 (${keys("Ctrl+P")} 로 찾기)</div>`);
   }; walk("", 0);
@@ -1685,15 +1693,24 @@ function drawTree(){
 }
 async function openDir(p){      // 하위 폴더가 하나뿐이면 끝까지 연다 (com/company/app)
   CO.open.add(p); let t = await loadDir(p);
-  while (t.dirs.length === 1 && !t.files.length) { p = (p ? p + "/" : "") + t.dirs[0].name; CO.open.add(p); t = await loadDir(p); }
+  while (t.dirs.length === 1 && !t.files.length && !t.loose) { p = (p ? p + "/" : "") + t.dirs[0].name; CO.open.add(p); t = await loadDir(p); }
 }
 async function reveal(path){
-  const seg = path.split("/"); let p = ""; try { await loadDir(""); for (const x of seg.slice(0, -1)) { p = p ? p + "/" + x : x; CO.open.add(p); await loadDir(p); } } catch(e) { return; }
+  const seg = path.split("/"); let p = "";
+  try {
+    let t = await loadDir("");
+    for (const x of seg.slice(0, -1)) {
+      const at = p ? p + "/" : "";
+      if (t.loose && t.loose.files.some(f => at + f.path === path)) { CO.open.add(at + "*"); break; }
+      p = at + x; CO.open.add(p); t = await loadDir(p);
+    }
+  } catch(e) { return; }
   drawTree(); $("#ctree").querySelector(".on")?.scrollIntoView({block:"nearest"});
 }
 $("#ctree").onclick = async e => {
-  const d = e.target.closest("[data-d]"), f = e.target.closest("[data-f]");
+  const d = e.target.closest("[data-d]"), f = e.target.closest("[data-f]"), g = e.target.closest("[data-g]");
   if (f) openCode(f.dataset.f, (CO.tabs.find(t => t.path === f.dataset.f) || {}).line || 1);
+  else if (g) { const p = g.dataset.g; CO.open.has(p) ? CO.open.delete(p) : CO.open.add(p); drawTree(); }
   else if (d) { const p = d.dataset.d; if (CO.open.has(p)) CO.open.delete(p); else try { await openDir(p); } catch(err) { toast(err.message); } drawTree(); }
 };
 function sidePane(p){ $("#cside").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.p === p)); ["tree", "grep", "outline"].forEach(x => $("#cp-" + x).classList.toggle("on", x === p)); if (p === "grep") $("#cgq").focus(); }

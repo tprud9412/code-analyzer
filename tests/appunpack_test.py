@@ -167,13 +167,38 @@ def lean(d: Path) -> str:
     assert done == total == 13 and not left and len(made) == 13 and {f"C{i}" for i in range(12)} - {"C3"} < set(made), (done, total, left, sorted(made))
     assert [sum(f"class {n} " in t for t in made.values()) for n in ("C3", "c3")] == [1, 1], sorted(made)
     assert not (d / "r/jadx.at").exists()
+    # 꾸러미 이름: 되찾은 이름이 본디 있던 꾸러미로 들어가도(q.A → kotlin.B), 본디 짧은 이름(com.shop.ui)도 jadx 가 번호를 붙이지 않는다(p536kotlin · p054ui)
+    names = ("kotlin.Kept", "q.a", "com.shop.ui.Main", "com.shop.ab.K", "aj.K", "j$.time.Clock")
+    for i, c in enumerate(names):
+        (d / f"k{i}.smali").write_text(f".class public L{c.replace('.', '/')};\n.super Ljava/lang/Object;\n", encoding="utf-8")
+    (d / "k.tiny").write_text("tiny\t2\t0\tofficial\tnamed\nc\tq/a\tkotlin/Back\n", encoding="utf-8")
+    (d / "k.txt").write_text("j$\ncom.shop.ui\n", encoding="utf-8")
+    A.run_jadx(d / "k0.smali", d / "k", jadx, extra=[d / f"k{i}.smali" for i in range(1, 6)], heap_mb=400, deobf=True, clues=True, table=d / "k.tiny", keep=d / "k.txt")
+    made = {p.relative_to(d / "k/sources").as_posix() for p in (d / "k/sources").rglob("*.java")}
+    assert {"kotlin/Kept.java", "kotlin/Back.java", "com/shop/ui/Main.java", "j$/time/Clock.java"} <= made and len(made) == 6 and not any("kotlin" in x and x[0] == "p" for x in made), made
     return f"실제 jadx 로 클래스 {done}개"
+
+
+def resources(d: Path) -> None:
+    """숫자로 남은 리소스 번호 → 이름. 목록에 없는 번호와, 번호를 적어 둔 표(R)는 그대로 둔다. 라이브러리를 옮기고 남은 빈 폴더는 지운다"""
+    src = d / "sources"
+    for x in ("com/shop", "empty/in"):
+        (src / x).mkdir(parents=True)
+    (d / "resources/res/values").mkdir(parents=True)
+    (d / "resources/res/values/public.xml").write_text('<resources><public type="layout" name="activity_login" id="0x7f0b0001"/><public type="style" name="App.Theme" id="0x7f0b0002"/></resources>', encoding="utf-8")
+    (src / "com/shop/A.java").write_text("a(2131427329, 2131427330, 2131427331, 12131427329);", encoding="utf-8")
+    (src / "com/shop/R.java").write_text("static final int x = 2131427329;\n" * 40, encoding="utf-8")
+    assert A.name_resources(d) == 2 and (src / "com/shop/A.java").read_text(encoding="utf-8") == "a(R.layout.activity_login, R.style.App_Theme, 2131427331, 12131427329);"
+    assert "R.layout" not in (src / "com/shop/R.java").read_text(encoding="utf-8")
+    A.drop_empty(src)
+    assert sorted(p.name for p in src.iterdir()) == ["com"] and A.name_resources(d / "none") == 0
 
 
 def main():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         fetching(d / "net")
+        resources(d / "res")
         telling(d / "jadx.at")
         ran = lean(d / "lean")
         # 종류 판정
@@ -229,10 +254,10 @@ def main():
         assert "1개는 dex 에 정의 자체가 없습니다" in one and "Ab$In" in one and "2개는 이름만" in two and "Left" in two, (one, two)
         assert ["3개는 dex 에 정의" in x for x in said(packers=["Arxan"])] == [True], said(packers=["Arxan"])
         # 라이브러리 패키지 분리: 앱 패키지가 그 아래면 옮기지 않는다
-        for pkg, f in (("com/android/bank", "Login.java"), ("com/google/gson", "Gson.java"), ("android/support/v4", "A.java"), ("kr/co/shop", "Main.java")):
+        for pkg, f in (("com/android/bank", "Login.java"), ("com/google/gson", "Gson.java"), ("android/support/v4", "A.java"), ("kr/co/shop", "Main.java"), ("_COROUTINE", "A.java"), ("j$/time", "Clock.java")):
             p = d / "j" / "sources" / pkg; p.mkdir(parents=True); (p / f).write_text("class X {}")
         (d / "j/resources/res/values").mkdir(parents=True); (d / "j/resources/res/values-ko").mkdir(parents=True)
-        assert A.split_libraries(d / "j", "com.android.bank") == 2
+        assert A.split_libraries(d / "j", "com.android.bank") == 4
         assert (d / "j/sources/com/android/bank/Login.java").exists() and (d / "j/sources/kr/co/shop/Main.java").exists()
         assert (d / "j/vendor/java/com/google/gson/Gson.java").exists() and not (d / "j/sources/android").exists()
         assert A.split_locale_resources(d / "j") == 1 and (d / "j/resources/res/values").exists() and (d / "j/vendor/res/values-ko").exists()

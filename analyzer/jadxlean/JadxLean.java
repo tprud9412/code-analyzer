@@ -4,8 +4,10 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
 import java.lang.management.MemoryUsage;
 import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,10 +31,13 @@ import jadx.api.JadxArgs;
 import jadx.api.JadxDecompiler;
 import jadx.api.JavaClass;
 import jadx.cli.JadxCLI;
+import jadx.core.deobf.NameMapper;
 import jadx.core.dex.attributes.AFlag;
 import jadx.core.dex.nodes.ClassNode;
 import jadx.core.dex.nodes.MethodNode;
+import jadx.core.dex.nodes.PackageNode;
 import jadx.core.dex.nodes.ProcessState;
+import jadx.core.dex.nodes.RootNode;
 import jadx.core.dex.visitors.SaveCode;
 
 /**
@@ -71,6 +76,7 @@ public class JadxLean {
         }
         jadx = new JadxDecompiler(x);
         jadx.load();
+        packages(jadx.getRoot());
         out = x.getOutDirSrc();
         if (!x.isSkipResources()) {
             jadx.saveResources();
@@ -96,6 +102,37 @@ public class JadxLean {
         System.out.printf("%nJadxLean %d %d%n", all.size() - LEFT.size(), all.size());
         LEFT.forEach((name, why) -> System.out.println("JadxLean left " + name + " " + why));
         return 0;
+    }
+
+    /**
+     * jadx 가 앞에 번호를 붙인 꾸러미 이름(p536kotlin, p054ui)을 본디 이름으로 되돌린다.
+     * 되찾은 이름이 본디 있던 꾸러미로 들어가면 이름이 같은 꾸러미가 둘이 되고, jadx 는 파일이 겹칠까 봐 뒤의 것을 바꾼다. 파일은 write 가 겹치지 않게 적는다.
+     * 두 글자 이하는 새로 지은 이름과 가릴 수 없어, 부른 쪽이 -Djadxlean.keep 의 파일에 한 줄에 하나씩 적어 준 것만 되돌린다. 자바에서 이름으로 쓸 수 없는 말(new, do)은 그대로 둔다.
+     */
+    private static void packages(RootNode root) {
+        Set<String> keep = new HashSet<>();
+        String at = System.getProperty("jadxlean.keep");
+        try {
+            if (at != null) {
+                keep.addAll(Files.readAllLines(Paths.get(at)));
+            }
+        } catch (IOException e) {                                                  // 이름이 덜 고울 뿐이다
+            keep.clear();
+        }
+        boolean any = false;
+        for (PackageNode p : root.getPackages()) {
+            String was = p.getPkgInfo().getName();
+            String now = p.getAliasPkgInfo().getName();
+            int head = now.length() - was.length();
+            if (head >= 4 && now.charAt(0) == 'p' && now.endsWith(was) && now.substring(1, head).chars().allMatch(Character::isDigit)
+                    && NameMapper.isValidIdentifier(was) && (was.length() > 2 || keep.contains(p.getPkgInfo().getFullName()))) {
+                p.setLeafAlias(was, false);
+                any = true;
+            }
+        }
+        if (any) {
+            root.runPackagesUpdate();
+        }
     }
 
     /** 클래스 하나: 무게(명령 수), 이것이 쓰는 것과 이것을 쓰는 것, 이것을 저장하려면 새로 올려 둬야 하는 무게 */

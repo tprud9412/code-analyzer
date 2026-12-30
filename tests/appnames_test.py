@@ -1,9 +1,9 @@
-"""이름이 지워진 앱에서 원래 이름을 되찾는 것 (analyzer/appnames · nameclues · ktmeta · dexread, appunpack 에서 쓰는 곳). jadx 없이 확인한다."""
-import sys, tempfile, zipfile
+"""이름이 지워진 앱에서 원래 이름을 되찾는 것 (analyzer/appnames · nameclues · ktmeta · ktnote · dexread, appunpack 에서 쓰는 곳). jadx 없이 확인한다."""
+import sys, tempfile, time, zipfile
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import tmpdir  # noqa: F401
-from analyzer import appnames as N, appunpack as A, dexread as D, ktmeta as K, nameclues as C
+from analyzer import appnames as N, appunpack as A, dexread as D, ktmeta as K, ktnote as T, nameclues as C
 from dexmake import apk, build, cls, debug, getter, meta
 
 STR, CONT = "Ljava/lang/String;", "Lkotlin/coroutines/d;"
@@ -131,13 +131,56 @@ def clues(d):
     for cut in (200, len(whole) // 2, len(whole) - 40): C.solve(apk(d / "cut.apk", whole[:cut])).write(d / "cut.tiny")
 
 
+def packages(d):
+    """꾸러미(폴더) 이름: 앞뒤 차례로 어디 아래에 있었는지, Hilt 의 목록, 본디 짧은 이름, 끝내 모르는 것"""
+    saw = lambda n, o: cls(n, notes=[debug(o, "invokeSuspend")])
+    hilt = ["_com_shop_LoginViewModel_HiltModules_BindsModule.java", "_com_shop_LoginViewModel_HiltModules_KeyModule.java", "_com_shop_App_GeneratedInjector.java"]
+    r = C.solve(apk(d / "p.apk", build([
+        # R8 은 꾸러미에도 원래 이름의 글자 차례대로 이름을 매긴다: b < c < d < e < f < h < i
+        saw("b.a", "com.shop.cart.Box"), saw("c.a", "com.shop.item.Row"), cls("d.a"), cls("d.b", src=C.SYN), saw("e.a", "com.shop.pay.Card"), saw("f.a", "com.shop.user.Me"),
+        cls("g.a"), saw("h.a", "org.lib.Tool"), saw("i.a", "org.lib.zip.Pack"), cls("j.a"),
+        *(cls(f"ng.{c}", src=s) for c, s in zip("abc", hilt)),
+        cls("com.shop.ui.Main", src="Main.kt"), cls("com.shop.ui.a"), cls("io.net.Kept", src="Kept.kt"), cls("com.shop.o.a"), cls("com.shop.o.b.a")])))
+    now = {c: r.now(c) for c in ("d.a", "d.b", "g.a", "j.a", "ng.a", "ng.c", "com.shop.ui.a")}
+    assert now == {"d.a": "com.shop.d.a", "d.b": "com.shop.d.b", "g.a": "g.a", "j.a": "j.a", "ng.a": "hilt_aggregated_deps." + hilt[0][:-5], "ng.c": "hilt_aggregated_deps." + hilt[2][:-5], "com.shop.ui.a": "com.shop.ui.a"}, now
+    assert r.placed == {"d": "com.shop.d"} and r.packs["ng"] == "hilt_aggregated_deps" and r.packs["e"] == "com.shop.pay", (r.placed, r.packs)
+    assert r.unnamed == ["com.shop.d", "com.shop.o", "g", "j"] and {"com.shop.ui", "io"} <= r.short and not {"com.shop.o", "g"} & r.short, (r.unnamed, r.short)
+    # 짧은 이름이 여럿 나란하면 지은 이름이다
+    many = [f"com.x.{a}{b}.K" for b in "0123" for a in "abcdefghijklmnopqrstuvwxyz"]
+    assert [C._erased(p, {"com.shop.ui"}) for p in ("a.b.c", "com.shop.b.c", "com.shop.ui.ca", "com.shop.ui", "me.maker.bar", "me")] == ["a", "com.shop.b", "com.shop.ui.ca", "", "", "me"]
+    assert C.true_short(["com.x.ui.Main", "android.support.v4.app.F"]) == {"com.x.ui", "android.support.v4"} and C.true_short([*many, "com.x.di.M"]) == {"com.x.di"} and not C.true_short([*many, "com.x.b4.M"])
+
+
+def notes():
+    """코틀린 기록을 읽을 수 있는 글로. 줄 수는 그대로, 읽지 못한 것과 글 속의 것은 건드리지 않는다"""
+    a = meta("com.shop.a", props=[("licenseKey", ("b", STR), None), ("ready", ("d", "Z"), None)], ctors=[(f"({STR}Z)V", ["licenseKey", "ready"])],
+             funs=[("f", f"({STR}){STR}", ["userName"], False), ("copy", "()V", [], True)], data=True)[1]
+    java = lambda x: '"' + "".join({'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}.get(c) or (c if " " <= c < "\x7f" else f"\\u{ord(c):04x}") for c in x) + '"'
+    rows = lambda xs: "{" + ", ".join(map(java, xs)) + "}"
+    d1, d2 = rows(a["d1"]), rows(a["d2"])
+    want = "/* 코틀린 기록: data class · 받는 값 licenseKey, ready · 속성 licenseKey, ready · 함수 f(userName) */"
+    for line in (f"@kotlin.Metadata(d1 = {d1}, d2 = {d2}, k = 1, mv = {{2, 1, 0}}, xi = 48)", f"@p536kotlin.Metadata(getData1 = {d1}, getData2 = {d2}, getKind = 1, getMetadataVersion = {{2, 1, 0}}, getExtraInt = 48)"):
+        for nl in ("\n", "\r\n"):
+            got, n = T.readable(nl.join(["package com.shop;", "", line, "public final class a {", "    " + line, "}", ""]))
+            assert n == 2 and got.split(nl) == ["package com.shop;", "", want, "public final class a {", "    " + want, "}", ""], got
+    empty = "@kotlin.Metadata(k = 3, mv = {2, 1, 0}, xi = 48)"                   # 람다: 이름이 들어 있지 않다
+    assert T.readable(f"a\n{empty}\nclass b {{}}") == ("a\n\nclass b {}", 1)
+    for same in ('String s = "@kotlin.Metadata(d1 = {";', "@kotlin.Metadata(d1 = {\"\\u0000", "@kotlin.Metadata(d1 = x, k = 1)", "@kotlin.Metadata(d1 = {1 2}, k = 1)", '@kotlin.coroutines.jvm.internal.DebugMetadata(c = "x")', "// @kotlin.Metadata()"):
+        assert T.readable(same) == (same, 0), same
+    assert T._plain("a*/b\n") == "a* /b\\u000a" and T.note({"k": 4, "d1": ["com/x/A", "com/x/B"]}) == "/* 코틀린 기록: 나눠 적은 파일 com.x.A, com.x.B */"
+    big = '@kotlin.Metadata(d1 = {"' + "\\" * 200_001 + '", ' * 3
+    t = time.perf_counter(); T.readable(big * 5); assert time.perf_counter() - t < 2, "긴 줄에서 느려지면 안 된다"
+
+
 def wired(d):
     """앱을 풀 때: 대응표가 없으면 단서로 만든 표를, 있으면 대응표를 쓴다. 되돌린 이름의 매니페스트 클래스를 없다고 하지 않는다"""
     seen = {}
 
     def fake(app, dest, jadx, workers=4, **k):
         seen.update(k, tiny=Path(k["table"]).read_text(encoding="utf-8") if k.get("table") else "")
-        (dest / "sources/com/shop").mkdir(parents=True); (dest / "resources").mkdir()
+        (dest / "sources/com/shop").mkdir(parents=True); (dest / "resources").mkdir(); (dest / "sources/a1/b").mkdir(parents=True)
+        if k.get("keep"):
+            seen["short"] = Path(k["keep"]).read_text(encoding="utf-8").split()
         now = "UserRepositoryImpl" if "UserRepositoryImpl" in seen["tiny"] else "Named" if "Named" in seen["tiny"] else "f"
         (dest / f"sources/com/shop/{now}.java").write_text(f"package com.shop;\n/* renamed from: com.shop.f */\npublic class {now} {{ }}\n", encoding="utf-8")
         (dest / "resources/AndroidManifest.xml").write_text('<?xml version="1.0"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.shop"><application>'
@@ -148,7 +191,8 @@ def wired(d):
         p = apk(d / "w.apk", build(app() + fill))
         i = A.unpack_apk(p, d / "w1", "jadx", 1, log=lambda *_: None)
         assert seen["deobf"] and seen["clues"] and "doLogin" in seen["tiny"] and i["names_clues"]["methods"] == 10, (seen, i.get("names_clues"))
-        assert not i["absent_classes"] and not i["lost_classes"] and not list((d / "w1").glob("_names*")), i
+        assert not i["absent_classes"] and not i["lost_classes"] and not list((d / "w1").glob("_[ns]*")), i
+        assert i["names_clues"]["packages"] == 1 and "com.fill.a0" not in seen["short"] and not (d / "w1/sources/a1").exists(), i["names_clues"]
         text = "\n".join(A.describe({**i, "surface": []}))
         assert "남은 단서" in text and "Wallet_r 꼴" in text and "나머지 이름은 앱 안에 없습니다" in text and "정의 자체가 없습니다" not in text, text
         (d / "w.mapping.txt").write_text("".join(f"com.shop.Named{'' if k['name'] == 'com.shop.f' else j} -> {k['name']}:\n" for j, k in enumerate(app() + fill)), encoding="utf-8")
@@ -166,7 +210,8 @@ def wired(d):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as t:
-        for i, f in enumerate((mapping, clues, wired)):
+        for i, f in enumerate((mapping, clues, packages, wired)):
             (Path(t) / str(i)).mkdir(); f(Path(t) / str(i))
     metadata()
-    print("OK appnames (대응표 읽기 · 다른 빌드 거절, 코틀린 메타데이터, 남은 단서로 되찾은 이름과 되찾지 말아야 할 이름, 앱 풀기에 연결)")
+    notes()
+    print("OK appnames (대응표 읽기 · 다른 빌드 거절, 코틀린 메타데이터와 그것을 글로 바꾼 것, 남은 단서로 되찾은 이름과 되찾지 말아야 할 이름, 꾸러미의 자리, 앱 풀기에 연결)")

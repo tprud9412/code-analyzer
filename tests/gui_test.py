@@ -1221,9 +1221,20 @@ def g_git(g: Group) -> None:
         p.wait("document.querySelector('#amap').value.endsWith('mapping.txt')")
         p.click("#astart")
         p.sees("#runname", "앱 점검", sec=60)
-        assert any((d.dir / "푼 소스").iterdir()), "고른 폴더에 푼다"
+        base = next((d.dir / "푼 소스").iterdir())                         # 고른 폴더에 푼다
+        for f in ("sources/a1/C0001a.java", "sources/com/x/Main.java", "sources/gone/in/x"):          # 이름이 지워진 안드로이드 앱의 모양: 뜻 없는 폴더와 빈 폴더
+            (base / f).parent.mkdir(parents=True)
+            if f.endswith(".java"):
+                (base / f).write_text("class X {}\n", encoding="utf-8")
+        info = base / "APP_UNPACK.json"
+        info.write_text(json.dumps({**json.loads(info.read_text(encoding="utf-8")), "names_clues": {"unnamed": ["a1"]}}), encoding="utf-8")
         p.click(".tab[data-v=code]")
-        p.wait("document.querySelector('#ctree')?.textContent.length > 5")
+        p.click("#ctree [data-d]", "sources")
+        p.sees("#ctree", "이름이 지워진 패키지의 클래스 1개", "com")
+        assert not p.js("[...document.querySelectorAll('#ctree [data-d]')].filter(x => /gone|a1/.test(x.dataset.d)).length"), "뜻 없는 폴더와 빈 폴더는 보이지 않는다"
+        p.click("#ctree [data-g]")
+        p.click("#ctree [data-f]", "C0001a.java")
+        p.wait("document.querySelector('.ftab.on')?.textContent.includes('C0001a') && document.querySelector('#ctree .on')?.textContent.includes('a1')", why="묶음 안의 클래스를 열면 그 줄이 표시되기")
         return (400,)
 
     def checklist():

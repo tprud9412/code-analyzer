@@ -26,6 +26,12 @@ public class C0042b {
     "app/vendor/java/lib/Util.java": "package lib;\npublic class Util { void helper() {} }\n",
     "app/res/strings.xml": "<resources><string name=\"key\">API_KEY_HERE</string></resources>\n",
 }
+# 푼 앱: 이름이 지워진 패키지는 폴더 대신 클래스만 모아 보여 준다. new 는 모르는 이름을 적어 둔 것, old 는 적지 않던 때 푼 것
+APPS = {
+    "new": ('{"deobfuscated": true, "names_clues": {"unnamed": ["a1", "ca", "com.shop.d", "x", "me"]}}', ["a1/C0001a", "p001ca/b/AuthHelper", "com/shop/d/Pay", "com/shop/ui/Main", "kr/co/K", "zz/Known", "me/maker/bar/Bar"]),
+    "old": ('{"deobfuscated": true}', ["a1/C0001a", "p001ca/AuthHelper", "x/y/z/Deep", "com/shop/d/Pay", "kr/co/bank/K", "kr/C0002b"]),
+    "plain": ('{}', ["a1/One", "com/shop/Two"]),
+}
 
 
 def main():
@@ -39,6 +45,14 @@ def main():
         (src / "app/kr.txt").write_bytes("한글 설명".encode("cp949"))
         (src / "app/lib.so").write_bytes(b"\x7fELF\0\0API_KEY_HERE")
         (td / "secret.txt").write_text("밖의 파일", encoding="utf-8")
+        for n, (info, files) in APPS.items():
+            for f in files:
+                (src / n / "sources" / f).parent.mkdir(parents=True, exist_ok=True)
+                (src / n / "sources" / (f + ".java")).write_text(f"class {f.rsplit('/', 1)[-1]} {{}}\n", encoding="utf-8")
+            (src / n / "APP_UNPACK.json").write_text(info, encoding="utf-8")
+            (src / n / "sources/empty/inner").mkdir(parents=True)
+        (src / "new/vendor/java/_obf/x").mkdir(parents=True)
+        (src / "new/vendor/java/_obf/x/C0002b.java").write_text("class C0002b {}\n", encoding="utf-8")
         from analyzer import server
         out = td / "out"
         out.mkdir()
@@ -65,6 +79,13 @@ def main():
 
         t = get("tree", path="app")
         assert {x["name"] for x in t["dirs"]} == {"src", "vendor", "res"} and {x["name"] for x in t["files"]} == {"kr.txt", "lib.so"}, t
+        for n, dirs, loose in (("new/sources", ["com", "kr", "me", "zz"], ["p001ca/b/AuthHelper.java", "a1/C0001a.java"]), ("new/sources/com/shop", ["ui"], ["d/Pay.java"]),
+                               ("new/vendor/java/_obf", [], ["x/C0002b.java"]), ("old/sources", ["com", "kr"], ["p001ca/AuthHelper.java", "x/y/z/Deep.java", "a1/C0001a.java"]),
+                               ("old/sources/com/shop", ["d"], None), ("plain/sources", ["a1", "com"], None)):
+            t = get("tree", path=n)
+            assert [x["name"] for x in t["dirs"]] == dirs and ("loose" in t) == (loose is not None), (n, t)      # 빈 폴더(empty/inner)는 어디에서도 보이지 않는다
+            assert loose is None or [x["path"] for x in t["loose"]["files"]] == loose and t["loose"]["more"] == 0, (n, t["loose"])
+        assert get("tree", path="new/sources")["loose"]["packs"] == 2 and get("file", path="new/sources/p001ca/b/AuthHelper.java")["lines"][0] == "class AuthHelper {}"
         login, b = "app/src/com/a/Login.java", "app/src/com/a/C0042b.java"
         f = get("file", path=b)
         assert f["renamed"] == {"4": "com.a.b", "6": "c"} and f["repo"] and f["repo"] + "/" + f["file"] == b, f
@@ -87,7 +108,7 @@ def main():
             except urllib.error.HTTPError as e:
                 assert e.code == 404
         httpd.shutdown()
-    print("OK srcview (트리 · 검색 · 정의 · 사용처 · 원래 이름 · 폴더 밖 차단)")
+    print("OK srcview (트리 · 이름이 지워진 패키지와 빈 폴더 · 검색 · 정의 · 사용처 · 원래 이름 · 폴더 밖 차단)")
 
 
 if __name__ == "__main__":

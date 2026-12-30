@@ -107,6 +107,7 @@ class Before:
     def __init__(self, det):
         self.det, self.g, self.ps, self.sv = det, det.g, det.off.passes, det.sv
         self.got, self.defd, self.deep, self.hit, self.placed = {}, {}, {}, defaultdict(set), set()
+        self.each, self.wide = None, set()                   # 어느 기능 앞에서 도는지 모두 아는 함수 · 앱 전체에 건 함수
         g = self.g
         # 한 함수를 여러 주소에 등록했으면 주소마다 하나: (진입점 함수, 몇 번째 다른 주소인가 — 대표 주소면 -1)
         self.http = sorted(((fid, i) for fid, e in g.entries.items() if fid in g.funcs and fid in g.auth for i in range(-1, len(e.get("alts") or ())) if self._web(self.at((fid, i)))), key=self._rank)
@@ -157,6 +158,7 @@ class Before:
         fns = [f for f in fns if f and f["id"] in g.funcs and f.get("has_body", True) and f["kind"] != "file"]
         for f in [f for f in fns if f["id"] not in g.entries] if itself else self.inside(fns):
             k = f["id"]
+            self.wide.update((k,) if self.each is not None else ())
             new = eid not in self.hit[k]
             self.hit[k].add(eid)
             cur = self.got.get(k)
@@ -221,12 +223,13 @@ class Before:
     # ------------------------------------------------------------------ 어디에 거는가를 아는 것
     def run(self) -> dict:
         if self.http:
-            for step in (self._routes, self._marks, self._wide, self._js, self._regs, self._py, self._kinds):
+            for step in (self._routes, self._marks, self._each, self._wide, self._js, self._regs, self._py, self._kinds):
                 try:
                     step()
                 except Exception as e:  # noqa: BLE001 — 여기서 못 이으면 그 함수들은 전처럼 '호출자 없음' 으로 남는다
                     fault(f"before.{step.__name__}", e)
         for k, b in self.got.items():                        # 로그인을 확인하는 함수 안의 것은 로그인하지 않은 요청에서도 돈다
+            b["on"] = (self.each or {}).get(k) if k not in self.wide else None
             w = set(S.words_in(f"{self.g.funcs[k].get('cls') or ''} {self.g.funcs[k]['name']}"))
             b["pre"] = b["why"] == LOGIN or bool(w & _WHO) and not w & _MAY and "확인하는" not in b["why"]
         return self.got
@@ -247,6 +250,15 @@ class Before:
                 for name, only, exc, f, line, code in self.det.actions.middlewares(cc):
                     if fn["name"] not in exc and (not only or fn["name"] in only):
                         self.put(self.defs(repo, cc["file"], name), k, "이 기능의 컨트롤러가 건 미들웨어", (repo, cc["file"], line), code)
+
+    def _each(self) -> None:
+        """여기까지는 주소나 기능에 하나씩 건 것이라 어느 기능 앞에서 도는지 모두 안다 → {기능: 그 기능의 모든 주소에 걸었는가}. 이 뒤로 앱 전체에 건 것은 보기 하나만 잇는다"""
+        self.each = {}
+        for k, on in self.hit.items():
+            n = self.each[k] = defaultdict(int)
+            for fid, _i in on:
+                n[fid] += 1
+            self.each[k] = {fid: x > len(self.g.entries[fid].get("alts") or ()) for fid, x in n.items()}
 
     def _chain(self, fn: dict) -> list:
         c = (self.g.resolver.own_class(fn) or [None])[0] if fn.get("cls") else None

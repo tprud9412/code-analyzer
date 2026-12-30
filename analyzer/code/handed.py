@@ -9,9 +9,9 @@
 """
 from __future__ import annotations
 
-from .keys import WHO, Keys, _name, _pairs, _split, _words, kind, taken
+from .keys import WHO, Keys, _depends, _name, _pairs, _split, _words, kind, near, slot, taken
 from .passes import STOPS
-from .reqread import chains, closing, family
+from .reqread import _word, chains, closing, family
 
 DEEP = 4
 _JS = ("typescript", "tsx", "javascript")
@@ -27,6 +27,7 @@ _PERSON = frozenset(WHO | {"me", "admin", "viewer", "identity", "principal"})
 _SENT = frozenset(("headers", "header", "cookies", "signedCookies", "query", "params", "param", "body", "ip", "ips", "url", "originalUrl", "baseUrl", "method", "path", "hostname", "host", "protocol", "raw", "rawBody", "rawHeaders", "files", "file", "res",
                    "app", "route", "secure", "subdomains", "xhr", "get", "accepts", "is", "socket", "connection", "id", "log", "logger", "nextUrl", "geo", "json", "text", "formData", "locale", "lang", "t", "i18n", "signal", "server", "routeOptions"))
 _SIDE = frozenset(("org", "organization", "organisation", "workspace", "team", "tenant", "company", "project", "shop", "store", "account", "user", "member", "auth", "session", "apikey", "key", "membership", "customer", "principal", "admin"))
+_PROVES = ("verif", "decode", "authenticat", "introspect", "getuser", "finduser", "getsession", "currentuser")          # 이 말이 든 부르기가 돌려준 것을 요청에 채우면 로그인한 사람의 것이다
 _NOISE = ("log", "debug", "info", "warn", "error", "trace", "emit", "push", "set", "add", "track", "capture", "publish", "send", "print")
 
 
@@ -37,7 +38,7 @@ def words(name: str) -> list:
 class Handed:
     def __init__(self, la):
         self.la, self.g = la, la.g
-        self._mine, self._gives, self._marks, self._gate, self._called, self._fills, self._cmps, self._wide, self._said = {}, {}, {}, {}, {}, {}, {}, {}, {}
+        self._mine, self._gives, self._marks, self._gate, self._called, self._fills, self._cmps, self._wide, self._said, self._front = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
         self.deep = 0
 
     @property
@@ -224,6 +225,79 @@ class Handed:
                         out.append((f, asked, role, at))
         return out
 
+    # ------------------------------------------------------------------ 앞에서 채우거나 확인한 요청의 칸
+    def front(self, fn: dict) -> dict:
+        """이 기능 앞에서 도는 함수가 손댄 요청의 칸 → {이름: (로그인한 사람의 것인가, 어디에서, 무엇이 어떻게, (저장소, 파일, 줄, 글))}.
+          req.body.userId = decoded.id            로그인한 사람의 값으로 채운다
+          if (req.user.id !== req.params.id) …    로그인한 사람의 것인지 견주어 아니면 돌려보낸다
+          req.plotNo = decoded.plotNo             토큰을 확인한 미들웨어가 요청에 달아 둔다. 보낸 칸이 아니라서 이름 앞에 점을 붙인다: .plotNo
+        앱 전체에 걸려 이 주소 앞에서도 도는지 모르거나 무엇으로 채우는지 모르면 False: 보낸 값인지 아닌지 모른다"""
+        repo, out = fn["repo"], {}
+        if repo not in self._front:
+            self._front[repo] = [(b.get("on"), got) for fid, b in sorted((self.g.before or {}).items()) if (f := self.g.funcs.get(fid)) and f["repo"] == repo and (got := self._boxed(f) if f["lang"] in ("java", "kotlin") else self._touches(f))]
+        for on, got in self._front[repo]:
+            for name, x in got.items() if on is None or fn["id"] in on else ():
+                me = x[0] and (name[0] == "." or on is not None and on[fn["id"]])
+                if name not in out or me:
+                    out[name] = (me, *x[1:])
+        e = self.g.entries.get(fn["id"]) or {}
+        for t, file in [(str((a.get("kv") or {}).get("dependencies") or ""), fn["file"]) for a in fn.get("annotations") or ()] + list(e.get("mws") or ()) if fn["lang"] == "python" else ():          # dependencies=[Depends(same_user)]
+            for f in (f for n in _depends(t) for f in self.defs(repo, file, n)[:1] if f.get("kind") != "born"):
+                out.update({k: x for k, x in self._touches(f).items() if k not in out or x[0]})
+        for a in fn.get("annotations") or ():                # @PreAuthorize("#memberId == principal.id")
+            said = " ".join(map(str, a.get("args") or ()))
+            for name in _spel(said) if "#" in said else ():
+                me = ("==" in said or ".equals(" in said) and any(w in said for w in ("principal", "authentication"))
+                out[name] = (me, "", f"@{a['name']} 가 요청의 {name} 이(가) 로그인한 사람의 것인지 확인한다", (repo, fn["file"], a.get("line") or fn["line"], f"@{a['name']}({said})"[:200]))
+        return out
+
+    def _boxed(self, f: dict) -> dict:
+        """스프링에서 앞에 선 함수가 요청 묶음에 따로 담는 값: map.put("memberNo", session.getAttribute("memberNo")) · form.setMemberNo(user.getNo()). 어느 기능의 것에 담는지는 모른다"""
+        out = {}
+        for c in self.g._calls_by_caller.get(f["id"], ()):
+            n, ts = c["name"], [(a.get("text") or "").strip() for a in c["args"]]
+            key = ts[0].strip('"') if n == "put" and len(ts) == 2 and ts[0].startswith('"') else n[3:4].lower() + n[4:] if n.startswith("set") and len(ts) == 1 else ""
+            if key.isidentifier():
+                out[key] = (False, "", f"앞에 선 {_said(f)} 이(가) {key} 을(를) 담는다", (f["repo"], f["file"], c["line"], (c.get("code") or "").strip()))
+        return out
+
+    def _touches(self, f: dict) -> dict:
+        out, more, known, last = {}, frozenset(), set(), f.get("end_line") or f["line"]
+        xs = [f, *sorted((y for y in self.g.funcs_in_file(f["repo"], f["file"]) if y["id"] != f["id"] and y["kind"] != "file" and f["line"] <= y["line"] and (y.get("end_line") or y["line"]) <= last), key=lambda y: y["line"])]
+        knows = f["lang"] in _JS and any(w in c["name"].lower() for x in xs for c in self.g._calls_by_caller.get(x["id"], ()) for w in _PROVES)
+        for x in xs:
+            calls, k = self.g._calls_by_caller.get(x["id"], ()), self._eye(x)
+            for v, a in ((v, a) for v, lst in (x.get("assigns") or {}).items() if knows and v.partition(".")[0] in ("req", "request") for a in lst):
+                m, t = v.partition(".")[2], (a.get("text") or "").strip()
+                if m.isidentifier() and m not in _SENT and "." in t and all(w.isidentifier() for w in t.replace("?.", ".").split(".")) and not any(k._parts(t, k.fam, {}, {})):
+                    out["." + m] = (True, "", f"앞에 선 {_said(f)} 이(가) 요청에 로그인한 사람의 {m} 을(를) 달아 둔다", (f["repo"], f["file"], a.get("line") or x["line"], self._line(f, a.get("line") or x["line"])))
+            puts = [(v, a.get("text") or "", a.get("line") or x["line"]) for v, lst in (x.get("assigns") or {}).items() if "." in v or "[" in v for a in lst if slot(v, k.fam)[0]]
+            puts += [(f"request.{key}", v, c["line"]) for c in calls if k.fam == "php" and c["name"] in ("merge", "replace", "add") and (c["recv"] or "").lstrip("$").startswith("request") and c["args"] for key, v in _pairs(c["args"][0].get("text") or "")]
+            sides, any_ = self.compares(x), k.fam == "ruby"              # 루비의 params 는 주소와 본문을 가리지 않는다
+            if not puts and not sides:
+                more |= self.mine(x) if x is f else frozenset()
+                continue
+            more |= self.mine(x)                             # 안쪽 콜백에서도 바깥 이름이 보인다
+            asks = {_name(p): (_name(p), "") for p in x.get("params") or () if x["lang"] == "python" and not _depends(str((x.get("param_defaults") or {}).get(p) or "") + str((x.get("param_types") or {}).get(p) or ""))}          # Depends 로 도는 함수
+            known |= {v for v, lst in (x.get("assigns") or {}).items() if v.isidentifier() for a in lst if any(w in c["name"].lower() for c in a.get("calls") or () for w in _PROVES)}
+            for v, t, no in puts:
+                name, where = slot(v, k.fam) if not any_ else (slot(v, k.fam)[0], "")
+                if name in (x[0] for x in k._parts(t, k.fam, {}, {})[0]):              # req.body.userId = String(req.body.userId)
+                    continue
+                me = (k._me(t, more) or any(r in known for r, _m, _i in chains(t))) and out.get(name, (True,))[0]          # const t = jwt.verify(token, key); req.body.userId = t.id
+                out[name] = (me, where, f"앞에 선 {_said(f)} 이(가) 요청의 {name} 을(를) 로그인한 사람의 값으로 채운다", (f["repo"], f["file"], no, self._line(f, no)))
+            for a, b, no, line in sides:
+                if line.lstrip("} ").startswith(("if", "else if", "elif", "unless", "return", "abort", "throw")) or STOPS.search(line):
+                    for one, two in ((a, b), (b, a)):
+                        for name, _p, where, _at in k._parts(two, k.fam, {}, asks)[0] if k._me(one, more) else ():
+                            if name and name not in out:
+                                out[name] = (True, where if not any_ else "", f"앞에 선 {_said(f)} 이(가) 요청의 {name} 이(가) 로그인한 사람의 것인지 확인한다", (f["repo"], f["file"], no, line))
+        return out
+
+    def _line(self, f: dict, no: int) -> str:
+        ls = self.la.src.lines(f["repo"], f["file"]) or []
+        return ls[no - 1].strip() if 0 < no <= len(ls) else ""
+
     def _global(self, repo: str) -> list:
         """앱 전체에 건 가드: { provide: APP_GUARD, useClass: PermissionGuard } → [(이름, 적은 파일)]"""
         if repo not in self._wide:
@@ -336,6 +410,21 @@ class Handed:
         return bool(keys) and bool(self.la._FAILOPEN_RE.search(src)) and not self._wears(fn, worn, keys)
 
 
+def _said(f: dict) -> str:
+    return f"{f['cls']}.{f['name']}" if f.get("cls") else f["name"]
+
+
+def _spel(said: str) -> set:
+    """#req.memberId == principal.id → {memberId} · #id.equals(principal.id) → {id}"""
+    out = set()
+    for t in said.split("#")[1:]:
+        j = _word(t, 0)
+        while t[j:j + 1] == "." and (e := _word(t, j + 1)) > j + 1 and t[e:e + 1] != "(":
+            j = e
+        out.add(t[:j].rpartition(".")[2])
+    return out - {""}
+
+
 def _plainer(t: str) -> str:
     """GqlExecutionContext.create(ctx).getContext().req.user → req.req.user"""
     for w in (".getRequest", ".getContext"):
@@ -378,9 +467,12 @@ def _guards(line: str, op: str, after: list) -> bool:
     s = line.strip().lstrip("} ").removeprefix("else ").lstrip()
     if not s.startswith("if") or any(x in s for x in ("!(", "! (", "||")):
         return True
-    near = " ".join([s, *after])
-    end = closing(near, near.find("(")) if "(" in near else -1
-    first = near[end + 1:].strip().lstrip("{ ").split(";")[0][:240]
+    if s[2:].lstrip()[:1] == "(":
+        near = " ".join([s, *after])
+        first = near[closing(near, near.find("(")) + 1:]
+    else:                                                    # Python · Go · Ruby: if entry.user_id != me.id:
+        first = s[max(s.rfind(": "), s.rfind("{ ")) + 2:] if ": " in s or "{ " in s else next((x for x in after if x.strip()), "")
+    first = first.strip().lstrip("{ ").split(";")[0][:240]
     stops = bool(STOPS.search(first)) and not first.startswith("return true") or first.startswith("return") and bool(_BAD.intersection(_words(first[:80])))
     return stops or first.startswith("return") if op[0] == "!" else not stops
 
@@ -394,7 +486,7 @@ def _tail(t: str) -> str:
         if d < 0 or not d and ch in _EDGE and not (ch == "?" and t[i:i + 1] == "."):
             break
         i -= 1
-    return t[i:].strip().removeprefix("return ").strip()
+    return t[i:].rpartition(" if ")[2].rpartition(" unless ")[2].strip().removeprefix("return ").strip()          # head :forbidden if a.id != b.id
 
 
 def _head(t: str) -> str:

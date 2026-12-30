@@ -146,8 +146,26 @@ def attached(text: str, fam: str, sent=()) -> bool:
     return False
 
 
+# 이 말이 든 부르기는 넘긴 번호가 누구의 것인지 볼 수 있다
+_ASKED = frozenset(("check", "assert", "ensure", "verify", "require", "enforce", "authorize", "authorized", "permission", "permissions", "permit", "permitted", "policy", "guard", "can", "allow", "allowed", "access", "owner", "own", "owns", "ability", "acl", "scope"))
 _PART = {"params": "path", "query": "query", "searchParams": "query", "body": "body"}
 _CARRY = ("props", "context", "ctx", "routeContext")         # Next.js 가 { params } 를 담아 주는 두 번째 인자
+
+
+_ANY = frozenset(("path", "query", "form", "body"))
+_AT = {"path": {"path"}, "params": {"path"}, "query": {"query"}, "body": {"form", "body"}, "form": {"form", "body"}, "": _ANY, "request": _ANY}
+
+
+def near(a: str, b: str) -> bool:
+    """같은 자리에서 온 값인가. 주소의 번호를 확인했다고 본문의 번호까지 확인한 것은 아니다"""
+    return bool(_AT.get(a, _ANY - {"path"}) & _AT.get(b, _ANY - {"path"}))
+
+
+def slot(v: str, fam: str) -> tuple:
+    """값을 넣는 자리가 요청의 한 칸인가: req.body.userId → (userId, body)"""
+    got = chains(v)[:1]
+    path, where = asked(got[0][0], got[0][1], fam) if got and got[0][1] else ([], "")
+    return (path[-1], where) if path and where not in ("header", "cookie", "meta") else ("", "")
 
 
 class _Obj:
@@ -165,12 +183,15 @@ class Keys:
         self.also, self.told, self.fam, self.now, self.at = frozenset(), set(), "", {}, None         # at: 지금 읽는 함수
         self.sock = frozenset()                              # 웹소켓: 연결 하나를 가리키는 이름
         self.pairs, self.carry = {}, set()                   # 번호와 로그인 값을 함께 담은 묶음 · { params } 를 담은 인자
+        self.sent, self.fake, self.kept, self.passed, self.asks, self._looks = {}, {}, set(), set(), set(), {}          # 이름만 주인 확인인 줄 (whose). asks: 본문을 모르는 확인 함수에 넘긴 이름
+        self.front = {}                                      # 앞에서 채우거나 확인한 요청의 칸 → (로그인한 사람의 것인가, 어디에서)
 
     # ------------------------------------------------------------------ 바깥에서 부르는 것
-    def of(self, fid: str, inputs: list, also: frozenset = frozenset()) -> tuple:
+    def of(self, fid: str, inputs: list, also: frozenset = frozenset(), front: dict | None = None) -> tuple:
         """→ ([{name, path, where, line, how}] 자료를 고르는 데 쓰인 번호, [근거] 로그인 값과 함께 쓰인 자리, [(전체 이름, 어디에서)] 요청 객체에서 꺼내 쓴 값)"""
         fn, self.also = self.g.funcs[fid], also                # also: 번호 모양이 아니어도 볼 이름 (쿠키의 loggedInUser)
         self.fam, self.sock = family(fn.get("lang") or ""), self.socket_of(fn)
+        self.front = {nm: x[:2] for nm, x in (front or {}).items()}
         self.told = {i["name"] for i in inputs if not i["whole"] and not i.get("who") and self.principal(i["name"])}      # 요청이 보낸 loginUser 는 로그인한 사람이 아니다
         objs, ids, mine = {}, {}, set()
         for i in inputs:
@@ -178,15 +199,16 @@ class Keys:
             if i.get("who"):                                 # @RequestHeader("X-User-Id") Long userId
                 mine.add(nm)
             elif i["whole"]:
-                objs[nm] = _Obj(i["where"])
+                objs[nm] = _Obj(i["where"], self._fronted(i["where"]))
             elif i["id_like"]:
                 ids[nm] = (nm, i["where"])
         from .conds import picks_of                          # conds → abuse → keys 로 되돌아오는 고리가 있어 여기서 부른다
         for nm, where in picks_of(self.la).of(fid).objs.items():                       # 풀거나 검사해서 담은 묶음: const dto = schema.parse(await req.json())
             if nm.isidentifier() and nm not in ids:
-                objs.setdefault(nm, _Obj(where or "body"))
+                objs.setdefault(nm, _Obj(where or "body", self._fronted(where or "body")))
         self.now, self.at, self.carry = objs, fn, {_name(p) for p in fn.get("params") or () if _name(p) in _CARRY[:1]} if self.fam == "js" and inputs else set()
         mine |= {i["name"] for i in inputs if i.get("held")}                           # 앞에 선 가드가 로그인한 사람과 함께 확인한 번호
+        mine |= {r + nm for nm, (me, _at) in self.front.items() if me and nm[0] == "." for r in ("req", "request")}
         for p in self.given(fn):
             mine.add(p)
             objs.pop(p, None)
@@ -196,10 +218,12 @@ class Keys:
                 mine |= {nm for a, nm in taken(v.strip()) if self._me(f"{k.strip()}.{a}", set())} if v.strip().startswith("{") else set()
             for k, nm in taken(p) if p.lstrip().startswith("{") else ():
                 if k in _PART and nm not in ids and nm not in mine:
-                    objs.setdefault(nm, _Obj(_PART[k]))
+                    objs.setdefault(nm, _Obj(_PART[k], self._fronted(_PART[k])))
                 elif k in _CARRY and nm not in ids and nm not in mine:
                     self.carry.add(nm)
         self.found, self.scoped, self.seen, self.steps, self.reads, self.uses, self.pairs, self.links, self.hits = {}, [], set(), 0, {}, {}, {}, set(), set()
+        from .whose import sent
+        self.sent, self.fake, self.kept, self.passed, self.asks = sent(fn, inputs, self.front), {}, set(), set(), set()
         self._walk(fn, objs, ids, mine, 0)
         return [v for v in self.found.values() if v], self.scoped, list(self.reads.items())
 
@@ -216,6 +240,26 @@ class Keys:
         for what, op, name in self.hits:
             safe.add((what, op)) if name in ok else bare.add((what, op, name))
         return {"safe": sorted(safe), "bare": sorted(bare)}
+
+    def feigned(self) -> tuple:
+        """방금 읽은 기능에서 이름만 주인 확인인 것 → ({(종류, 파일, 줄)} 빼야 할 근거, [근거 + name] 기록의 주인을 요청이 보낸 번호와 견주어 돌려보내는 줄)"""
+        ok, gone, told = self.covered() | self.asks, set(), []
+        for at, (fid, names, name, x) in self.fake.items():
+            if at in self.kept or fid in self.passed or ok & set(names):          # 보낸 번호가 본인의 것인지 따로 확인했으면 그 번호와 견주는 것도 확인이다
+                continue
+            gone.add(at)
+            told += [{**x, "name": name}] if name else []
+        return gone, told
+
+    def _fronted(self, where: str) -> set:
+        """요청의 그 부분에서 앞의 코드가 로그인한 사람의 것으로 채우거나 확인한 이름들"""
+        return {nm for nm, (me, at) in self.front.items() if me and nm[0] != "." and near(at, where)}
+
+    def looks(self, name: str) -> bool:
+        """로그인한 사람처럼 보이는 이름인가: currentUserId"""
+        if name not in self._looks:
+            self._looks[name] = bool(self.principal(name))
+        return self._looks[name]
 
     def given(self, fn: dict, bag: bool = True) -> set:
         """로그인한 사람이 들어오는 인자: @AuthenticationPrincipal LoginUser user · Principal p · me = Depends(get_current_user) · 데코레이터나 리졸버가 채워 주는 것.
@@ -293,13 +337,16 @@ class Keys:
 
     def _me(self, text: str, mine: set) -> bool:
         """로그인한 사람의 값인가"""
-        if self.principal(mask(text, self.told) if self.told else text) or "_SESSION[" in text or "ession" in text and in_session(text):
+        theirs = {*self.told, *(f"{n}.getUserId" for n, o in self.now.items() if not o.mine)} if self.now and ".getUserId(" in text else self.told          # 요청 묶음에서 꺼낸 번호는 보낸 값이다
+        if self.principal(mask(text, theirs) if theirs else text) or "_SESSION[" in text or "ession" in text and in_session(text):
             return True
         if not self.also and ("eader" in text or "ookie" in text or "COOKIE" in text or "HTTP_" in text) and self._whom(text):
             return True
         if attached(text, self.fam, self.now) or self.sock and self.seated(text, self.sock):
             return True
-        return bool(mine) and any(r in mine or m and f"{r}.{m[0][0]}" in mine for r, m, _i in self._read(text))
+        if mine and any(r in mine or m and f"{r}.{m[0][0]}" in mine for r, m, _i in self._read(text)):
+            return True
+        return bool(self.front) and any(x[2] == "나" for x in self._parts(text, self.fam, self.now or {}, {})[0])
 
     def _whom(self, text: str) -> bool:
         """요청한 사람의 번호를 쿠키나 헤더로 받는가: X-User-Id. 고쳐 보낼 수 있는지는 claims 가 따로 본다"""
@@ -333,9 +380,9 @@ class Keys:
             else:
                 path, where = asked(root, mem, fam)
                 if path:
-                    labels.append((path[-1], ".".join(path), where, at))
+                    labels.append((path[-1], ".".join(path), where, at) if not self.front or path[-1] not in self._fronted(where) else ("", "", "나", at))
                 elif where and mem and mem[-1][1] != "[":
-                    whole.append((root, _Obj(where)))
+                    whole.append((root, _Obj(where, self._fronted(where))))
                 elif fam == "ruby" and root.endswith("_params") and not mem:
                     whole.append((root, _Obj("query/form")))
                 elif fam == "ruby" and root.endswith("_params") and names:
@@ -349,7 +396,9 @@ class Keys:
 
     # ------------------------------------------------------------------ 함수 안에서 이름 바꾸기
     def _locals(self, fn: dict, fam: str, objs: dict, ids: dict, mine: set) -> None:
-        flat = sorted(((a.get("line") or 0, v, a.get("text") or "", a) for v, lst in (fn.get("assigns") or {}).items() if v != "<return>" for a in lst), key=lambda x: (x[0], x[1]))
+        flat = [(a.get("line") or 0, v, a.get("text") or "", a) for v, lst in (fn.get("assigns") or {}).items() if v != "<return>" for a in lst]
+        flat += [(c["line"], f"request.{k}", v, {}) for c in self.g._calls_by_caller.get(fn["id"], ()) if fam == "php" and c["name"] in ("merge", "replace", "add") and (c["recv"] or "").lstrip("$").startswith("request") and c["args"] for k, v in _pairs(c["args"][0].get("text") or "")]
+        flat.sort(key=lambda x: (x[0], x[1]))
         for _ in range(2):
             for _line, v, t, a in flat:
                 root, _dot, field = v.removeprefix("this.").partition(".")
@@ -359,6 +408,8 @@ class Keys:
                 if self._me(f"{t}.{part}" if part.isidentifier() and (t[-1].isalnum() or t[-1] in "_$" or t.endswith(("getRequest()", "getContext()"))) else t, mine):
                     if field and root in objs:
                         objs[root].mine.add(field.rpartition(".")[2])          # req.memberNo = user.no
+                    elif field and (put := slot(v, fam))[0]:
+                        self.front[put[0]] = (True, put[1])                    # req.body.userId = req.user.id
                     elif not field:
                         mine.add(v)
                         if t.lstrip().startswith("{") and (two := [x[:3] for x in self._parts(t, fam, objs, ids)[0] if self._key(x[0])]):
@@ -370,6 +421,8 @@ class Keys:
                     continue
                 mine.update(f"{v}.{x}" for x in gave or ())
                 if field or v in objs:
+                    if field and root not in objs and (put := slot(v, fam))[0] and put[0] not in (x[0] for x in self._parts(t, fam, objs, ids)[0]):          # req.body.userId = await resolveOwner(req)
+                        self.front.setdefault(put[0], (False, put[1]))
                     continue
                 labels, whole = self._parts(t, fam, objs, ids)
                 if part and whole and not labels and "(" not in t and (part in whole[0][1].mine or self._key(part)):             # const { orderId } = dto
@@ -417,18 +470,24 @@ class Keys:
             t.replace("$", "").startswith(var) and "(" not in t
 
     # ------------------------------------------------------------------ 따라가기
-    def _walk(self, fn: dict, objs: dict, ids: dict, mine: set, depth: int, rec: dict | None = None) -> None:
-        """rec: 요청이 보낸 번호로 찾은 것이 든 이름 → 그 번호들"""
+    def _walk(self, fn: dict, objs: dict, ids: dict, mine: set, depth: int, rec: dict | None = None, up=None, call: dict | None = None) -> None:
+        """rec: 요청이 보낸 번호로 찾은 것이 든 이름 → 그 번호들. up · call: 부른 함수를 본 눈과 부른 자리"""
+        from .whose import View
         rec = rec or {}
-        mark = (fn["id"], tuple(sorted(objs)), tuple(sorted(ids)), tuple(sorted(mine)), tuple(sorted(rec)))
-        self.steps += 1
-        if mark in self.seen or self.steps > 60:
-            return
-        self.seen.add(mark)
         fam, g = family(fn.get("lang") or ""), self.g
         objs, ids, mine = {k: _Obj(o.where, o.mine) for k, o in objs.items()}, dict(ids), set(mine)
-        self.now, self.at = objs, fn
+        view, ps = View(self, fn, objs, mine, up, call), [_name(p) for p in fn.get("params") or ()]
+        view.told = view.renamed(ps) if call is not None else set(self.told)
+        mark = (fn["id"], tuple(sorted(objs)), tuple(sorted(ids)), tuple(sorted(mine)), tuple(sorted(rec)), view.sees(ps))
+        self.steps += 1
+        if mark in self.seen or self.steps > 60:
+            self.passed.update((fn["id"],) if mark not in self.seen else ())
+            return
+        self.seen.add(mark)
+        self._back(view)
         self._locals(fn, fam, objs, ids, mine)
+        view.vals.clear()
+        view.told |= view.renamed((*ids, *objs))
         for t in dict.fromkeys([a.get("text") or "" for lst in (fn.get("assigns") or {}).values() for a in lst] + [a.get("text") or "" for c in g._calls_by_caller.get(fn["id"], []) for a in c["args"]]):
             for _nm, path, where, _at in self._parts(t, fam, objs, ids)[0]:
                 if path and where != "나":
@@ -437,14 +496,15 @@ class Keys:
         self._used(fn, fam, objs, ids, data)
         rec = self._looked_up(fn, fam, objs, ids, mine, rec)
         self._compared(fn, ids, mine, rec)
+        view.weigh()
         for c in g._calls_by_caller.get(fn["id"], []):
             idx = self.la.nos.of(c)
             edges = [e for e in by_call.get(idx, ()) if e["type"] == "call" and e.get("confidence") != "low" and e["dst"] in g.funcs]
             if any(e.get("how") == "inline" for e in edges):                       # 콜백 안에서는 바깥 이름이 그대로 보인다
                 if depth < DEPTH:
                     for e in edges:
-                        self._walk(g.funcs[e["dst"]], objs, ids, mine, depth + 1, rec)
-                        self.now, self.at = objs, fn
+                        self._walk(g.funcs[e["dst"]], objs, ids, mine, depth + 1, rec, view)
+                        self._back(view)
                 continue
             stmt = g.statement(fn["id"], idx)
             if stmt:
@@ -456,11 +516,17 @@ class Keys:
                 self._statement(fn, c, sql, fam, objs, ids, mine)
             elif id(c) in data or self._picks(c, fam):
                 self._orm(fn, c, fam, objs, ids, mine, bool(inner), rec)
-            if sql or depth >= DEPTH:
-                continue
-            for t in inner[:4]:
-                self._enter(fn, c, t, fam, objs, ids, mine, depth, rec)
-                self.now, self.at = objs, fn
+            go = inner[:4] if not sql and depth < DEPTH else []
+            self.passed.update(t["id"] for t in inner[len(go):])
+            if not go and not sql and id(c) not in data and _ASKED.intersection(_words(f"{c['recv'] or ''}.{c['name']}")):          # policy.authorize(user, dto.userId)
+                self.asks |= {x[0] for a in c["args"] for x in self._parts(a.get("text") or "", fam, objs, ids)[0]}
+            for t in go:
+                self._enter(fn, c, t, fam, objs, ids, mine, depth, rec, view)
+                self._back(view)
+
+    def _back(self, view) -> None:
+        """이 함수를 읽던 눈으로 돌아온다"""
+        self.now, self.at, self.told = view.objs, view.fn, view.told
 
     def _used(self, fn: dict, fam: str, objs: dict, ids: dict, data: dict) -> None:
         """번호마다 어느 부르기에 넘겼고 어디에서 견주었나 (refs 가 본다)"""
@@ -504,7 +570,7 @@ class Keys:
             elif x and y and x != y:                         # if (link.projectId !== projectId) throw …
                 self.links.add(frozenset(x | y))
 
-    def _enter(self, fn: dict, c: dict, t: dict, fam: str, objs: dict, ids: dict, mine: set, depth: int, rec: dict) -> None:
+    def _enter(self, fn: dict, c: dict, t: dict, fam: str, objs: dict, ids: dict, mine: set, depth: int, rec: dict, view) -> None:
         """부르는 함수의 인자를 받는 함수의 이름으로 바꿔 들어간다"""
         ps = t.get("params") or []
         o2, i2, m2, r2 = {}, {}, set(), {}
@@ -549,7 +615,9 @@ class Keys:
                 i2[_name(p)] = (labels[0][0], labels[0][2])
         r2 = {k: v for k, v in r2.items() if k not in i2 and k not in o2 and k not in m2}
         if o2 or i2 or r2 and m2:
-            self._walk(t, o2, i2, m2, depth + 1, r2)
+            self._walk(t, o2, i2, m2, depth + 1, r2, view, c)
+        else:
+            self.passed.add(t["id"])                         # 로그인한 사람의 값만 넘기거나 무엇을 넘기는지 모른다: 그 안의 확인은 그대로 둔다
 
     # ------------------------------------------------------------------ 자료를 고르는 자리
     def _hit(self, fn: dict, c: dict, picks: list, mine: bool, how: str, of=(), what: str = "", op: str = "") -> None:

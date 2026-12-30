@@ -28,7 +28,8 @@ from .handed import Handed
 from .passes import _LIGHT, _LIGHT_ON, STOPS
 from .refs import Refs
 from .samedata import compare
-from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike, kind
+from .whose import BESIDE, NAMED, USED
+from .keys import _name as _bare, _words as _name_words, attached, Keys, keylike, kind, near
 from .livewire import FRAME as LIVE, live_of
 from .proofs import proofs_of
 from .places import given, OWN
@@ -67,6 +68,7 @@ _ONLY_ADMIN = frozenset(("admin", "administrator", "isadmin", "superuser", "supe
 _ROLES = frozenset(("role", "roles", "permission", "permissions", "privilege", "privileges", "authority", "authorities"))
 _MEETS = ("==", "!=", ".includes(", ".contains(", "contains(", "in_array(", ".indexof(", ".has(", ".equals(", " in ", " range ", " of ")
 _ANYBODY = frozenset(("user", "member", "customer", "guest", "buyer", "subscriber", "client"))          # 보통 회원의 역할
+_INNER = frozenset(("EVENT", "MQ", "GRPC", "RPC", "CRON", "CLI", "TASK", "JOB"))          # 다른 서버나 우리 쪽이 부르는 기능
 _PLACE = frozenset(("path", "route", "url", "uri", "controller", "module", "prefix", "area", "page", "segment", "segments", "namespace", "folder", "host", "domain"))          # 누구인지가 아니라 어디인지를 묻는 말
 _DQ_VERBS = ("find", "get", "delete", "exists", "count", "read", "query", "remove", "stream")
 _DQ_OWNER = ("Owner", "User", "CreatedBy", "Creator", "Author", "Account", "Tenant", "Member", "Customer", "Principal")
@@ -209,11 +211,45 @@ def _written(st: str, at: int) -> bool:
     return bool(q)
 
 
+# 이 말이 든 것에게 물은 getUserId() 는 로그인한 사람의 번호일 수 있다: sessionInfo · authService · jwtUtil
+_KNOWS_ME = frozenset(("login", "logged", "current", "session", "auth", "authentication", "authenticated", "authorization", "principal", "token", "jwt", "claim", "claims", "decoded", "verified", "context", "ctx", "req", "request",
+                       "security", "subject", "identity", "credential", "credentials", "me", "my", "self", "this", "super", "signed", "shiro", "oauth", "oauth2", "sso", "holder", "service", "util", "utils", "helper", "provider", "manager",
+                       "facade", "resolver", "support", "component"))
+_PERSONS = frozenset(("user", "member", "account", "customer", "employee", "admin", "operator"))
+_PERSON_BOX = _PERSONS | {"info", "detail", "details", "data", "vo", "dto", "bean", "model", "entity"}
+
+
+def _asks_me(st: str, at: int) -> bool:
+    """getUserId() 를 로그인한 사람을 아는 것에게 묻는가. order.getUserId() 는 그 주문의 주인이고 dto.getUserId() 는 요청이 적은 번호다"""
+    if not st.startswith("()", st.find("(", at)):            # getUserId(token): 넘긴 것에서 알아내는 도우미
+        return True
+    i = at - 1 if st[at - 1:at] == "." else at - 2 if at > 1 and st[at - 2:at] == "->" else 0
+    i, called = len(st[:i].rstrip(" ?!")), ""
+    if st[i - 1:i] == ")":                                   # 돌려받은 것: getLoginUser().getUserId() · mapper.findById(id).getUserId()
+        end, deep = i, 0
+        while i:
+            i -= 1
+            deep += (st[i] == ")") - (st[i] == "(")
+            if not deep:
+                break
+        called = st[i:end]
+    j = i
+    while j and (st[j - 1].isalnum() or st[j - 1] in "_$"):
+        j -= 1
+    name = st[j:i].lstrip("$_")
+    w = set(_name_words(name)) - ({"get"} if called == "()" else set())
+    return not w or name[0].isupper() or bool(w & _KNOWS_ME) or bool(w & _PERSONS) and w <= _PERSON_BOX
+
+
 def principal_at(st: str):
     """로그인한 사용자를 가리키는 자리. 'Authentication failed' 처럼 안내 글에 적힌 낱말은 아니다"""
     if "authInfo" in st and (st == "authInfo" or any(w in st for w in (".authInfo", "authInfo.", "authInfo?."))):          # MCP 도구: extra.authInfo?.clientId
         return True
-    return next((m for m in PRINCIPAL_RE.finditer(st) if m.group(0).lower() not in ("principal", "authentication") or not _written(st, m.start())), None)
+    for m in PRINCIPAL_RE.finditer(st):
+        w = m.group(0).lower()
+        if not (w in ("principal", "authentication") and _written(st, m.start()) or w.startswith("getuserid(") and not _asks_me(st, m.start())):
+            return m
+    return None
 
 
 OWNER_CMP_RE = re.compile(r"(?i)(owner|user|member|account|writer|author|creator|tenant|uid|employee|customer|staff|patient|"
@@ -868,8 +904,9 @@ class LogicAnalyzer:
         sock = self.keys.socket_of(fn)
         mine = self.keys.given(fn, bag=False)                # 받기만 하고 본문에서 쓰지 않으면 본인 것인지 보지 않는 것이다
         pvars, prev = set(), ""      # 로그인 사용자에서 꺼낸 지역 변수 / 직전 문장
-        theirs = {n for n in told(fn) if principal_at(n)}                              # 이름만 loginUser 인 요청 값
         fam, sent = family(fn.get("lang") or ""), {_bare(p) for p in fn.get("params") or [] if self.g._class(fn["repo"], str((fn.get("param_types") or {}).get(p) or "").split("<")[0].split(".")[-1])}
+        theirs = {x for n in told(fn) for x in ((n,) if principal_at(n) else (f"{n}.getUserId",))}          # 이름만 loginUser 인 요청 값 · @RequestBody User user 의 user.getUserId()
+        theirs |= {f"{n}.getUserId" for n in sent if n in ("req", "request")}                               # OrderRequest request 의 request.getUserId()
         for no, line in self.src.inside(fn):
             st = mask(line.strip(), theirs)
             if not st or st.startswith(("//", "#", "*", "/*")):
@@ -893,7 +930,7 @@ class LogicAnalyzer:
                 # sendHttpError / handleError / errorResponse 같은 공통 오류 응답 함수의 403 은 권한 검사가 아님 (uptime-kuma)
                 r["role"].append(_ev("deny", "권한 거부(403/권한 예외) 분기", fn["repo"], fn["file"], no, st))
             if (principal_at(st) or attached(st, fam, sent) or self.keys.seated(st, sock) or mine and any(x in mine for x, _m, _i in chains(st))) and not st.lower().startswith(_LOGS):
-                r["principal"].append(_ev("code", "로그인 사용자 값 사용", fn["repo"], fn["file"], no, st))
+                r["principal"].append(_ev("code", USED, fn["repo"], fn["file"], no, st))
                 # 로그인 사용자 값으로 조회 범위를 제한: filter_by(id=pid, clinic_id=current_user.clinic_id) / where owner_id = ?
                 if re.search(r"\b(filter_by|filter|where|find_by|findOne|findFirst|find|get|objects\.get|get_object_or_404|"
                              r"first_or_404|query)\s*\(", st) and re.search(r"[(,]\s*\w+\s*[=:]\s*[^,()]*\b(current_user|request\.user|"
@@ -931,10 +968,10 @@ class LogicAnalyzer:
                 cmp_ctx = self._cmp_context(st)
                 if not owner_assign and not self_excl and not _LITERAL_CMP_RE.search(st) and cmp_ctx and \
                         (OWNER_CMP_RE.search(st) or re.search(r"(==|!=|equals\(|\bif\b)", st)) and not only_role(st, mine):
-                    r["owner_cmp"].append(_ev("code", "로그인 사용자와 비교/조건", fn["repo"], fn["file"], no, st))
+                    r["owner_cmp"].append(_ev("code", BESIDE, fn["repo"], fn["file"], no, st))
             elif OWNER_CMP_RE.search(_STR_LIT.sub('""', st)) and re.search(r"\b(if|unless|abort|throw|raise|assert)\b", st) and \
                     not _LITERAL_CMP_RE.search(st) and not self._presence_only(st):
-                r["owner_cmp"].append(_ev("code", "소유자 비교로 보이는 조건", fn["repo"], fn["file"], no, st))
+                r["owner_cmp"].append(_ev("code", NAMED, fn["repo"], fn["file"], no, st))          # 정말 로그인한 사람을 보는지는 profile 이 whose 에 다시 묻는다
             elif pvars and self._pvar_owner_cmp(st, pvars, prev) and not _LITERAL_CMP_RE.search(st):
                 # 로그인 사용자에서 꺼낸 지역 변수와 객체 소유자 필드 비교 ($profile = Auth::user()->profile; …
                 # abort_if($profile->id !== $status->profile_id, 404)) — 조건이 다음 줄로 넘어간 경우 포함
@@ -1962,10 +1999,14 @@ class LogicAnalyzer:
         dead = {tuple(x["dead"]) for x in off if x.get("dead")}
         agg["role"] = [x for x in agg["role"] if (x["repo"], x["file"], x["line"]) not in dead or x["kind"] not in ("annotation", "class-annotation")]
         d = a.get("decisive") or {}
-        if not agg["role"] and (x := self._role_gate(e, d)):
-            agg["role"].append(x)
-        if d.get("role") and not agg["role"]:                # 보안 설정의 주소 규칙이 역할을 요구한다: .antMatchers("/admin/**").hasRole("ADMIN")
-            agg["role"].append(_ev("path-rule", "주소 규칙의 역할 요구: " + d["detail"][:120], d["repo"], d["file"], d["line"], d.get("code", "")))
+
+        def ahead() -> None:
+            """본문에 역할 검사가 없으면 앞에 선 것에서 찾는다"""
+            if not agg["role"] and (x := self._role_gate(e, d)):
+                agg["role"].append(x)
+            if d.get("role") and not agg["role"]:            # 보안 설정의 주소 규칙이 역할을 요구한다: .antMatchers("/admin/**").hasRole("ADMIN")
+                agg["role"].append(_ev("path-rule", "주소 규칙의 역할 요구: " + d["detail"][:120], d["repo"], d["file"], d["line"], d.get("code", "")))
+        ahead()
         inputs = self.inputs(fid)
         for i in inputs:                                     # X-User-Id 는 남의 번호가 아니라 요청한 사람이다. 믿어도 되는 값인지는 claims 가 한 번만 본다
             if i["where"] in ("cookie", "cookies", "header", "headers") and not i["whole"] and "who" in (kind(i["name"]), kind(self.claims._real(fn, i["name"]))):
@@ -1984,8 +2025,19 @@ class LogicAnalyzer:
                 agg["role"].append(_ev("guard", f"가드 {who} 가 요청의 {', '.join(i['name'] for i in held)} 을(를) 로그인한 사람과 함께 확인한다", f["repo"], f["file"], *at))
             elif role:
                 agg["role"].append(_ev("guard", f"가드 {who} 가 역할을 확인한다", f["repo"], f["file"], *role))
-        picked, scoped, reads = self.keys.of(fid, inputs)
+        front = self.handed.front(fn)
+        for i in inputs if front else ():                    # 앞에 선 미들웨어가 로그인한 사람의 값으로 채우거나 확인한 번호
+            if (x := front.get(i["name"])) and x[0] and not i["whole"] and near(i["where"], x[1]):
+                i["id_like"], i["held"] = False, x[2]
+                agg["principal"].append(_ev("front", x[2], *x[3]))
+        picked, scoped, reads = self.keys.of(fid, inputs, front=front)
         uses, covered, by_data = self.keys.uses, sorted(self.keys.covered() | {i["name"] for i in inputs if i.get("held")}), self.keys.by_data()
+        outer = (e.get("method") or "").upper() not in _INNER and (g.exposure.get(fid) or {}).get("status") not in ("INTERNAL", "NOT_ROUTED")
+        gone, feigned = self.keys.feigned() if outer else ((), ())                   # 이름은 주인 확인인데 요청이 보낸 값끼리 견준 줄. 안에서 부르는 기능이면 부른 서버가 확인해서 넘긴 번호일 수 있다
+        for k, says in (("owner_cmp", (NAMED, BESIDE)), ("principal", (USED,)), ("role", ("deny",))) if gone else ():
+            agg[k] = [x for x in agg[k] if (k, x["file"], x["line"]) not in gone or x["detail"] not in says and x["kind"] not in says]
+        if gone:
+            ahead()
         have = {i["name"] for i in inputs if i["id_like"]}
         for k in picked:                                     # 요청 객체 안에 들어 있는 번호: req.orderNo
             if k["name"] not in have:
@@ -2002,7 +2054,7 @@ class LogicAnalyzer:
                 agg["owner_cmp"].append(_ev("key", "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
         return {"fid": fid, "entry": e, "inputs": inputs, "picked": picked, "covered": covered, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
-                "role_failopen": failopen, **agg}
+                "role_failopen": failopen, "feigned": feigned, **agg}
 
     _ROLE_META_RE = re.compile(r"@(Roles|HasRoles?|RequireRoles?|RequiresRoles?|Permissions?|RequirePermissions?|Scopes|SetMetadata)\s*\(")
     _FAILOPEN_RE = re.compile(r"(?s)if\s*\(\s*(!\s*\w+|\w+\s*\.\s*length\s*===?\s*0|!\s*\w+\s*(\|\||\?\?)\s*\w+\s*\.\s*length\s*===?\s*0|"
@@ -2162,6 +2214,10 @@ class LogicAnalyzer:
             if guard_of[fid]:
                 continue
             fn = g.funcs[fid]
+            for o in by_cls[(fn["repo"], fn["file"], fn["cls"])] if not p.get("feigned") else ():             # 주인을 견주려 한 기능이 고른 자료를 여기서도 고른다
+                if (op := profiles[o]).get("feigned") and (same := {w for w, _op, _n in op["by_data"]["bare"]} & {w for w, _op, _n in p["by_data"]["bare"]}):
+                    p["tried"] = (f"{op['entry']['method']} {op['entry']['path']}", min(same))
+                    break
             for o in by_cls[(fn["repo"], fn["file"], fn["cls"])]:
                 if o != fid and guard_of[o]:
                     op = profiles[o]
@@ -2379,6 +2435,9 @@ class LogicAnalyzer:
             if owned:
                 score += 2
                 flags.append(f"조회/변경 대상 {owned[0]} 에 소유자 필드({owned[1]})가 있는데 그 값을 로그인 사용자와 비교하지 않음")
+            if p.get("tried"):
+                score += 3
+                flags.append(f"옆의 {p['tried'][0]} 은(는) 같은 자료({p['tried'][1]})의 주인을 비교하려 하는데 여기는 번호만 본다 (그 비교도 요청이 보낸 값과 하는 것이라 막지는 못한다)")
             scoped = [s for s in p.get("siblings", []) if s["kind"] == "same-class" and
                       re.search(r"로그인 사용자|소유|owner|principal", (s.get("evidence") or {}).get("detail", "") + s.get("detail", ""))]
             if scoped:
@@ -2387,6 +2446,9 @@ class LogicAnalyzer:
         elif ids and touch and p["principal"] and not p["owner_cmp"]:
             score += 1
             flags.append("로그인 사용자 값은 쓰지만 식별자 입력과의 소유자 비교는 보이지 않음")
+        if p.get("feigned") and touch and not public_flow and not (admin_like and p["role"]):
+            score += 4
+            flags.append(f"주인인지 비교는 하는데 비교하는 값({', '.join(dict.fromkeys(x['name'] for x in p['feigned']))})을 요청이 보낸다: 주인의 번호를 적어 보내면 누구나 통과한다")
         picked = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids)] if not p["owner_cmp"] else []
         covered = p.get("covered") or []
         bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and k["name"] not in covered] if covered and touch else []
@@ -2559,6 +2621,7 @@ class LogicAnalyzer:
         ev.extend({k: v for k, v in d.items() if k not in ("op", "fid", "depth")} for d in p["data"][:12])
         ev += [_ev("key", f"요청이 보낸 {k['path']} 만으로 자료를 고른다: {k['how']}", k["repo"], k["file"], k["line"], k["code"]) for k in picked[:3]]
         ev += [_ev("ref", f"요청이 보낸 {loose[2]} 을 그대로 묶어 저장한다", loose[1]["repo"], loose[1]["file"], loose[1]["line"], loose[1]["code"])] if loose else []
+        ev += [_ev("feigned", f"기록의 주인을 요청이 보낸 {x['name']} 와 비교한다", x["repo"], x["file"], x["line"], x["code"]) for x in (p.get("feigned") or [])[:3] if touch]
         ev += [x for c in said for x in self.claims.proof(c, fn["repo"], _ev)]
         for s in p.get("siblings", []):
             if s["kind"] != "same-data" or any(f.startswith("같은 자료(") for f in flags):

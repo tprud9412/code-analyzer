@@ -4,6 +4,7 @@
   chain   함수마다 다음 함수를 두 번 부르고 그 값을 돌려준다: 돌려주는 값을 따라가면 갈래가 2^n 으로 는다 (trace._return_sources)
   embed   서로를 끼워 넣은 구조체 여럿: 어떤 인터페이스를 채우는지 볼 때 갈래가 늘어난다 (golang.GoNames.fitting)
   globals 한 화면이 끼워 넣는 PHP 파일들이 같은 전역 변수들을 서로 고쳐 쓴다: 같은 자리를 거쳐 온 길마다 다시 물었다 (trace._left_there)
+  query   q = q.filter(…) 를 여러 번 덧붙이는 함수: 그 이름에 담은 것을 물을 때마다 앞에 담은 것까지 다시 풀었다. 다섯 번에 1분이 넘었다 (whose.View._local)
 표본은 이 시험을 위해 지어낸 것이다. 한 표본에 넉넉히 LIMIT 초를 준다 (느린 컴퓨터에서도 보통 10초 안에 끝난다).
 
   python tests/endless_test.py
@@ -105,8 +106,20 @@ GLOBALS = {
     **{f"panel/page{i}.php": "<?php\n" + "".join(f"${v} = trim(${_VARS[(j + 1 + i) % 4]}) . ' ' . ${_VARS[(j + 2 + i) % 4]};\n" for j, v in enumerate(_VARS))
        + f"$rows = mysqli_query($db, \"SELECT * FROM t{i} WHERE \" . ${_VARS[i % 4]});\n" for i in range(6)},
 }
+QUERY = {
+    "notes/requirements.txt": "fastapi\nsqlalchemy\n",
+    "notes/app.py": "import os\nfrom fastapi import Depends, FastAPI, HTTPException\nfrom .db import Note, current_user, session\napp = FastAPI()\n\n\n"
+    "@app.get('/notes/{note_id}/{tag_id}')\ndef notes(note_id: int, tag_id: int, tags: str, far: bool = False, user=Depends(current_user), db=Depends(session)):\n    q = db.query(Note)\n"
+    + "".join(f"    q = q.filter(Note.a{i} == note_id, Note.b{i}.in_(tags)).order_by(Note.c{i})\n    if far:\n        q = q.join(Tag{i}, Tag{i}.id == note_id).filter(Tag{i}.x == tag_id)\n" for i in range(N))
+    + "    note = q.filter(Note.id == note_id).first()\n    if note.owner_id != user.id and not q.filter(Note.shared == tag_id).count():\n        raise HTTPException(403)\n    os.system(tags)\n    return note\n",
+    "sheets/package.json": '{"name": "sheets", "dependencies": {"express": "4.19.2", "knex": "3.1.0"}}',
+    "sheets/app.js": "const express = require('express');\nconst { exec } = require('child_process');\nconst db = require('knex')({ client: 'pg' });\nconst app = express();\n"
+    "app.get('/sheets/:id', async (req, res) => {\n  let q = db('sheets').where({ id: req.params.id });\n"
+    + "".join(f"  if (req.query.f{i}) q = q.where('c{i}', req.query.f{i}).orWhere('d{i}', req.params.id);\n" for i in range(N))
+    + "  const sheet = await q.first();\n  if (sheet.owner_id !== req.user.id) return res.sendStatus(403);\n  exec(req.query.cmd);\n  res.json(sheet);\n});\napp.listen(3000);\n",
+}
 # 표본: (파일, 그래도 나와야 할 흐름의 저장소)
-CASES = {"ring": (RING, set()), "chain": (CHAIN, {"shop", "py"}), "embed": (EMBED, {"gw"}), "globals": (GLOBALS, {"panel"})}
+CASES = {"query": (QUERY, {"notes", "sheets"}), "ring": (RING, set()), "chain": (CHAIN, {"shop", "py"}), "embed": (EMBED, {"gw"}), "globals": (GLOBALS, {"panel"})}
 
 
 def main() -> int:

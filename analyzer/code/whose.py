@@ -331,6 +331,7 @@ class View:
         self.k, self.fn, self.objs, self.mine, self.up, self.call = keys, fn, objs, mine, up, call
         self.fam, self.told, self.vals, self.over, self.lost = family(fn.get("lang") or ""), set(), {}, {}, NO
         self.ids, self.rec = {}, {}                          # 보낸 번호인 이름들 · 그 번호로 찾은 것을 담은 이름들
+        self._named = None                                   # 이 함수가 무엇이든 담는 이름들 (_local)
 
     @property
     def body(self):
@@ -559,7 +560,7 @@ class View:
         if w & _DOOR:
             return None
         head = Picks._head(self.body.t(recv)) if recv is not None else None
-        return self.of(recv, own, deep + 1) if head and head[0] not in own and head[0] not in _PLAIN and self._holds(head[0], deep) is not None else NO
+        return self.of(recv, own, deep + 1) if head and head[0] not in own and head[0] not in _PLAIN and self._local(head[0]) else NO
 
     def _sent_box(self, nm: str, own, deep: int) -> bool:
         """요청 묶음을 담은 이름인가. 찾아 온 기록에 보낸 값을 넣은 것(order.setMemo(req.getMemo()))은 묶음이 아니다"""
@@ -623,7 +624,7 @@ class View:
     def _name_of(self, nm: str, deep: int):
         if nm in self.mine:
             return ME
-        if nm in _HERE or nm.startswith("@") and self._holds(nm, deep) is None:
+        if nm in _HERE or nm.startswith("@") and not self._local(nm):
             return None
         got = self._holds(nm, deep)
         if isinstance(got, frozenset) and got:               # 이름이 currentUserId 여도 요청에서 온 값이다
@@ -639,6 +640,17 @@ class View:
         # 함수 밖에 적은 이름: 프로그램이 도는 동안 바뀌지 않는다. Java · C# 은 클래스의 필드일 수 있다
         fixed = nm[:1].isupper() or self.fam in ("js", "python", "go") and nm not in _ROOT and not set(_words(nm)) & _DOOR and not self._outer(nm)
         return NO if fixed else None
+
+    def _local(self, nm: str) -> bool:
+        """이 함수가 그 이름에 무엇이든 담는가 (_holds 가 None 이 아닌가). 담은 것이 무엇인지까지 풀면 q = q.filter(…) 를 여러 번 적은 함수에서 끝나지 않는다"""
+        b = self.body
+        if self._named is None:
+            self._named = {x for names, _seq in b.turns for x in names}
+            for p in b.puts:
+                to = p.to.strip().lstrip("$&*") if not p.pair else ""
+                self._named |= {to, *([x for _k, x in taken(to)] if to[:1] == "{" else ()), *([x.strip(" []()$") for x in to.split(",")] if "," in to and to[:1] != "{" else ())}
+        return nm in self._named or nm not in self.lost and any(nm == _name(p) or p.lstrip().startswith("{") and nm in [x for _k, x in taken(p)] for p in self.fn.get("params") or ()) or \
+            b.fam == "go" and nm not in self.objs and any("&" + nm in c.args and c.name.lower().startswith(_POURS) for c in b.calls)
 
     def _holds(self, nm: str, deep: int):
         """이 함수가 그 이름에 담은 것. 담지 않았으면 None, 담았는데 모르면 "?" """

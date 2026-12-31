@@ -35,9 +35,11 @@ from stash_samples import LOGIN as GO_LOGIN, SRC as GO
 from front_samples import SRC as FRONT
 from aside_samples import SRC as ASIDE
 from stamp_samples import SRC as STAMPED
+from detail_samples import SRC as DETAIL
+from parcel_samples import PARCELS
 from heed_samples import SRC as HEED
 
-WHY = MORE_WHY | {"로그인을 보지": "인증 미확인 상태", "형제는 확인": "같은 인자를 받는 형제 진입점(", "답을 보지": "그 답을 보지 않", "답만": "아니라고 답만 보내고", "건너뜀": "이 확인을 건너뛸 수 있다", "또는": "'또는' 으로 이어져", "늦음": "먼저 고친다", "갈래": "고치는 갈래로 간다", "다른 번호": "번호가 다르다"}
+WHY = MORE_WHY | {"로그인을 보지": "인증 미확인 상태", "형제는 확인": "같은 인자를 받는 형제 진입점(", "하나라도": "가운데 하나라도 자기 것이면", "담아 둔 답": "저장해 둔 것(", "답을 보지": "그 답을 보지 않", "답만": "아니라고 답만 보내고", "건너뜀": "이 확인을 건너뛸 수 있다", "또는": "'또는' 으로 이어져", "늦음": "먼저 고친다", "갈래": "고치는 갈래로 간다", "다른 번호": "번호가 다르다"}
 
 SRC = {
     "spring": {
@@ -768,7 +770,7 @@ FETCHED = ["Letter::where('status', 'sent')->findOrFail($id)", "Memo::find($id)"
 def main() -> int:
     td, want, bad = tmpdir.make("ca_passby_"), {}, []
     only = sys.argv[1:]
-    for repo, files in (SRC | MORE | GO | FRONT | STAMPED | ASIDE | HEED).items():
+    for repo, files in (SRC | MORE | GO | FRONT | STAMPED | ASIDE | HEED | DETAIL | PARCELS).items():
         for name, text in files.items() if not only or repo in only else ():
             out = []
             for l in text.splitlines():

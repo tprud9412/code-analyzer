@@ -211,6 +211,20 @@ def _package(name: str, text: str, j: int) -> tuple | None:
 _LEADS = frozenset(("return", "await", "if", "while", "typeof", "void", "in", "of", "case", "else", "throw", "yield", "not", "and", "or", "is", "when", "unless", "elif", "delete"))          # 이 말 뒤의 괄호는 부르기가 아니다
 
 
+def shed(t: str) -> str:
+    """getRequest<AuthedRequest>() → getRequest()"""
+    for w in ("getRequest<", "getContext<"):
+        while (i := t.find(w)) >= 0:
+            d, j = 0, i + len(w) - 1
+            while j < len(t):
+                d += (t[j] == "<") - (t[j] == ">")
+                j += 1
+                if not d:
+                    break
+            t = t[:i + len(w) - 1] + t[j:]
+    return t
+
+
 def uncast(text: str) -> str:
     """타입만 바꿔 읽는 껍데기를 벗긴다: (req as any).user!.id → req.user!.id · (<any>req).user → req.user"""
     i = 0
@@ -269,7 +283,7 @@ def chains(text: str, deep: int = 0) -> list:
             name, mem, k = got[0], list(got[1]), got[2]
         while k < n:
             while text[k:k + 2] == "!!" or text[k:k + 2] in ("?.", "?[", "!.", "![") or text.startswith("?->", k):
-                k += 2 if text[k:k + 2] == "!!" else 1
+                k += 2 if text[k:k + 2] == "!!" or text[k:k + 3] in ("?.[", "!.[") else 1          # req.params?.["id"]
             if text[k:k + 1] == "[":
                 lit, e = _literal(text, k + 1)
                 if not lit or text[e:e + 1] != "]":

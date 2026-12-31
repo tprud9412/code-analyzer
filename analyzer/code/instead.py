@@ -36,6 +36,14 @@ def _worth(g, fn: dict) -> bool:
     return any(w in low for w in _ASKING) and (len(outs) > 1 or any(w in low for w in ("||", "??", " or ", "?", "orelse", " if ")))
 
 
+def _verdict(t: str) -> bool:
+    """맞는지 틀린지나 역할을 돌려주는 식인가: req.user.role === 'ADMIN' · !!req.user · req.user.role"""
+    if t.startswith(("!", "not ")) or t in ("true", "false", "True", "False") or any(w in t for w in ("==", "!=", ".equals(", ".includes(", ".contains(", " in ", ".some(", ".has(")):
+        return True
+    got = [m[-1][0] for r, m, _i in chains(t) if m]
+    return bool(got) and kind(got[-1]) == "role"
+
+
 def _paired(c) -> bool:
     """꺼내는 것과 없으면 쓸 값을 함께 적은 부르기인가: args.get("owner", me.id) · Optional.ofNullable(given).orElse(me.getId())"""
     return c.name.lower() in _SPARE and len(c.nodes) == (1 if c.name.lower() == "orelse" else 2)
@@ -98,9 +106,18 @@ class Instead:
         """요청에서 사람을 꺼내 줄 수도 있는 도우미를 부르는 자리들"""
         v, g, out = self.v, self.v.k.g, []
         for c in g._calls_by_caller.get(v.fn["id"], ()) if v.k.la is not None else ():
-            if c["args"] and (f := self._callee(c)) is not None and _worth(g, f):
+            if (f := self._callee(c)) is not None and (c["args"] and _worth(g, f) or self._tells(f)):
                 out += [(v.body.t(n), n) for n in v.spot(c)[:1]]
         return out
+
+    def _tells(self, f: dict) -> bool:
+        """로그인한 사람을 꺼내 돌려주는 짧은 함수일 수 있는가. 맞는지 틀린지(isAdmin)나 역할을 돌려주는 것은 아니다"""
+        k = self.v.k
+        got = k.la.__dict__.setdefault("_tellers", {})
+        if f["id"] not in got:
+            outs = [(a.get("text") or "").strip() for a in (f.get("assigns") or {}).get("<return>") or ()]
+            got[f["id"]] = bool(outs) and f.get("has_body", True) and (f.get("end_line") or 0) - f["line"] <= 15 and not any(map(_verdict, outs)) and bool(k.principal(k.g._fn_src(f) or ""))
+        return got[f["id"]]
 
     def _callee(self, c: dict) -> dict | None:
         g, by = self.v.k.g, self.v.k.g.fwd_by_call(self.v.fn["id"])

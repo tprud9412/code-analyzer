@@ -137,7 +137,7 @@ class Claims:
             if k == "who":
                 uses += self._finds(fn, vs, nm, var, where, no)
             back = self._returned(fn, vs, nm, var)
-            if back and (fn["name"] == "resolveArgument" or kind(fn["name"].removeprefix("get")) or any(w in _words(fn["name"]) for w in ("login", "current", "user", "role", "auth", "principal"))):
+            if back and (fn["name"] == "resolveArgument" or kind(fn["name"].removeprefix("get")) or any(w in _words(fn["name"]) for w in ("login", "current", "user", "role", "auth", "principal")) or k == "who" and self.la.handed.gives(fn) is True):
                 uses.append(("이 함수가 돌려주는 값", back["line"], (back.get("text") or "")[:200]))
             if uses:
                 out.append({"name": nm, "kind": k, "where": where, "file": fn["file"], "line": at, "code": code[:200], "uses": uses[:5]})

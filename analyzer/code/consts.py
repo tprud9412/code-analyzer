@@ -231,6 +231,23 @@ class Names:
             self.memo[k] = self._text(fn, segs) if 0 < len(segs) < 6 else ""
         return self.memo[k]
 
+    def said(self, fn: dict, name: str) -> str:
+        """상수에 적은 긴 글 그대로 (따옴표까지). 클래스 밖에 적은 것만: const FIND = `SELECT …` · queries.FIND"""
+        segs = [s.strip("$") for s in name.replace("::", ".").split(".") if s.strip("$")]
+        k = (fn["repo"], fn["file"], "", "\0" + name)
+        if k not in self.memo:
+            at = self._where(fn, segs) if 0 < len(segs) < 4 and fn["lang"] not in ("java", "kotlin", "csharp") else None
+            n, sure, _more, src = self.passes().consts.scan(*at[:3])[at[3:]] if at is not None else (None, False, None, b"")
+            self.memo[k] = src[n.start_byte:n.end_byte].decode("utf-8", "replace") if n is not None and (sure or segs[-1].isupper() or fn["lang"] in ("go", "php")) else ""
+        return self.memo[k]
+
+    def _where(self, fn: dict, segs: list):
+        g, last, up, lang, box = self.g, segs[-1], segs[:-1], fn["lang"], self.passes().consts
+        at = box.find(fn, segs)
+        if at is None and lang == "go" and up:               # 다른 패키지의 상수: hdr.UserID
+            at = next(((fn["repo"], f, lang, "", last) for f in sorted(g.repo_files.get(fn["repo"], ())) if f.endswith(".go") and f.rpartition("/")[0].rpartition("/")[2] == up[-1] and ("", last) in box.scan(fn["repo"], f, lang)), None)
+        return at
+
     def _text(self, fn: dict, segs: list) -> str:
         g, last, up, lang = self.g, segs[-1], segs[:-1], fn["lang"]
         if lang in ("java", "kotlin", "csharp"):
@@ -239,10 +256,7 @@ class Names:
                 if last in (c.get("consts") or {}):
                     return _short(c["consts"][last])
             return self._only(fn["repo"], up[-1] if up and not own else "", last)       # import static · 최상위 상수 · 함께 쓰는 라이브러리
-        box = self.passes().consts
-        at = box.find(fn, segs)
-        if at is None and lang == "go" and up:               # 다른 패키지의 상수: hdr.UserID
-            at = next(((fn["repo"], f, lang, "", last) for f in sorted(g.repo_files.get(fn["repo"], ())) if f.endswith(".go") and f.rpartition("/")[0].rpartition("/")[2] == up[-1] and ("", last) in box.scan(fn["repo"], f, lang)), None)
+        box, at = self.passes().consts, self._where(fn, segs)
         if at is not None:
             n, sure, _more, src = box.scan(*at[:3])[at[3:]]
             return _short(src[n.start_byte:n.end_byte].decode("utf-8", "replace")) if sure or last.isupper() or lang in ("go", "php") else ""

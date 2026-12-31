@@ -333,7 +333,7 @@ class Before:
             self.each[k] = self._every(on)
 
     def _chain(self, fn: dict) -> list:
-        c = (self.g.resolver.own_class(fn) or [None])[0] if fn.get("cls") else None
+        c = self.det.classes_by_fid.get(fn["id"]) or ((self.g.resolver.own_class(fn) or [None])[0] if fn.get("cls") else None)
         return self.g._chain_of(c) if c else []
 
     def _marks(self) -> None:

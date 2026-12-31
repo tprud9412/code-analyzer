@@ -132,6 +132,7 @@ class AuthDetector:
             for c in lst:
                 for m in c["methods"]:
                     self.classes_by_fid[m] = c
+        self.classes_by_fid.update(g.heirs())
 
     # ---------------------------------------------------------------- 수집
     def collect(self) -> None:

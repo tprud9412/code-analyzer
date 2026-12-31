@@ -13,9 +13,9 @@
 from __future__ import annotations
 
 from .anon import _BINARY, _CALL, _DEFINE, _IF, _LAMBDA, _RETURN
-from .conds import _SAYS
+from .conds import _SAYS, picks_of
 from .keys import Keys, _depends, _name, _split
-from .reqread import asked_by_name, chains, closing
+from .reqread import as_names, asked_by_name, chains, closing
 from .samedata import _one
 
 _JS = ("typescript", "tsx", "javascript")
@@ -37,6 +37,7 @@ class Fronts:
         self._of, self._went, self._lim, self._bound, self._pol, self._ahead = {}, {}, {}, {}, {}, None
         self._rec, self._did = {}, {}                        # 기능 → {앞에서 찾아 둔 이름: 번호들} · [앞에서 대신 한 일]
         self.slack = {}                                      # 기능 → 앞에서 확인하기는 하는데 요청이 건너뛸 수 있는 자리
+        self._sets = {}                                      # 저장소 → {EF 의 자료 이름: 모델}
 
     def of(self, fn: dict) -> dict:
         """이 주소 앞에서 로그인한 사람의 것인지 확인한 요청의 이름 → (참, "path", 말, 자리). handed.front 와 같은 꼴"""
@@ -67,7 +68,9 @@ class Fronts:
             for p, t in (fn.get("param_types") or {}).items() if fn.get("lang") == "php" else ():          # show(Template $template): 모델에 걸어 둔 조건은 주소의 번호로 찾아 줄 때도 붙는다
                 if p in names and p not in out and (at := self.limits(fn["repo"], str(t))):
                     out[p] = (True, "path", *at)
-            for n, x in self._ruled(fn, names, rec).items() if names else ():
+            for n, x in [*self._ruled(fn, names, rec).items(), *((n, x[2:]) for n, x in self._echoed(fn, names).items())] if names else ():
+                out.setdefault(n, (True, "path", *x))
+            for n, x in self._nested(fn, names, out).items() if fn.get("lang") == "php" and len(names) > 1 and out else ():
                 out.setdefault(n, (True, "path", *x))
             self._of[fid], self._rec[fid], self._did[fid] = out, rec, [did[n] for n in sorted(did) if n not in out]
         return self._of[fid]
@@ -88,9 +91,45 @@ class Fronts:
         lang = fn.get("lang")
         if lang in _JS:
             return self._pipes(fn, names)
-        out = self._policies(fn) if lang == "csharp" else self._binds(fn, names) if lang == "php" else self._depended(fn, names) if lang == "python" else []
+        out = (self._policies(fn) if lang == "csharp" else [*self._binds(fn, names), *self._forms(fn)] if lang == "php" else self._depended(fn, names) if lang == "python"
+               else self._primed(fn, names) if lang in ("java", "kotlin") and fn.get("cls") else [])
         return out + [(f, {}, "skip" if lang == "ruby" and self._skipped(fn, f["name"]) else "yes" if f["name"] in _YES else "next" if any(_name(p).lower() in _ONWARD or "chain" in p.lower() for p in f.get("params") or ()) else "end", ())
                       for f in self._before(fn["id"])]
+
+    def _echoed(self, fn: dict, names: tuple) -> dict:
+        """Nest 의 인터셉터가 내보내기 전에 기록의 주인을 보는가: next.handle().pipe(map((body) => { if (body.ownerId !== user.id) throw …; return body; })). 고치는 기능에서는 이미 늦다"""
+        g, hd, e = self.g, self.la.handed, self.g.entries.get(fn["id"]) or {}
+        if e.get("framework") != "nestjs" or e.get("method") not in ("GET", "HEAD") or not names:
+            return {}
+        own = self.la.cls_by_fid.get(fn["id"])
+        worn = [*(fn.get("annotations") or ()), *(a for cc in (g._chain_of(own) if own else ()) for a in cc.get("annotations") or ())]
+        for n in [str(x).strip().removeprefix("new ").split("(")[0] for a in worn if a["name"] == "UseInterceptors" for x in a.get("args") or ()]:
+            for f in [f for f in (hd.defs(fn["repo"], fn["file"], n)[:2] if n.isidentifier() else ()) if f["name"] == "intercept" and f.get("kind") != "born"]:
+                inner = [x for x in g.funcs_in_file(f["repo"], f["file"]) if x["id"] != f["id"] and x["kind"] != "file" and f["line"] <= x["line"] and (x.get("end_line") or x["line"]) <= (f.get("end_line") or f["line"])]
+                for x in inner:
+                    for a, b, no, _line in hd.compares(x):
+                        for one, two in ((a, b), (b, a)):
+                            r, m, _i = next(iter(chains(one)), ("", [], 0))
+                            if r in map(_name, x.get("params") or ()) and len(m) == 1 and hd._eye(x)._me(two, hd.mine(x) | hd.mine(f)) and (self._bare(x, no) or self._shows(fn, m[0][0])):
+                                return {nm: (True, "path", f"{_said(f)} 이(가) 찾은 기록을 내보내기 전에 로그인한 사람의 것인지 확인한다", (f["repo"], f["file"], no, self._line(f, no))) for nm in names}
+        return {}
+
+    def _bare(self, f: dict, no: int) -> bool:
+        """그 줄의 견주기에 다른 조건이 함께 붙지 않았는가: if (note.ownerId !== user.id) throw …. 그 칸이 없는 것을 내보내면 그때도 멈춘다"""
+        b = picks_of(self.la).reader.of(f)
+        for c in b.cmps if b is not None else ():
+            n, up = c.node, c.node.parent
+            while up is not None and (up.type == "parenthesized_expression" or up.type in _BINARY and b.two(up)[1] in ("||", "or")):
+                n, up = up, up.parent
+            if n.start_point[0] < no <= n.end_point[0] + 1:
+                return up is not None and up.type in _IF
+        return False
+
+    def _shows(self, fn: dict, field: str) -> bool:
+        """이 기능이 돌려주는 것에 그 칸이 있는가: show(): Promise<Tree> 의 Tree 에 ownerId"""
+        src = " ".join((self.g._fn_src(fn) or "").split("{", 1)[0].split())
+        kinds = {w for w in src.rpartition(")")[2].replace("<", " ").replace(">", " ").replace("|", " ").split() if w.isidentifier()}
+        return any(field in (c.get("fields") or {}) for k in kinds for own in self.g.classes.get((fn["repo"], k), ()) for c in self.g._chain_of(own))
 
     def _skipped(self, fn: dict, name: str) -> str:
         """before_action :keeper_only, unless: :tracking_link? 에서 그 조건을 요청이 고르는가 → 그 조건의 글"""
@@ -195,6 +234,20 @@ class Fronts:
                     out.append((f, got, "end", ()))
         return out
 
+    def _primed(self, fn: dict, names: tuple) -> list:
+        """@ModelAttribute("permit") Permit permit(@PathVariable Long permitId, …): 그 컨트롤러의 모든 기능보다 먼저 돈다. 거기서 던지면 기능은 돌지 않고, 돌려준 것은 같은 이름의 인자로 들어온다"""
+        g, out = self.g, []
+        if (own := g._class(fn["repo"], fn["cls"])) is None:
+            return out
+        for f in (g.funcs[m] for c in g._chain_of(own) for m in c["methods"] if m in g.funcs and m != fn["id"] and m not in g.entries):
+            mark = next((a for a in f.get("annotations") or () if a["name"] == "ModelAttribute"), None)
+            binds = {p: n for p, n in path_args(g._fn_src(f) or "").items() if n in names} if mark is not None and f.get("has_body", True) else {}
+            made = str(f.get("ret") or "")
+            into = [_name(p) for i, p in enumerate(fn.get("params") or ()) if made and "ModelAttribute" in ((fn.get("param_annos") or ())[i:i + 1] or [()])[0]
+                    and (str((fn.get("param_types") or {}).get(p) or "") == made or _name(p) in map(str, mark.get("args") or ()))]
+            out += [(f, binds, "end", (n, into[0]) if into else ()) for n in list(binds.values())[:len(binds) if into else 1]]
+        return out
+
     def _ruled(self, fn: dict, names: tuple, rec: dict) -> dict:
         """정책을 묻도록 틀에 걸어 둔 자리 → {주소의 이름: (말, 자리)}. 정책 안에서 무엇을 견주는지는 $this->authorize('update', $boat) 처럼 믿는다"""
         g, repo, own, out = self.g, fn["repo"], self.la.cls_by_fid.get(fn["id"]), {}
@@ -208,7 +261,7 @@ class Fronts:
     def _abilities(self, fn: dict, own: dict | None) -> list:
         """라라벨: ->middleware('can:update,boat') · ->can('update', 'boat') · 생성자의 $this->middleware('can:…')->only('update') · authorizeResource(Boat::class, 'boat')"""
         e, out = self.g.entries.get(fn["id"]) or {}, []
-        t = " ".join([e.get("code") or "", *(str(x[0]) for x in e.get("mws") or ())])
+        t = " ".join([self._sentence(fn["repo"], e.get("file") or fn["file"], e.get("line") or 0) or e.get("code") or "", *(str(x[0]) for x in e.get("mws") or ())])
         out += [(ns, (e.get("file") or fn["file"], e.get("line") or 0, e.get("code") or ""), "can") for ns in [_can(t)] if ns]
         for m in [m for nm in ("__construct", "middleware") for m in self.g.methods.get((fn["repo"], own["name"], nm), ())] if own else ():
             for c in self.g._calls_by_caller.get(m, ()):
@@ -222,6 +275,50 @@ class Fronts:
                 elif c["name"] in ("middleware", "Middleware") and ts and (ns := _can(ts[0])):
                     out.append((ns, at, "can"))
         return out
+
+    def _sentence(self, repo: str, file: str, line: int) -> str:
+        """그 줄에서 시작하는 문장 전체: Route::get(…)\n->middleware('can:view,plan')->scopeBindings();"""
+        t, d, q = "\n".join((self.g._file_lines(repo, file) or [])[max(0, line - 1):line + 20]) if line else "", 0, ""
+        for i, ch in enumerate(t):
+            if q:
+                q = "" if ch == q and t[i - 1] != "\\" else q
+            elif ch in "'\"":
+                q = ch
+            else:
+                d += (ch in "([{") - (ch in ")]}")
+                if d < 0 or ch == ";" and not d:
+                    return t[:i]
+        return t
+
+    def _forms(self, fn: dict) -> list:
+        """update(UpdatePlanRequest $request, …): FormRequest 의 authorize() 가 거짓을 돌려주면 처리 함수는 돌지 않는다"""
+        g, out = self.g, []
+        for t in (fn.get("param_types") or {}).values():
+            own = g._class(fn["repo"], str(t or "").rpartition("\\")[2])
+            if own is not None and own["name"].endswith("Request") and (chain := g._chain_of(own)) and any(b.rpartition("\\")[2] == "FormRequest" for c in chain for b in c["bases"]):
+                f = next((g.funcs[m] for c in chain for m in c["methods"] if m in g.funcs and g.funcs[m]["name"] == "authorize"), None)
+                out += [(f, {}, "yes", ())] if f else []
+        return out
+
+    def _nested(self, fn: dict, names: tuple, out: dict) -> dict:
+        """scopeBindings() 를 붙이면 {day} 는 앞의 {plan} 에 딸린 것에서만 찾는다. 앞의 것을 확인했으면 뒤의 것도 그 사람의 것이다"""
+        e, got = self.g.entries.get(fn["id"]) or {}, {}
+        repo, file, line = fn["repo"], e.get("file") or fn["file"], e.get("line") or 0
+        said = self._sentence(repo, file, line)
+        if "scopeBindings" not in said and "->scoped(" not in said:
+            t, near = "\n".join(self.g._file_lines(repo, file) or []), False
+            i = t.find("scopeBindings()")
+            while i >= 0 and not near:                       # Route::scopeBindings()->group(function () { … })
+                j = t.find("->group(", i)
+                a = t.count("\n", 0, i) + 1
+                near = 0 < j - i < 200 and ";" not in t[i:j] and a <= line <= t.count("\n", 0, closing(t, j + 7)) + 1
+                i = t.find("scopeBindings()", i + 1)
+            if not near:
+                return {}
+        for a, b in zip(names, names[1:]):
+            if a in out or a in got:
+                got[b] = (f"scopeBindings() 라서 {b} 은(는) 앞에서 확인한 {a} 에 딸린 것만 찾아 준다", (repo, file, line, " ".join(said.split())[:200]))
+        return got
 
     def _macros(self, fn: dict, own: dict, rec: dict) -> list:
         """레일스: 컨트롤러의 몸에 적은 load_and_authorize_resource(CanCanCan) · before_action -> { authorize @boat, :update? }(Pundit)"""
@@ -257,7 +354,7 @@ class Fronts:
             ks, nos = Keys(self.la, self.la.keys.principal), {**{n: n for n in names}, **self._taken(f, names), **binds}
             ks.gate = True
             picked = ks.of(f["id"], [{"name": n, "where": "path", "id_like": True, "whole": False} for n in nos], rec={**{n: {n} for n in nos}, **rec})[0]
-            ks.scoped = [s for s in ks.scoped if self._stops(ks, f, how, s)]
+            ks.scoped = [s for s in [*ks.scoped, *self._rights(ks, f, nos)] if self._stops(ks, f, how, s)]
             out = {}
             for n in sorted(ks.covered()):
                 if (of := nos.get(n)) in names and of not in out:
@@ -267,6 +364,15 @@ class Fronts:
             self._went[k] = (out, {n: {nos.get(i, i) for i in x} for n, x in (view.rec if view is not None else {}).items() if x and "this." + n in (f.get("assigns") or {})},
                              {nos[x["key"]]: x["line"] for x in picked if x["key"] in nos and x["fid"] == f["id"]})
         return self._went[k]
+
+    def _rights(self, ks, f: dict, nos: dict) -> list:
+        """앞의 함수가 정책에 묻는 자리: return $this->user()->can('update', $this->route('plan'))"""
+        view, out = ks.eyes.get(f["id"]), []
+        for c in view.body.calls if f.get("lang") == "php" and view is not None and view.body is not None else ():
+            if c.name in _RIGHTS and len(c.nodes) > 1:
+                ids = sorted({nos[r] for r, m, _i in chains(as_names(c.args[1], tuple(nos)).replace("$this->", "").replace("$", "")) if r in nos and not m})
+                out += [{"repo": f["repo"], "file": f["file"], "line": c.line, "code": " ".join(view.body.t(c.node).split())[:200], "ids": ids, "fid": f["id"]}] if ids else []
+        return out
 
     def _taken(self, f: dict, names: tuple) -> dict:
         """주소의 이름을 대고 꺼낸 번호를 담은 이름: Long policyId = Long.valueOf(variables.get("policyId")) · int.TryParse(http.GetRouteValue("id")?.ToString(), out var templateId)"""
@@ -343,6 +449,33 @@ class Fronts:
             self._lim[repo] = self._limited(repo)
         return self._lim[repo].get(_one(model.rpartition("\\")[2].rpartition(".")[2]) or "", ())
 
+    def sets(self, repo: str) -> dict:
+        """EF 의 자료 이름 → 모델: public DbSet<EvidenceDocument> Documents => Set<EvidenceDocument>();"""
+        if repo not in self._sets:
+            out = {}
+            for (r, _n), cs in self.g.classes.items():
+                for c in cs if r == repo else ():
+                    if "DbSet" in (c.get("fields") or {}).values():
+                        for l in (self.g._file_lines(repo, c["file"]) or [])[c["line"] - 1:c.get("end_line") or c["line"]]:
+                            head, _lt, rest = l.partition("DbSet<")
+                            model, _gt, nm = rest.partition(">")
+                            nm = nm.strip().split(" ")[0].strip(";{=?")
+                            if nm.isidentifier() and model.strip().rpartition(".")[2].isidentifier() and "(" not in head:
+                                out[nm] = model.strip().rpartition(".")[2]
+            self._sets[repo] = out
+        return self._sets[repo]
+
+    def astray(self, fn: dict, row: dict, calls: list) -> bool:
+        """저장할 때 함께 도는 확인이 이 기능이 만지는 모델은 보지 않는가: foreach (var e in ChangeTracker.Entries<IHolderRecord>()) … 인데 IHolderRecord 가 아닌 것을 고친다.
+        calls: 이 기능이 자료를 만지는 부르기들의 글"""
+        f = next((f for f in self.g.funcs_in_file(row["repo"], row["file"]) if f["name"].startswith("SaveChanges") and f["line"] <= row["line"] <= (f.get("end_line") or 0)), None) if row["file"].endswith(".cs") else None
+        kinds = {x.partition(">")[0].strip().rpartition(".")[2] for x in (self.g._fn_src(f) or "").split("Entries<")[1:]} if f is not None else set()
+        if not kinds:
+            return False
+        sets = self.sets(row["repo"])
+        met = {sets[n] for t in calls for r, m, _i in chains(t) for n in (r, *(x for x, _by in m)) if n in sets}
+        return bool(met) and not any(k in {c["name"], *(c.get("bases") or ())} for n in met for own in self.g.classes.get((row["repo"], n), ()) for c in self.g._chain_of(own) for k in kinds)
+
     def limited(self, fn: dict, recv: str, text: str) -> tuple:
         """이 질의가 그런 모델의 것인가: _db.Envelopes.AsNoTracking() · Template::query(). IgnoreQueryFilters() 처럼 떼고 찾으면 아니다"""
         if fn.get("lang") not in ("php", "csharp", "ruby") or any(w in text for w in _WIDE):
@@ -369,6 +502,9 @@ class Fronts:
             eye = self.la.handed._eye(f)
             if model and eye._me(said.partition("=>")[2] or said, eye.given(f)):
                 out.setdefault(_one(model), (f"{model} 을(를) 찾는 모든 질의에 로그인한 사람의 조건이 붙는다 ({c['name']})", (repo, f["file"], c["line"], (c.get("code") or "").strip()[:200])))
+        for nm, model in self.sets(repo).items() if out else ():          # _db.Documents 는 EvidenceDocument 다
+            if _one(model) in out and (repo, nm) not in g.classes:
+                out.setdefault(_one(nm), out[_one(model)])
         return out
 
     def _scopes(self, c: dict) -> list:
@@ -405,6 +541,9 @@ class Fronts:
     def _line(self, f: dict, no: int) -> str:
         ls = self.g._file_lines(f["repo"], f["file"]) or []
         return ls[no - 1].strip()[:200] if 0 < no <= len(ls) else ""
+
+
+_RIGHTS = frozenset(("can", "allows", "authorize", "check", "inspect", "canAny"))
 
 
 def _under(top):
@@ -471,6 +610,23 @@ def _entity(text: str) -> str:
     """HasQueryFilter 바로 앞에 적힌 모델: model.Entity<Envelope>(e => { … · Configure(EntityTypeBuilder<Envelope> builder)"""
     i = max(text.rfind("Entity<"), text.rfind("EntityTypeBuilder<"))
     return text[text.index("<", i) + 1:].partition(">")[0].strip() if i >= 0 else ""
+
+
+def path_args(src: str) -> dict:
+    """주소에서 받는 인자 → 주소에 적은 이름: @PathVariable("id") Long permitId → {permitId: id} · @Param('id', ParseIntPipe) noteId: number → {noteId: id}"""
+    out = {}
+    for mark in ("@PathVariable", "@Param("):
+        i = src.find(mark)
+        while i >= 0:
+            j, said = i + len(mark.rstrip("(")), ""
+            if src[j:j + 1] == "(":
+                z = closing(src, j)
+                said, j = next((x for x in src[j + 1:z].replace("'", '"').split('"')[1::2]), ""), z + 1
+            name = (_split(src[j:j + 200])[0].split(")")[0].split(":")[0].split() or [""])[-1]
+            if name.isidentifier():
+                out[name] = said or name
+            i = src.find(mark, j)
+    return out
 
 
 def _said(f: dict) -> str:

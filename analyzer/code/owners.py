@@ -49,6 +49,7 @@ _OPEN = frozenset(("public", "published", "shared", "open", "unlisted", "everyon
 _SHUT = frozenset(("private", "restricted", "secret", "hidden", "protected"))
 _THROWS_BY_NAME = ("assert", "ensure", "enforce", "authorize", "throwunless", "require", "verify", "guard", "check")
 _VERBS = frozenset(("get", "head", "post", "put", "patch", "delete", "options"))
+_SOONER = ("onRequest", "preParsing")                        # Fastify: 본문을 읽기 전에 도는 자리
 _ASKS = frozenset(("can", "is", "has", "check", "allow", "allowed", "owner", "owns", "own", "access", "accessible", "member", "belongs", "permission", "permitted", "permit", "authorize", "authorized", "verify", "ensure", "assert", "exists", "valid"))
 
 
@@ -801,6 +802,14 @@ class Owners:
         outs = [self._at(fn, i, x, fs)[0] for i, (x, fs) in enumerate(self.ahead(fn["id"]))] or [{}]          # 한 함수를 여러 주소에 걸었으면 어느 주소로 와도 확인하는 것만
         return {k: x for k, x in outs[0].items() if all(k in y and y[k][0] == x[0] for y in outs[1:])}
 
+    def docked(self, fn: dict) -> dict:
+        """앞의 함수가 누구의 것인지 확인하고 요청에 달아 둔 기록 → {req.memo: {memoId}}. 여러 주소에 걸었으면 어느 주소로 와도 그런 것만"""
+        outs = []
+        for i, (x, fs) in enumerate(self.ahead(fn["id"])):
+            sure, shelf, _by = self._at(fn, i, x, fs)
+            outs.append({k: of for k, (how, ids) in shelf.items() if how in ("rec", "both") and (of := {n for n, _w in ids}) and of <= set(sure)})
+        return {k: of for k, of in outs[0].items() if all(y.get(k) == of for y in outs[1:])} if outs else {}
+
     def stead(self, fn: dict, idle: bool) -> list:
         """앞의 함수가 보낸 번호로 대신 한 일. 누구의 것인지 확인한 주소의 것은 뺀다 → [(번호, 어디에서, 담은 이름, 앞의 함수, 줄)]
           load: req.memo = await Memo.findById(req.params.id); next();        show: res.json(req.memo)          찾아 둔 기록을 처리하는 함수가 꺼내 쓴다
@@ -848,7 +857,7 @@ class Owners:
                 if v is None or not v.ids or not v.gone <= v.ids:
                     continue
                 for name, where in sorted(v.ids):
-                    if v.miss <= {(name, where)} and name not in out:
+                    if v.miss <= {(name, where)} and name not in out and not (where == "body" and self._unread(f, e)):
                         out[name] = (where, v.wide or any(out[k][1] for k, _w in sure), f, v.at.start_point[0] + 1)
                         soft.update((name,) if v.miss and where != "path" else ())
             now = frozenset((k, x[0]) for k, x in out.items() if k not in soft)
@@ -859,6 +868,24 @@ class Owners:
     def _text(self, f: dict) -> str:
         b = self.body(f)
         return b.t(b.node) if b is not None else ""
+
+    def _unread(self, f: dict, e: dict) -> bool:
+        """본문을 읽기 전에 도는 자리에 건 함수인가: { onRequest: ownerOnly('memoId') } · app.addHook('preParsing', check). 그때 request.body 는 아직 비어 있다"""
+        made = {x["name"] for x in (f, *self.around(f)) if not x["name"].startswith("<")}
+        top = self.g.funcs.get(self.g.file_scope.get((e["repo"], e["file"])) or "") or {}
+        made |= {v for v, xs in (top.get("assigns") or {}).items() if any(str(x.get("text") or "").partition("(")[0].strip() in made for x in xs)}
+        a, z = self._span(e["repo"], e["file"], e["line"])
+        said = "\n".join(self.g._file_lines(e["repo"], e["file"])[a - 1:z])
+        for k in _SOONER:
+            i = said.find(k)
+            at = a + said.count("\n", 0, i)
+            slot = said[i + len(k):].lstrip(" '\":") if i >= 0 else ""
+            slot = slot[:PR.close(slot, 0) + 1] if slot[:1] == "[" else PR.split(slot)[0] if slot else ""
+            if slot and (made & set(_names_in(slot)) or f["file"] == e["file"] and f["name"].startswith("<") and at <= f["line"] <= at + slot.count("\n")):
+                return True
+        return any(c["name"] == "addHook" and len(c["args"]) > 1 and _strip(c["args"][0].get("text") or "") in _SOONER
+                   and (made & set(_names_in(c["args"][1].get("text") or "")) or f["file"] == file and c["line"] == f["line"])
+                   for file in {e["file"], f["file"]} for c in self.g.calls_in_file(e["repo"], file))
 
     def _seen(self, f: dict, shelf: dict) -> tuple:
         """달아 둔 것 가운데 이 함수가 읽는 것"""
@@ -963,6 +990,10 @@ def _given(ps: list, args: list, lead: str = "") -> dict:
         elif _said(t) or "=>" in t and len(t) < 160:
             out[lead + _name(p)] = _strip(t) if _said(t) else t
     return out
+
+
+def _names_in(t: str) -> list:
+    return "".join(ch if ch.isalnum() or ch in "_$" else " " for ch in t).split()
 
 
 def _said(t: str) -> bool:

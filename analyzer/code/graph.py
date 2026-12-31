@@ -51,7 +51,7 @@ from . import sqlkeys
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "310"
+CACHE_VERSION = "311"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -461,6 +461,11 @@ def _said(body: str) -> set:
         if p[i:] and not p[i].isdigit() and p[i - 1:i] not in (".", "$"):
             out.add(p[i:])
     return out
+
+
+def _worn(c: dict) -> tuple:
+    """컨트롤러 앞에 세운 가드의 수로 줄 세우기: @UseGuards(AuthGuard('jwt'), OwnPetGuard) 는 둘"""
+    return sum(len(a.get("args") or ()) for a in c["annotations"] if a["name"] == "UseGuards"), len(c["annotations"]), c["name"]
 
 
 def _norm_alias(s: str) -> str:
@@ -1810,14 +1815,7 @@ class Graph:
                                             a["line"], "@api_view", "medium")
                 elif lang in ("typescript", "tsx", "javascript"):
                     if "Controller" in cannos:
-                        for dn, method in NEST_METHODS.items():
-                            if dn in mannos:
-                                prefix = (cannos["Controller"]["args"] or [cannos["Controller"]["kv"].get("path", "")])[0]
-                                mp = (mannos[dn]["args"] or [""])[0]
-                                gp = next((m["prefix"] for m in self._mount_index()["global"].get(fn["repo"], [])), "")
-                                self._add_entry(fid, method, join_path(gp, join_path(prefix, mp)), "nestjs", fn["file"],
-                                                mannos[dn]["line"], f"@Controller('{prefix}') @{dn}('{mp}')" + (f" [global {gp}]" if gp else ""))
-                                break
+                        self._nest_entry(fid, cannos["Controller"])
                 elif lang == "php":
                     if c and fn["kind"] == "method" and fn.get("visibility", "public") == "public" \
                             and not fn["name"].startswith("_"):
@@ -1930,6 +1928,9 @@ class Graph:
                   "Create": ("POST", "", "write", ("create", "post"))}
     _AUTO_VIEWS = {"ModelViewSet": tuple(_AUTO_ACTS), "ReadOnlyModelViewSet": ("Retrieve", "List"), "ListView": ("List",), "DetailView": ("Retrieve",),
                    "CreateView": ("Create",), "UpdateView": ("Update",), "DeleteView": ("Destroy",)}
+    _VIEW_OWN = frozenset(("get_queryset", "get_object", "filter_queryset", "get_permissions", "check_permissions", "check_object_permissions", "get_serializer_class"))
+    _DRF_ACTS = frozenset(("list", "create", "retrieve", "update", "partial_update", "destroy"))
+    _ACT_NAMES = {"Retrieve": ("retrieve",), "Update": ("update", "partial_update"), "Destroy": ("destroy",)}
     _AUTO_HOOKS = ("get_queryset", "get_object", "filter_queryset", "perform_create", "perform_update", "perform_destroy", "get_permissions", "get_serializer_class",
                    "form_valid", "get_context_data", "check_object_permissions")
 
@@ -1952,7 +1953,9 @@ class Graph:
             src = src or (ser, "serializer_class")
             hooks += [m for cc in self._chain_of(sc) for m in cc["methods"] if m in self.funcs and (self.funcs[m]["name"] in ("validate", "create", "update", "to_internal_value", "save") or
                       self.funcs[m]["name"].startswith("validate_"))] if (sc := self._class(c["repo"], name)) else []
-        hooks += self._object_perms(chain, mnames) if {"Retrieve", "Update", "Destroy"} & set(acts) else []
+        if {"Retrieve", "Update", "Destroy"} & set(acts) and "get_object" not in mnames:
+            hooks += self._object_perms(chain, mnames, tuple(n for a in ([a for a in ("Update", "Destroy") if a in acts] or ["Retrieve"]) for n in self._ACT_NAMES[a]))
+        hooks += self._filters(chain) if "filter_queryset" not in mnames else []
         first = min([self.funcs[m]["line"] for m in c["methods"] if m in self.funcs] + [c["end_line"] + 1])
         ls = self._file_lines(c["repo"], c["file"]) or []
         while first - 2 > c["line"] and (ls[first - 2].strip().startswith("@") or not ls[first - 2].strip()):
@@ -1961,7 +1964,7 @@ class Graph:
         if fid not in self.funcs:
             self.funcs[fid] = {"id": fid, "repo": c["repo"], "file": c["file"], "lang": "python", "name": "<기본 동작>", "cls": c["name"], "line": c["line"],
                                "end_line": max(c["line"], first - 1), "params": [], "kind": "method", "annotations": [], "param_types": {}, "param_annos": [],
-                               "assigns": {}, "local_types": {}, "has_body": True}
+                               "assigns": {}, "local_types": {}, "has_body": True, "acts": [n for a in ([a for a in ("Update", "Destroy") if a in acts] or [a for a in ("Retrieve",) if a in acts]) for n in self._ACT_NAMES[a]]}
             c["methods"].append(fid)
             for h in hooks:
                 hf = self.funcs[h]
@@ -1986,30 +1989,76 @@ class Graph:
         self._calls_by_caller[fid].append({"caller": fid, "name": "get" if op == "read" else "save", "recv": text.split(".")[0].split("(")[0].strip() + ".objects", "args": [],
                                            "line": line, "code": code[:200], "kind": "call", "cid": ""})
 
-    def _object_perms(self, chain: list, mnames: dict) -> list:
-        """get_object() 가 부르는 권한 클래스의 has_object_permission 들"""
+    def _behind(self, c: dict) -> set:
+        """프레임워크의 뷰보다 뒤에 선 클래스들. 같은 이름의 메서드는 뷰의 것이 먼저라 여기 적은 get_queryset 은 불리지 않는다: class DiaryView(GenericViewSet, OwnerMixin)"""
+        seq = []
+
+        def walk(x: dict, depth: int) -> None:
+            seq.append(x)
+            for b in x["bases"] if depth < 6 else ():
+                n = b.split(".")[-1]
+                up = None if n == x["name"] or self._base_external(x, b) else self._class(x["repo"], b)
+                if up is not None:
+                    walk(up, depth + 1)
+                elif n.endswith(("ViewSet", "APIView")) and n not in ("ViewSet", "APIView") or n in self._AUTO_VIEWS:
+                    seq.append(None)
+        walk(c, 0)
+        last = max((i for i, x in enumerate(seq) if x is None), default=len(seq))          # 여러 길로 만나면 가장 뒤의 자리에 선다
+        return {id(x) for x in seq[last:] if x is not None} - {id(x) for x in seq[:1]}
+
+    def _methods_of(self, chain: list) -> dict:
+        """이 뷰가 쓰는 메서드: 이름 → 함수"""
+        out, late = {}, self._behind(chain[0]) if chain and str(chain[0].get("file")).endswith(".py") else ()
+        for cc in chain:
+            for m in cc["methods"]:
+                if m in self.funcs and not (id(cc) in late and self.funcs[m]["name"] in self._VIEW_OWN):
+                    out.setdefault(self.funcs[m]["name"], m)
+        return out
+
+    def _filters(self, chain: list) -> list:
+        """filter_backends = [PatientFilterBackend]: get_object() 도 목록도 이것들의 filter_queryset 을 지난다"""
+        text = next((cc["attrs"]["filter_backends"] for cc in chain if (cc.get("attrs") or {}).get("filter_backends")), "")
+        return [m for n in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", text)) for m in self.methods.get((chain[0]["repo"], n, "filter_queryset"), [])[:1]]
+
+    def _object_perms(self, chain: list, mnames: dict, acts: tuple = (), method: str = "") -> list:
+        """get_object() 가 부르는 권한 클래스의 has_object_permission 들. acts: 어느 기능에서 부르는가"""
         text = next((cc["attrs"]["permission_classes"] for cc in chain if (cc.get("attrs") or {}).get("permission_classes")), "")
         if "get_permissions" in mnames:
-            text += " " + (self._fn_src(self.funcs[mnames["get_permissions"]]) or "")
+            from .actions import Actions                     # actions 는 만들어진 그래프를 읽는다
+            only = Actions(self).objects(chain, acts, method) if acts else None
+            text = " ".join(sorted(only)) if only is not None else text + " " + (self._fn_src(self.funcs[mnames["get_permissions"]]) or "")
         return [m for n in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", text)) for m in self.methods.get((chain[0]["repo"], n, "has_object_permission"), [])[:1]]
+
+    @staticmethod
+    def _worded(chain: list, fn: dict) -> list:
+        """@action(detail=True, permission_classes=[IsAuthenticated]): 여기 적은 것이 클래스에 적은 것을 대신한다"""
+        said = next(({k: str(v) for k, v in (a.get("kv") or {}).items() if k in ("permission_classes", "filter_backends", "queryset")} for a in fn["annotations"] if a["name"] == "action"), None)
+        return [{**chain[0], "attrs": {**(chain[0].get("attrs") or {}), **said}}, *chain[1:]] if said and chain else chain
 
     def _inherited(self, chain: list, mnames: dict) -> None:
         """self.get_object() · super().destroy(…): 프레임워크가 물려준 동작을 부르는 곳. 그 안에서 도는 우리 메서드(get_queryset · has_object_permission …)와 데이터 접근을 이어 준다"""
-        for n, cc in enumerate(chain):
-            up = {self.funcs[m]["name"] for x in chain[n + 1:] for m in x["methods"] if m in self.funcs}
+        whole, ours = chain, any(b.split(".")[-1].endswith(("APIView", "ViewSet", "ModelMixin")) for cc in chain for b in cc["bases"])
+        for n, cc in enumerate(whole):
+            up = {self.funcs[m]["name"] for x in whole[n + 1:] for m in x["methods"] if m in self.funcs and mnames.get(self.funcs[m]["name"], m) == m}
             for m in cc["methods"]:
                 if m in self._inherits or m not in self.funcs or self.funcs[m]["lang"] != "python":
                     continue
                 self._inherits.add(m)
+                chain = self._worded(whole, self.funcs[m])
                 for c in list(self._calls_by_caller.get(m, [])):
-                    sup, op = (c["recv"] or "").startswith("super("), ""
+                    sup, op, nm = (c["recv"] or "").startswith("super("), "", self.funcs[m]["name"]
+                    if ours and c["recv"] == "self" and c["name"] in self._DRF_ACTS and c["name"] not in mnames:          # def delete(self, request, *args, **kwargs): return self.destroy(request, *args, **kwargs)
+                        sup = True
+                    acts = (nm,) if nm in self._DRF_ACTS or any(a["name"] == "action" for a in self.funcs[m]["annotations"]) else ("",) if nm in self._VIEW_VERBS else ()
+                    asked = (acts, nm.upper() if nm in self._VIEW_VERBS else "")
                     if c["name"] == "get_object" and (c["recv"] == "self" and "get_object" not in mnames or sup and "get_object" not in up):
-                        op, hooks = "read", [mnames[h] for h in ("get_queryset", "filter_queryset") if h in mnames] + self._object_perms(chain, mnames)
+                        op, hooks = "read", [mnames[h] for h in ("get_queryset", "filter_queryset") if h in mnames] + self._object_perms(chain, mnames, *asked) + (self._filters(chain) if "filter_queryset" not in mnames else [])
                     elif c["name"] == "check_object_permissions" and c["recv"] == "self" and "check_object_permissions" not in mnames:
-                        op, hooks = "check", self._object_perms(chain, mnames)
+                        op, hooks = "check", self._object_perms(chain, mnames, *asked)
                     elif sup and c["name"] not in up:
-                        op = next((a[2] for a in self._AUTO_ACTS.values() if c["name"] in a[3]), "")
-                        hooks = [mnames[h] for h in self._AUTO_HOOKS if h in mnames] + self._object_perms(chain, mnames)
+                        op = next((a[2] for k, a in self._AUTO_ACTS.items() if c["name"] in a[3] or c["name"] in self._ACT_NAMES.get(k, ())), "")
+                        hooks = [mnames[h] for h in self._AUTO_HOOKS if h in mnames] + (self._object_perms(chain, mnames, *asked) if "get_object" not in mnames else []) + \
+                            (self._filters(chain) if op and "filter_queryset" not in mnames else [])
                     src = self._view_source(chain) if op and op != "check" else None
                     if not op or not (src or hooks):
                         continue
@@ -2059,10 +2108,7 @@ class Graph:
                 pick = next((c for c in same if c["file"] in files), None)
             if pick:
                 chain = [pick] + [x for b in pick["bases"] for x in self._class_chain(pick["repo"], b)]
-        mnames = {}
-        for cc in chain:
-            for m in cc["methods"]:
-                mnames.setdefault(self.funcs[m]["name"], m)
+        mnames = self._methods_of(chain)
         self._inherited(chain, mnames)
         for p, mws, _on in ways:
             full, mws = join_path(p, r["path"]), [(x, r["file"]) for x in r.get("middlewares") or []] + mws
@@ -2128,12 +2174,16 @@ class Graph:
                                             e["code"] + f"  [인터페이스 {c['name']} 매핑]", "high")
                         if mid in self.entries:
                             self.entries[mid]["anno_from"] = fid
+        nest = []
         for lst in list(self.classes.values()):
             for c in lst:
                 cn = {a["name"] for a in c["annotations"]}
                 if not any(n.endswith("Controller") for n in cn) or c.get("kind") == "interface":
                     continue
                 own = {self.funcs[m]["name"] for m in c["methods"] if m in self.funcs}
+                if "Controller" in cn and c["file"].endswith((".ts", ".js", ".mts", ".tsx")):
+                    nest.append((c, own))
+                    continue
                 pfx = self._anno_paths(next((a for a in c["annotations"] if a["name"] == "RequestMapping"), None),
                                        c["repo"], c["name"])[0]
                 for cc in self._chain_of(c)[1:]:
@@ -2148,6 +2198,39 @@ class Graph:
                                     self._add_entry(mid, method, join_path(pfx, mp), "spring", mf["file"], ma[an]["line"],
                                                     f"@{an}({mp})  [상속: {c['name']} extends {cc['name']}]", "high")
                                 break
+        for c, own in sorted(nest, key=lambda x: _worn(x[0])):          # 가드가 가장 적은 것의 주소를 앞에 적는다 (heirs 가 고르는 것과 같다)
+            self._nest_heir(c, own)
+
+    def _nest_entry(self, fid: str, ctrl: dict, more: str = "") -> bool:
+        """@Controller('stories') 의 @Get(':id') → 주소"""
+        fn = self.funcs[fid]
+        for a in fn["annotations"]:
+            if a["name"] in NEST_METHODS:
+                prefix, mp = (ctrl["args"] or [ctrl["kv"].get("path", "")])[0], (a["args"] or [""])[0]
+                gp = next((m["prefix"] for m in self._mount_index()["global"].get(fn["repo"], [])), "")
+                self._add_entry(fid, NEST_METHODS[a["name"]], join_path(gp, join_path(prefix, mp)), "nestjs", fn["file"],
+                                a["line"], f"@Controller('{prefix}') @{a['name']}('{mp}')" + (f" [global {gp}]" if gp else "") + more)
+                return True
+        return False
+
+    def _nest_heir(self, c: dict, own: set) -> None:
+        """class StoriesController extends RecordsController<Story>: 위 클래스에 적은 @Get(':id') 도 이 컨트롤러의 주소로 받는다. 다시 적은 메서드는 위의 것을 덮고, 표시까지 다시 적어야 주소가 된다"""
+        ctrl = next(a for a in c["annotations"] if a["name"] == "Controller")
+        for cc in self._chain_of(c)[1:]:
+            fs = [self.funcs[m] for m in cc["methods"] if m in self.funcs]
+            for fn in fs:
+                if fn["name"] not in own and self._nest_entry(fn["id"], ctrl, f"  [상속: {c['name']} extends {cc['name']}]"):
+                    self.entries[fn["id"]].setdefault("heirs", []).append((c["file"], c["name"]))
+            own |= {fn["name"] for fn in fs}
+
+    def heirs(self) -> dict:
+        """물려받은 처리 함수 → 그것을 주소로 내놓는 컨트롤러. 여럿이면 앞에 세운 가드가 가장 적은 것"""
+        out = {}
+        for fid, e in self.entries.items():
+            cs = [c for file, name in e.get("heirs") or () for c in self.classes.get((e["repo"], name), ()) if c["file"] == file]
+            if cs:
+                out[fid] = min(cs, key=_worn)
+        return out
 
     _NEXT_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 
@@ -8044,6 +8127,7 @@ class Graph:
         also(L.xml_entries, self)
         also(RV.apply_pending_entries, self)
         also(L.link_events, self)
+        also(L.link_commands, self)
         also(self.link_http)
         also(L.java_gateway_routes, self)
         self.compute_exposure()

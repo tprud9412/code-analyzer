@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ..common import CHANGING, FAULTS, main_verb, read_source, spared, trial
 from . import sinks as S
+from .actions import Actions
 from .abuse import code_only, words_of as _words_of
 from .benign import not_state_change
 from .bound import bound_of
@@ -25,19 +26,22 @@ from .claims import Claims, told
 from .consts import Names
 from .graph import in_process
 from .blanks import Blanks
+from .early import early
+from .oneof import oneof
 from .handed import Handed
 from .stash import Stash
-from .fronts import Fronts
+from .fronts import Fronts, path_args
+from .parcels import Parcels
 from .passes import _LIGHT, _LIGHT_ON, STOPS
 from .refs import Refs
 from .samedata import compare
 from .whose import BESIDE, NAMED, SOME, USED, Row
 from .sqlkeys import listless
-from .keys import _name as _bare, _unsaved, _words as _name_words, attached, Keys, keylike, kind, near
+from .keys import _name as _bare, _split as _cut, _unsaved, _words as _name_words, attached, coins, Keys, keylike, kind, near
 from .livewire import FRAME as LIVE, live_of
 from .proofs import proofs_of
 from .places import given, OWN
-from .reqread import asked, boxed, chains, family, fields, has, mask, named, pulled, shut, uncast, wire_header
+from .reqread import asked, boxed, chains, closing, family, fields, has, mask, named, pulled, shed, shut, uncast, wire_header
 from .words import fold, may
 
 # ----------------------------------------------------------------------------- 패턴
@@ -255,6 +259,7 @@ def principal_at(st: str):
     if "authInfo" in st and (st == "authInfo" or any(w in st for w in (".authInfo", "authInfo.", "authInfo?."))):          # MCP 도구: extra.authInfo?.clientId
         return True
     st = uncast(st) if " as " in st or "(<" in st else st
+    st = shed(st) if "getRequest<" in st or "getContext<" in st else st
     for m in PRINCIPAL_RE.finditer(st):
         w = m.group(0).lower()
         if not (w in ("principal", "authentication") and _written(st, m.start()) or w.startswith("getuserid(") and not _asks_me(st, m.start()) or
@@ -492,6 +497,30 @@ _NOT_ID = frozenset(("api", "apikey", "secret", "private", "encryption", "signin
 _ONE_TIME = frozenset(("mfa", "totp", "otp", "2fa", "tfa", "twofactor", "oauth", "oauth2", "oidc", "sso", "callback", "sms", "captcha", "passcode", "verification"))
 
 
+# 넘긴 것에 든 번호로 고칠 줄을 고르는 부르기: TypeORM · JPA 의 save(x)
+_BY_KEY = frozenset(("save", "saveandflush", "merge", "upsert", "saveorupdate"))
+
+
+def _spread(t: str) -> set:
+    """{ ...person, ...changes, note } → {person, changes}"""
+    t = t.strip()
+    return {x.strip()[3:].strip() for x in _cut(t) if x.strip().startswith("...")} if t.startswith("{") and "..." in t else set()
+
+
+def _held_by(t: str, me) -> bool:
+    """filter(**{self.owner_field: request.user}) · request.user.pk in (plan.patient_id, plan.therapist_id): 로그인한 사람의 값으로 거르거나 기록의 칸들과 견준다"""
+    for w in (".filter(**{", ".get(**{", "get_object_or_404("):
+        if (i := t.find(w)) >= 0 and (j := t.find("**{", i)) >= 0:
+            return any(me(x.partition(":")[2]) for x in _cut(t[j + 2:closing(t, j + 2) + 1]) if ":" in x)
+    for w in (" not in ", " in "):
+        i = t.find(w)
+        rest = t[i + len(w):].lstrip() if i > 0 else ""
+        if rest[:1] in ("(", "[", "{"):
+            left = t[:i].split()[-1].lstrip("(")
+            return bool(left) and me(left) and any("." in x and x.strip().replace(".", "").replace("_", "").isalnum() and not me(x) for x in _cut(rest[:closing(rest, 0) + 1]))
+    return False
+
+
 def _no_id(name: str, path: str = "") -> bool:
     """이름의 끝만 번호 같은 것인가. 끝이 id · seq · uuid 면 앞에 무엇이 붙어도 번호다 (pageId · apiKeyId)"""
     return name.lower().endswith(("key", "code", "num", "no")) and bool(_words_of(name) & _NOT_ID or name.lower() == "code" and _words_of(path) & _ONE_TIME)
@@ -508,6 +537,7 @@ NOT_INPUT_TYPES = {"HttpServletRequest", "HttpServletResponse", "HttpSession", "
 INJECTED_ANNOS = {"AuthenticationPrincipal", "CurrentUser", "LoginUser", "AuthUser", "CurrentSecurityContext",
                   "Autowired", "Inject", "Value", "RequestAttribute", "SessionAttribute", "Context", "Suspended", "Auth"}
 _OWN_BEEGO = re.compile(r"\.(?:GetString|GetStrings|GetInt|GetInt64|GetInt32|GetUint64|GetFloat|GetBool|Param|Query)\(\"(:?\w+)\"")
+_WIRED = ("java", "kotlin", "typescript", "tsx", "javascript")          # 주소의 이름과 인자의 이름을 따로 적는 언어: @Param('id') noteId
 INPUT_ANNOS = {"MapRequestPayload": "body", "MapQueryString": "query", "MapQueryParameter": "query", "RequestParam": "query/form", "PathVariable": "path", "RequestBody": "body", "RequestHeader": "header",
                "CookieValue": "cookie", "ModelAttribute": "form", "RequestPart": "multipart", "MatrixVariable": "path",
                "Param": "path", "Query": "query", "Body": "body", "Headers": "header", "UploadedFile": "multipart",
@@ -529,6 +559,22 @@ _LOOSE_TYPES = frozenset(("", "Map", "HashMap", "LinkedHashMap", "MultiValueMap"
                           "FormData", "WP_REST_Request"))
 BIND_ANNOS = {"RequestPayload", "RequestBody", "ModelAttribute", "Body", "RequestPart", "FromBody", "FromForm", "BeanParam", "MapRequestPayload", "MapQueryString", "MessageBody", "Payload"}
 DTO_IGNORE_ANNOS = {"JsonIgnore", "JsonBackReference", "Transient", "JsonIgnoreProperties"}
+def _uncommented(sql: str) -> str:
+    """앞에 적은 설명 줄들을 뗀 SQL"""
+    while sql[:2] == "--":
+        sql = sql.partition("\n")[2].lstrip()
+    return sql
+
+
+def _some_only(code: str, name: str, ruby: bool) -> bool:
+    """고른 것만 지우는 부르기인가: permits.deleteAll(own) · Note.where(user_id: me.id).destroy_all · current_user.notes.delete_all. 요약(detail)에는 늘 () 로만 적혀 있어서 줄을 본다"""
+    i = code.find(name)
+    if i < 0:
+        return False
+    rest, who = code[i + len(name):].lstrip(), (code[:i].rstrip("&.").split() or [""])[-1].removesuffix(".all").replace("::", "")
+    return rest[:1] == "(" and rest[1:].lstrip()[:1] != ")" or ruby and not (who[:1].isupper() and who.isidentifier())          # 루비는 모델에 바로 부른 것만 전부다: Note.delete_all
+
+
 def path_vars(path: str) -> list:
     """주소에 든 이름들: /pay/{id} · /pay/{id:int} · /pay/:id · Flask 의 <int:id> · Sanic 의 <id:int>"""
     out, i, n = [], 0, len(path)
@@ -831,11 +877,13 @@ class LogicAnalyzer:
             for c in lst:
                 for m in c["methods"]:
                     self.cls_by_fid[m] = c
+        self.cls_by_fid.update(g.heirs())
         self.req_notes: dict = {}           # (진입점, 요청 원문) → 요청에 덧붙일 설명
         self._reach_cache = {}
         self._scan_cache = {}
         self._data_cache = {}
         self._work = {}
+        self.parcels = Parcels(self)
         self.names, self.keys, self.claims, self.refs, self.handed, self.blanks = Names(g), Keys(self, principal_at), Claims(self), Refs(self), Handed(self), Blanks(self)
         self.stash, self.fronts = Stash(self), Fronts(self)
         self.literal_cmp = _LiteralCmp.search
@@ -1002,7 +1050,7 @@ class LogicAnalyzer:
                 # 로그인 사용자 값으로 조회 범위를 제한: filter_by(id=pid, clinic_id=current_user.clinic_id) / where owner_id = ?
                 bare = listless(st)
                 q = _unsaved(bare)                           # update(sites).set({ editedBy: req.user.id }).where(…): 저장할 값은 범위가 아니다
-                stamp = q != st and not who(q)               # 로그인한 사람은 저장할 값에만 있다
+                stamp = q != st and not who(q) or coins(st)  # 로그인한 사람은 저장할 값에만 있다. 없으면 새로 적는 찾기도 저장이다
                 if stamp:
                     pass
                 elif re.search(r"\b(filter_by|filter|where|find_by|findOne|findFirst|find|get|objects\.get|get_object_or_404|"
@@ -1017,6 +1065,8 @@ class LogicAnalyzer:
                                r"\$this->getUser\(\)|Auth::id\(\)|auth\(\)->id\(\))(\.\w+)?\s*[,)]", q, re.I):
                     # 식별자와 로그인 사용자를 함께 넘기는 조회 도우미: repository.get_owned(doc_id, g.user.id)
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (도우미 인자)", fn["repo"], fn["file"], no, st))
+                elif fam == "python" and ("(**{" in q or " in (" in q or " in [" in q or " in {" in q) and _held_by(q, who):
+                    r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한" if "(**{" in q else BESIDE, fn["repo"], fn["file"], no, st))
                 elif _derived_owner_query(q):
                     # Spring Data 파생 질의: repo.findByIdAndOwner(id, principal.getName()) — 소유자 열이 질의 조건에 들어 있다
                     r["owner_cmp"].append(_ev("code", "로그인 사용자 값으로 조회 범위 제한 (파생 질의)", fn["repo"], fn["file"], no, st))
@@ -1071,7 +1121,7 @@ class LogicAnalyzer:
         # 클래스 단위 어노테이션
         c = self.cls_by_fid.get(fid)
         if c:
-            for cc in g._chain_of(c):
+            for cc in g._worded(g._chain_of(c), fn):
                 ct = " ".join(f"@{a['name']}({' '.join(map(str, a.get('args', [])))})" for a in cc["annotations"])
                 if ROLE_RE.search(ct):
                     r["role"].append(_ev("class-annotation", f"클래스 {cc['name']} {ct[:150]}", cc["repo"], cc["file"], cc["line"], ct[:200]))
@@ -1105,6 +1155,8 @@ class LogicAnalyzer:
         """SQL 문으로 시작하는 글이면 read · write, 아니면 "" """
         t = text.lstrip().lower()
         q = next((i for i, ch in enumerate(t[:3]) if ch in "\"'`"), -1)               # f"…" · r'…' · $@"…" 의 앞 글자까지
+        if q >= 0 and t[q:q + 12].lstrip("\"'` \n\t(")[:2] == "--":      # 이름표를 먼저 적은 것(sqlc): `-- name: GetPlot :one
+            t = t[:q + 1] + _uncommented(t[q:].lstrip("\"'` \n\t("))
         w = t[q:].lstrip("\"'` \n\t(").split(None, 1)[:1] if q >= 0 and not t[:q].strip("frub@$") else []
         low = " " + " ".join(t.split()) + " " if w and w[0] in cls._SQL_BODY else ""
         if not low or cls._SQL_BODY[w[0]] not in low:
@@ -1142,6 +1194,8 @@ class LogicAnalyzer:
                 out.append({"op": "read" if stmt["tag"] == "select" else "write", "call": c, "idx": idx})
                 continue
             sql = "" if _LOG_CALL.search((c["recv"] or "") + "." + nm) else next((op for a in c["args"][:3] if (op := self._sql_op(a.get("text") or ""))), "")
+            if not sql and c["recv"] and g.funcs[fid]["lang"] == "go" and nm.lower().startswith(("get", "select", "exec", "query", "must", "named", "prepare")):
+                sql = self._sql_op(self.keys._sql(g.funcs[fid], c))          # h.db.Get(&plot, onePlot, id)
             if not sql and nm in ("select", "update", "delete", "insert", "upsert") and g.funcs[fid]["lang"] in ("javascript", "typescript", "tsx") and (c["recv"] or "").rpartition(".")[2].startswith("from("):
                 sql = "read" if nm == "select" else "write"      # supabase.from("docs").update({…})
             if not sql and nm == "send" and c["args"]:           # db.send(new UpdateCommand({…}))
@@ -1161,16 +1215,17 @@ class LogicAnalyzer:
                       nm in ("findByPk", "findOne", "findAll", "findById", "find", "findUnique", "findUniqueOrThrow", "findFirst",
                              "findMany", "findOneAndUpdate", "findOneAndDelete", "findByIdAndUpdate", "findByIdAndDelete", "update",
                              "updateOne", "updateMany", "destroy", "delete", "deleteOne", "deleteMany", "create", "upsert",
-                             "findAndCountAll", "count", "aggregate"))) or \
+                             "findAndCountAll", "count", "countDocuments", "exists", "aggregate"))) or \
                 bool(g.funcs[fid]["lang"] == "ruby" and ((c["recv"] or "").startswith(("policy_scope(", "authorized_scope(")) or
-                                                         re.match(r"^(?:[A-Z]\w*::)*[A-Z]\w*(?:\.\w+(?:\([^()]*\))?)*$|^@?current_\w+\.\w+$", c["recv"] or "")) and
+                                                         re.match(r"^(?:[A-Z]\w*::)*[A-Z]\w*(?:\.\w+(?:\([^()]*\))?)*$|^@?current_\w+\.\w+$", c["recv"] or "") or
+                                                         len(at := (c["recv"] or "").lstrip("@").split(".")) == 2 and at[1].isidentifier() and at[0] in self.handed.signed(g.funcs[fid]["repo"])) and
                      nm in ("find", "find_by", "find_by!", "where", "all", "first", "last", "destroy", "destroy_all", "delete",
                             "delete_all", "update", "update_all", "create", "create!", "find_or_create_by", "pluck", "exists?"))
             if not dao and c["recv"]:
                 # 필드 선언 타입으로 판단: private final ItemRepository items; → items.findBy…()
-                root = re.sub(r"^(this|self)\.", "", c["recv"]).split(".")[0].split("(")[0]
+                root = re.sub(r"^(this|self)\.", "", c["recv"].removeprefix("$this->")).split(".")[0].split("(")[0].split("->")[0]
                 cl = self.cls_by_fid.get(fid)
-                ftype = ((cl or {}).get("fields") or {}).get(root) or ""
+                ftype = next((str(t) for cc in (g._chain_of(cl) if cl else ()) if (t := (cc.get("fields") or {}).get(root))), "")          # 위 클래스에 적은 것도: class NotesController extends CrudController<Note>
                 if re.search(r"(?i)(repository|repo|dao|mapper|dbcontext|context|store|template|entitymanager|session|"
                              r"querier|queries|gateway)$", ftype.split("<")[0]):
                     dao = True
@@ -1516,7 +1571,7 @@ class LogicAnalyzer:
             """ORM/DAO 기본키 조회에 그대로 쓰인 값 (objects.get(pk=x), findById(x), get_object_or_404(M, id=x))"""
             if not _src:
                 _src.append((g._fn_src(fn) or "").replace(fn["name"] + "(", "(", 1))             # 처리 함수 자신의 이름(find(q))은 조회가 아니다
-            if name == "pk" and ("get_object(" in _src[0] or "super()." in _src[0] or fn["name"] == "<기본 동작>"):
+            if name == "pk" and ("get_object(" in _src[0] or "super()." in _src[0] or fn["name"] == "<기본 동작>" or any(f"self.{n}(" in _src[0] for n in ("retrieve", "update", "partial_update", "destroy"))):
                 return True                                  # 제네릭 뷰: 주소의 pk 로 대상을 찾는 일은 get_object() 가 한다
             n = re.escape(name)
             if any(name in re.findall(r"\w+", s.partition("(")[2].split(",")[0].split(")")[0]) for s in _src[0].split("findByIdAnd")[1:]):
@@ -1533,12 +1588,13 @@ class LogicAnalyzer:
             seen.add(k)
             out.append({"name": name, "where": where, "type": typ, "detail": detail, "line": line or fn["line"],
                         # 엔티티 타입에 바인딩된 경로 변수({customer} → Customer $customer)도 객체 식별자
-                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name)) and not _no_id(name, e.get("path") or "")) or _pk_use(name) or
+                        "id_like": ((keylike(name) if where in ("header", "headers", "cookie", "cookies") else bool(ID_NAME_RE.search(name)) and not _no_id(name, e.get("path") or "")) or _pk_use(name) or name in alone or
                                     (where in ("path", LIVE) and bool(re.match(r"^[A-Z]\w*$", typ or "")) and typ not in SIMPLE_TYPES))
                         and not whole, "whole": whole,
                         "state_like": bool(CLIENT_STATE_NAME_RE.match(name)), **({"under": under} if under and whole else {})})
         tool = e.get("framework") in ("mcp", "llm-tool")          # 도구의 '주소' mcp:tool:get_by_id 는 이름이지 경로 변수가 아니다
         pvars = set() if tool else set(path_vars(e.get("path", "")))
+        alone = {n for n in pvars if n.lower() in ("ref", "reference", "refno", "number") and "page" not in e.get("path", "")} if len(pvars) == 1 else set()          # GET /certificates/{ref}
         for nm, no, typ in self._tool_args(fn) if tool else ():
             add(nm, "tool", f"도구 인자 {nm}", no, typ=typ)
         gave = given(fn, e) if e else []                     # 틀이 요청을 담아 주는 인자: gRPC 의 request, Firebase 의 data, Gradio 처리 함수의 인자
@@ -1597,6 +1653,11 @@ class LogicAnalyzer:
             add(n, where, how, typ=typ, under=real if where == "query/form" and "ModelDriven" not in how else "", whole=where == "body" or bool(typ) and typ.split("<")[0] not in SIMPLE_TYPES and g._class(fn["repo"], typ.split("<")[0].split(".")[-1]) is not None)
         for v in sorted(pvars, key=lambda x: ((e.get('path') or '').find(x), x)):     # 경로에 나온 순서 (set 순서는 실행마다 다름)
             add(v, "path", f"경로 변수 {{{v}}} ({e.get('path', '')})")
+        for nm, v in (path_args(g._fn_src(fn) or "") if pvars and fn["lang"] in _WIRED else {}).items():                      # @Param('id') noteId: 주소의 {id} 와 noteId 는 한 값이다
+            one, two = (next((i for i in out if i["name"] == x and i["where"] == "path"), None) for x in (nm, v))
+            if nm != v and one is not None and two is not None and v not in (_bare(p) for p in fn.get("params") or ()):
+                one["id_like"], one["wire"] = one["id_like"] or two["id_like"], v
+                out.remove(two)
         if e.get("framework") == "graphql" and fn["lang"] not in ("java", "kotlin", "csharp"):
             # GraphQL resolver 인자: (parent, { id, input }, ctx, info) / def resolve_x(root, info, id) / def ping(self, host)
             ps = list(fn.get("params", []))
@@ -1784,7 +1845,7 @@ class LogicAnalyzer:
             idx = self.nos.of(c)
             whole_args = [j for j, a in enumerate(c["args"])
                           if a.get("text", "").strip().lstrip("*.").strip() in names or
-                          re.match(r"^\{\s*\.\.\.(\w+)", a.get("text", "")) and re.match(r"^\{\s*\.\.\.(\w+)", a["text"]).group(1) in names or
+                          _spread(a.get("text") or "") & names or
                           any(re.match(rf"^\*\*{re.escape(n)}(\.dict\(\)|\.model_dump\(\))?$", a.get("text", "").strip()) for n in names) or
                           any(re.match(rf"^{re.escape(n)}\.(dict|model_dump|toEntity|to_entity|toDomain)\(\)$", a.get("text", "").strip()) for n in names)]
             if not whole_args and c["recv"].strip() in names and re.match(r"(?i)^(save|update|insert|persist|merge|create|fill|forceFill)$", c["name"]):
@@ -1801,13 +1862,13 @@ class LogicAnalyzer:
                     for j in whole_args:
                         if 0 <= j < len(tf["params"]):
                             for sub in self.whole_flow(e["dst"], tf["params"][j].lstrip("$*&").split("=")[0].strip(), depth + 1, seen):
-                                out.append({"steps": [step] + sub["steps"], "sink": sub["sink"]})
+                                out.append({"steps": [step] + sub["steps"], "sink": sub["sink"], "over": sub.get("over")})
                 continue
             if re.match(r"(?i)^(copyProperties|copy|map|convertValue|assign|merge|update\w*|save\w*|insert\w*|persist|"
                         r"create\w*|fill|forceFill|upsert\w*|bulkCreate|insertMany|set\w*All|populate|patch\w*|"
                         r"model_validate|from_orm|setAttributes|setFromArray|bind)$", nm) or \
                     (DATA_WRITE_RE.match(nm) and DAO_RECV_RE.search(c["recv"] or "")):
-                out.append({"steps": [step], "sink": f"{c['recv'] + '.' if c['recv'] else ''}{nm}"})
+                out.append({"steps": [step], "sink": f"{c['recv'] + '.' if c['recv'] else ''}{nm}", "over": nm.lower() in _BY_KEY and len(c["args"]) == 1 and fn["lang"] in ("typescript", "tsx", "javascript", "java", "kotlin")})
                 continue
             for e in g.fwd_by_call(fid).get(idx, ()):
                 if e["type"] != "call":
@@ -1818,7 +1879,7 @@ class LogicAnalyzer:
                 for j in whole_args:
                     if 0 <= j < len(tf["params"]):
                         for sub in self.whole_flow(e["dst"], tf["params"][j].lstrip("$*&").split("=")[0].strip(), depth + 1, seen):
-                            out.append({"steps": [step] + sub["steps"], "sink": sub["sink"]})
+                            out.append({"steps": [step] + sub["steps"], "sink": sub["sink"], "over": sub.get("over")})
         return out[:5]
 
     # ------------------------------------------------------------ DTO 필드
@@ -2095,7 +2156,7 @@ class LogicAnalyzer:
         if filled:
             inputs = [i for i in inputs if i["name"] not in {p.split(":")[0].split("=")[0].strip() for _f, p in filled}]          # 서버가 채워 주는 인자는 요청 값이 아니다
         for f, asked, role, at in self.handed.gates(fn):
-            who, held = f.get("cls") or f["name"], [i for i in inputs if i["name"] in asked and not i["whole"]]
+            who, held = f.get("cls") or f["name"], [i for i in inputs if i.get("wire", i["name"]) in asked and not i["whole"]]
             for i in held:                                   # 가드가 로그인한 사람과 함께 확인한 번호는 믿어도 된다: 그 팀의 회원만 지나왔다
                 i["id_like"], i["held"] = False, who
             if held and at:
@@ -2106,19 +2167,26 @@ class LogicAnalyzer:
             op, said = ("read", f"(으)로 찾아 둔 기록 {kept} 을(를) 쓴다") if kept else ("write", "이(가) 가리키는 기록을 고친다")
             data.append({"op": op, "fid": f["id"], "depth": 0, "args": [nm], "via": [],
                          **_ev("data-" + op, f"{self.label(f['id'])} 가 요청의 {nm} {said}", f["repo"], f["file"], no, (g._file_lines(f["repo"], f["file"])[no - 1:no] or [""])[0].strip())})
-            if not any(i["name"] == nm for i in inputs) and ID_NAME_RE.search(nm) and not _no_id(nm):
+            if not any(i.get("wire", i["name"]) == nm for i in inputs) and ID_NAME_RE.search(nm) and not _no_id(nm):
                 inputs.append({"name": nm, "where": where, "type": "", "detail": "앞에 선 미들웨어가 꺼내 쓰는 값", "line": no, "id_like": True, "whole": False, "state_like": False})
         front = self.handed.front(fn) if front is None else front
         for i in inputs if front else ():                    # 앞에 선 미들웨어가 로그인한 사람의 값으로 채우거나 확인한 번호
-            if (x := front.get(i["name"])) and x[0] and not i["whole"] and near(i["where"], x[1]):
+            if (x := front.get(i.get("wire", i["name"]))) and x[0] and not i["whole"] and near(i["where"], x[1]):
                 i["id_like"], i["held"] = False, x[2]
                 agg["principal"].append(_ev("front", x[2], *x[3]))
-        picked, scoped, reads = self.keys.of(fid, inputs, front=front, rec=self.fronts.found(fn))
+        idle = self._idle(fn) if fn["lang"] == "python" and fn.get("cls") else frozenset()
+        if idle:
+            for k in agg:
+                agg[k] = [x for x in agg[k] if (x["file"], x["line"]) not in idle]
+        picked, scoped, reads = self.keys.of(fid, inputs, front=front, rec=self.fronts.found(fn), idle=idle)
         away = {k["name"]: (x[1], k["where"]) for k in picked if (x := front.get(k["name"])) and x[0] and not near(k["where"], x[1])}          # 주소의 id 를 확인해 놓고 본문의 id 를 쓴다
         uses, covered, by_data = self.keys.uses, sorted(self.keys.covered() | {i["name"] for i in inputs if i.get("held")}), self.keys.by_data()
         late, ajar = self.keys.late(), [*self.keys.ajar.values(), *self.stash.slack.get(fid, ()), *self.fronts.slack.get(fid, ())]
         agg["owner_cmp"] = [x for x in agg["owner_cmp"] if not any(x["file"] == y["file"] and y["top"] <= x["line"] <= y["end"] for y in ajar)]             # 견주어도 지나갈 길이 남은 확인
         agg["owner_cmp"] = [x for x in agg["owner_cmp"] if not any(x["file"] == f and a <= x["line"] <= z for f, a, z in self.keys.beside)]          # 옆 자료(내 '좋아요')만 나로 거른 줄
+        if fn["lang"] == "csharp" and agg["owner_cmp"]:
+            said = [x.get("code") or "" for x in data]
+            agg["owner_cmp"] = [x for x in agg["owner_cmp"] if not self.fronts.astray(fn, x, said)]
         outer = (e.get("method") or "").upper() not in _INNER and (g.exposure.get(fid) or {}).get("status") not in ("INTERNAL", "NOT_ROUTED")
         gone, feigned = self.keys.feigned() if outer else ((), ())                   # 이름은 주인 확인인데 요청이 보낸 값끼리 견준 줄. 안에서 부르는 기능이면 부른 서버가 확인해서 넘긴 번호일 수 있다
         for k, says in (("owner_cmp", (NAMED, BESIDE)), ("principal", (USED,)), ("role", ("deny",))) if gone else ():
@@ -2139,9 +2207,17 @@ class LogicAnalyzer:
         for s in scoped:
             if not any((x["file"], x["line"]) == (s["file"], s["line"]) for x in agg["owner_cmp"]):
                 agg["owner_cmp"].append(_ev("key", s.get("said") or "로그인한 사람의 값이 같은 조건에 들어간다", s["repo"], s["file"], s["line"], s["code"]))
+        ajar += early(self, fid, sorted({(x["file"], x["line"]) for x in agg["owner_cmp"]}), {i["name"] for i in inputs if i["id_like"]})
+        ajar += oneof(self, picked, sorted({(x["file"], x["line"]) for x in agg["owner_cmp"]}))
         return {"fid": fid, "entry": e, "filled": filled, "inputs": inputs, "picked": picked, "covered": covered, "away": away, "by_data": by_data, "uses": uses, "scoped": bool(scoped), "claims": self.claims.of(fid, inputs), "auth": a, "exposure": (g.exposure.get(fid) or {}).get("status"),
                 "ext_paths": self.external_paths(fid), "data": data[:40], "state_actions": acts[:20], "reached": reached,
                 "role_failopen": failopen, "feigned": feigned, "blank": self.keys.blank, "late": late, "ajar": ajar, **agg}
+
+    def _idle(self, fn: dict) -> frozenset:
+        """장고 뷰의 get_queryset() 처럼 여러 기능이 함께 쓰는 메서드에서, 이 기능이면 지나가지 않는 줄들"""
+        g, c = self.g, self.cls_by_fid.get(fn["id"])
+        chain = g._chain_of(c) if c else []
+        return Actions(g).idle(g._worded(chain, fn), fn, [g.funcs[m] for m in g._methods_of(chain).values() if m != fn["id"]]) if chain else frozenset()
 
     _ROLE_META_RE = re.compile(r"@(Roles|HasRoles?|RequireRoles?|RequiresRoles?|Permissions?|RequirePermissions?|Scopes|SetMetadata)\s*\(")
     _FAILOPEN_RE = re.compile(r"(?s)if\s*\(\s*(!\s*\w+|\w+\s*\.\s*length\s*===?\s*0|!\s*\w+\s*(\|\||\?\?)\s*\w+\s*\.\s*length\s*===?\s*0|"
@@ -2265,7 +2341,7 @@ class LogicAnalyzer:
     def _shown(self, fid: str, p: dict) -> dict:
         """다른 기능에 있는 검사 가운데 보여 줄 줄"""
         fn = self.g.funcs[fid]
-        return (p["role"] or p["owner_cmp"] or [_ev("code", "로그인한 사람의 값으로 자료를 고른다", fn["repo"], fn["file"], fn["line"])])[0]
+        return (p["role"] or p["owner_cmp"] or [x for x in p["principal"] if x["kind"] == "front"] or [_ev("code", "로그인한 사람의 값으로 자료를 고른다", fn["repo"], fn["file"], fn["line"])])[0]
 
     def _runner(self, fid: str) -> bool:
         """구문을 받아 그대로 돌려 주는 도우미인가: def query(sql, args): cur.execute(sql, args)"""
@@ -2288,7 +2364,7 @@ class LogicAnalyzer:
         guard_of = {}
         for fid, p in profiles.items():
             fn = g.funcs[fid]
-            guard_of[fid] = bool(p["role"]) or bool(p["owner_cmp"]) or bool(p.get("scoped"))
+            guard_of[fid] = bool(p["role"]) or bool(p["owner_cmp"]) or bool(p.get("scoped")) or any(i.get("held") for i in p["inputs"])          # held: 앞에 선 것이 이미 확인한 번호
             by_cls[(fn["repo"], fn["file"], fn["cls"])].append(fid)
         by_target = defaultdict(set)
         for fid, p in profiles.items():
@@ -2310,7 +2386,7 @@ class LogicAnalyzer:
                 if o != fid and guard_of[o]:
                     op = profiles[o]
                     ev = self._shown(o, op)
-                    p["siblings"].append({"kind": "same-class", "other": o, "other_label": self.label(o),
+                    p["siblings"].append({"kind": "same-class", "by": "role" if any(x["kind"] != "deny" or not op["owner_cmp"] for x in op["role"]) else "owner", "other": o, "other_label": self.label(o),
                                           "other_route": f"{op['entry']['method']} {op['entry']['path']}",
                                           "evidence": ev, "detail": f"같은 클래스의 {self.label(o)} 에는 검사가 있음"})
             direct = self._reach_skip_auth(fid)
@@ -2514,8 +2590,8 @@ class LogicAnalyzer:
             ids = []
         touch = writes or reads or any(i["name"] == k["name"] for k in p.get("picked") or [] for i in ids)
         covered, away = p.get("covered") or [], p.get("away") or {}
-        bare = [k for k in p.get("picked") or [] if any(i["name"] == k["name"] for i in ids) and ((k.get("key") or k["name"]) not in covered or k["name"] in away)] if covered and touch else []
-        ajar = p["ajar"][0] if p.get("ajar") and (ids or p["ajar"][0]["why"].endswith(SOME)) and touch and (bare or not p["owner_cmp"]) else None
+        bare = [k for k in p.get("picked") or [] if not k.get("new") and any(i["name"] == k["name"] for i in ids) and ((k.get("key") or k["name"]) not in covered or k["name"] in away)] if covered and touch else []
+        ajar = next((x for x in p.get("ajar") or () if touch and (ids or x["why"].endswith(SOME)) and (bare or not p["owner_cmp"] or x.get("past"))), None)
         late = next((k for k in p.get("late") or [] if any(i["name"] == k["name"] for i in ids)), None) if touch and not bare and not ajar else None
         if ajar:                                             # 견주기는 한다
             score += 4
@@ -2604,10 +2680,10 @@ class LogicAnalyzer:
             score += 5
             flags.append(f"민감 기능에 명시적 공개 예외가 걸려 있음 ({(dec.get('detail') or '')[:70]}) — 의도된 공개인지 확인")
         # 조건 없는 전체 삭제/초기화 (DELETE FROM t / TRUNCATE / deleteAll / destroy_all) 를 역할 검사 없이 수행
-        mass = next((d for d in writes if re.search(
+        mass = next((d for d in writes if (m := re.search(
             r"""(?i)\bDELETE\s+FROM\s+["`\[]?\w+["`\]]?\s*(["'`;)]|$)|\bTRUNCATE\s+(TABLE\s+)?\w+|\bDROP\s+TABLE\b|"""
             r"""\.(deleteAll|deleteAllInBatch|delete_all|destroy_all|truncate|clear_all|purge\w*)\s*\(\s*\)""",
-            (d.get("code") or "") + " " + (d.get("detail") or ""))), None)
+            (d.get("code") or "") + " " + (d.get("detail") or ""))) and not (m.group(3) and _some_only(d.get("code") or "", m.group(3), fn.get("lang") == "ruby"))), None)
         if mass and not p["role"]:
             score += 4
             flags.append(f"조건 없는 전체 삭제/초기화를 역할(권한) 검사 없이 수행: {(mass.get('code') or '')[:80]}")
@@ -2623,7 +2699,8 @@ class LogicAnalyzer:
             score += 3
             flags.append(loose[0])
         shared = [s for s in p.get("siblings", []) if s["kind"] == "shared-callee"]
-        same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class"]
+        own_path = path_vars((e.get("path") or "").strip("/").partition("/")[2])          # 맨 앞 칸은 고르는 것이 아니라 앞머리다: /{BaseURL}/api/v1/sources
+        same_cls = [s for s in p.get("siblings", []) if s["kind"] == "same-class" and (s["by"] == "role" or auth in ("PUBLIC", "UNKNOWN") or any(i["id_like"] or i["name"] in own_path and not i.get("held") for i in p["inputs"]))]          # 로그인한 사람만 오는데 아무것도 고르지 않으면 누구의 것인지 견줄 것이 없다
         if shared and not public_flow and not admin_gate and not _scope_dep:
             score += 3
             flags.append("같은 내부 함수(" + ", ".join(sorted({s['shared'] for s in shared})[:3]) +
@@ -2634,8 +2711,7 @@ class LogicAnalyzer:
         # 같은 라우터/클래스에서 같은 식별자를 받는 형제는 소유자 조건(owner_id = 로그인 사용자)으로 조회하는데 여기는 없음
         if ids and (writes or reads) and not p["owner_cmp"] and not p["role"]:
             idn = {i["name"] for i in ids}
-            osib = [s for s in same_cls if self._profiles.get(s["other"], {}).get("owner_cmp") and
-                    idn & {i["name"] for i in self._profiles[s["other"]]["inputs"] if i["id_like"]}]
+            osib = [s for s in same_cls if any(i["name"] in idn and (i["id_like"] and self._profiles[s["other"]]["owner_cmp"] or i.get("held")) for i in self._profiles.get(s["other"], {"inputs": ()})["inputs"])]
             if osib:
                 score += 4
                 flags.append(f"같은 식별자를 받는 형제 진입점({osib[0]['other_route']})은 소유자 조건으로 조회하는데 여기에는 소유자 확인이 없음")
@@ -3055,7 +3131,7 @@ class LogicAnalyzer:
             if not inp["whole"]:
                 continue
             info = self.dto_fields(fn["repo"], inp["type"]) if inp["type"] else None
-            var = inp["name"]
+            var, loose_type = inp["name"], False
             if var == "(요청 본문 전체)":
                 flows = []
                 # 본문 전체를 담은 별칭: const updates = { ...req.body } / data = request.get_json() / $data = $request->all()
@@ -3105,6 +3181,8 @@ class LogicAnalyzer:
                 fields, excluded, cls = info if info else ({}, [], None)
                 # NestJS: ValidationPipe 에 whitelist 가 없으면 DTO 에 선언되지 않은 속성도 그대로 남아 서비스로 전달된다
                 nest_wl = self._nest_whitelist(fn["repo"]) if fn["lang"] in ("typescript", "tsx") and inp["type"] else None
+                if nest_wl is not None and flows and (str(inp["type"]).split("<")[0].strip() in ("Partial", "Record", "Pick", "Omit", "Required", "DeepPartial", "any", "object", "unknown") or str(inp["type"])[:1] == "{"):
+                    nest_wl, loose_type = None, True         # 클래스가 아닌 형에는 ValidationPipe 가 걸리지 않는다
                 if nest_wl is True and flows and not any(SENSITIVE_FIELD_RE.match(f) for f in fields):
                     continue                     # whitelist: true → 미선언 필드는 제거됨, 선언 필드에 민감 필드 없음
                 if nest_wl is False and flows:
@@ -3125,8 +3203,9 @@ class LogicAnalyzer:
                 (2 if p["exposure"] in ("EXTERNAL", "FRONTEND_CALLED", "UNKNOWN") else 0) + (1 if unsent else 0)
             if not fields and var == "(요청 본문 전체)":
                 score += 2
-            if inp.get("nest_no_whitelist"):
+            if inp.get("nest_no_whitelist") or loose_type:
                 score += 2
+            over = any(f.get("over") for f in flows) and any(i["where"] == "path" and (i["id_like"] or i.get("held")) for i in p["inputs"]) and (not fields or any(f.lower() in ("id", "_id") for f in fields))
             prio = "P1" if score >= 9 else "P2" if score >= 6 else "P3"
             flags = []
             if entity:
@@ -3137,6 +3216,10 @@ class LogicAnalyzer:
                 flags.append("민감해 보이는 필드를 받을 수 있음" + (" (프론트는 안 보냄)" if fe_known else "") + ": " + ", ".join(hidden_sensitive))
             if unsent:
                 flags.append("DTO 에는 있지만 프론트 요청에는 없는 필드: " + ", ".join(unsent))
+            if over:
+                flags.append("저장은 기록에 든 id 로 고칠 줄을 고르는데 본문이 그 id 를 덮을 수 있음 — 주소의 번호를 확인했어도 본문에 적은 남의 번호가 바뀐다")
+            if loose_type:
+                flags.append(f"본문의 형({inp['type'][:60]})이 클래스가 아니라서 ValidationPipe 가 아무 필드도 걸러 내지 않음")
             if inp.get("nest_no_whitelist"):
                 flags.append("ValidationPipe 에 whitelist/forbidNonWhitelisted 가 없음 — DTO 에 선언되지 않은 필드(상태·금액 등)도 "
                              "그대로 통과해 병합/저장됨")
@@ -3528,7 +3611,7 @@ class LogicAnalyzer:
         if "scopeBindings" in stmt or "->scoped(" in stmt or any(w in text.replace("\n", "").replace(" ", "") for w in ("scopeBindings()->group(", "scopeBindings()->prefix(", "scopeBindings()->middleware(", "scopeBindings()->controller(")):
             return None
         up, own, body = ms[-2], ms[-1], "\n".join(l for _n, l in self.src.body(fn))
-        if f"${own}->{up}" in body or f"${up}->is(" in body or f"${own}->is(" in body or re.search(rf"\${up}->\w+\(\)", body):
+        if f"${own}->{up}" in body or f"${up}->is(" in body or f"${own}->is(" in body or re.search(rf"\${up}->\w+\(\)\s*->", body):
             return None
         return (f"주소의 {{{own}}} 가 {{{up}}} 에 속하는지 확인하지 않는다 — Laravel 은 이 라우트에 scopeBindings() 가 없으면 두 모델을 따로따로 찾는다 "
                 f"(권한은 {up} 로 확인하고 {own} 는 남의 것이어도 통과)")

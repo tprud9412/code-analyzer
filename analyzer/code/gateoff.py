@@ -578,11 +578,16 @@ class GateOff:
         g = self.g
         for nm in re.findall(r"[A-Za-z_]\w*", pc):
             ms = {g.funcs[m]["name"] for c in g.classes.get((fn["repo"], nm), []) for m in c["methods"] if m in g.funcs}
-            if "has_object_permission" not in ms or "has_permission" in ms or fn["name"] == "<기본 동작>":
+            own = [g._fn_src(g.funcs[m]) for c in chain for m in c["methods"] if m in g.funcs and g.funcs[m]["name"] == "get_object"]
+            asks = all("check_object_permissions(" in s or "super()" in s for s in own)
+            if "has_object_permission" not in ms or "has_permission" in ms or fn["name"] == "<기본 동작>" and asks:
                 continue
             src = g._fn_src(fn)
-            own = [g._fn_src(g.funcs[m]) for c in chain for m in c["methods"] if m in g.funcs and g.funcs[m]["name"] == "get_object"]
-            if "check_object_permissions(" in src or "request.user" in src or ".get_object(" in src and all("check_object_permissions(" in s or "super()" in s for s in own):
+            if not asks and "check_object_permissions(" not in src and "request.user" not in src and (fn["name"] == "<기본 동작>" or any(f"{w}.{n}(" in src for w in ("self", "super()") for n in ("get_object", *g._DRF_ACTS))):
+                return _ev("object-check", f"{nm}.has_object_permission 은 이 요청에서 불리지 않는다 — get_object() 를 새로 적으면서 self.check_object_permissions() 를 빠뜨렸다", fn["file"], fn["line"], fn["repo"])
+            if fn["name"] == "<기본 동작>":
+                continue
+            if "check_object_permissions(" in src or "request.user" in src or ".get_object(" in src and asks:
                 return None
             if ".get_object(" in src or "get_object_or_404(" in src or ".objects." in src:
                 return _ev("object-check", f"{nm}.has_object_permission 은 이 요청에서 불리지 않는다 — 뷰가 self.check_object_permissions() 를 거치지 않고 대상을 직접 찾는다", fn["file"], fn["line"], fn["repo"])

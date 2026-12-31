@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from .keys import WHO, Keys, _depends, _name, _pairs, _split, _words, kind, near, slot, taken
+from .keys import WHO, Keys, _depends, _name, _pairs, _split, _words, attached, kind, near, slot, taken
 from .passes import STOPS
 from .reqread import _word, chains, closing, family
 from .samedata import _one
@@ -31,7 +31,17 @@ _SIDE = frozenset(("org", "organization", "organisation", "workspace", "team", "
 _PROVES = ("verif", "decode", "authenticat", "introspect", "getuser", "finduser", "getsession", "currentuser")          # 이 말이 든 부르기가 돌려준 것을 요청에 채우면 로그인한 사람의 것이다
 _TURNS = (":unauthorized", "401", "login_path", "login_url", "new_session", "sign_in", "authenticate")          # 로그인하지 않았다고 돌려보내는 말
 _TOKENS = ("session[", "session.", "cookies", "token", "warden", "authorization", "jwt", "authenticate")
+_ABSENT = ("nil?", "blank?", "present?", "unless ", "!@", " or ", "||")                                              # 없으면 돌려보내는지 묻는 줄
 _NOISE = ("log", "debug", "info", "warn", "error", "trace", "emit", "push", "set", "add", "track", "capture", "publish", "send", "print")
+
+
+def _through(assigns: dict, name: str, asked: list) -> bool:
+    """세션이 있는지 묻고 그 세션의 사람을 담는다: ticket = authenticate_with_http_token {…}; return render(…, status: :unauthorized) if ticket.nil?; @current_rower = ticket.rower. 보낸 값으로 찾은 것이면 아니다"""
+    for a in assigns.get("this." + name) or ():
+        by = (a.get("text") or "").strip().split(".")[0].rstrip("&")
+        if by.isidentifier() and (rows := assigns.get(by)) and not any("params" in (r.get("text") or "") for r in rows) and any(by.lower() in l for l in asked):
+            return True
+    return False
 
 
 def words(name: str) -> list:
@@ -41,8 +51,9 @@ def words(name: str) -> list:
 class Handed:
     def __init__(self, la):
         self.la, self.g = la, la.g
+        self._seats = {}
         self._mine, self._gives, self._marks, self._gate, self._called, self._fills, self._cmps, self._wide, self._said, self._front = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
-        self.deep, self._owners, self._lends, self._signed = 0, None, {}, {}
+        self.deep, self._owners, self._lends, self._signed, self._lost = 0, None, {}, {}, {}
 
     @property
     def defs(self):
@@ -76,7 +87,8 @@ class Handed:
                 if f["name"].startswith("current_") and f["name"][8:].isidentifier() and any(w in low for w in _TOKENS):
                     out.add(f["name"])
                 elif any(w in low for w in _TURNS):
-                    out.update(x for x in own if any(("@" + x).lower() in l and any(w in l for w in ("nil?", "blank?", "present?", "unless ", "!@", " or ", "||")) for l in low.splitlines()))
+                    asked = [l for l in low.splitlines() if any(w in l for w in _ABSENT)]
+                    out.update(x for x in own if any(("@" + x).lower() in l for l in asked) or _through(f["assigns"], x, asked))
             for c in self.g.calls:
                 if c["name"] == "devise_for" and c["args"] and (f := self.g.funcs.get(c["caller"])) and f["repo"] == repo and (one := _one(str(c["args"][0].get("text") or "").strip(" :'\""))):
                     out.add("current_" + one)
@@ -93,6 +105,22 @@ class Handed:
             k._locals(fn, k.fam, {}, {}, got)
             self._mine[fid] = frozenset(got)
         return self._mine[fid]
+
+    def seats(self, c: dict) -> frozenset:
+        """C#: 넣어 받은 객체의 속성이 로그인한 사람을 돌려준다. me.Id ← class Person(IHttpContextAccessor http) { string Id => http.HttpContext!.User.FindFirstValue(…); }"""
+        k = (c["repo"], c["file"], c["name"], c["line"])
+        if k not in self._seats:
+            self._seats[k] = self.sat(c["repo"], {**(c.get("fields") or {}), **{p: t for m in c["methods"] if (f := self.g.funcs.get(m)) and f["name"] in ("<init>", c["name"]) for p, t in (f.get("param_types") or {}).items()}}, c)
+        return self._seats[k]
+
+    def sat(self, repo: str, kinds: dict, but: dict | None = None) -> frozenset:
+        """그 이름들(이름 → 타입) 가운데 로그인한 사람을 돌려주는 객체의 속성. 클래스가 넣어 받은 것이든 처리 함수가 바로 받은 것이든 같다: GetVisit(Guid id, CurrentPatient me) → me.Id"""
+        g, out = self.g, set()
+        for nm, t in kinds.items():
+            own = g._class(repo, str(t or "").split("<")[0].strip("? ").rpartition(".")[2]) if str(t or "")[:1].isupper() else None
+            for x in (own, *g.resolver.impls(own)) if own is not None and own is not but else ():
+                out |= {f"{nm}.{p}" for p, said in (x.get("gives") or {}).items() if self.la.keys.principal(said) or attached(said, "csharp")}
+        return frozenset(out)
 
     def me(self, fn: dict, text: str, more=()) -> bool:
         return self._eye(fn)._me(text, self.mine(fn).union(more))
@@ -267,6 +295,8 @@ class Handed:
                         asked, at = frozenset(), None
                     if asked or role and not key:
                         out.append((f, asked, role, at))
+                if f["id"] in self._lost and not any(x[0] is f and x[1] for x in out):
+                    self.la.fronts.slack.setdefault(fn["id"], []).append(self._lost[f["id"]])
         return out
 
     # ------------------------------------------------------------------ 앞에서 채우거나 확인한 요청의 칸
@@ -429,6 +459,8 @@ class Handed:
             ts = [c["recv"] or "", *(a.get("text") or "" for a in c["args"])]
             got = {n for t in ts for n in asks(t)}
             me = got and any(k._me(t, mine) for t in ts)
+            if me and self._unheard(k, fn, c, mine):
+                continue
             by = "" if me or not got else next((need[r] for t in ts for r, _m, _i in chains(t) if r in need), "")
             if me or by and not out:
                 out, at, key = (out if not key else set()) | got, at if at and not key else (c["line"], (c.get("code") or "").strip()), by
@@ -437,6 +469,20 @@ class Handed:
                 if (got := asks(y)) and k._me(x, mine):
                     out, at, key = (out if not key else set()) | got, at if at and not key else (no, line), ""
         return out, at, key
+
+    def _unheard(self, k, fn: dict, c: dict, mine: set) -> bool:
+        """비동기로 찾은 것을 기다리지 않고 있는지 없는지만 묻는가. 그러면 이 부르기는 확인이 아니다"""
+        from .whose import View                              # whose → handed
+        if k.fam != "js":
+            return False
+        view = View(k, fn, {}, set(mine))
+        at = view.spot(c) if view.body is not None else ()
+        to = [t for e in self.g.fwd_by_call(fn["id"]).get(self.la.nos.of(c), ()) if e["type"] == "call" and (t := self.g.funcs.get(e["dst"]))] if len(at) == 1 else ()
+        if any(view._forgot(at[0], View(k, t, {}, set()), False) for t in to) or not to and view.hasty(c):
+            self._lost[fn["id"]] = {"repo": fn["repo"], "file": fn["file"], "line": c["line"], "code": (c.get("code") or "").strip()[:200], "top": c["line"], "end": c["line"],
+                                    "why": f"앞에 선 {_said(fn)} 이(가) 비동기로 확인하는 {c['name']}() 를 기다리지(await) 않는다. 약속은 늘 있는 값이라 결과와 상관없이 지나간다"}
+            return True
+        return False
 
     def _role(self, fn: dict) -> tuple | None:
         """로그인한 사람의 역할을 견주어 돌려보내는 줄"""
@@ -527,7 +573,7 @@ def compares(rows, php: bool = False, go: bool = False) -> list:
     rows, out = list(rows), []
     for i, (no, l) in enumerate(rows):
         if ("quals(" in l or "EqualFold(" in l) and not l.lstrip().startswith(("//", "*")):
-            out += [(a, b, no, l.strip()) for a, op, b in _equals(l) if go and op == "!=" and _leaves(l, rows[i + 1:i + 16]) or _guards(l, op, [x for _n, x in rows[i + 1:i + 6]])]
+            out += [(a, b, no, l.strip()) for a, op, b in _equals(l) if go and op == "!=" and _leaves(l, rows[i + 1:i + 16]) or _guards(l, op, [x for _n, x in rows[i + 1:i + 12]])]
         if "==" not in l and "!=" not in l or l.lstrip().startswith(("//", "*", "#")):
             continue
         at = 0
@@ -538,7 +584,7 @@ def compares(rows, php: bool = False, go: bool = False) -> list:
                 right = rows[i + 1][1].strip()
             if not left and i:                               # 연산자가 줄 앞에 온 것
                 left = _tail(rows[i - 1][1], php)
-            if go and o == "!=" and _leaves(l, rows[i + 1:i + 16]) or _guards(l, o, [x for _n, x in rows[i + 1:i + 6]]):
+            if go and o == "!=" and _leaves(l, rows[i + 1:i + 16]) or _guards(l, o, [x for _n, x in rows[i + 1:i + 12]]):
                 out.append((left, _head(right, php), no, l.strip()))
             at = j + len(o)
     return out
@@ -582,8 +628,29 @@ def _guards(line: str, op: str, after: list) -> bool:
     else:                                                    # Python · Go · Ruby: if entry.user_id != me.id:
         first = s[max(s.rfind(": "), s.rfind("{ ")) + 2:] if ": " in s or "{ " in s else next((x for x in after if x.strip()), "")
     first = first.strip().lstrip("{ ").split(";")[0][:240]
+    first = _past_notes(line, after) if _LOGS.intersection(_words(first.split("(")[0])) and not STOPS.search(first) else first
     stops = bool(STOPS.search(first)) and not first.startswith("return true") or first.startswith("return") and bool(_BAD.intersection(_words(first[:80])))
     return stops or first.startswith("return") if op[0] == "!" else not stops
+
+
+_LOGS = frozenset(("log", "logger", "logging", "logs", "slog", "console", "audit", "metrics", "print", "println", "notice"))
+
+
+def _past_notes(line: str, after: list) -> str:
+    """이 if 의 묶음에서 기록만 남기는 줄들을 지나 처음 나오는 문장. 묶음은 들여쓰기로 안다"""
+    tab, held = len(line) - len(line.lstrip()), ""
+    for x in after:
+        if not x.strip():
+            continue
+        if not held and len(x) - len(x.lstrip()) <= tab:
+            return ""
+        held = f"{held} {x.strip()}".lstrip()
+        if held.count("(") > held.count(")"):
+            continue
+        if not _LOGS.intersection(_words(held.split("(")[0])):
+            return held.split(";")[0][:240]
+        held = ""
+    return ""
 
 
 def _leaves(line: str, after: list) -> bool:

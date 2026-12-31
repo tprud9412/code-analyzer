@@ -139,6 +139,35 @@ class Actions:
             return got, f, "AllowAny" in src or "[]" in src or any("AllowAny" in str(v) for x in chain for v in (x.get("attrs") or {}).values())
         return None
 
+    def objects(self, chain: list, acts: tuple, method: str = "") -> set | None:
+        """이 기능에서 get_permissions() 가 돌려주는 권한 클래스의 이름들. 여러 기능이면 모두에게 돌려주는 것만. 적지 않았거나 읽어 낼 수 없으면 None"""
+        f = next((f for c in chain for f, _s in self._src(c, "get_permissions")), None)
+        try:
+            tree = next(n for n in ast.walk(ast.parse(textwrap.dedent(self.g._fn_src(f) or ""))) if isinstance(n, ast.FunctionDef)) if f else None
+            got = [_Perms(chain, a, method, True).run(tree) for a in acts] if tree else []
+        except (SyntaxError, StopIteration, RecursionError, ValueError, _Missing):
+            return None
+        return set.intersection(*map(set, got)) if got and None not in got else None
+
+    def idle(self, chain: list, fn: dict, hooks: list) -> frozenset:
+        """이 기능에서는 지나가지 않는 줄들 {(파일, 줄)}. def get_queryset(self): … if self.action in ("list", "retrieve"): boats = boats.filter(owner=self.request.user)"""
+        acts = tuple(fn.get("acts") or ()) or (fn["name"],)
+        verb = fn["name"].upper() if fn["name"] in self.g._VIEW_VERBS else ""
+        out = set()
+        for f in hooks:
+            src = self.g._fn_src(f) or ""
+            if "self.action" not in src and "self.request.method" not in src:
+                continue
+            try:
+                tree = next(n for n in ast.walk(ast.parse(textwrap.dedent(src))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
+                for a in acts:
+                    p = _Perms(chain, a if not verb else "", verb or _VERB_OF.get(a, ""), True)
+                    p.walk(tree.body)
+                    out |= {(f["file"], f["line"] - tree.lineno + n) for n in p.idle}
+            except (SyntaxError, StopIteration, RecursionError, ValueError, _Missing):
+                continue
+        return frozenset(out)
+
     @staticmethod
     def per_method(text: str) -> set | None:
         """{'post': [login_required]} → {'post'}. 목록이면 None (모든 기능에 건다)"""
@@ -149,6 +178,9 @@ class Actions:
         return {k.value for k in d.keys if isinstance(k, ast.Constant)} if isinstance(d, ast.Dict) else None
 
 
+_VERB_OF = {"list": "GET", "retrieve": "GET", "create": "POST", "update": "PUT", "partial_update": "PATCH", "destroy": "DELETE"}
+
+
 class _Missing(Exception):
     """사전에 없는 이름을 찾았다 (KeyError)"""
 
@@ -156,10 +188,35 @@ class _Missing(Exception):
 class _Perms:
     """get_permissions() 를 읽어 돌린다. 클래스는 '@이름', 목록은 튜플, 모르는 값은 None"""
 
-    def __init__(self, chain: list, action: str, method: str):
-        self.attrs, self.env, self.action, self.method = {}, {}, action, method
+    def __init__(self, chain: list, action: str, method: str, bare: bool = False):
+        self.attrs, self.env, self.action, self.method, self.bare = {}, {}, action or None, method or None, bare          # bare: 적지 않은 permission_classes 는 설정의 것이고 기록을 보지 않는다
         for c in reversed(chain):
             self.attrs.update(c.get("attrs") or {})
+        self.idle = set()
+
+    def walk(self, body: list) -> bool:
+        """지나가지 않는 줄을 idle 에 적는다. 이 묶음이 반드시 떠나면 참"""
+        for i, s in enumerate(body):
+            gone = isinstance(s, (ast.Return, ast.Raise))
+            if isinstance(s, ast.If):
+                t = self.expr(s.test)
+                if t is None:
+                    gone = all([self.walk(s.body), self.walk(s.orelse)])
+                    self.env.update({ast.unparse(x): None for n in ast.walk(s) if isinstance(n, ast.Assign) for x in n.targets})          # 어느 갈래로 왔는지 모른다
+                else:
+                    self._skip(s.orelse if t else s.body)
+                    gone = self.walk(s.body if t else s.orelse)
+            elif isinstance(s, ast.Assign) and len(s.targets) == 1:
+                self.env[ast.unparse(s.targets[0])] = self.expr(s.value)
+            elif isinstance(s, ast.With):
+                gone = self.walk(s.body)
+            if gone:
+                self._skip(body[i + 1:])
+                return True
+        return False
+
+    def _skip(self, body: list) -> None:
+        self.idle |= {n for s in body for n in range(s.lineno, (s.end_lineno or s.lineno) + 1)}
 
     def run(self, tree) -> list | None:
         r = self.block(tree.body)
@@ -270,7 +327,7 @@ class _Perms:
         if f.endswith(".get") and n.args and isinstance(d := self.expr(n.func.value), dict) and isinstance(k := self.expr(n.args[0]), str):
             return self.expr(d[k]) if k in d else self.expr(n.args[1]) if len(n.args) > 1 else None
         if f in ("super().get_permissions", "super(self.__class__, self).get_permissions"):
-            return self.name("self.permission_classes")
+            return () if self.bare and "permission_classes" not in self.attrs else self.name("self.permission_classes")
         if f in ("list", "tuple") and len(n.args) == 1:
             return self.expr(n.args[0])
         got = self.expr(n.func) if isinstance(n.func, (ast.Name, ast.Attribute)) else None

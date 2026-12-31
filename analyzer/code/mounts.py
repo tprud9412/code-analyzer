@@ -122,7 +122,7 @@ class Mounts:
 
     def born(self, repo: str, file: str, line: int, name: str) -> str:
         """이 이름이 태어난 함수. 파일 맨 위의 이름이나 클래스에 담은 것이면 빈 것"""
-        return "" if "." in name else next((f["id"] for f in self.inside(repo, file, line) if name in f["params"] or name in f["assigns"]), "")
+        return "" if "." in name else next((f["id"] for f in self.inside(repo, file, line) if name in f["params"] or any(not a.get("into") for a in f["assigns"].get(name) or ())), "")
 
     # ------------------------------------------------------------ 식 → 라우터
     def who(self, repo: str, file: str, line: int, text: str, guess: bool = False) -> list:

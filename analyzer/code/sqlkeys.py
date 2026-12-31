@@ -306,6 +306,41 @@ def spots(sql: str) -> list:
 _SAID = frozenset(("Select", "Update", "Delete", "Insert", "Query", "NativeQuery", "SqlQuery", "SqlUpdate"))
 
 
+def upsert(sql: str) -> tuple | None:
+    """INSERT INTO t (id, owner) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET … WHERE t.owner = EXCLUDED.owner → ([부딪치는 칸], [같아야 고치는 칸], {칸: (값의 글, 몇 번째 자리)})"""
+    from .reqread import closing                             # reqread → sqlkeys
+    low = _plain(sql)
+    a, v, k, d = _at_word(low, "into"), _at_word(low, "values"), low.find("on conflict"), low.find("do update")
+    if not 0 < a < v < k < d or (i := low.find("(", a)) < 0 or i > v or (j := low.find("(", v)) < 0 or j > k or (m := low.find("(", k)) < 0 or m > d:
+        return None
+    cols = [x.strip().strip('"`').lower() for x in sql[i + 1:closing(sql, i)].split(",")]
+    vals, at = [], j + 1
+    for x in _commas(sql[j + 1:closing(sql, j)]):
+        vals.append((x.strip(), next((n for s, n in spots(sql) if at <= s < at + len(x)), -1)))
+        at += len(x) + 1
+    if len(cols) != len(vals):
+        return None
+    w = _at_word(low[d:], "where")
+    same = []
+    for x in _ands(low[d + w + 5:]) if w > 0 else ():
+        a_, op, b_ = x.partition("=")
+        one, two = a_.strip().strip('"`'), b_.strip().strip('"`;')
+        if op and "excluded." in one + two and " or " not in x:
+            col = one.rpartition(".")[2]
+            same += [col] if col == two.rpartition(".")[2] and not a_.rstrip().endswith(("<", ">", "!")) else []
+    return [x.strip().strip('"`').lower() for x in sql[m + 1:closing(sql, m)].split(",")], same, dict(zip(cols, vals))
+
+
+def _commas(t: str) -> list:
+    out, d, last = [], 0, 0
+    for i, ch in enumerate(t):
+        d += (ch in "([") - (ch in ")]")
+        if ch == "," and not d:
+            out.append(t[last:i])
+            last = i + 1
+    return [*out, t[last:]]
+
+
 def _glued(t: str) -> str:
     """여러 줄에 이어 적은 글의 이음매를 뗀다: "select … " + "where …\""""
     out, i = "", 0

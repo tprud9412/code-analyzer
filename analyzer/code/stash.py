@@ -20,6 +20,9 @@ _GIVEN = frozenset(("param", "params", "path", "url", "target", "requested", "ro
 # 로그인을 확인하면서 담기는 하는데 그 사람은 아닌 것
 _NOT_ME = _GIVEN | {"token", "raw", "request", "trace", "span", "logger", "log", "db", "tx", "conn", "lang", "language", "locale", "scope", "scopes", "role", "roles", "permission", "permissions", "exp", "expires", "expiry", "device", "ip", "agent",
                     "start", "time", "csrf", "nonce", "config", "method", "version", "authenticated", "signed", "valid", "ok", "error", "err", "header", "headers", "cookie", "cookies", "body", "admin", "plan", "features", "limit"}
+_TELLS = frozenset(("JSON", "String", "Status", "IndentedJSON", "PureJSON", "SecureJSON", "XML", "YAML", "HTML", "Data", "Redirect", "Error"))          # gin 이 답을 적기만 하는 부르기
+_GIVES = {(own, "ExtractClaims"): "ME" for own in ("jwt", "ginjwt", "gin_jwt", "jwtmiddleware")} | {("jwtauth", "FromContext"): "ME"}          # 라이브러리의 도우미: 확인을 마친 토큰의 내용을 돌려준다
+_PEEKS = (".Value(", ".Get", ".MustGet(", ".Locals(", "ExtractClaims(", "jwtauth.FromContext(")
 _TAIL = frozenset(("id", "uuid", "guid", "slug", "no", "seq", "key", "name"))
 _LOGIN = ("401", "unauthorized", "authorization", "bearer", "cookie", "session", "jwt", "token", "claims")
 _WHOSE = frozenset(("claims", "session", "identity", "principal", "org", "organization", "organisation", "tenant", "workspace", "team", "company", "account"))          # 서버가 그 사람을 보고 담아 두는 것
@@ -57,15 +60,15 @@ class Stash:
         """→ (꺼내는 도우미 {(묶음, 이름): 이름이나 몇째 인자}, 담는 도우미 {(묶음, 이름): (이름이나 몇째 인자, 값이 몇째 인자)}, 글에 이 말이 없으면 볼 것도 없다)"""
         if repo not in self._repos:
             fs = [f for f in self.g.funcs.values() if f["repo"] == repo and f["lang"] == "go" and f["kind"] != "file" and set(map(_last, (f.get("param_types") or {}).values())) & _ASKED and (f.get("end_line") or 0) - f["line"] < 25]
-            reads, puts = {}, {}
-            self._repos[repo] = reads, puts, (".Value(", ".Get", ".MustGet(", ".Locals(")
+            reads, puts = dict(_GIVES), {}
+            self._repos[repo] = reads, puts, _PEEKS
             for _ in range(3):                               # 도우미가 부르는 도우미
                 more = {k: x for f in fs if (k := _place(f)) not in reads and (x := self._reader(f)) is not None}
                 if not more:
                     break
                 reads.update(more)
                 self._plain.clear()
-                self._repos[repo] = reads, puts, (".Value(", ".Get", ".MustGet(", ".Locals(", *sorted({n + "(" for _p, n in reads}))
+                self._repos[repo] = reads, puts, (*_PEEKS, *sorted({n + "(" for _p, n in reads if (_p, n) not in _GIVES}))
             for f in fs:
                 ps = [_name(p) for p in f.get("params") or ()]
                 for key, val, _no in self.puts(f, True):
@@ -85,11 +88,28 @@ class Stash:
         """로그인한 사람의 칸을 돌려주는가: labels := h.config.Labels; if user := UserFromContext(ctx); user != nil { labels = user.ContainerLabels }; return labels"""
         by = f.get("assigns") or {}
         for a in by.get("<return>") or ():
-            for x in by.get((_args(f"({a.get('text') or ''})") or [""])[0]) or ():
+            said = (_args(f"({a.get('text') or ''})") or [""])[0]
+            if self._ours(f["repo"], self._trail(f, said)):
+                return True
+            for x in by.get(said) or ():
                 own, _dot, last = (x.get("text") or "").partition(".")
                 if last.replace(".", "a").isalnum() and any(self._ours(f["repo"], self.plain(f, y.get("text") or "")) for y in by.get(own) or ()):
                     return True
         return False
+
+    def _trail(self, f: dict, t: str) -> str:
+        """이 값이 요청에 실린 것 하나에서 나온 것이면 그 이름: claims["sub"].(string) ← token.Claims.(jwt.MapClaims) ← c.Get("user").(*jwt.Token) → ctx_user"""
+        for _ in range(4):
+            t = self.plain(f, t)
+            while (i := t.find(".(")) >= 0:                  # .(jwt.MapClaims) 는 형을 밝힐 뿐이다
+                t = t[:i] + t[closing(t, i + 1) + 1:]
+            roots = {r for r, _m, _i in chains(t)}
+            r = roots.pop() if len(roots) == 1 else ""
+            put = (f.get("assigns") or {}).get(r) or ()
+            if r.startswith("ctx_") or len(put) != 1:
+                return r if r.startswith("ctx_") else ""
+            t = (_args(f"({put[0].get('text') or ''})") or [""])[0]
+        return ""
 
     def _ours(self, repo: str, t: str) -> bool:
         k = t.split(".")[0].split("(")[0].removeprefix("ctx_") if t.startswith("ctx_") else ""
@@ -244,7 +264,7 @@ class Stash:
         """주소나 물음표 뒤, 본문에서 온 값이 든 이름들. 그 값으로 찾아 온 것까지: id := c.Param("orgID"); db.First(&org, "id = ?", id)"""
         out = set()
         rows = [({v}, a.get("text") or "") for v, lst in (f.get("assigns") or {}).items() for a in lst]
-        rows += [({t[1:] for t in ts if t[:1] == "&"}, f"f({', '.join(t for t in ts if t[:1] != '&')})") for c in self.g._calls_by_caller.get(f["id"], ()) for ts in [[(a.get("text") or "").strip() for a in c["args"]]] if any(t[:1] == "&" for t in ts)]
+        rows += [({t[1:] for t in ts if t[:1] == "&"}, f"f({', '.join(t for t in ts if t[:1] != '&' or '{' in t)})") for c in self.g._calls_by_caller.get(f["id"], ()) for ts in [[(a.get("text") or "").strip() for a in c["args"]]] if any(t[:1] == "&" for t in ts)]
         rows += [({t[1:]}, "Bind()") for c in self.g._calls_by_caller.get(f["id"], ()) if c["name"] in _SENT for a in c["args"] if (t := (a.get("text") or "").strip())[:1] == "&"]
         for _ in range(3):
             was = len(out)
@@ -424,6 +444,9 @@ class Stash:
         while view is not None and view.fn["id"] != f["id"]:
             view, no = view.up, view.call["line"] if view.call is not None else view.fn["line"]
         b = view.body if view is not None else None
+        if b is not None and (box := next((n for n in view._at(no, _IF) if b.leaves(b.split(n)[1])), None)) is not None and self._runs_on(f, b, b.split(box)[1]):
+            ks.open({k: s[k] for k in ("repo", "file", "line", "code")}, f"앞에 선 {_title(f)} 이(가) 거절하는 답을 적고 나오기만 한다. gin 은 Abort 를 불러야 멈춰서 처리 함수가 그대로 돈다", box.end_point[0] + 1)
+            return False
         if b is None or view._at(no, _IF | _RETURN | _SWITCH):         # if ok, err := can(id, me); !ok { return 403 }
             return b is not None
         names = {x.strip() for p in b.puts if p.node.start_point[0] < no <= p.node.end_point[0] + 1 for x in p.to.split(",")} - {"_", ""}
@@ -436,6 +459,30 @@ class Stash:
             if n.start_point[0] + 1 > no and n.type in _CASE and (v := n.child_by_field_name("value")) is not None and n.parent.child_by_field_name("value") is None and names & {r for r, _m, _i in chains(b.t(v))}:
                 return True                                  # switch { case err != nil: … case !mine: 404 default: next }
         return False
+
+
+    def _runs_on(self, f: dict, b, yes, deep: int = 0) -> bool:
+        """gin 의 미들웨어에서 이 가지가 답을 적기만 하고 Abort 는 부르지 않는가. 무엇을 하는지 모르는 부르기가 있으면 멈춘다고 본다"""
+        gin = "gin" in (self.g.resolver.file_scope(f).get("imports") or {})
+        box = [_name(p) for p, t in (f.get("param_types") or {}).items() if _last(t) == "Context"] if gin else []
+        calls = [c for c in b.calls if yes.start_byte <= c.node.start_byte and c.node.end_byte <= yes.end_byte] if box else []
+        said = False
+        for c in calls:
+            if c.recv == box[0]:
+                if c.name.startswith("Abort"):
+                    return False
+                said = said or c.name in _TELLS
+            elif any(b.t(x).strip() == box[0] for x in c.nodes):          # fail(c, err)
+                own = [g for x in self.g._calls_by_caller.get(f["id"], ()) if x["line"] == c.line and x["name"] == c.name for e in self.g.fwd_by_call(f["id"]).get(self.la.nos.of(x), ()) if e["type"] == "call" and (g := self.g.funcs.get(e["dst"]))]
+                if not own or deep > 2 or any(".Abort" in (self.g._fn_src(g) or "") or "panic(" in (self.g._fn_src(g) or "") or ".Abort" not in (self.g._fn_src(g) or "") and self._passes(g) for g in own):
+                    return False
+                said = True
+        return said
+
+    def _passes(self, g: dict) -> bool:
+        """받은 *gin.Context 를 다시 다른 함수에 넘기는가. 거기서 멈출 수 있다"""
+        ps = [_name(p) for p in g.get("params") or ()]
+        return any((a.get("text") or "").strip() in ps[:1] for c in self.g._calls_by_caller.get(g["id"], ()) for a in c["args"])
 
 
 def _title(f: dict) -> str:

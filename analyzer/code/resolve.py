@@ -45,6 +45,7 @@ _BUILT_IN = {"String", "System", "Math", "Integer", "Long", "Short", "Byte", "Bo
              "MutableSet", "Array", "ByteArray", "IntArray", "LongArray", "Regex", "Pair", "Triple", "Sequence"}
 _LIBS = ("java.", "javax.", "jakarta.", "kotlin.", "kotlinx.", "android.", "androidx.", "org.springframework.", "org.apache.", "org.junit.", "com.google.", "io.netty.")
 _LOCALS = (*FOLLOW, "go")                                    # 함수를 변수에 담아 부르는 언어
+_VERBS = frozenset(("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"))
 _WEB = ("req", "request", "res", "response", "resp", "reply")          # 서버나 라이브러리가 넘겨주는 요청·응답 객체의 이름
 # 자바스크립트가 기본으로 주는 묶음들. window 와 document 에는 저장소가 함수를 달아 쓰기도 해서 넣지 않는다
 _JS_OWN = frozenset(("Object", "Array", "JSON", "Math", "Promise", "Number", "String", "Boolean", "Date", "URL", "Symbol", "Reflect", "Intl", "Buffer", "BigInt", "RegExp", "console", "localStorage", "sessionStorage", "navigator", "performance"))
@@ -878,7 +879,7 @@ class Resolver:
                 if rr.get("role") == "library":
                     cands += [f for f in g.by_name.get((r, name), []) if f != caller["id"] and fits(f)]
             lib = bool(cands)
-        if cands and recv and fam == "js" and all(not g.funcs[f]["cls"] and self._by_name_only(g.funcs[f]) for f in cands):
+        if cands and recv and fam == "js" and all(not g.funcs[f]["cls"] and (name in _VERBS or self._by_name_only(g.funcs[f])) for f in cands):          # 라우트 파일이 내보내는 POST 는 틀이 부른다
             return [], "", "", "typed_external"
         if cands and recv:
             t = self.outer_recv(idx)

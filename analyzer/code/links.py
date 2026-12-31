@@ -418,6 +418,66 @@ def _event_type(g, caller: dict, arg: dict) -> str:
     return ""
 
 
+_TAKES = frozenset(("handle", "handleasync", "execute", "executeasync", "__invoke", "on"))
+_SENDS = frozenset(("send", "sendasync", "publish", "publishasync", "dispatch", "dispatchasync", "dispatchsync", "execute", "executeasync", "query", "queryasync", "invoke", "invokeasync", "request", "sendandwait", "handle", "ask"))
+_BUSES = ("mediator", "sender", "publisher", "bus", "gateway", "dispatcher", "mediatr")
+
+
+def _takes_commands(g, fn: dict) -> bool:
+    """명령 객체를 받는 처리기인가: IRequestHandler<RenamePermit, bool> 의 Handle · @CommandHandler(DropNote) 클래스의 execute · #[AsMessageHandler] 의 __invoke"""
+    if fn["name"].lower() not in _TAKES or not fn.get("cls") or not fn.get("has_body", True):
+        return False
+    cs = g.resolver.own_class(fn)[:1]
+    marks = [a["name"] for a in (*(fn.get("annotations") or ()), *(a for c in cs for a in c.get("annotations") or ()))]
+    kinds = [b.split("<")[0].rpartition(".")[2] for c in cs for b in c.get("bases") or ()]
+    return any(x.endswith("Handler") for x in (*marks, *kinds, fn["cls"]))
+
+
+def link_commands(g) -> None:
+    """명령 객체를 보내는 줄 → 그 형을 받는 처리기. 받는 쪽은 보내는 줄 어디에도 이름이 적히지 않는다:
+    mediator.Send(new RenamePermit(id, title)) → class RenamePermitHandler : IRequestHandler<RenamePermit, bool> { Handle(RenamePermit command, …) }"""
+    takes, n = defaultdict(list), 0
+    for fid, fn in g.funcs.items():
+        if fn["lang"] in ("csharp", "java", "kotlin", "typescript", "tsx", "php") and (kinds := fn.get("param_types")) and _takes_commands(g, fn):
+            t = str(next(iter(kinds.values())) or "").split("<")[-1].strip("> ?").replace("\\", ".").rpartition(".")[2]
+            if t[:1].isupper():
+                takes[(fn["repo"], t)].append(fid)
+    for idx, c in enumerate(g.calls) if takes else ():
+        fn = g.funcs.get(c["caller"])
+        if fn is None or not c["args"] or c["name"].rpartition(".")[2].lower() not in _SENDS:
+            continue
+        nm = (c["recv"] or "").replace("->", ".").rpartition(".")[2].lstrip("$")
+        kind = str((fn.get("param_types") or {}).get(nm) or fn.get("cls") and g._field_type(fn["repo"], fn["cls"], nm) or "")          # this.commands: CommandBus
+        if not any(w in x.lower() for w in _BUSES for x in (nm, kind)):
+            continue
+        for t in takes.get((fn["repo"], _command_type(g, fn, c["args"][0])), ())[:5]:
+            if t != c["caller"]:
+                g._add_edge(c["caller"], t, "call", call_idx=idx, file=fn["file"], line=c["line"], code=c["code"], confidence="high",
+                            reason=f"{c['name']}() 로 보낸 명령을 {g.funcs[t]['cls']} 이(가) 받는다", repo=fn["repo"])
+                n += 1
+    if n:
+        print(f"[graph] 명령 객체를 보내는 줄 → 받는 처리기 {n}개 연결")
+
+
+def _command_type(g, fn: dict, arg: dict) -> str:
+    """보내는 것의 형: new RenamePermit(id) · command with { Id = id } · 담아 둔 변수"""
+    t = (arg.get("text") or "").strip()
+    for _ in range(3):
+        head = t.removeprefix("new ").lstrip()
+        j = next((i for i, ch in enumerate(head) if not (ch.isalnum() or ch in "_.$\\")), len(head))
+        nm = head[:j].replace("\\", ".").rpartition(".")[2]
+        if t.startswith("new ") or head[j:j + 1] == "(" and nm[:1].isupper():
+            return nm
+        root = head[:j].partition(".")[0]
+        kind = str((fn.get("local_types") or {}).get(root) or (fn.get("param_types") or {}).get(root) or "")
+        if kind and kind != "var":
+            return kind.split("<")[0].strip("?").replace("\\", ".").rpartition(".")[2]
+        puts = (fn.get("assigns") or {}).get(root) or ()
+        if len(puts) != 1 or not (t := (puts[0].get("text") or "").strip()):
+            return ""
+    return ""
+
+
 _STREAM = frozenset(("data", "end", "error", "close", "finish", "aborted", "readable", "drain", "exit", "timeout"))
 _STREAMS = frozenset(("req", "request", "res", "response", "stdout", "stderr", "stdin", "stream", "readStream", "writeStream", "proc", "process", "child", "childProcess", "subprocess", "upstream", "proxyReq", "proxyRes"))
 

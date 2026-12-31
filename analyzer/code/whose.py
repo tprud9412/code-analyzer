@@ -20,7 +20,7 @@ from .each import taken as cb_names
 from .instead import Instead, stands
 from .keys import _DB_DOES, _WRAP, ROLE, _name, _words, kind, near, taken
 from .passes import STOPS
-from .reqread import asked, family
+from .reqread import asked, chains, family
 
 NAMED, BESIDE, USED = "소유자 비교로 보이는 조건", "로그인 사용자와 비교/조건", "로그인 사용자 값 사용"          # logic.scan 이 이름만 보고 적는 근거
 ME = "me"                                                    # 로그인한 사람의 값이 들었다
@@ -95,6 +95,7 @@ _RANKS = frozenset(("role", "roles", "owner", "admin", "administrator", "manager
 _TEAMS = frozenset(("org", "orgs", "organization", "organisation", "team", "workspace", "tenant", "company"))
 _LISTS = ("get", "find", "fetch", "load", "list", "select", "query", "search", "read", "lookup", "where", "filter", "exist", "count", "first", "one", "deletemany", "updatemany", "delete", "destroy", "update", "exec", "run", "any", "tolist", "single", "maybesingle", "value", "pluck",
           "lean", "scalar", "all", "last", "take", "limit", "is_", "ispresent", "contains", "eq", "match")          # 이어 부른 것이 이런 이름으로 끝나야 무엇을 돌려주는지 안다
+_LATER = frozenset(("findone", "findoneby", "findunique", "findfirst", "findbypk", "findbyid", "findmany", "findandcount", "countdocuments", "countby", "existsby"))          # 자바스크립트의 ORM 에서 늘 약속을 돌려주는 찾기
 _STERN = {"python": ("get", "one", "scalar_one", "earliest", "latest"), "csharp": ("single", "singleasync", "first", "firstasync"), "java": ("getsingleresult", "queryforobject", "get", "getbyid", "getreferencebyid", "orelsethrow"), "php": ("sole",),
           "kotlin": ("getsingleresult", "queryforobject", "get", "getbyid", "single", "first"), "ruby": ("find", "sole", "find_sole_by")}          # 없으면 던지는 이름들
 _DISPLAYS = frozenset(("json", "render", "view", "jsonify", "jsonresponse", "render_template", "templateresponse", "addattribute", "addobject", "addallattributes", "additional", "with", "ok", "response", "send", "render_to_string", "inertia", "created", "success"))
@@ -586,6 +587,8 @@ class View:
     def wasted(self, c: dict) -> tuple:
         """찾거나 물어보기만 하고 그 답을 보지 않는 줄인가 → (까닭, 끝나는 줄): plans.existsByIdAndOwnerId(id, me); plans.deleteById(id) · const mine = await Note.findOne({ _id: id, owner: me }); await Note.deleteOne({ _id: id })"""
         b = self.body
+        if why := self.hasty(c):
+            return why, c["line"]
         top = self.chain(c) if b is not None and self.fam != "go" else None          # Go 는 넘긴 자리에 채우고 오류로 답한다
         if top is None or self._halts(c) or not self._unasked(top):
             return ()
@@ -686,7 +689,7 @@ class View:
         if t in _NAME:
             return self.name(b.t(n), own, deep)
         if t in _STRING:
-            return self.all([c for c in n.named_children if not c.type.startswith(("string", "escape", "heredoc", "line_str", "interpreted_string", "raw_string"))], own, deep)
+            return self.all([c for c in n.named_children if not c.type.startswith(("string", "escape", "heredoc", "line_str", "interpreted_string", "raw_string", "interpolation_"))], own, deep)
         if t in _NIL or t in _NUMBER or not n.named_children and literal(b.t(n)):
             return NO
         if t in _MEMBER or t in _INDEX or t in _CALL:
@@ -700,7 +703,7 @@ class View:
             return None
         if t in _PAIR:
             return self.of(n.child_by_field_name("value") or n.named_children[-1], own, deep + 1)
-        kids = [c for c in n.named_children if c.type not in _QUIET and "type" not in c.type]
+        kids = [c for c in n.named_children if c.type not in _QUIET and "type" not in c.type and not c.type.startswith("interpolation_")]
         return self.all(kids, own, deep) if kids or t in _OBJECT or t in ("array", "list", "tuple", "arguments") else None
 
     def all(self, nodes, own=NO, deep: int = 0):
@@ -1229,7 +1232,8 @@ class View:
         """보낸 것을 고르지 않고 통째로 넘기는 식인가. 받는 쪽이 그 칸을 받지 않게 적어 두었으면 아니다: protected $fillable = ['title']"""
         b, t = self.body, self.body.t(src).strip()
         if self.fam == "php":
-            if not (t.endswith(("->all()", "->input()", "->post()")) and "request" in t.lower() or t in ("$_POST", "$_REQUEST")):
+            but = t.partition("->except(")[2] if "request" in t.lower() else ""          # $request->except('ingredients') 는 적은 칸만 빼고 다 넘긴다
+            if not (t.endswith(("->all()", "->input()", "->post()")) and "request" in t.lower() or t in ("$_POST", "$_REQUEST") or but and f"'{col}'" not in but and f'"{col}"' not in but):
                 return False
             said = next((str(x) for p, x in (self.fn.get("param_types") or {}).items() if _name(p) == nm), "") or next((b.t(p.val).partition("::")[0] for p in b.puts if not p.pair and p.val is not None and p.to.strip().lstrip("$") == nm and "::" in b.t(p.val)), "")
             cls = self.k.g._class(self.fn["repo"], said.rpartition("\\")[2].strip("? ")) if said else None
@@ -1272,6 +1276,8 @@ class View:
     def _moved(self, no: int) -> str:
         """확인하기 전에 그 기록이 딸린 곳을 보낸 번호로 바꿔 넣었는가: lot.assign_attributes(lot_params); authorize lot (정책은 lot.hive 의 주인을 본다)"""
         b, g = self.body, self.k.g
+        if self.fam == "php":
+            return self._overfilled(no)
         ask = next((c for c in b.calls if c.line == no and c.nodes and c.name in ("authorize", "authorize!")), None) if self.fam == "ruby" else None
         nm = b.t(ask.nodes[-1 if ask.name == "authorize!" else 0]).strip() if ask is not None else ""
         for p in b.calls if nm else ():
@@ -1285,6 +1291,21 @@ class View:
             text = " ".join((g._file_lines(rule["repo"], rule["file"]) or [])[rule["line"] - 1:rule.get("end_line") or 0]) if rule else ""
             if key := next((k for k in keys if k.endswith("_id") and "." + k[:-3] in text), ""):
                 return f"보낸 {key} 을(를) 먼저 바꿔 넣고 나서 확인해서, 자기 것의 번호를 적어 보내면 남의 기록도 지나간다"
+        return ""
+
+    def _overfilled(self, no: int) -> str:
+        """정책에 묻기 전에 보낸 것을 통째로 채워 넣었고 정책이 보는 칸까지 바꿀 수 있는가: $recipe->fill($request->except('x')); $this->authorize('update', $recipe)"""
+        b, g = self.body, self.k.g
+        ask = next((c for c in b.calls if c.line == no and len(c.nodes) > 1 and c.name in ("authorize", "can", "cannot", "allows", "denies", "check", "inspect")), None)
+        nm = b.t(ask.nodes[1]).strip().lstrip("$") if ask is not None else ""
+        poured = [p for p in b.calls if p.name.lower() in ("fill", "forcefill") and p.nodes and p.recv.strip().lstrip("$") == nm and p.line < no and self._steady(p.node)] if nm.isidentifier() else ()
+        said = next((str(x) for p, x in (self.fn.get("param_types") or {}).items() if _name(p) == nm), "").rpartition("\\")[2].strip("? ") if poured else ""
+        rule = g._class(self.fn["repo"], said + "Policy") if said else None
+        for f in [g.funcs[m] for m in (rule or {}).get("methods") or () if m in g.funcs and g.funcs[m]["name"] == b.t(ask.nodes[0]).strip("'\"")]:
+            at = [_name(p) for p in f.get("params") or ()][1:2]
+            cols = {m[0][0] for r, m, _i in chains(g._fn_src(f) or "") if r in at and m}
+            if any(self._raw(p.nodes[0], nm, col, p.name.lower() == "forcefill") for p in poured for col in sorted(cols)):
+                return _FILLED
         return ""
 
     def _thrown(self, yes) -> set:
@@ -1343,10 +1364,37 @@ class View:
         """비동기 함수를 기다리지 않고 조건에 쓰거나 (alone) 부르기만 했는가. 돌려주거나 담거나 다른 데 넘기면 뒤에서 기다릴 수 있다"""
         if self.fam not in ("js", "python") or v.body is None or not any(x.type == "async" for x in v.body.node.children) and not v.body.t(v.body.node.child_by_field_name("return_type")).lstrip(": ").startswith("Promise<"):
             return False
+        return self._loose(n, alone)
+
+    def hasty(self, c: dict) -> str:
+        """ORM 으로 찾은 것을 기다리지 않고 있는지 없는지만 물었는가 → 까닭: const note = this.notes.findOneBy({ id, ownerId: me }); if (!note) throw …"""
+        at = self.spot(c) if self.fam == "js" and c["name"].rpartition(".")[2].lower() in _LATER and self.body is not None else ()
+        return f"비동기로 찾는 {c['name'].rpartition('.')[2]}() 를 기다리지(await) 않아서 그 결과와 상관없이 지나간다" if len(at) == 1 and self._loose(at[0], False) else ""
+
+    def _loose(self, n, alone: bool) -> bool:
+        """약속을 돌려주는 그 부르기를 기다리지 않고 조건에 쓰거나 부르기만 했는가"""
         up = n.parent
         while up is not None and (up.type == "parenthesized_expression" or up.type in _NOT or up.type in _BINARY and self.body.two(up)[1] in ("&&", "||", "and", "or")):
             n, up = up, up.parent
+        if up is not None and up.type in ("variable_declarator", "assignment") and (nm := up.child_by_field_name("name") or up.child_by_field_name("left")) is not None and nm.type == "identifier":
+            return self._never_waited(self.body.t(nm), up)
         return up is not None and (alone and up.type == "expression_statement" or up.type in _IF and (cond := self.body.split(up)[0]) is not None and cond.start_byte <= n.start_byte and n.end_byte <= cond.end_byte)
+
+    def _never_waited(self, nm: str, at) -> bool:
+        """const seat = this.seats.find(id, me); if (!seat) throw …: 담아 둔 약속을 끝까지 기다리지 않고 있는지 없는지만 물었는가. 약속은 늘 있다"""
+        b, asked, stack = self.body, False, [self.body.node]
+        while stack:
+            n = stack.pop()
+            stack += n.named_children
+            if n.type != "identifier" or n.start_byte <= at.end_byte or b.t(n) != nm:
+                continue
+            up = n.parent
+            while up is not None and (up.type == "parenthesized_expression" or up.type in _NOT):
+                n, up = up, up.parent
+            if up is None or up.type not in _IF or (cond := b.split(up)[0]) is None or not cond.start_byte <= n.start_byte < cond.end_byte:
+                return False                                 # 다른 데 쓰면 거기서 기다릴 수 있다
+            asked = True
+        return asked
 
     def _works(self, box) -> bool:
         """이 문장 아래에서 하는 일이 있는가: 답을 보내는 것과 적어 두는 것은 빼고, 값을 넣는 것은 넣는다"""

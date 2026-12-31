@@ -87,6 +87,10 @@ NODE = {
     "src/util/reply.js": "const express = require('express');\nexpress.response.sendOk = function sendOk(v) { return this.json(v); };\n",
     "src/jobs/answer.js": "function viaAnswer(req, res) { return res.status(204).finish(); }\nfunction viaInner(req, res) { load().then(function innerAnswer(v) { res.status(200).finish(); }); }\n"
                           "function viaHung(req, res) { return res.sendOk(1); }\nfunction viaOwn(job) { return job.reload(1); }\nfunction viaMock(job) { return job.settle(1); }\n",
+    "src/auth.ts": "import NextAuth from 'next-auth';\nexport const { handlers: authHandlers } = NextAuth({});\n",
+    "src/app/api/hook/route.ts": "export const POST = async (req: Request) => Response.json(await req.json());\n",
+    "src/app/api/auth/route.ts": "import { authHandlers } from '../../../auth';\nexport function viaVerb(req: Request) { return authHandlers.POST(req); }\nexport function viaClient(job) { return job.PATCH(1); }\n",
+    "src/util/client.ts": "export class Client { PATCH(u: string) { return u; } }\n",
     "test/server/settle.unit.test.ts": "const job = { };\nfunction settle(v) { return v; }\nfunction inTest(job) { return job.arrange(1); }\n", "test/server/arrange.test.ts": "export function arrange(v) { return v; }\n",
 }
 
@@ -200,6 +204,8 @@ def main() -> None:
     want("viaHung: 응답 객체에 붙여 둔 함수", links(g, "::viaHung"), ["src/util/reply.js::sendOk"])
     want("viaOwn: 모르는 객체는 이름으로", links(g, "::viaOwn"), ["src/util/state.js::reload"])
     want("viaMock: 테스트 코드의 함수로는 잇지 않는다", links(g, "::viaMock"), [])
+    want("viaVerb: 라이브러리가 준 POST 는 다른 라우트의 POST 가 아니다", links(g, "::viaVerb"), [])
+    want("viaClient: 클래스의 메서드면 이름으로", links(g, "::viaClient"), ["src/util/client.ts::Client.PATCH"])
     want("inTest: 테스트 코드끼리는 잇는다", links(g, "::inTest"), ["test/server/arrange.test.ts::arrange"])
 
     print("파이썬")

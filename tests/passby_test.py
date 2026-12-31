@@ -31,9 +31,13 @@ from analyzer.code.keys import Keys, _split_or
 from analyzer.code.reqread import chains
 from analyzer.code.samedata import thing
 from letby_samples import LOGIN, SRC as MORE, WHY as MORE_WHY
+from stash_samples import LOGIN as GO_LOGIN, SRC as GO
+from front_samples import SRC as FRONT
+from aside_samples import SRC as ASIDE
 from stamp_samples import SRC as STAMPED
+from heed_samples import SRC as HEED
 
-WHY = MORE_WHY | {"답만": "아니라고 답만 보내고", "건너뜀": "이 확인을 건너뛸 수 있다", "또는": "'또는' 으로 이어져", "늦음": "먼저 고친다", "갈래": "고치는 갈래로 간다", "다른 번호": "번호가 다르다"}
+WHY = MORE_WHY | {"로그인을 보지": "인증 미확인 상태", "형제는 확인": "같은 인자를 받는 형제 진입점(", "답을 보지": "그 답을 보지 않", "답만": "아니라고 답만 보내고", "건너뜀": "이 확인을 건너뛸 수 있다", "또는": "'또는' 으로 이어져", "늦음": "먼저 고친다", "갈래": "고치는 갈래로 간다", "다른 번호": "번호가 다르다"}
 
 SRC = {
     "spring": {
@@ -764,7 +768,7 @@ FETCHED = ["Letter::where('status', 'sent')->findOrFail($id)", "Memo::find($id)"
 def main() -> int:
     td, want, bad = tmpdir.make("ca_passby_"), {}, []
     only = sys.argv[1:]
-    for repo, files in (SRC | MORE | STAMPED).items():
+    for repo, files in (SRC | MORE | GO | FRONT | STAMPED | ASIDE | HEED).items():
         for name, text in files.items() if not only or repo in only else ():
             out = []
             for l in text.splitlines():
@@ -791,7 +795,8 @@ def main() -> int:
             bad.append(f"{at}: 진입점이 없다. 같은 저장소의 것: {[k[1] for k in got if k[0] == at[0]]}")
         elif bool(flags) != (say == "열림") or why and not any(WHY[why] in x for x in flags):
             bad.append(f"{at}: {say} {why or ''} 이어야 하는데 {flags}\n      " + "\n      ".join(f"{e['kind']} {e['detail'][:60]} {e['line']} {e['code'][:80]}" for e in c["evidence"][:8]))
-    bad += [f"{at}: 로그인이 {say} 이어야 하는데 {got[at]['entry']['auth'] if at in got else '진입점이 없다'}" for at, say in LOGIN.items() if (not only or at[0] in only) and (at not in got or got[at]["entry"]["auth"] != say)]
+    bad += [f"{at}: 분석기 안에서만 쓰는 이름이 까닭에 나온다: {x}" for at, c in got.items() for x in c["flags"] if "ctx_" in x]
+    bad += [f"{at}: 로그인이 {say} 이어야 하는데 {got[at]['entry']['auth'] if at in got else '진입점이 없다'}" for at, say in (LOGIN | GO_LOGIN).items() if (not only or at[0] in only) and (at not in got or got[at]["entry"]["auth"] != say)]
     bad += [f"{r}.{n}() 의 자료 {x!r} 가 {one!r} 이어야 한다" for r, n, one in THINGS if (x := thing(r, n, [])) != one]
     bad += [f"{t} 에서 꺼내는 이름은 {nm!r} 이어야 한다: {chains(t)}" for t, nm in HELPERS if ([m[-1][0] for r, m, _i in chains(t) if r == "request" and m] or [""])[0] != nm]
     bad += [f"보낸 번호 그 자체다: {t}" for t in PLAIN if not Keys._plain(t)] + [f"번호로 찾아 온 기록이다: {t}" for t in FETCHED if Keys._plain(t)]

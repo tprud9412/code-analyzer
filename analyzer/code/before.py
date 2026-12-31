@@ -134,6 +134,7 @@ class Before:
         self.det, self.g, self.ps, self.sv = det, det.g, det.off.passes, det.sv
         self.got, self.defd, self.deep, self.hit, self.placed = {}, {}, {}, defaultdict(set), set()
         self.each, self.wide = None, set()                   # 어느 기능 앞에서 도는지 모두 아는 함수 · 앱 전체에 건 함수
+        self.alike: list | tuple = ()                        # 지금 거는 것이 함께 걸리는 다른 주소들
         self.fore, self.hung = defaultdict(set), None        # 함수 → 반드시 그 뒤에 도는 주소들 · fastify.decorate('이름', 함수) 로 틀에 달아 둔 것
         g = self.g
         # 한 함수를 여러 주소에 등록했으면 주소마다 하나: (진입점 함수, 몇 번째 다른 주소인가 — 대표 주소면 -1)
@@ -190,7 +191,7 @@ class Before:
             k = f["id"]
             self.wide.update((k,) if self.each is not None else ())
             new = eid not in self.hit[k]
-            self.hit[k].add(eid)
+            self.hit[k].update((eid, *self.alike))
             cur = self.got.get(k)
             if cur is None or (not sure, not path, self.order[eid], at[1] != f["file"]) < (not cur["sure"], not cur["path"], self.order[(cur["eid"], cur["alt"])], cur["file"] != f["file"]):
                 own = {i for i, p in enumerate(f.get("params") or []) if f["name"] in _BORN or str(p).lstrip("$*&").split("=")[0].split(":")[0].strip().lower() in _GIVEN or i > 1 and f["name"] == "handle" and f["lang"] == "php"}          # handle($request, $next, $role): 셋째부터는 라우트에 적은 글자다
@@ -338,13 +339,16 @@ class Before:
     def _marks(self) -> None:
         """기능이나 그 클래스에 붙은 표시가 돌리는 것"""
         g = self.g
-        done = set()
+        done, all_ = set(), defaultdict(list)
+        for x in self.http:
+            all_[x[0]].append(x)
         for fid in self.http:
             fn = g.funcs[fid[0]]
             fam, chain, repo, at = FAM.get(fn["lang"]), self._chain(fn), fn["repo"], fn["file"]
             if fid[0] in done:
                 continue                                     # 표시는 함수에 붙은 것이라 주소마다 다르지 않다
             done.add(fid[0])
+            self.alike = all_[fid[0]]
             if fam in ("py", "js", "cs"):
                 for a, file in [*((a, at) for a in fn.get("annotations") or []), *((a, cc["file"]) for cc in chain for a in cc.get("annotations") or [])]:
                     n, args, place = a["name"], [str(x) for x in a.get("args") or []], (repo, file, a.get("line") or fn["line"])
@@ -369,6 +373,7 @@ class Before:
                 self.put(ms, fid, "이 기능보다 먼저 도는 함수", (cc["repo"], cc["file"], cc["line"]), f"class {cc['name']}")
             if fam == "py":
                 self.put([g.funcs[d] for d in g.entries[fid[0]].get("deps") or () if d in g.funcs], fid, "Depends 로 먼저 도는 함수", (repo, at, fn["line"]), "Depends(…)")
+        self.alike = ()
 
     def _filter_line(self, chain: list, name: str) -> tuple | None:
         """before_action :name 을 적은 줄"""
@@ -488,7 +493,7 @@ class Before:
             r = regs.setdefault((fn["id"], name), {"inc": [], "exc": [], "at": (fn["repo"], fn["file"], c["line"]), "code": c["code"], "cls": self.det._bean_kinds(fn, name)}) if name else None
             if r and n != "addInterceptor":
                 ps = self.det._pattern_args(fn, [a["text"] for a in c["args"]])
-                r["exc" if n == "excludePathPatterns" else "inc"] += [p[:-2] + "/**" if p.endswith("/*") else p for p in ps]
+                r["exc" if n == "excludePathPatterns" else "inc"] += [p[:-2] + "/**" if p.endswith("/*") and "PathPatterns" not in n else p for p in ps]          # 스프링 MVC 의 /* 는 한 칸이다
         todo = [(k, r) for r in regs.values() for x in dict.fromkeys(r["cls"]) for k in g.classes.get((r["at"][0], x.split(".")[-1].split("<")[0]), [])]
         for repo, xc in g.xconf.items():
             for f in xc.get("filters", []):
@@ -506,11 +511,12 @@ class Before:
         for k, r in todo:
             fns, inc = self._methods(k), r["inc"] or ["/**"]
             self.placed.add(id(k))
-            for fid in self.by_repo.get(k["repo"], ()) if fns else ():
-                p = self.at(fid)["path"]
-                if FAM.get(g.funcs[fid[0]]["lang"]) == "jvm" and self.sv.same(k["repo"], r["at"][1], g.funcs[fid[0]]["file"]) and any(path_match(x, p) for x in inc) and not any(path_match(x, p) for x in r["exc"]):
-                    self.put(fns, fid, next(iter(self._why(k)), "요청마다 도는 함수"), r["at"], r["code"])
-                    break
+            on = [fid for fid in self.by_repo.get(k["repo"], ()) if FAM.get(g.funcs[fid[0]]["lang"]) == "jvm" and self.sv.same(k["repo"], r["at"][1], g.funcs[fid[0]]["file"]) and any(
+                path_match(x, self.at(fid)["path"]) for x in inc) and not any(path_match(x, self.at(fid)["path"]) for x in r["exc"])] if fns else []
+            if on:
+                self.put(fns, on[0], next(iter(self._why(k)), "요청마다 도는 함수"), r["at"], r["code"])
+            for f in fns if r["inc"] else ():                # 주소를 골라 건 것은 그 주소들 앞에서 반드시 돈다
+                self.fore[f["id"]].update(on)
 
     def _py(self) -> None:
         g = self.g

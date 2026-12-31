@@ -41,6 +41,7 @@ from .livewire import live_of
 from .libs import Libs
 from .queries import direct, key_name
 from .reqread import has
+from .routers import Used, early
 from .modules import node_files, services
 from .mounts import Mounts
 from . import outputs
@@ -50,14 +51,14 @@ from . import sqlkeys
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "309"
+CACHE_VERSION = "310"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
     "then", "catch", "close", "open", "init", "run", "start", "stop", "build", "apply", "call", "bind", "test",
     "contains", "isEmpty", "keys", "values", "items", "update", "replace", "substring", "parse", "valueOf",
     "toLowerCase", "toUpperCase", "next", "hasNext", "iterator", "stream", "collect", "of", "copy", "clear",
-    "send", "emit", "on", "off", "resolve", "reject", "all", "find", "findAll", "save", "delete", "count",
+    "send", "emit", "on", "off", "resolve", "reject", "all", "find", "findAll", "save", "delete", "count", "startsWith", "endsWith", "stopPropagation", "preventDefault",
     "execute", "query", "list", "create", "handle", "process", "exec", "load", "write", "read", "render",
     "__construct", "__init__", "constructor", "<anon>", "<closure>", "<file>", "main",
 }
@@ -1331,7 +1332,9 @@ class Graph:
         one = {"fid": fid, "repo": fn["repo"], "method": method, "path": path, "framework": framework, "file": file, "line": line, "code": code,
                "confidence": confidence, "note": "미들웨어: " + ", ".join(x for x, _f in mws) if mws else note}
         if mws:
-            one["mws"] = [(x, f) for x, f in mws]
+            one["mws"] = [(str(x), f) for x, f in mws]
+            if seen := early([x for x, _f in mws]):
+                one["early"] = seen
         if any(f != file for _x, f in mws):
             one["mw_at"] = {x: f for x, f in reversed(mws) if f != file}
         if on:
@@ -1391,7 +1394,8 @@ class Graph:
         def add(ms, extra=()):
             for m in ms:
                 for p, up in self._held_ways(m.get("root") if m.get("root") != root else None, depth + 1):
-                    out.setdefault(p + m["prefix"], up + [(x, m["at"]) for x in m["middlewares"]] + list(extra))
+                    seen = m.get("early") or {}
+                    out.setdefault(p + m["prefix"], up + [(Used(x, at=p + seen[x]) if x in seen else x, m["at"]) for x in m["middlewares"]] + list(extra))
         if kind == "param":                                  # app.MapBoats().RequireAuthorization(): 받은 것을 돌려주는 함수면 돌려받은 것에 건 규칙도 걸린다
             given = any(m["own"] == root for m in mi["gives"].get(root[1], ()))
             for m in self._hands(root[1], root[2]):
@@ -1901,9 +1905,10 @@ class Graph:
                 for fid in fids[:4]:
                     if fid in self.funcs:
                         verb = self._view_verbs(self.funcs[fid]) if r["framework"] == "django" and r["method"] == "ANY" else ""
+                        seen = r.get("early") or {}
                         for p, mws, on in ways:
                             self._add_entry(fid, verb or r["method"], join_path(p, r["path"]), r["framework"], r["file"], r["line"], r["code"], conf,
-                                            mws=(r.get("mws") or [(x, r["file"]) for x in r.get("middlewares") or []]) + more + mws, on=on)
+                                            mws=(r.get("mws") or [(Used(x, at=p + seen[x]) if x in seen else x, r["file"]) for x in r.get("middlewares") or []]) + more + mws, on=on)
                         for x in (self.entries[fid], *(self.entries[fid].get("alts") or ())) if r.get("missed") else ():
                             if (x["file"], x["line"]) == (r["file"], r["line"]):
                                 x["missed"] = r["missed"]
@@ -3025,7 +3030,7 @@ class Graph:
             self._c_format_wrapper_calls()
         self._washes = {}
         self.dropped = []      # 후보에서 빠진 sink (단계·사유와 함께 dropped.jsonl 로 보관)
-        bodies, libs = Bodies(self), Libs(self.root)
+        bodies, libs = Bodies(self), self.resolver.libs
         seen_line: set = set()
         file_code: dict = {}
         # PHP define("ALGO", "aes-128-cbc") 상수 → 값 문맥에 풀어 넣기

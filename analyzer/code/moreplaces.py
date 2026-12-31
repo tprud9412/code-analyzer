@@ -817,10 +817,20 @@ class MorePlaces:
                 self.put(self.g.funcs[ids[0]], ",".join(verb), pre + _braces(path[1]), "go-zero", line, door=lock, file=T.file, note=self.F.mw([*gates, *(w[0] for w in wraps)]))
 
     def go_spec(self) -> None:
-        """oapi-codegen: openapi.yaml 의 operationId: createPay → 서버 구조체의 CreatePay"""
+        """oapi-codegen: openapi.yaml 의 operationId: createPay → 서버 구조체의 CreatePay. 이름만 같은 서비스 함수나 시험의 가짜는 주소가 아니다.
+        만들어진 코드가 등록하는 같은 주소(siw.CreatePay)는 이 함수 하나로 합치고, 거기 걸린 미들웨어를 옮겨 온다"""
         for repo, files in self.P.by_repo.items():
             if not any(f.endswith(".go") for f in files) or "oapi-codegen" not in (read_text(self.g.root / repo / "go.mod") or "") and not any("oapi-codegen" in self.F.text(repo, f)[:400] for f in files if f.endswith(".go")):
                 continue
+            made, met = {}, set()
+            for e in list(self.g.entries.values()):
+                f = self.g.funcs.get(e["fid"]) or {}
+                if e["repo"] == repo and (f.get("cls") or "").endswith("Wrapper") and "generated" in self.F.text(repo, f["file"])[:400].lower():
+                    for x in (e, *(e.get("alts") or ())):
+                        x["path"] = x["path"][10:] or "/" if x["path"].lower().startswith("/{baseurl}") else x["path"]
+                        made.setdefault((f["name"], x["path"]), x)
+                    e["alt_paths"] = [a for a in dict.fromkeys((x["method"], x["path"]) for x in e.get("alts") or ()) if a != (e["method"], e["path"])]
+                    e["alts"] = [x for x in e.get("alts") or () if (x["method"], x["path"]) in e["alt_paths"]]
             for rel, base in self.P._conf(repo):
                 if not base.endswith((".yaml", ".yml")):
                     continue
@@ -836,9 +846,16 @@ class MorePlaces:
                         name = "".join(x[:1].upper() + x[1:] for x in op.replace("-", "_").split("_"))
                         for x in self.g.by_name.get((repo, name)) or ():
                             f = self.g.funcs[x]
-                            ts = " ".join(str(y) for y in (f["param_types"] or {}).values())
-                            if f["kind"] == "method" and not f["file"].endswith((".gen.go", "_gen.go")) and any(w in ts for w in ("Context", "ResponseWriter", "Ctx", "RequestObject")) and "Client" not in (f["cls"] or ""):
+                            ts = {p: str(y) for p, y in (f["param_types"] or {}).items()}
+                            if f["kind"] == "method" and not f["file"].endswith((".gen.go", "_gen.go", "_test.go")) and "Client" not in (f["cls"] or "") and \
+                                    any("ResponseWriter" in y or "RequestObject" in y or "Ctx" in y or "Context" in y and (f.get("quals") or {}).get(p) != "context" for p, y in ts.items()):
                                 self.put(f, verb or "ANY", path, "oapi", door=None)
+                                old, new = made.get((name, _braces(path))), self.g.entries.get(x)
+                                if old is not None and new is not None:
+                                    new.update({k: old[k] for k in ("mws", "mw_at", "on", "note", "missed", "early") if old.get(k) and not new.get(k)})
+                                    met.add(old["fid"])
+            for x in met:
+                self.g.entries.pop(x, None)
 
     # ------------------------------------------------------------------ Ruby
     def ruby(self) -> None:

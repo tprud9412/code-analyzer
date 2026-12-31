@@ -152,9 +152,117 @@ def names(sql: str, start: int = 0) -> list:
     return out
 
 
+def _tables(low: str) -> dict:
+    """FROM · JOIN · UPDATE 뒤에 적은 표와 그 별명 → {부르는 이름: 표}: from studio_members s → {studio_members: studio_members, s: studio_members}"""
+    ws, out, i = low.replace(",", " , ").replace("(", " ( ").replace(")", " ) ").split(), {}, 0
+    while i < len(ws):
+        if ws[i] in ("from", "join", "update", "into", "using", ",") and i + 1 < len(ws) and ws[i + 1][:1].isalpha():
+            t = ws[i + 1].strip('"`[]').rpartition(".")[2].strip('"`[]')
+            as_ = ws[i + 3:i + 4] if ws[i + 2:i + 3] == ["as"] else ws[i + 2:i + 3]
+            out[t] = t
+            if as_ and as_[0].isidentifier() and as_[0] not in _AFTER:
+                out[as_[0]] = t
+        i += 1
+    return out
+
+
+_AFTER = frozenset(("where", "on", "join", "inner", "left", "right", "full", "cross", "natural", "using", "as", "lateral", "set", "order", "group", "limit", "union", "for", "values", "returning", "having", "fetch"))
+_WHOLE = frozenset(("role", "roles", "authority", "authorities", "permission", "permissions", "privilege", "privileges", "grant", "grants", "admin", "admins", "administrator", "administrators", "staff", "superuser", "superusers", "operator", "operators",
+                    "employee", "employees"))                # 서비스 전체에서 맡은 일을 적어 두는 표
+_PEOPLE = ("user", "account", "person", "people", "profile", "customer", "principal")
+_OPS = ("<>", "!=", "<=", ">=", "=", "<", ">", " in ", " in(", " is ", " like ")
+
+
+def _split_op(c: str) -> tuple | None:
+    """m.role = 'admin' → (m.role, =, 'admin'). 왼쪽이 열 하나가 아니면 None"""
+    at = min(((i, -len(op), op) for op in _OPS if (i := c.find(op)) > 0), default=None)
+    left = c[:at[0]].strip().replace('"', "").replace("`", "").strip("[]") if at else ""
+    return (left, at[2].strip(" ("), c[at[0] + len(at[2].rstrip("(")):].strip()) if left and left.replace(".", "").replace("_", "").isalnum() else None
+
+
+def _ands(t: str) -> list:
+    """괄호 밖의 and 에서 나눈다"""
+    out, d, last, i = [], 0, 0, 0
+    while i < len(t):
+        d += (t[i] == "(") - (t[i] == ")")
+        if not d and t.startswith(" and ", i):
+            out.append(t[last:i])
+            last = i = i + 5
+            continue
+        i += 1
+    return [x.strip() for x in (*out, t[last:])]
+
+
+def _loose(body: str, outer) -> bool:
+    """EXISTS 의 괄호 안이 바깥 줄과 이어지지 않았는가: 조건을 하나도 빠짐없이 읽었고, 번호를 견주는 것이 하나뿐이다(로그인한 사람). 모르는 조건이 있으면 이어진 것으로 본다"""
+    from .keys import keylike, _words                        # keys → sqlkeys
+    low = " ".join(_plain(body).split())
+    at = _at_word(low, "where")
+    own = _tables(low[:at]) if at > 0 else {}
+    if not own or low.count("select") != 1 or any(set(_words(t)) & _WHOLE for t in own.values()):
+        return False
+    conds, ids = _ands(low[at + 5:].rstrip(") ").strip() if low[-1:] != ")" or low[:1] != "(" else low[at + 5:-1].strip()), []
+    for on in low[:at].split(" on ")[1:]:                    # join teams t on t.id = m.team_id
+        conds += _ands(on.partition(" join ")[0].removesuffix(" inner").removesuffix(" left").strip())
+    for c in conds:
+        c = c[1:-1].strip() if c[:1] == "(" and c[-1:] == ")" and c.count("(") == 1 else c
+        bare = c.removeprefix("not ").replace(".", "_").replace('"', "").replace("`", "")
+        if bare.isidentifier() and c.split(".")[0] in own or bare.isidentifier() and "." not in c:          # m.active · active
+            continue
+        if (two := _split_op(c)) is None or not two[2]:
+            return False
+        col, op, val = two
+        root, dot, last = col.partition(".")
+        if dot and root not in own or col[0].isdigit():
+            return False
+        last = last.rpartition(".")[2] or root
+        head = val.strip("\"`[]").partition(".")
+        if op == "is" or val[:1] in "'0123456789-" or val in ("true", "false", "null") or val.startswith(("now()", "current_", "sysdate", "getdate(")) or op == "in" and val[:2] == "('":
+            continue                                         # role = 'manager' · deleted_at is null
+        if op in ("<", ">", "<=", ">=", "<>", "!=", "like"):
+            return False
+        if val[:1].isalpha() and "(" not in val:             # t.id = m.team_id: 안쪽 표끼리 잇는 것이면 괜찮다. m.team_id = f.team_id 는 바깥 줄과 잇는다
+            if head[1] and head[0] in own and dot and head[0] not in outer:
+                continue
+            return False
+        path = col.split(".")[1:] if dot else [col]          # JPQL 의 m.member.id 는 member_id 다
+        if keylike(last) or keylike("_".join(path)):
+            t = own.get(root) or next(iter(own.values()))
+            if (last in ("id", "uuid") or last.rpartition("_")[0] and t.startswith(last.rpartition("_")[0])) and len(path) == 1 and (any(w in t for w in _PEOPLE) or last in ("id", "uuid") and "member" in t):
+                return False                                 # select 1 from users where id = :me and is_admin: 그 사람 자체를 본다
+            ids.append(last)
+    return len(ids) == 1
+
+
+def strays(sql: str, at: int) -> list:
+    """WHERE 의 EXISTS 가운데 고르려는 줄과 이어지지 않은 것들의 자리 [(시작, 끝)]: delete from firings where id = $1 and exists (select 1 from studio_members where member_id = $2 and role = 'manager').
+    어느 공방에서든 관리자이면 참이라서, 이 줄이 누구의 것인지는 말해 주지 않는다"""
+    from .reqread import closing
+    low, out, i = _plain(sql), [], max(at, 0)
+    outer = _tables(low[:at]) if at > 0 and "exists" in low[at:] else {}
+    while at >= 0 and (j := _at_word(low[i:], "exists")) >= 0:
+        a = i + j + 6 + len(low[i + j + 6:]) - len(low[i + j + 6:].lstrip())
+        i += j + 6
+        if low[a:a + 1] == "(":
+            z = closing(low, a)
+            if _loose(sql[a:z + 1], outer):
+                out.append((i - 6, z + 1))
+            i = z + 1
+    return out
+
+
+def severed(sql: str, at: int | None = None) -> str:
+    """이 줄과 이어지지 않은 EXISTS 를 빈칸으로 (자리는 그대로)"""
+    low = sql.lower()
+    for a, z in strays(sql, where_at(sql) if at is None else at) if "exists" in low and "select" in low else ():
+        sql = sql[:a] + " " * (z - a) + sql[z:]
+    return sql
+
+
 def keys(sql: str) -> list:
     """줄을 고르는 데 쓰인 이름 → [(열, 이름)]. 같은지(=, IN) 보는 것만 센다 — 부등호는 페이지 넘기기, LIKE 는 검색이다"""
     at = where_at(sql)
+    sql = severed(sql, at)
     if at >= 0 and sql.lstrip()[:5].lower() == "merge":      # MERGE … ON (…) WHEN MATCHED THEN UPDATE SET …
         z = _at_word(sql.lower(), "when")
         sql = sql[:z] if z > at else sql
@@ -177,6 +285,7 @@ def joins(sql: str, at: int) -> list:
 def binds(sql: str) -> list:
     """줄을 거르는 데 쓰인 이름을 견주는 방법과 상관없이 모두 → [(열, 이름)]: :me = ANY(viewers) · can_read(#{me}, b.id) = 1 · JOIN members m ON m.user_id = :me. 다른 사람의 것을 고르는 <> 와 크기 비교는 아니다"""
     at = where_at(sql)
+    sql = severed(sql, at)
     return [(c, nm) for a, b in [*joins(sql, at), (at, len(sql))] for c, op, nm in names(sql[a:b]) if op not in _APART] if at >= 0 else []
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 
 from .extract import _t
-from .routers import Router, Routers, lit, named
+from .routers import Router, Routers, Used, lit, named
 from .unroll import each
 
 _WEB = ("gin-gonic/gin", "labstack/echo", "go-chi/chi", "gorilla/mux", "gofiber/fiber", "kataras/iris", "httprouter", "net/http", "bunrouter", "httptreemux", "go-macaron")
@@ -26,6 +26,7 @@ class GoRouters(Routers):
         super().__init__(ex)
         src, self.packages = ex.src, ex._fn_stack[0].get("imports") or {}
         self.mode = "all" if b"gorilla/mux" in src else "engine" if b"labstack/echo" in src else "live" if b"gofiber/fiber" in src else "copy"
+        self.chi = b"go-chi/chi" in src
         self.serving = any(w in imp["pkg"] for imp in self.packages.values() for w in _WEB if w != "net/http")
         self.chains: dict[tuple, list] = {}                  # alice.New(log, auth) 을 담은 변수
         self.born: dict[tuple, str] = {}                     # (함수, 변수) → 그것을 만든 호출
@@ -102,7 +103,7 @@ class GoRouters(Routers):
                 return self._group(on, name, args, first)
             if name == "Use":
                 self.use(on, args, n.start_point[0] + 1)
-            got = on if name in _SAME or name == "Use" else Router(on, "", self.names(args) if name == "With" else (), live=live)
+            got = on if name in _SAME or name == "Use" else self.marked(Router(on, "", self.names(args) if name == "With" else (), live=live), self.chi)
             if name == "Methods":
                 got.verb = self.verbs(args)
             return got
@@ -122,13 +123,23 @@ class GoRouters(Routers):
             prefix = said if isinstance(said, str) and said.startswith("/") else ""
             if prefix or name in ("Group", "Party") and len(args) > 1:
                 rest = [a for a in rest if a is not args[0]]
+        prefix = re.sub(r"/:(\w+)", r"/{\1}", prefix)          # 뒤에 이어 적는 주소와 같은 꼴로
         given = rest if name in ("Route", "PartyFunc") or name == "Group" and first is None and len(args) == 1 and inside is None else []         # r.Route("/boats", h.Routes) · r.Group(h.Routes)
-        got = Router(on, prefix, self.names([a for a in rest if a not in given]), live=self.mode == "live")
+        got = self.marked(Router(on, prefix, self.names([a for a in rest if a not in given]), live=self.mode == "live"), self.chi and name == "Group")
         if inside is not None:
             self.handed[self.ex.cid(inside)] = got
         for a in given:
             self.hand(0, got, ref=self.callee(a), line=a.start_point[0] + 1)
         return got
+
+    def marked(self, r: Router, inline: bool) -> Router:
+        """어디에 건 것인지 적어 둔다. chi 의 With · Group 에 건 것은 주소를 고른 뒤에 돈다"""
+        if self.chi or self.mode == "live":
+            r.inline, r.mws = inline, [Used(n, r) for n in r.mws]
+        return r
+
+    def outside(self, names: list, p: str) -> list:
+        return [Used(n, None, p) for n in names]
 
     def _takes_router(self, f) -> bool:
         ps = named(f.child_by_field_name("parameters"))
@@ -155,6 +166,9 @@ class GoRouters(Routers):
         if chain is not None:
             self.chains[(fid, name)] = chain
             return
+        had = self.scope[fid].get(name)
+        if had is not None and (had.root or [""])[0] in ("field", "param") and v.type == "call_expression" and self.parts(v)[0] in _NEW:
+            return                                           # r := options.BaseRouter; if r == nil { r = chi.NewRouter() }: 받은 것이 없을 때만 새로 만든다
         self.scope[fid].pop(name, None)
         self.born.pop((fid, name), None)
         if v.type == "selector_expression" or (fid, name) in self.alias:
@@ -202,7 +216,7 @@ class GoRouters(Routers):
 
     def use(self, on: Router, args: list, line: int) -> None:
         names = self.names(args)
-        on.mws += names
+        on.mws += [Used(n, on) for n in names] if self.chi or self.mode == "live" else names
         if on.over is None or self.mode == "all":            # 맨 위 라우터는 로그인 화면처럼 열어 둘 것을 먼저 적는 일이 흔하다
             return
         for rec, r, _now, _own in self.made:                 # 묶음에 먼저 등록한 라우트에는 뒤에 적은 Use 가 걸리지 않는다
@@ -240,6 +254,12 @@ class GoRouters(Routers):
                     self.hand(key.split(".")[2], r, cid=self.ex.cid(node), line=node.start_point[0] + 1)
 
     def pass_on(self, node, args: list) -> None:
+        for a in args:                                       # HandlerWithOptions(si, ChiServerOptions{BaseRouter: r}): 묶어서 넘긴다
+            a = next(iter(named(a)), a) if a.type == "unary_expression" else a
+            for kv in named(a.child_by_field_name("body")) if a.type == "composite_literal" else ():
+                two = [next(iter(named(x)), x) if x.type == "literal_element" else x for x in named(kv)] if kv.type == "keyed_element" else []
+                if len(two) == 2 and (got := self.value(two[1])) is not None:
+                    self.hand(self.text(two[0]), got, cid=self.ex.cid(node), line=node.start_point[0] + 1)
         for i, a in enumerate(args):
             if (got := self.value(a)) is not None:
                 self.hand(i, got, cid=self.ex.cid(node), line=node.start_point[0] + 1)

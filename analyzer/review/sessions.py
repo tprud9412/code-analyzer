@@ -100,6 +100,12 @@ def _line(v) -> tuple[str, int]:
     return (m[1] if m and not m[1].isdigit() else "", int(m[2])) if m else ("", 0)
 
 
+def _own_stop(a: dict, ref: dict) -> bool:
+    """멈추는 줄이 그 묶음의 처리 함수 안에 있는가 — 그러면 같은 확인 함수를 지나는 다른 주소가 막힌다는 뜻이 아니다"""
+    file, n = _line(a.get("stop"))
+    return bool(n and int(ref.get("start") or 0) <= n <= int(ref.get("end") or 0) and (not file or str(ref.get("file") or "").endswith(file.replace("\\", "/"))))
+
+
 def norm(a: dict, ref: dict) -> dict:
     """답 하나(팩 · 기능 목록 · 직접 등록 모두) → 화면에 쓰는 모양. ref = 팩 index.json 의 그 묶음"""
     f = a.get("finding") if isinstance(a.get("finding"), dict) else {}
@@ -113,6 +119,9 @@ def norm(a: dict, ref: dict) -> dict:
     mine = [k for k in keys if settle.side(each.get(k, v)) == settle.side(v)]
     others = {k: each[k] for k in keys if k not in mine} if mine else {}
     keys = mine or known
+    held = ref.get("with") if isinstance(ref.get("with"), dict) and not _own_stop(a, ref) else {}          # 같은 확인 함수를 지나서 한 번에 물은 주소들
+    others.update({w: x for k, x in list(others.items()) for w in held.get(k) or []})
+    keys = [*keys, *(w for k in keys for w in held.get(k) or [] if w not in others)]
     lf, ln = _line(f.get("line", a.get("line")))
     file = _s(f.get("file") or a.get("file") or (ref.get("file") if ref else lf), 400).replace("\\", "/")
     if ref and (ref.get("fn") or lf and not file.endswith(lf)):        # 기능 목록의 line 은 막는 줄이다 → 기능이 있는 자리를 가리킨다

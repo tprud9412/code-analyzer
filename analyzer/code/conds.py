@@ -31,7 +31,7 @@ _WHEN = frozenset(("throw_if", "abort_if", "isfalse", "assertfalse", "failif", "
 _SAY = {"===": "==", "!==": "!=", "<>": "!=", "is": "==", "is not": "!=", "eq": "==", "ne": "!=", "eql?": "=="}
 _CMP = frozenset(("==", "===", "!=", "!==", "<", ">", "<=", ">=", "<=>", "<>", "in", "not in", "is", "is not"))
 # 견주는 부르기 → 무엇으로 읽는가. "" 은 크기 비교인지 같은지 모른다
-_CMP_CALL = {**dict.fromkeys(("equals", "equalsignorecase", "isequal", "isequalto", "equal", "eql?", "hash_equals", "compare_digest", "secure_compare", "timingsafeequal", "constanttimecompare", "fixedtimeequals", "strcmp", "strcasecmp", "assertequals", "same", "eq", "issame",
+_CMP_CALL = {**dict.fromkeys(("equals", "equalsignorecase", "isequal", "isequalto", "equal", "eql?", "hash_equals", "compare_digest", "secure_compare", "timingsafeequal", "constanttimecompare", "fixedtimeequals", "strcmp", "strcasecmp", "equalfold", "assertequals", "same", "eq", "issame",
                               "isequalbycomparingto", "contentequals", "areequal"), "=="),
              **dict.fromkeys(("ne", "neq", "notequal", "notequals", "assertnotequals"), "!="), **dict.fromkeys(("compareto", "compare", "cmp", "bccomp", "comparedto", "bigcmp"), ""),          # 0 과 견주는 자리는 _binary 가 a < b 로 푼다
              **dict.fromkeys(("lt", "islessthan", "lessthan", "less", "isbefore"), "<"), **dict.fromkeys(("gt", "isgreaterthan", "greaterthan", "greater", "isafter"), ">"),
@@ -116,6 +116,25 @@ def literal(s: str) -> bool:
     s = s.strip().strip("()").strip()
     low = s.lower()
     return not s or s[0].isdigit() or s[0] == "-" and s[1:2].isdigit() or s[0] in "\"'`:" and s.count(s[0]) <= 2 or low in ("null", "none", "nil", "undefined", "true", "false", "nan", "infinity") or low.endswith((".zero", ".one", ".maxvalue", ".max_value"))
+
+
+_SAYS = frozenset(("render", "head", "redirect_to", "redirect_back", "respond_with", "send_data"))          # 레일스에서 답을 정하는 말
+
+
+def _spilled(n):
+    """b is null || b.OwnerId != me 를 파서는 b is (null || b.OwnerId != me) 로 묶는다 → 뒤의 조건까지 든 식"""
+    p = n.named_children[-1] if n.named_children else n
+    while p.type in ("negated_pattern", "constant_pattern") and p.named_child_count == 1:
+        p = p.named_children[0]
+    return p if p.type == "binary_expression" else None
+
+
+def _asked_null(n):
+    """그렇게 묶인 식의 맨 앞 null → 그것을 물은 b is null"""
+    while n.parent is not None and n.parent.type in ("binary_expression", "constant_pattern", "negated_pattern"):
+        n = n.parent
+    up = n.parent
+    return up if up is not None and up.type == "is_pattern_expression" and n.type != "null_literal" else None
 
 
 class Body:
@@ -293,6 +312,9 @@ class Body:
             return "throw" if name == "raise" and self.fam == "ruby" else "stop" if name in _STOPS else ""
         if t == "identifier" and self.fam == "ruby" and self.t(n) in ("raise", "next"):
             return "throw"
+        if t == "binary" and self.fam == "ruby":            # render(…) and return
+            a, op, z = self.two(n)
+            return self.leaves(z) if op in ("and", "&&") and a is not None and a.type in _CALL and self.run._parts(a)[0] in _SAYS else ""
         if t in _IF or t in _ELIF:
             _, yes, no = self.split(n)
             a = self.leaves(yes)
@@ -346,6 +368,10 @@ class Body:
             n = n.named_children[0]
         if n is None:
             return []
+        if n.type == "is_pattern_expression" and (x := _spilled(n)) is not None:
+            n = x
+        elif n.type == "null_literal" and (up := _asked_null(n)) is not None:
+            return [Need(f"{self.t(up.named_children[0])} is {'not ' if up.named_children[-1].type == 'negated_pattern' else ''}null", want, self.line(n), n)]
         if n.type in _NOT and (kid := n.child_by_field_name("argument") or n.child_by_field_name("operand") or (n.named_children[-1] if n.named_children else None)) is not None and self.t(n).lstrip()[:3].strip() and self.t(n).lstrip().startswith(("!", "not ")):
             return self._need(kid, not want)
         if n.type in _BINARY:

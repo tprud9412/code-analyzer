@@ -15,8 +15,9 @@
 from __future__ import annotations
 
 from .anon import _BINARY, _BLOCKS, _CALL, _CASE, _CATCH, _DEFINE, _IF, _INDEX, _LAMBDA, _LOOP, _MEMBER, _NAME, _NEW, _NIL, _NOT, _NUMBER, _QUIET, _RETURN, _STRING, _SWITCH, _THROWS, _TRY
-from .conds import _EITHER, _LIFT, _PAIR, _SAME, _STOPS, _UNLESS, _WHEN, Picks, literal, picks_of
+from .conds import _EITHER, _ELIF, _LIFT, _PAIR, _SAME, _STOPS, _UNLESS, _WHEN, Picks, literal, picks_of
 from .each import taken as cb_names
+from .instead import Instead, stands
 from .keys import _DB_DOES, _WRAP, ROLE, _name, _words, kind, near, taken
 from .passes import STOPS
 from .reqread import asked, family
@@ -76,6 +77,7 @@ _PURE = {"ruby": ("where", "joins", "merge", "rewhere", "having"), "csharp": ("W
 _EACH = frozenset(("foreach", "ifpresent", "foreachordered", "each"))          # 콜백이 돌려준 것을 버리는 것들
 _THEN = _EACH | {"ifpresentorelse", "then", "map", "flatmap", "subscribe", "peek", "tap", "catch", "finally", "orelseget", "orelsethrow", "doonnext"}
 SOME = " 으로 찾은 것 가운데 하나라도 자기 것이면 모두 지나간다"
+_AWAY = frozenset(("throw", "return", "stop"))               # 함수를 떠난다. 다음 바퀴로 넘어가는 것(skip)은 아니다
 _WOVEN = frozenset(("template_substitution", "interpolation", "encapsed_string", "interpolated_expression", "interpolated_identifier"))          # 글 속에 끼워 넣은 자리
 _MANY = frozenset(("ids", "uuids", "nos", "seqs", "idxs", "keys", "codes", "numbers", "list", "items", "selected", "ides"))
 _ALTERS = frozenset(("update", "updatequietly", "updateorfail", "save", "savequietly", "saveorfail", "delete", "deleteone", "deletequietly", "destroy", "forcedelete", "softdelete", "remove", "update_attributes", "update_columns", "update_column", "update_attribute"))
@@ -85,13 +87,34 @@ _FILLED = "보낸 값을 통째로 채워 넣은 뒤에 견주어서, 주인 칸
 _HOLDS_ONE = frozenset(("includes", "include?", "contains", "in_array", "member?"))
 _ROW_OF = frozenset(("array", "list", "tuple", "set", "array_creation_expression", "parenthesized_expression", "implicit_array_creation_expression", "collection_expression"))
 _REFUSES = ("401", "403", "404", "forbid", "unauthor", "notfound", "not_found", "not found", "denied", "location:", "redirect")
+_SAID = "아니라고 답만 보내고 멈추지 않아서 그 아래 코드가 그대로 돈다"
+_DENIES = ("401", "403", "404", "forbid", "unauthor", "notfound", "not_found", "not found", "denied", "permission")
 _DUDS = ("Exception", "Error", "Denied", "Forbidden", "Unauthorized")          # 만들기만 하고 던지지 않으면 아무 일도 없다
 _ANY_FAULT = frozenset(("exception", "baseexception", "throwable", "runtimeexception", "standarderror", "error"))          # 무엇이든 잡는 이름
 _RANKS = frozenset(("role", "roles", "owner", "admin", "administrator", "manager", "privileged"))
 _TEAMS = frozenset(("org", "orgs", "organization", "organisation", "team", "workspace", "tenant", "company"))
+_LISTS = ("get", "find", "fetch", "load", "list", "select", "query", "search", "read", "lookup", "where", "filter", "exist", "count", "first", "one", "deletemany", "updatemany", "delete", "destroy", "update", "exec", "run", "any", "tolist", "single", "maybesingle", "value", "pluck",
+          "lean", "scalar", "all", "last", "take", "limit", "is_", "ispresent", "contains", "eq", "match")          # 이어 부른 것이 이런 이름으로 끝나야 무엇을 돌려주는지 안다
+_STERN = {"python": ("get", "one", "scalar_one", "earliest", "latest"), "csharp": ("single", "singleasync", "first", "firstasync"), "java": ("getsingleresult", "queryforobject", "get", "getbyid", "getreferencebyid", "orelsethrow"), "php": ("sole",),
+          "kotlin": ("getsingleresult", "queryforobject", "get", "getbyid", "single", "first"), "ruby": ("find", "sole", "find_sole_by")}          # 없으면 던지는 이름들
+_DISPLAYS = frozenset(("json", "render", "view", "jsonify", "jsonresponse", "render_template", "templateresponse", "addattribute", "addobject", "addallattributes", "additional", "with", "ok", "response", "send", "render_to_string", "inertia", "created", "success"))
+_HALTS = frozenset(("next", "abort", "exit", "die", "panic", "halt", "fail", "abort_if", "abort_unless", "throw_if", "throw_unless", "assert", "require", "check", "error"))          # 부르면 거기서 멈추거나 다른 데로 넘긴다
+_TO_FIND = frozenset(("find", "get", "fetch", "load", "select", "exists", "exist", "count", "first", "one", "is", "has", "have", "can", "check", "lookup", "read", "search", "query", "any", "all", "list", "scalar", "scalars", "single"))
+_CHANGES = frozenset(("update", "updates", "updated", "delete", "deletes", "deleted", "remove", "destroy", "save", "insert", "upsert", "create", "make", "add", "set", "push", "pull", "put", "patch", "replace", "increment", "decrement", "store",
+                      "write", "persist", "merge", "touch", "restore", "archive", "mark", "move", "rename", "assign", "attach", "detach", "revoke", "grant", "send", "publish", "emit", "apply", "flush", "commit", "batch", "bulk", "soft", "purge",
+                      "clear", "cancel", "approve", "submit", "redeem", "refund", "charge", "pay", "transfer", "accept", "reject", "finish", "complete", "execute", "dispatch", "enqueue", "schedule"))
+_BUILDS = frozenset(("query", "statement", "parameter", "param", "criteria", "builder", "connection", "context", "int", "long", "string", "scalar", "reader"))          # createQuery · prepareStatement · setParameter · setLong · executeQuery 는 묻기만 한다
 _ANSWERED = ("performed?", "headerssent", "headers_sent", "iscommitted", "writableended", "response.committed")          # 앞에서 이미 답했는지 본다
 _WRITES = ("assign", "init", "create", "add", "insert", "save", "update", "delete", "remove", "revoke", "send", "publish", "notify", "record", "register", "push", "mark", "store")
 _ASKING = ("is", "has", "can", "check", "verify", "validate", "ensure", "assert", "require", "authorize", "guard", "equal", "match")
+
+
+def changes(name: str) -> bool:
+    """무엇을 바꾸는 이름인가: update_all · findOneAndUpdate · executeUpdate. findSetById 의 set 이나 createQuery 는 아니다"""
+    ws = _words(name)
+    if ws and ws[0] in _TO_FIND:
+        return any(a == "and" and z in _CHANGES for a, z in zip(ws, ws[1:]))
+    return bool(set(ws) & _CHANGES) and not (set(ws) & _BUILDS and not {"update", "delete", "insert"} & set(ws))
 
 
 def terms(b, n, want: bool | None = None) -> list:
@@ -134,7 +157,7 @@ class Row:
     def idle(self, no: int, more=()) -> bool:
         """누구의 것인지 견주는 것이 없는 줄인가. more: 여기까지 읽으며 알게 된, 로그인한 사람을 담은 이름들. 모르면 False"""
         b, self.mine = self.b, {*self.mine, *more}
-        if b is None or b.fam == "go":                       # Go 는 앞에 선 미들웨어가 확인하는 앱이 많은데 아직 그 안을 읽지 못한다
+        if b is None:
             return False
 
         def on(n) -> bool:
@@ -331,6 +354,7 @@ class View:
         self.k, self.fn, self.objs, self.mine, self.up, self.call = keys, fn, objs, mine, up, call
         self.fam, self.told, self.vals, self.over, self.lost = family(fn.get("lang") or ""), set(), {}, {}, NO
         self.ids, self.rec = {}, {}                          # 보낸 번호인 이름들 · 그 번호로 찾은 것을 담은 이름들
+        self.loud, self.deep, self.instead = False, 0, Instead(self)                   # loud: 헤더에 적어 보낸 이름도 요청의 값으로 센다 (instead)
         self._named = None                                   # 이 함수가 무엇이든 담는 이름들 (_local)
 
     @property
@@ -340,6 +364,79 @@ class View:
     def still(self, mine: set, no: int) -> set:
         """그 줄에서도 로그인한 사람을 담고 있는 이름들"""
         return {x for x in mine if x.partition(".")[0] not in self.over or not self.over[x.partition(".")[0]][0] < no <= self.over[x.partition(".")[0]][1]} if self.over else mine
+
+    def aside(self, c: dict) -> bool:
+        """찾은 것을 보여 줄 값으로만 쓰거나 아예 보지 않는가: const like = await likes.findFirst({ noteId: id, userId: me }); res.json({ ...note, liked: !!like }) · bookmarks.deleteMany({ noteId: id, userId: me }).
+        없으면 스스로 던지거나(findFirstOrThrow · get_object_or_404) 어디에 쓰이는지 모르면 아니다"""
+        b = self.body
+        top = self.chain(c) if b is not None else None
+        inside = [x for x in b.calls if top.start_byte <= x.node.start_byte and x.node.end_byte <= top.end_byte] if top is not None else []
+        last = next((x.name.lower() for x in inside if x.node.id == top.id), "") if inside else ""
+        if not last.startswith(_LISTS) or any(self._stern(x) for x in inside):
+            return False
+        return self._alone(top) or self._shown(top, 0)
+
+    def _stern(self, x) -> bool:
+        """찾는 것이 없으면 스스로 던져서 멈추는 부르기인가"""
+        nm = x.name.lower()
+        if any(w in nm for w in ("orthrow", "orfail", "or_404", "or404", "notfound")) or nm.endswith("!") or nm in _STERN.get(self.fam, ()):
+            return True
+        return self.fam == "js" and nm in ("update", "delete") and any("where" in str(a) for a in x.args)          # prisma.member.update({ where: … }) 는 없으면 던진다
+
+    def _shown(self, n, deep: int, wrapped: bool = False) -> bool:
+        """그 값이 보여 줄 것으로만 쓰이는가: 응답 · 화면에 넘기는 묶음에 들어간다. 조건에 쓰거나 다른 함수에 넘기면 아니다"""
+        b, slot, seed = self.body, None, n.start_byte
+        while (up := n.parent) is not None and n.id != b.node.id:
+            t = up.type
+            if t in _IF:
+                if "ternary" not in t and "conditional" not in t or (b.split(up)[0] is not None and b.split(up)[0].start_byte <= n.start_byte < b.split(up)[0].end_byte and any(up.start_byte <= x.node.start_byte and x.node.end_byte <= up.end_byte and x.name not in _WRAP and x.name.lower() not in _LOOKS_AT for x in b.calls)):
+                    return False
+            elif t in _RETURN:
+                return wrapped or self.up is None
+            elif t in _CALL or t in _NEW:
+                x = next((x for x in b.calls if x.node.id == up.id), None)
+                kid = up.named_children[0] if up.named_children else None
+                if kid is not None and kid.start_byte <= n.start_byte < kid.end_byte and t in _CALL:          # like.isPresent()
+                    if x is None or x.name.lower() not in _LOOKS_AT | {"tojson", "toobject", "exists", "count", "size"}:
+                        return False
+                elif x is not None and x.name.lower() in ("all", "allsettled", "gather"):          # const [note, like] = await Promise.all([ … ])
+                    slot = next((i for i, a in enumerate(x.nodes[0].named_children if x.nodes and x.nodes[0].type == "array" else x.nodes) if a.start_byte <= seed < a.end_byte), None)
+                elif t in _NEW or x is not None and (x.name[:1].isupper() and self.fam in ("python", "kotlin") or x.name.lower() in ("of", "from", "dict", "ok")):
+                    wrapped = True                           # new NoteView(note, liked) · NoteView.of(note, liked)
+                elif x is None or x.name not in _WRAP and x.name.lower() not in _LOOKS_AT:
+                    said = x.name.lower().removeprefix("set").removeprefix("with").removeprefix("is") if x is not None else ""
+                    return x is not None and (self._reply(x) or x.name.lower() in _DISPLAYS or len(x.nodes) == 1 and bool(said) and said == b.t(n).lstrip("$").lower().removeprefix("is"))          # .liked(liked)
+            elif put := next((p for p in b.puts if p.node.id == up.id or p.val is not None and p.val.id == n.id), None):
+                if put.pair:
+                    wrapped = True
+                else:
+                    return self._used_to_show(put.to.strip(), slot, deep)
+            elif t in _LAMBDA or t in _BLOCKS or t in _LOOP or t in _SWITCH or t in _DEFINE or t == "expression_statement":
+                return False
+            elif t in _OBJECT:
+                wrapped = True
+            n = up
+        return False
+
+    def _used_to_show(self, to: str, slot, deep: int) -> bool:
+        """담은 이름이 나오는 자리마다 보여 줄 것으로만 쓰이는가"""
+        b = self.body
+        if to[:1] in "[(" or "," in to:                      # const [note, like] = …
+            names = [x.strip() for x in to.strip("[]() ").split(",")]
+            to = names[slot] if slot is not None and slot < len(names) else ""
+        root = to.lstrip("$").partition(".")[0].partition("->")[0].partition("[")[0]
+        if to.lstrip("$") != root:                           # note.liked = !!like. req.member = … 는 뒤에서 볼 수 있다
+            return bool(root) and root.lower() not in _REQS and root not in _HERE and not to.startswith("@")
+        if not root.isidentifier() and not to.startswith("@") or deep > 3 or to.startswith("@") and self.up is not None:
+            return False
+        stack, seen = [b.node], []
+        while stack:
+            n = stack.pop()
+            if n.type in _NAME and b.t(n).lstrip("$") == root:
+                seen.append(n)
+            stack += n.named_children
+        mine = [p for p in b.puts if not p.pair and p.to.strip().lstrip("$") == root or not p.pair and root in p.to]
+        return all(any(p.node.start_byte <= n.start_byte and n.end_byte <= p.node.end_byte and not (p.val is not None and p.val.start_byte <= n.start_byte < p.val.end_byte) for p in mine) or self._shown(n, deep + 1) for n in seen)
 
     def always(self, nm: str, no: int) -> bool:
         """그 줄에서 이름에 담는 것이 언제나 도는가: 조건 · 반복 · 콜백 안이 아니다"""
@@ -362,7 +459,7 @@ class View:
     def picked_out(self) -> list:
         """묶음에서 하나를 꺼내는 자리 [(묶음의 이름, 꺼내는 값, 줄, 글)]: agenda[reminder_id]"""
         b, out = self.body, []
-        stack = [b.node] if b is not None and self.fam != "go" else []
+        stack = [b.node] if b is not None else []
         while stack:
             n = stack.pop()
             stack += n.named_children
@@ -463,7 +560,110 @@ class View:
     def unheard(self) -> str:
         """이 함수를 부른 쪽이 비동기인 것을 기다리지 않고 조건에 바로 썼는가 → 까닭: if (!this.access.isHost(id, me)) throw …"""
         got = self.up.spot(self.call) if self.up is not None and self.call is not None else []
-        return f"비동기로 확인하는 {self.call['name']}() 를 기다리지(await) 않아서 그 결과와 상관없이 지나간다" if len(got) == 1 and self.up._forgot(got[0], self, False) else ""
+        if len(got) == 1 and self.up._forgot(got[0], self, False):
+            return f"비동기로 확인하는 {self.call['name']}() 를 기다리지(await) 않아서 그 결과와 상관없이 지나간다"
+        n, b = got[0] if len(got) == 1 and self.body is not None and not self._raises() else None, self.up.body if self.up is not None else None
+        while n is not None and n.id != b.node.id and n.type not in _IF and n.type not in _LAMBDA:          # if (!reaches(tile, me)) res.status(403); 참 거짓으로 답하는 함수라 부른 쪽이 멈춰야 한다
+            n = n.parent
+        cond, yes, alts = b.split(n) if n is not None and n.type in _IF else (None, None, ())
+        if cond is None or yes is None or alts or not cond.start_byte <= got[0].start_byte < cond.end_byte:
+            return ""
+        return _SAID if not b.leaves(yes) and self.up._only_says(yes) and self.up._goes_on(n) else (self.up.ajar(n.start_point[0] + 1) or ("",))[0]
+
+    def shrugged(self, rows: list) -> str:
+        """이 함수에 물어보기만 하고 부른 쪽이 그 답을 보지 않는가 → 까닭: await holds(id, me); 지우기 · if _, err := db.HasGlaze(ctx, id, me); err != nil { … }.
+        아니면 스스로 던지거나 돌려보내는 함수, 없으면 오류로 답하는 찾기면 부르기만 해도 멈춘다"""
+        up = self.up
+        got = up.spot(self.call) if up is not None and self.call is not None and up.body is not None else []
+        if len(got) != 1 or not rows or any(s.get("op") == "write" for s in rows) or not up._unasked(got[0]) or not self._answers() or any(changes(x.name) for x in self.body.calls):
+            return ""
+        for s in rows:
+            v = self.k.eyes.get(s["fid"])
+            if v is None or v.body is None or v._halts(s.get("call")):
+                return ""
+        return f"{self.call['name'].rpartition('.')[2]}() 에 물어보기만 하고 그 답을 보지 않아서, 아니라고 해도 그대로 이어진다"
+
+    def wasted(self, c: dict) -> tuple:
+        """찾거나 물어보기만 하고 그 답을 보지 않는 줄인가 → (까닭, 끝나는 줄): plans.existsByIdAndOwnerId(id, me); plans.deleteById(id) · const mine = await Note.findOne({ _id: id, owner: me }); await Note.deleteOne({ _id: id })"""
+        b = self.body
+        top = self.chain(c) if b is not None and self.fam != "go" else None          # Go 는 넘긴 자리에 채우고 오류로 답한다
+        if top is None or self._halts(c) or not self._unasked(top):
+            return ()
+        inside = [x for x in b.calls if top.start_byte <= x.node.start_byte and x.node.end_byte <= top.end_byte]
+        if any(changes(x.name) for x in inside) or not (self.k._sql(self.fn, c) or any(_words(x.name)[:1] and _words(x.name)[0] in _TO_FIND for x in inside)):
+            return ()
+        if any(a.type in _LAMBDA for x in inside for a in x.nodes) or self.fam == "js" and top.parent.type != "await_expression" and any(a.type in _NAME for x in inside for a in x.nodes[-1:]):
+            return ()                                        # db.get(sql, [id, me], (err, row) => …) · findOne({ … }, done): 답을 콜백이 받는다
+        return "찾거나 물어보기만 하고 그 답을 보지 않아서, 없거나 아니라고 해도 그대로 이어진다", top.end_point[0] + 1
+
+    def _unasked(self, n) -> bool:
+        """부른 결과를 버렸는가: 부르기만 한 문장 · Go 의 _, err := · 담아 두고 다시 쓰지 않는 이름"""
+        b = self.body
+        if self._alone(n):
+            return True
+        while n.parent is not None and n.parent.type in _LIFT:
+            n = n.parent
+        p = next((p for p in b.puts if not p.pair and p.val is not None and p.val.start_byte == n.start_byte and p.val.end_byte == n.end_byte), None)
+        if p is None:
+            return False
+        if self.fam == "go":
+            return "," in p.to and p.to.split(",")[0].strip() == "_"
+        names = {x.rpartition(":")[2].strip().lstrip("$") for x in p.to.strip("[]{}() ").split(",")}
+        if not all(x.isidentifier() for x in names) or any(w in b.t(b.node) for w in ("compact(", "locals()", "get_defined_vars", "binding")):
+            return False
+        stack = [b.node]
+        while stack:
+            x = stack.pop()
+            stack += x.named_children
+            if x.type in _NAME and b.t(x).lstrip("$") in names and not p.node.start_byte <= x.start_byte < p.val.start_byte:
+                return False
+        return True
+
+    def _answers(self) -> bool:
+        """스스로 멈추거나 답을 보내지 않고 돌려주기만 하는 함수인가"""
+        b = self.body
+        if b is None or self._raises() or any(self._reply(c) or c.name.lower() in _HALTS for c in b.calls):
+            return False
+        box = b.node.child_by_field_name("body")
+        gives = [n for n in b.rets if n.named_children]
+        if self.fam == "go":                                 # return false, ErrNotOwner: 오류가 답이다
+            last = [Picks._bare(n.named_children[-1]) for n in gives]
+            said = [b.t((x.named_children or [x])[-1] if x is not None and x.type == "expression_list" else x).strip() for x in last]
+            return bool(gives) and all(x in ("nil", "true", "false") or x.startswith("err") or not any(w in x for w in ("Err", "errors.", "Errorf")) for x in said)
+        return bool(gives) or box is not None and box.type not in _BLOCKS or self.fam == "ruby"
+
+    def _halts(self, c: dict | None) -> bool:
+        """이 부르기나 이 함수가 아니면 스스로 멈추는가. 몇 개인지 · 있는지만 묻는 질의는 없어도 멈추지 않는다"""
+        if self._raises() and c is not None and self.call is not None:
+            return True
+        top = self.chain(c) if c is not None else None
+        if c is None:
+            return False
+        if top is None:
+            return True
+        inside = [x for x in self.body.calls if top.start_byte <= x.node.start_byte and x.node.end_byte <= top.end_byte]
+        sql = " ".join(self.k._sql(self.fn, c).lower().split()).lstrip("\"'`( ")
+        if sql.startswith(("select exists", "select count(", "select not exists")) or any(x.name.lower().startswith(("exists", "count")) for x in inside):
+            return False
+        return self.fam == "go" or any(self._stern(x) for x in inside)
+
+    def only(self, spans: list) -> bool:
+        """이 함수에서 로그인한 사람의 값을 쓰는 줄이 이 자리들뿐인가"""
+        b = self.body
+        if b is None:
+            return False
+        rows = [c.node for c in b.calls if any(self.me(a) for a in c.args)] + [c.node for c in b.cmps if self.me(b.t(c.node))]
+        return bool(rows) and all(any(a <= n.start_point[0] + 1 <= z for a, z in spans) for n in rows)
+
+    def _raises(self) -> bool:
+        """이 함수가 스스로 던지는 데가 있는가"""
+        stack = [self.body.node]
+        while stack:
+            n = stack.pop()
+            if n.type in _THROWS or n.type in _CALL and n.id in self.body.by and self.body.leaves(n) == "throw":
+                return True
+            stack += n.named_children
+        return False
 
     def me(self, text: str) -> bool:
         """keys 가 이 함수를 읽던 때의 눈으로 본 로그인한 사람의 값"""
@@ -481,10 +681,12 @@ class View:
         if n is None or deep > 40 or n.end_byte - n.start_byte > 4000:
             return None
         t = n.type
+        if (t in _BINARY or t in _IF or t in _CALL) and (got := self.instead.at(n)):          # req.query.owner || req.user.id
+            return got
         if t in _NAME:
             return self.name(b.t(n), own, deep)
         if t in _STRING:
-            return self.all([c for c in n.named_children if not c.type.startswith(("string", "escape", "heredoc", "line_str"))], own, deep)
+            return self.all([c for c in n.named_children if not c.type.startswith(("string", "escape", "heredoc", "line_str", "interpreted_string", "raw_string"))], own, deep)
         if t in _NIL or t in _NUMBER or not n.named_children and literal(b.t(n)):
             return NO
         if t in _MEMBER or t in _INDEX or t in _CALL:
@@ -524,6 +726,8 @@ class View:
             names = [m for m, via in mem if via != "()"]
             path, where = asked(root, mem, self.fam) if root not in self.objs else ([], "")
             if path or where:                                # req.query.userId · params[:id] · request.args.get("id")
+                if where in _ASIDE and self.loud and path and stands(path[-1], where):
+                    return frozenset((path[-1],))
                 return None if where in _ASIDE else self._asked(path[-1], where) if path else frozenset((root,))
             if names and self._sent_box(root, own, deep):    # dto.userId · dto.getUserId()
                 return self._field_of(root, names[-1])
@@ -626,6 +830,8 @@ class View:
             return ME
         if nm in _HERE or nm.startswith("@") and not self._local(nm):
             return None
+        if lent := self.instead.lent(nm):                    # let owner = me.id; if (req.query.owner) owner = req.query.owner
+            return lent
         got = self._holds(nm, deep)
         if isinstance(got, frozenset) and got:               # 이름이 currentUserId 여도 요청에서 온 값이다
             return got
@@ -685,6 +891,8 @@ class View:
             if k is None:
                 continue
             if self.up is None:
+                if self.loud and nm in self.k.heads:         # x_acting_for: int | None = Header(None)
+                    return frozenset((nm,))
                 return self.k.sent[nm] if nm in self.k.sent else frozenset((nm,)) if nm in self.objs else None
             return self.up._handed(self.call, j, nm, k or key) if self.call is not None else None
         return None
@@ -709,13 +917,13 @@ class View:
 
     def sees(self, names) -> tuple:
         """가를 근거가 있는 함수면 인자마다 넘어온 것. 같은 함수를 다른 값으로 다시 부른 것을 알아본다"""
-        s = self.k.la._scan_cache.get(self.fn["id"]) if self.call is not None else None
+        s = self.k.la.scanned(self.fn["id"], self.k.odd) if self.call is not None else None
         return tuple(self.param(p) for p in names) if s and any(x["detail"] in (NAMED, BESIDE) for x in s["owner_cmp"]) else ()
 
     # ------------------------------------------------------------------ 적어 둔 근거를 가른다
     def weigh(self) -> None:
         """logic.scan 이 이름만 보고 이 함수에 적은 근거를, 이번 길에서 넘어온 값으로 다시 본다"""
-        k, s = self.k, self.k.la._scan_cache.get(self.fn["id"])
+        k, s = self.k, self.k.la.scanned(self.fn["id"], self.k.odd)
         rows = [x for x in s["owner_cmp"] if x["detail"] in (NAMED, BESIDE)] if s else ()
         used = [x for x in s["principal"] if x["detail"] == USED] if s else ()
         for x in s["owner_cmp"] if s and self.body is not None else ():
@@ -803,7 +1011,7 @@ class View:
         if self._filled(cond, no):
             return _FILLED, end
         if not stop and self._only_says(yes) and self._goes_on(box):
-            return "아니라고 답만 보내고 멈추지 않아서 그 아래 코드가 그대로 돈다", end
+            return _SAID, end
         if not stop and (nm := self._dud(yes)) and self._goes_on(box):
             return f"예외({nm})를 만들기만 하고 던지지 않아서 그 아래 코드가 그대로 돈다", end
         asks = [w for w, _want in each if self._mine_in(w)]          # each: 하나만 맞아도 지나가는 것들
@@ -823,6 +1031,30 @@ class View:
             if hit and not any(self.k._me(t, left) for t in said):
                 return hit
         return ""
+
+    def adorns(self, no: int) -> bool:
+        """번호로 찾은 것에 덧붙여 보여 줄 것을 묶음에서 고르기만 하는 줄인가. 그 안에서 떠나거나 자료를 만지거나, 담은 것을 뒤에서 물어 돌려보내거나 부른 쪽에 돌려주면 확인일 수 있다"""
+        b = self.body
+        box = self.asks(no) if b is not None else None
+        _cond, yes, alts = b.split(box) if box is not None else (None, None, ())
+        up = box
+        while up is not None and up.id != b.node.id and up.type not in _LOOP:
+            up = up.parent
+        if yes is None or alts or up is None or up.id == b.node.id:
+            return False
+        inside = lambda n: yes.start_byte <= n.start_byte and n.end_byte <= yes.end_byte
+        put = {p.to.lstrip("$*&").partition("[")[0].partition(".")[0].strip() for p in b.puts if not p.pair and p.val is not None and inside(p.val)}
+        if not put or any(map(inside, b.rets)) or b.leaves(yes) in _AWAY or any(yes.start_point[0] < d["call"]["line"] <= yes.end_point[0] + 1 for d in self.k.la.data_calls(self.fn["id"])):
+            return False
+        holds = lambda n: any(b.t(x).lstrip("$@") in put for x in _leafs(n) if x.type in _NAME)
+        stack = [b.node]
+        while stack:
+            n = stack.pop()
+            stack += n.named_children
+            c, y, more = b.split(n) if n.type in _IF and n.id != box.id else (None, None, ())
+            if c is not None and holds(c) and any(b.leaves(x) in _AWAY for x in (y, *more)):
+                return False
+        return all(not holds(r) or any(r.start_byte <= c.node.start_byte < r.end_byte and self._reply(c) for c in b.calls) for r in b.rets)
 
     def label(self, no: int) -> bool:
         """견준 결과로 글 속에 적을 말만 고르는 줄인가: const name = message.authorId === me ? 'You' : message.author.name. 고른 것을 돌려주거나 뒤에서 다시 물으면 확인일 수 있다"""
@@ -1206,7 +1438,7 @@ class View:
     def among(self) -> list:
         """묶음에 들지 않으면 멈추는 자리 [(묶음, 든 것, 줄, 글)]: return head(:not_found) unless current_user.card_ids.include?(params[:id])"""
         b, out = self.body, []
-        stack = [b.node] if b is not None and self.fam != "go" else []
+        stack = [b.node] if b is not None else []
         while stack:
             n = stack.pop()
             stack += [x for x in n.named_children if x.type not in _LAMBDA and x.type not in _DEFINE]
@@ -1217,6 +1449,52 @@ class View:
                     if (got := self._held(w, want)) and got[0] is not None:
                         out.append((b.t(got[0]), b.t(got[1]), n.start_point[0] + 1, b.t(n).splitlines()[0][:200]))
         return sorted(out, key=lambda x: x[2])
+
+    def told_off(self, n) -> list:
+        """앞에 선 함수에서 답을 정하면 틀이 거기서 멈추는 조건문 → 지나가려면 맞아야 하는 조건들: head :forbidden unless @hive.mine?(me) · if (!mine) context.Result = new ForbidResult();"""
+        b = self.body
+        cond, yes, no = b.split(n) if n.type in _IF and self.fam in ("ruby", "csharp") else (None, None, ())
+        if cond is None or yes is None or no:
+            return []
+        low = b.t(yes).lower()
+        return b._need(cond, "unless" in n.type) if (self._only_says(yes) if self.fam == "ruby" else ".result =" in low and any(w in low for w in _REFUSES)) else []
+
+    def refused(self, front: bool) -> list:
+        """맞지 않으면 403 · 404 로 돌려보내는 자리에서 묻는 부르기 [(부르기, 줄, 글)]. 이미 했다(409)거나 너무 잦다(429)는 답은 주인을 보는 것이 아니다. front: 앞에 선 함수라서 거짓을 돌려줘도 멈춘다"""
+        b, out = self.body, []
+        for n in self._ifs() if b is not None else ():
+            yes = b.split(n)[1]
+            low = b.t(yes)[:400].lower() if yes is not None else ""
+            if not any(w in low for w in _DENIES) and not (front and "false" in low):
+                continue
+            for need in b.guard(n) or (self.told_off(n) if front else []):
+                for w, want in ways(b, need.node, need.want):
+                    while w.type in _LIFT and w.named_child_count == 1:
+                        w = w.named_children[0]
+                    if want and w.type in _CALL and w.id in b.by:
+                        out.append((b.by[w.id], n.start_point[0] + 1, b.t(n).splitlines()[0][:200]))
+        return sorted(out, key=lambda x: x[1])
+
+    def _ifs(self) -> list:
+        """이 함수의 조건문들. 안에 따로 적은 함수의 것은 뺀다"""
+        out, stack = [], [self.body.node]
+        while stack:
+            n = stack.pop()
+            stack += [x for x in n.named_children if x.type not in _LAMBDA and x.type not in _DEFINE]
+            if n.type in _IF and n.type not in _ELIF and self.body.split(n)[0] is not None:
+                out.append(n)
+        return out
+
+    def uses(self, c, at: list) -> bool:
+        """물어본 함수가 저장소에 있으면, 넘겨받은 로그인한 사람을 정말로 들여다보는가. 몸을 모르면 그렇다고 본다"""
+        g, fid = self.k.g, self.fn["id"]
+        for x in g._calls_by_caller.get(fid, ()):
+            if x["name"].rpartition(".")[2] == c.name and x["line"] == c.line:
+                to = [f for e in g.fwd_by_call(fid).get(self.k.la.nos.of(x), ()) if e["type"] == "call" and (f := g.funcs.get(e["dst"])) and f.get("has_body", True)]
+                if len(to) == 1 and at and to[0].get("params"):
+                    ps, src = to[0]["params"], g._fn_src(to[0])
+                    return any(i >= len(ps) or src.count(_name(ps[i])) > 1 for i in at)
+        return True
 
     def _held(self, w, want: bool) -> tuple | None:
         """들었다는 뜻의 식인가 → (묶음, 든 것)"""
@@ -1231,6 +1509,8 @@ class View:
             return None
         if c.name.lower() == "in_array":
             return (c.nodes[1], c.nodes[0]) if len(c.nodes) > 1 else None
+        if self.fam == "go" and len(c.nodes) == 2 and c.recv not in ("strings", "bytes"):          # slices.Contains(mine, id)
+            return c.nodes[0], c.nodes[1]
         return (b.run._parts(w)[1], c.nodes[0]) if len(c.nodes) == 1 else None
 
     def _sent_in(self, n) -> set:

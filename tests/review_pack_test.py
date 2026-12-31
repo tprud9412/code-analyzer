@@ -161,6 +161,39 @@ def passable() -> None:
             assert "res.sendStatus(403);" in t and "await memo.deleteOne();" in t, "근거 줄이 든 다른 파일의 코드"
 
 
+def once() -> None:
+    """확인 함수 하나에 길이 남아 여러 주소가 걸렸으면 한 번만 묻고, 그 답이 모두에게 붙는다. 까닭이 더 있거나 처리 함수 안에 적은 것은 따로 묻는다"""
+    from analyzer.review import sessions
+    with tempfile.TemporaryDirectory() as d:
+        root, an, out = Path(d) / "src", Path(d) / "an", Path(d) / "pack"
+        root.mkdir()
+        an.mkdir()
+        (root / "routes.js").write_text("const { mine } = require('./guard');\nmodule.exports = (app) => {\n" + "".join(
+            f"  app.put('/{n}/:id', async (req, res) => {{\n    await mine(req.user, req.params.id);\n    await db.{n}.update(req.params.id, req.body);\n    res.sendStatus(204);\n  }});\n" for n in ("apps", "jobs", "keys", "logs", "tags")) + "};\n", encoding="utf-8")
+        (root / "guard.js").write_text("async function mine(user, id) {\n  const seat = await seats.find(user.id, user.team);\n  if (seat.role !== 'owner') {\n    if (!seat.apps.includes(id)) throw new Error('no');\n  }\n}\nmodule.exports = { mine };\n", encoding="utf-8")
+        why = "주인인지 확인하는 줄이 있지만 그래도 지나갈 수 있다: 맡은 역할이면 번호를 보지 않는다"
+
+        def cand(k: int, n: str, flags: list, file: str = "guard.js", line: int = 4) -> dict:
+            return {"key": f"{k:012x}", "type": "AUTHZ", "cat": "AUTHZ", "priority": "P2", "score": 8, "file": "routes.js", "line": 3 + 5 * k, "title": f"PUT /{n}/:id — 인가 검토", "flags": flags,
+                    "entry": {"method": "PUT", "path": f"/{n}/:id"}, "facts": {"rule": "passable"}, "evidence": [{"kind": "ajar", "detail": why, "file": file, "line": line}]}
+        cs = [cand(0, "apps", [why, "같은 까닭으로 열린 주소가 모두 4개다"]), cand(1, "jobs", [why]), cand(2, "keys", [why]), cand(3, "logs", [why, "본문의 id 를 확인하지 않는다"]), cand(4, "tags", [why], "routes.js", 24)]
+        (an / "candidates.json").write_text(json.dumps(cs), encoding="utf-8")
+        (an / "candidates_low.json").write_text("[]", encoding="utf-8")
+        ps = RP.make(root, an, out, only="A")["packets"]
+        k = [c["key"] for c in cs]
+        assert len(ps) == 1 and sorted(ps[0]["keys"]) == [k[0], k[3], k[4]] and ps[0]["with"] == {k[0]: [k[1], k[2]]}, ps
+        t = io.open(out / "batch_01.md", encoding="utf-8").read()
+        assert t.count("이 답이 함께 적용되는 주소 2개") == 1 and "- PUT /jobs/:id · `routes.js:8`" in t and "seat.apps.includes(id)" in t, t[:3000]
+        bad, ok = "CONFIRMED", "FALSE_POSITIVE"
+        for word, said, stop, keys, others in (
+                ("TP", {k[0]: "TP", k[3]: "TP", k[4]: "TP"}, "없음", {k[0], k[1], k[2], k[3], k[4]}, {}),
+                ("TP", {k[0]: "FP", k[3]: "TP", k[4]: "TP"}, "guard.js:4", {k[3], k[4]}, {k[0]: ok, k[1]: ok, k[2]: ok}),          # 딸린 주소는 매인 후보의 결론을 따른다
+                ("TP", {k[0]: "TP", k[3]: "FP", k[4]: "TP"}, "없음", {k[0], k[1], k[2], k[4]}, {k[3]: ok}),
+                ("FP", None, "guard.js:4", set(k), {}), ("FP", None, "routes.js:4", {k[0], k[3], k[4]}, {})):                        # 처리 함수 안에서만 막히면 딸린 주소는 남는다
+            n = sessions.norm({"packet": ps[0]["id"], "verdict": word, "stop": stop, **({"keys": said} if said else {})}, ps[0])
+            assert set(n["keys"]) == keys and len(n["keys"]) == len(keys) and n["others"] == others and n["verdict"] == (bad if word == "TP" else ok), (word, said, stop, n)
+
+
 def judged() -> None:
     """검증 함수: 판정을 맡은 같은 파일의 함수가 함께 실리고, 넣어 볼 대역의 끝값은 코드가 계산해 적는다 (검토자가 저마다 고르면 답이 갈린다)"""
     e = RP.ends("fc00::/7 unique, 172.16.0.0/12. fe80::/10 0.0.0.0/8 224.0.0.0/4 | a/b 1/2 http://x/y 12/31/2026 10.0.0.1/32 0.0.0.0/0 ::/0")
@@ -238,5 +271,6 @@ def main() -> int:
 if __name__ == "__main__":
     helpers()
     passable()
+    once()
     judged()
     sys.exit(main())

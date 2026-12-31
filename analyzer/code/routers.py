@@ -15,15 +15,31 @@ _TYPES = frozenset(("Engine", "RouterGroup", "IRouter", "IRoutes", "Router", "Mu
 _NAMED = re.compile(r"(?i)^(r|e|g|app|api|v\d+|router|mux|m|srv|server|group|grp|admin|auth\w*|private|public|protected|routes?|endpoints?|engine|http|\w*(router|group|api|routes|mux|grp))$")
 
 
+class Used(str):
+    """주소를 다 고르기 전에 도는 미들웨어의 이름: chi · fiber 의 Use, auth(mux) 처럼 라우터째 감싼 것. on: 건 라우터, at: 그때까지 정해진 주소"""
+    on = at = None
+
+    def __new__(cls, name: str, on=None, at: str | None = None):
+        got = super().__new__(cls, name)
+        got.on, got.at = on, at
+        return got
+
+
+def early(names) -> dict:
+    """{미들웨어: 그것이 돌 때까지 정해진 주소}. 주소를 다 고른 뒤에 한 번 더 거는 것은 뺀다"""
+    whole = {str(n) for n in names if getattr(n, "at", None) is None}
+    return {str(n): n.at for n in names if getattr(n, "at", None) is not None and str(n) not in whole}
+
+
 class Router:
     """라우터 하나. root 는 맨 위 라우터가 온 곳이다: ["param", 함수, 몇 번째] · ["field", 함수, 클래스, 필드] · ["call", 호출] · ["own", 함수, 번호]"""
-    __slots__ = ("over", "prefix", "base", "mws", "root", "inner", "mounts", "sure", "verb")
+    __slots__ = ("over", "prefix", "base", "mws", "root", "inner", "mounts", "sure", "verb", "inline")
 
     def __init__(self, over=None, prefix="", mws=(), root=None, sure=True, inner=None, live=False):
         self.over, self.prefix, self.mws, self.sure, self.inner = over, (over.prefix if over else "") + prefix, list(mws), sure, inner
         self.base = [] if live or over is None else over.now()                 # 묶음을 만들 때까지 위에 걸려 있던 것
         self.root = root or (over.root if over else None)
-        self.mounts, self.verb = [], over.verb if over else ""
+        self.mounts, self.verb, self.inline = [], over.verb if over else "", False         # inline: 주소를 고른 뒤에 도는 묶음 (chi 의 With · Group)
 
     def now(self) -> list:
         return self.base + self.mws
@@ -36,7 +52,7 @@ class Router:
 
 
 def _once(names) -> list:
-    return list(dict.fromkeys(n for n in names if n))
+    return list(dict.fromkeys(str(n) for n in names if n))
 
 
 def named(n) -> list:
@@ -164,6 +180,20 @@ class Routers:
         r = self.bare(r)[0]
         self.hands.append(({"slot": slot, "line": to.pop("line", 0), **to}, r, self.now(r), self.fn["id"]))
 
+    def placed(self, names: list, p: str, r: Router, end: str | None = None) -> list:
+        """주소를 다 고르기 전에 도는 것에 그때까지 정해진 주소를 적는다. p: r 의 맨 위가 놓인 주소, end: r 에 다른 라우터를 달았으면 그 주소"""
+        line, out = r.chain(), []
+        for n in names:
+            if isinstance(n, Used) and n.at is None and n.on in line:
+                low = n.on if not n.on.inline else next((x for x in reversed(line[:line.index(n.on)]) if not x.inline), None)          # 이어 붙인 묶음에 건 것은 그 아래 라우터가 주소를 고르기 전에 돈다
+                n = Used(n, n.on, p + low.prefix if low is not None else end)
+            out.append(n)
+        return out
+
+    def outside(self, names: list, p: str) -> list:
+        """라우터째 감싼 것: 안쪽 라우터가 주소를 고르기 전에 돈다"""
+        return names
+
     def late(self, r: Router) -> list:
         """적은 순서와 상관없이 걸리는 것"""
         return []
@@ -179,8 +209,9 @@ class Routers:
         out: dict = {}
         for prefix, names, over, now in top.mounts if depth < 5 else ():
             for p, ms, root in self.ways(over, depth + 1) if over else [("", [], None)]:
-                got = (ms + (self.late(over) + now if over else []) + names, root if over else top.root)
-                p += (over.prefix if over else "") + prefix
+                to = p + (over.prefix if over else "") + prefix
+                got = (ms + (self.placed(self.late(over) + now, p, over, to) if over else []) + self.outside(names, to), root if over else top.root)
+                p = to
                 if p not in out or not over and len(got[0]) < len(out[p][0]):          # 같은 서버를 두 곳에 열었으면 덜 막힌 쪽을 본다
                     out[p] = got
         return [(p, ms, root) for p, (ms, root) in out.items()] or [("", [], top.root)]
@@ -190,13 +221,16 @@ class Routers:
         for rec, r, now, own in self.made:
             path = rec["path"]
             for n, (p, ms, root) in enumerate(self.ways(r)):
-                one = rec if n == 0 else dict(rec)
-                one.update(path=(p + r.prefix + path) or "/", middlewares=_once(ms + self.late(r) + now + own), root=root)          # 로그인 확인은 맨 안쪽, 곧 맨 뒤에 걸린다: 잘라 내지 않는다
+                one, names = rec if n == 0 else {k: x for k, x in rec.items() if k != "early"}, ms + self.placed(self.late(r) + now, p, r) + own
+                if seen := early(names):
+                    one["early"] = seen
+                one.update(path=(p + r.prefix + path) or "/", middlewares=_once(names), root=root)          # 로그인 확인은 맨 안쪽, 곧 맨 뒤에 걸린다: 잘라 내지 않는다
                 if n:
                     ex.routes.append(one)
         for to, r, now, at in self.hands:
             for p, ms, root in self.ways(r):
-                ex._mount(kind="hand", **to, prefix=p + r.prefix, middlewares=_once(ms + self.late(r) + now), root=root, at=at)
+                names = ms + self.placed(self.late(r) + now, p, r)
+                ex._mount(kind="hand", **to, prefix=p + r.prefix, middlewares=_once(names), root=root, at=at, **({"early": seen} if (seen := early(names)) else {}))
         for at, r, wraps in self.gives:
             for p, ms, root in self.ways(r):
                 ex._mount(kind="gives", at=at, own=r.root, prefix=p + r.prefix, middlewares=_once(ms + self.late(r) + self.now(r)), outer=wraps, root=root)

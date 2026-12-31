@@ -89,15 +89,15 @@ def _ev(kind, detail, file="", line=0, repo="", code=""):
 
 
 # 등록마다 다른 것 · 한 번의 판정에만 속하는 것
-_OF_ADDRESS = ("method", "path", "framework", "file", "line", "code", "confidence", "note", "missed", "mw_at", "mws", "on")
-_OF_ONE = ("alts", "alt_paths", "missed", "mw_at", "mws", "on", "gate_off", "auth_order_issue", "judged")
+_OF_ADDRESS = ("method", "path", "framework", "file", "line", "code", "confidence", "note", "missed", "mw_at", "mws", "on", "early")
+_OF_ONE = ("alts", "alt_paths", "missed", "mw_at", "mws", "on", "early", "gate_off", "auth_order_issue", "judged")
 
 
 def to_front(g, e: dict, x: dict, r: dict) -> None:
     """진입점 e 의 다른 주소 x 를 대표로 올리고, 여태의 대표는 r 로 판정된 다른 주소로 내린다"""
     old = {k: e[k] for k in ("fid", "repo", *_OF_ADDRESS) if k in e} | {"judged": r}
     e["alts"] = [old if y is x else y for y in e["alts"]]
-    for k in ("missed", "mw_at", "mws", "on"):
+    for k in ("missed", "mw_at", "mws", "on", "early"):
         e.pop(k, None)
     e.update({k: x[k] for k in _OF_ADDRESS if k in x})
     e["alt_paths"] = [(y["method"], y["path"]) for y in e["alts"]]

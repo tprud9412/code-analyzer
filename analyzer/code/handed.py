@@ -12,6 +12,7 @@ from __future__ import annotations
 from .keys import WHO, Keys, _depends, _name, _pairs, _split, _words, kind, near, slot, taken
 from .passes import STOPS
 from .reqread import _word, chains, closing, family
+from .samedata import _one
 
 DEEP = 4
 _JS = ("typescript", "tsx", "javascript")
@@ -28,6 +29,8 @@ _SENT = frozenset(("headers", "header", "cookies", "signedCookies", "query", "pa
                    "app", "route", "secure", "subdomains", "xhr", "get", "accepts", "is", "socket", "connection", "id", "log", "logger", "nextUrl", "geo", "json", "text", "formData", "locale", "lang", "t", "i18n", "signal", "server", "routeOptions"))
 _SIDE = frozenset(("org", "organization", "organisation", "workspace", "team", "tenant", "company", "project", "shop", "store", "account", "user", "member", "auth", "session", "apikey", "key", "membership", "customer", "principal", "admin"))
 _PROVES = ("verif", "decode", "authenticat", "introspect", "getuser", "finduser", "getsession", "currentuser")          # 이 말이 든 부르기가 돌려준 것을 요청에 채우면 로그인한 사람의 것이다
+_TURNS = (":unauthorized", "401", "login_path", "login_url", "new_session", "sign_in", "authenticate")          # 로그인하지 않았다고 돌려보내는 말
+_TOKENS = ("session[", "session.", "cookies", "token", "warden", "authorization", "jwt", "authenticate")
 _NOISE = ("log", "debug", "info", "warn", "error", "trace", "emit", "push", "set", "add", "track", "capture", "publish", "send", "print")
 
 
@@ -39,7 +42,7 @@ class Handed:
     def __init__(self, la):
         self.la, self.g = la, la.g
         self._mine, self._gives, self._marks, self._gate, self._called, self._fills, self._cmps, self._wide, self._said, self._front = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
-        self.deep, self._owners = 0, None
+        self.deep, self._owners, self._lends, self._signed = 0, None, {}, {}
 
     @property
     def defs(self):
@@ -58,6 +61,27 @@ class Handed:
         k = Keys(self.la, self.la.keys.principal)
         k.fam, k.at, k.sock = family(fn.get("lang") or ""), fn, k.socket_of(fn)
         return k
+
+    def signed(self, repo: str) -> frozenset:
+        """레일스에서 로그인한 사람을 담는 이름들: @current_patron = SessionLookup.patron_for(request); render(…, status: :unauthorized) if @current_patron.nil? · def current_driver = Driver.find_by(id: session[:driver_id]) · devise_for :patrons"""
+        if repo not in self._signed:
+            out = set()
+            for f in self.g.funcs.values():
+                if f["repo"] != repo or f["lang"] != "ruby":
+                    continue
+                own = [k[5:] for k in f.get("assigns") or {} if k.startswith("this.") and k[5:].isidentifier()]
+                if not own and not f["name"].startswith("current_") or (f.get("end_line") or 0) - f["line"] > 40 or f["kind"] == "file":
+                    continue
+                low = (self.g._fn_src(f) or "").lower()
+                if f["name"].startswith("current_") and f["name"][8:].isidentifier() and any(w in low for w in _TOKENS):
+                    out.add(f["name"])
+                elif any(w in low for w in _TURNS):
+                    out.update(x for x in own if any(("@" + x).lower() in l and any(w in l for w in ("nil?", "blank?", "present?", "unless ", "!@", " or ", "||")) for l in low.splitlines()))
+            for c in self.g.calls:
+                if c["name"] == "devise_for" and c["args"] and (f := self.g.funcs.get(c["caller"])) and f["repo"] == repo and (one := _one(str(c["args"][0].get("text") or "").strip(" :'\""))):
+                    out.add("current_" + one)
+            self._signed[repo] = frozenset(out)
+        return self._signed[repo]
 
     def mine(self, fn: dict) -> frozenset:
         """이 함수에서 로그인한 사람의 값이 든 이름 (user · ctx.team)"""
@@ -82,6 +106,9 @@ class Handed:
         outs = [t for a in (fn.get("assigns") or {}).get("<return>") or [] if (t := (a.get("text") or "").strip().rstrip(";")) not in _EMPTY]
         if not outs or len(outs) > 12 or self.deep > DEEP:
             return False
+        if says := self.lends(fn):                           # const actingFor = (req) => req.get("x-acting-for") || req.user.id
+            self._gives[fid] = says == "me"
+            return self._gives[fid]
         self.deep += 1
         try:
             got = [self._gave(fn, t) for t in outs]
@@ -92,6 +119,16 @@ class Handed:
         elif all(got):                                       # 어떤 때는 통째로, 어떤 때는 일부만: 언제나 그 사람의 것인 칸
             self._gives[fid] = frozenset.intersection(*[x for x in got if x is not True])
         return self._gives[fid]
+
+    def lends(self, fn: dict) -> str:
+        """요청에서 사람을 꺼내 줄 수도 있는 도우미가 돌려주는 것 → "sent" 요청이 적어 보낸 사람일 수 있다 · "me" 언제나 로그인한 사람이다 · "" 모른다 (instead)"""
+        from .instead import _worth, helper                  # instead → conds → abuse → keys
+        fid = fn["id"]
+        if fid not in self._lends:
+            self._lends[fid] = ""
+            if _worth(self.g, fn):
+                self._lends[fid] = helper(self._eye(fn), fn, set())[0]
+        return self._lends[fid]
 
     def _gave(self, fn: dict, text: str) -> bool | frozenset:
         """돌려주거나 넘기는 식 하나. { user, params } 이면 [user]"""
@@ -129,7 +166,7 @@ class Handed:
         """이 함수가 두 값을 견주는 자리들. 응답에 담으려고 견준 것(isMine: post.userId === user.id)은 막는 일이 아니다"""
         fid = fn["id"]
         if fid not in self._cmps:
-            self._cmps[fid] = [x for x in compares(self.la.src.inside(fn), fn.get("lang") == "php") if ":" not in _outside(x[0]).replace("::", "") or "?" in x[3]]
+            self._cmps[fid] = [x for x in compares(self.la.src.inside(fn), fn.get("lang") == "php", fn.get("lang") == "go") if ":" not in _outside(x[0]).replace("::", "") or "?" in x[3]]
         return self._cmps[fid]
 
     # ------------------------------------------------------------------ 파라미터 표시
@@ -255,11 +292,23 @@ class Handed:
         for t, file in [(str((a.get("kv") or {}).get("dependencies") or ""), fn["file"]) for a in fn.get("annotations") or ()] + list(e.get("mws") or ()) if fn["lang"] == "python" else ():          # dependencies=[Depends(same_user)]
             for f in (f for n in _depends(t) for f in self.defs(repo, file, n)[:1] if f.get("kind") != "born"):
                 out.update({k: x for k, x in self._touches(f).items() if k not in out or x[0]})
-        for a in fn.get("annotations") or ():                # @PreAuthorize("#memberId == principal.id") · @PreAuthorize(value = "@guard.canModify(#appId)") · @CheckOwner(id = "#orderNo")
+        if fn["lang"] == "go":
+            out.update(self.la.stash.front(fn))
+            return out
+        out.update({k: x for k, x in self.la.fronts.of(fn).items() if k not in out or not out[k][0]})
+        for name, (me, no, said) in self.spoken(fn).items():
+            out[name] = (me, "", f"{said.partition('(')[0]} 가 요청의 {name} 이(가) 로그인한 사람의 것인지 확인한다", (repo, fn["file"], no, said))
+        return out
+
+    @staticmethod
+    def spoken(fn: dict) -> dict:
+        """표시에 적은 말로 확인하는 인자 → {이름: (로그인한 사람의 것인지 보는가, 줄, 글)}: @PreAuthorize("#memberId == principal.id") · @PreAuthorize(value = "@guard.canModify(#appId)") · @CheckOwner(id = "#orderNo")"""
+        out = {}
+        for a in fn.get("annotations") or ():
             said, called = " ".join(map(str, (*(a.get("args") or ()), *(a.get("kv") or {}).values()))), set(words(a["name"]))
             for name, at in _spel(said).items() if called & _ALLOWS else ():
                 me = ("==" in said or ".equals(" in said) and any(w in said for w in ("principal", "authentication")) or not called & {"pre", "post"} or _asked_of(said, at)
-                out[name] = (me, "", f"@{a['name']} 가 요청의 {name} 이(가) 로그인한 사람의 것인지 확인한다", (repo, fn["file"], a.get("line") or fn["line"], f"@{a['name']}({said})"[:200]))
+                out[name] = (me, a.get("line") or fn["line"], f"@{a['name']}({said})"[:200])
         return out
 
     def _boxed(self, f: dict) -> dict:
@@ -473,12 +522,12 @@ _EDGE = frozenset(",;{}?&|=<>!\n")                          # 괄호는 짝이 �
 _JOINS = (" and ", " or ")                                   # 파이썬 · 루비 · PHP 의 && 와 ||
 
 
-def compares(rows, php: bool = False) -> list:
+def compares(rows, php: bool = False, go: bool = False) -> list:
     """견주는 자리마다 (왼쪽, 오른쪽, 줄, 글). 오른쪽을 다음 줄에 적은 것까지 본다. php: -> 가 칸을 가리키는가. 자바에서는 x -> x.id 의 화살표다"""
     rows, out = list(rows), []
     for i, (no, l) in enumerate(rows):
-        if "quals(" in l and not l.lstrip().startswith(("//", "*")):
-            out += [(a, b, no, l.strip()) for a, op, b in _equals(l) if _guards(l, op, [x for _n, x in rows[i + 1:i + 6]])]
+        if ("quals(" in l or "EqualFold(" in l) and not l.lstrip().startswith(("//", "*")):
+            out += [(a, b, no, l.strip()) for a, op, b in _equals(l) if go and op == "!=" and _leaves(l, rows[i + 1:i + 16]) or _guards(l, op, [x for _n, x in rows[i + 1:i + 6]])]
         if "==" not in l and "!=" not in l or l.lstrip().startswith(("//", "*", "#")):
             continue
         at = 0
@@ -489,7 +538,7 @@ def compares(rows, php: bool = False) -> list:
                 right = rows[i + 1][1].strip()
             if not left and i:                               # 연산자가 줄 앞에 온 것
                 left = _tail(rows[i - 1][1], php)
-            if _guards(l, o, [x for _n, x in rows[i + 1:i + 6]]):
+            if go and o == "!=" and _leaves(l, rows[i + 1:i + 16]) or _guards(l, o, [x for _n, x in rows[i + 1:i + 6]]):
                 out.append((left, _head(right, php), no, l.strip()))
             at = j + len(o)
     return out
@@ -498,6 +547,12 @@ def compares(rows, php: bool = False) -> list:
 def _equals(l: str) -> list:
     """!memo.getOwnerId().equals(me) · Objects.equals(memo.getOwnerId(), me) → [(왼쪽, 연산자, 오른쪽)]"""
     out, i = [], 0
+    while (i := l.find("EqualFold(", i)) >= 0:               # Go: strings.EqualFold(a, b)
+        i += 10
+        said = _split(l[i - 1:closing(l, i - 1) + 1])
+        if len(said) == 2:
+            out.append((said[0], "!=" if l[:i].replace("strings.", "").rstrip().endswith("!EqualFold(") else "==", said[1]))
+    i = 0
     while (i := l.find("quals(", i)) >= 0:
         j, i = l.rfind(".", 0, i), i + 6
         if l[j + 1:i] not in ("equals(", "Equals("):
@@ -529,6 +584,19 @@ def _guards(line: str, op: str, after: list) -> bool:
     first = first.strip().lstrip("{ ").split(";")[0][:240]
     stops = bool(STOPS.search(first)) and not first.startswith("return true") or first.startswith("return") and bool(_BAD.intersection(_words(first[:80])))
     return stops or first.startswith("return") if op[0] == "!" else not stops
+
+
+def _leaves(line: str, after: list) -> bool:
+    """Go: 이 if 의 블록이 돌아가는가. 답을 먼저 적고 몇 줄 뒤에 return 을 적는다. gofmt 가 맞춰 둔 들여쓰기로 블록의 끝을 안다"""
+    tab = line[:len(line) - len(line.lstrip())]
+    if not line.lstrip().startswith("if ") or not line.rstrip().endswith("{"):
+        return False
+    for _no, x in after:
+        if x.startswith(tab + "}"):
+            return False
+        if x.startswith((tab + "\treturn", tab + "\tpanic(")):
+            return True
+    return False
 
 
 def _outside(t: str) -> str:

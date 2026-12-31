@@ -116,6 +116,12 @@ def _cut(name: str) -> list:
 def _helper(name: str, text: str, j: int) -> tuple | None:
     """→ _spoken 과 같다"""
     k, n = j + 1, len(text)
+    if text[k:k + 1] == '"':                                 # helpers.GetIntParam("project_id", w, r): 이름을 먼저 적는 것 (Go)
+        lit, e = _literal(text, k)
+        ws, more = _cut(name), text[e:closing(text, j)].split(",")[1:]
+        where = next((_READS[w] for w in ws if w in _READS), "")
+        ok = where and lit.replace("_", "a").replace("-", "a").isalnum() and all(w in _READ_WORDS for w in ws) and any(x.strip() in ("r", "c", "ctx", "req", "request") for x in more)
+        return ("request", [(lit, where)], closing(text, j) + 1) if ok else None
     while k < n and (text[k].isalnum() or text[k] in "_.?$->"):
         k += 1
     if text[k:k + 1] != ",":
@@ -294,7 +300,7 @@ def chains(text: str, deep: int = 0) -> list:
             elif not text[e + 1:end].strip():
                 if m not in _SAME:
                     mem.append((m, "()"))                    # 레코드의 docId() 이거나 값이 달라지는 부르기
-            elif not lit and (got := _helper(m, text, e)):   # ServletRequestUtils.getLongParameter(request, "id")
+            elif (not lit or text[e + 1:e + 2] == '"' and not mem) and (got := _helper(m, text, e)):          # ServletRequestUtils.getLongParameter(request, "id") · helpers.GetIntParam("id", w, r)
                 name, mem, k = got[0], list(got[1]), got[2]
                 continue
             elif m in _SAME and deep < 3:                    # x.orElse(y), Long.valueOf(y): 인자도 읽는다
@@ -579,3 +585,33 @@ def named(line: str, lang: str, header_get: bool = False) -> list:
         if path and where:
             out.append((path[-1] if lang == "ruby" else path[0], where))
     return out
+
+
+def asked_by_name(text: str, names) -> set:
+    """주소의 이름을 글자로 대고 꺼낸 값이 들었는가 → 그 이름들: variables.get("policyId") · $request->route('form') · http.GetRouteValue("id")"""
+    out = set()
+    for n in names:
+        for q in "'\"":
+            i = text.find(q + n + q)
+            while i > 0:
+                if text[i - 1] in "([" and text[i + len(n) + 2:i + len(n) + 3] in (")", "]") and (text[i - 2].isalnum() or text[i - 2] in "_>)"):
+                    out.add(n)
+                i = text.find(q + n + q, i + 1)
+    return out
+
+
+def as_names(text: str, names) -> str:
+    """이름을 대고 꺼낸 자리를 그 이름으로 바꾼 글: Form::findOrFail($request->route('form')) → Form::findOrFail(form)"""
+    for n in sorted(asked_by_name(text, names)):
+        for q in "'\"":
+            i = text.find(q + n + q)
+            while i > 0:
+                a, z = i - 1, i + len(n) + 3
+                if text[a] in "([" and text[z - 1:z] in (")", "]"):
+                    while a and (text[a - 1].isalnum() or text[a - 1] in "_.$?!" or text[a - 1] == ">" and text[a - 2:a - 1] == "-" or text[a - 1] == "-" and text[a:a + 1] == ">"):
+                        a -= 1
+                    text = text[:a] + n + text[z:]
+                    i = text.find(q + n + q, a)
+                else:
+                    i = text.find(q + n + q, i + 1)
+    return text

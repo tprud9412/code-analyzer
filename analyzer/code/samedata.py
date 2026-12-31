@@ -21,7 +21,7 @@ _STEPS = frozenset(("select", "selectrelated", "prefetchrelated", "addselect", "
                     "withtrashed", "onlytrashed", "withoutglobalscopes", "withdeleted", "without", "load", "include", "includes", "theninclude", "preload", "eagerload", "populate", "orderby", "orderbydesc", "orderbydescending", "thenby", "reorder", "groupby", "having",
                     "distinct", "limit", "offset", "skip", "take", "paginate", "page", "latest", "oldest", "newquery", "asnotracking", "astracking", "asqueryable", "ignorequeryfilters", "tagwith", "assplitquery", "filter", "filterby", "wherein", "andwhere", "orwhere",
                     "wherehas", "wherekey", "whereraw", "all", "scalars", "scalar", "unique", "executionoptions", "withforupdate", "lockforupdate", "sharedlock", "lock", "lean", "only", "defer", "annotate", "alias", "values", "valueslist", "using", "createquerybuilder",
-                    "querybuilder", "getqueryset", "unscoped", "unscope", "scoped", "clauses", "omit", "tolist", "toarray", "eq", "neq", "match", "single", "maybesingle", "returning", "exec", "execute", "set"))
+                    "querybuilder", "getqueryset", "unscoped", "unscope", "scoped", "clauses", "omit", "tolist", "toarray", "eq", "neq", "match", "single", "maybesingle", "returning", "exec", "execute", "set", "withcontext", "debug", "begin"))
 _WRITES = ("delete", "remove", "destroy", "update", "modify", "patch", "cancel", "approve", "replace", "save", "upsert", "set", "exec", "execute")
 
 
@@ -43,9 +43,14 @@ def thing(recv: str, name: str, args: list) -> str:
         i = recv.rfind(w + "(")
         if i >= 0 and (not i or not (recv[i - 1].isalnum() or recv[i - 1] == "_")):
             t = recv[i + len(w) + 1:closing(recv, i + len(w))].split(",")[0].strip().strip("'\"`&*:")
-            t = t.removeprefix("schema.").removesuffix(".class").removesuffix("{}")
+            t = t.removeprefix("schema.").removesuffix(".class").partition("{")[0]
             if t.replace("_", "").replace(".", "").isalnum() and (got := _one(t.rsplit(".", 1)[-1])):
                 return got
+    for a in args if name[:1].isupper() else ():             # gorm: Find(&rs, &model.Session{UserID: id}) · Delete(&model.Star{}, …)
+        t, brace, _rest = (a.get("text") or "").strip().lstrip("&").partition("{")
+        t = t.rpartition(".")[2] if t.replace(".", "").replace("_", "").isalnum() else ""
+        if brace and t[:1].isupper() and (got := _one(t)):
+            return got
     left = 3
     for s in reversed(_links(recv)):
         nm, _p, given = s.partition("(")

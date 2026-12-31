@@ -473,7 +473,9 @@ def units() -> list:
         got = [x[:2] for x in compares(rows(text + "\n  throw new Error()"), "$" in text)]
         if got != [(left, right)]:
             bad.append(f"견주기의 양쪽 {text!r}: {got}")
-    for recv, name, args, want in (("prisma.post", "findFirst", [], "post"), ("this.orderRepository", "findOne", [], "order"), ("db.query.mariadb", "findFirst", [], "mariadb"), ("db.update(orders).set({ a })", "where", [], "order"), ("db.select().from(schema.orderItems)", "where", [], "orderitem"),
+    for recv, name, args, want in (("repo.db.WithContext(ctx)", "Find", [{"text": "&rs"}, {"text": "&model.UserTag{UserID: userID}"}], "usertag"), ("repo.db.WithContext(ctx)", "First", [{"text": "&ch"}, {"text": '"id = ?"'}, {"text": "id"}], ""),
+                                   ("repo.db.WithContext(ctx).Model(&model.UserTag{UserID: userID})", "Update", [{"text": '"locked"'}, {"text": "true"}], "usertag"), ("db", "Delete", [{"text": "&model.Star{}"}, {"text": "&model.Star{UserID: u}"}], "star"),
+                                   ("prisma.post", "findFirst", [], "post"), ("this.orderRepository", "findOne", [], "order"), ("db.query.mariadb", "findFirst", [], "mariadb"), ("db.update(orders).set({ a })", "where", [], "order"), ("db.select().from(schema.orderItems)", "where", [], "orderitem"),
                                    ("session", "get", [{"text": "Order"}], "order"), ("this.prisma", "get", [], ""), ("Order.objects", "get", [], "order"), ("supabase.from('team_members').select('*')", "eq", [], "teammember")):
         if thing(recv, name, args) != want:
             bad.append(f"자료 이름 {recv}.{name}: {thing(recv, name, args)!r} ≠ {want!r}")

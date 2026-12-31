@@ -55,7 +55,12 @@ def want(title: str, got: set[str], ends: list[str]) -> None:
 # ------------------------------------------------------------ 자바스크립트
 SVC = "const db = require('../util/db');\nasync function findAll(q) { return db.query(q); }\nmodule.exports = { findAll };\n"
 NODE = {
-    "package.json": '{"name":"shop","dependencies":{"express":"4","axios":"1"}}',
+    "package.json": '{"name":"shop","dependencies":{"express":"4","axios":"1","zod":"^3.23.8"}}',
+    "packages/zod/index.js": "module.exports = { version: 1 };\n",
+    "src/util/plain.js": "function entries(v) { return v; }\nfunction object(v) { return v; }\nmodule.exports = { entries, object };\n",
+    "src/util/alone.js": "function tidy(v) { return v; }\nfunction handy(v) { return v; }\nconst api = { handy };\nexport const go = (x) => tidy(x);\nexport default api;\n",
+    "src/jobs/names.ts": "import { z } from 'zod';\nfunction viaZod(v) { return z.object(v); }\nfunction viaBuiltin(v) { return Object.entries(v); }\n"
+                         "function viaAlone(job) { return job.tidy(1); }\nfunction viaHandy(job) { return job.handy(1); }\n",
     "src/util/db.js": "module.exports = { query: (s) => pool.query(s) };\n",
     **{f"src/services/{n}.service.js": SVC for n in ("user", "order", "coupon", "review", "event")},
     "src/services/point.service.js": "class PointService { async findAll(q) { return q; } }\nmodule.exports = new PointService();\n",
@@ -82,7 +87,7 @@ NODE = {
     "src/util/reply.js": "const express = require('express');\nexpress.response.sendOk = function sendOk(v) { return this.json(v); };\n",
     "src/jobs/answer.js": "function viaAnswer(req, res) { return res.status(204).finish(); }\nfunction viaInner(req, res) { load().then(function innerAnswer(v) { res.status(200).finish(); }); }\n"
                           "function viaHung(req, res) { return res.sendOk(1); }\nfunction viaOwn(job) { return job.reload(1); }\nfunction viaMock(job) { return job.settle(1); }\n",
-    "test/server/settle.unit.test.ts": "const job = { };\nfunction settle(v) { return v; }\nfunction inTest(job) { return job.arrange(1); }\n", "test/server/arrange.test.ts": "function arrange(v) { return v; }\n",
+    "test/server/settle.unit.test.ts": "const job = { };\nfunction settle(v) { return v; }\nfunction inTest(job) { return job.arrange(1); }\n", "test/server/arrange.test.ts": "export function arrange(v) { return v; }\n",
 }
 
 # ------------------------------------------------------------ 파이썬
@@ -186,6 +191,10 @@ def main() -> None:
     want("한 파일에 객체가 둘이면 그 객체의 것", {str(g.funcs[memo]["line"])}, ["3"])
     want("viaParam: 인자로 받은 것은 모른다", links(g, "::viaParam"), [])
     want("viaLibrary: axios.request 는 우리 request 가 아니다", links(g, "::viaLibrary"), [])
+    want("viaZod: 받아 온 꾸러미의 것은 같은 이름의 폴더가 있어도 우리 함수가 아니다", links(g, "::viaZod"), [])
+    want("viaBuiltin: Object.entries 는 우리 entries 가 아니다", links(g, "::viaBuiltin"), [])
+    want("viaAlone: 이름으로만 부르는 함수는 x.f() 로 부를 수 없다", links(g, "::viaAlone"), [])
+    want("viaHandy: 객체에 담아 둔 함수는 이름으로", links(g, "::viaHandy"), ["src/util/alone.js::handy"])
     want("viaAnswer: res.status().finish() 는 우리 함수가 아니다", links(g, "::viaAnswer"), [])
     want("innerAnswer: 바깥 함수가 받은 res", links(g, "::innerAnswer"), [])
     want("viaHung: 응답 객체에 붙여 둔 함수", links(g, "::viaHung"), ["src/util/reply.js::sendOk"])

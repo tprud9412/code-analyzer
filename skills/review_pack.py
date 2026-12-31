@@ -651,6 +651,36 @@ def gate_packs(src: Src, entries: list, gm, lines: int) -> tuple:
             for n, g in enumerate(gs)], left, quiet
 
 
+SAME_MIN = 3                                            # 확인 함수 하나를 이만큼 넘게 함께 쓰면 한 번만 묻는다
+
+
+def shared(src: Src, c: dict, rel: str) -> str:
+    """주소들이 함께 쓰는 확인 함수에 지나갈 길이 남은 후보 → 그 자리와 까닭. 처리 함수 안에 적은 것이거나 다른 까닭이 더 있으면 따로 묻는다"""
+    x = next((e for e in c.get("evidence") or [] if e.get("kind") == "ajar" and e.get("file")), None)
+    if not x or sum(not str(f).startswith("같은 ") for f in c.get("flags") or []) != 1:
+        return ""
+    at = src.resolve(str(x["file"]).replace(chr(92), "/"), str(x.get("repo") or c.get("repo") or ""))
+    s, e, _nm = src.around(rel, int(c.get("line") or 1)) if at == rel and src.lines(rel) else (0, -1, "")
+    return "" if s <= int(x.get("line") or 0) <= e else f"{at}:{x.get('line')} {x.get('detail')}"
+
+
+def merged(items: list) -> list:
+    """같은 확인 함수에 걸린 후보는 앞선 하나만 남기고 나머지를 거기 딸린다 (with)"""
+    by: dict = {}
+    for it in items:
+        if it.get("same"):
+            by.setdefault(it["same"], []).append(it)
+    gone = set()
+    for its in by.values():
+        if len(its) >= SAME_MIN:
+            its.sort(key=lambda i: (i.get("rank", 0), i["file"], i["line"], str(i.get("key"))))
+            its[0]["with"] = its[1:]
+            gone |= {id(i) for i in its[1:]}
+    if gone:
+        STAGES.setdefault("A", {})["같은 확인 함수를 지나서 한 묶음으로 묻는 주소"] = len(gone)
+    return [i for i in items if id(i) not in gone]
+
+
 def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = False, memory: bool = False) -> list:
     STAGES.clear()
     items = []
@@ -693,7 +723,7 @@ def collect(src: Src, analysis: Path, idx: dict, only: str = "", wide: bool = Fa
                           "spots": [(src.resolve(str(f).replace(chr(92), "/"), str(c.get("repo") or "")), int(n)) for f, n in [
                               *((e.get("file"), e.get("line")) for e in c.get("evidence") or [] if flow or e.get("kind") == "path:made"), *((c.get("facts") or {}).get("spots") or [])] if f and n],
                           "entry": entry_of(src, c), "rank": PRI.get(c.get("priority"), 3) * 1000 - min(999, int(c.get("score") or 0)),
-                          "facts": facts_in(src, c) if (c.get("cat") or c.get("type")) in AUTHZ_CATS else None,
+                          "facts": facts_in(src, c) if (c.get("cat") or c.get("type")) in AUTHZ_CATS else None, "same": shared(src, c, rel_of(c)) if c.get("type") == "AUTHZ" else "",
                           "why": f"후보 {c.get('key')} [{c.get('cat') or c.get('type')}] {c.get('priority', '')} — {str(ev)[:600 if flow else 220]}"})
     if only == "A":
         return items
@@ -984,7 +1014,7 @@ def build(src: Src, items: list, max_a: int, budget: int, max_lines: int, batch_
     """gm: 문 지도(gates.GateMap). doors: 문 점검 묶음 (gate_packs). entries: 진입점 목록"""
     groups: dict = {}
     lists: dict = {}
-    for it in items:
+    for it in merged(items):
         if not it["file"] or not src.lines(it["file"]):
             continue
         lk = list_kind(it)
@@ -1590,6 +1620,11 @@ def render(src: Src, g: dict, call: list, idx: dict, doors: dict | None = None) 
            "## 왜 여기 있나 (" + ", ".join(KIND_LABEL[k] for k in kinds) + ")"]
     for it in sorted(g["items"], key=lambda i: (KIND_ORDER[i["kind"]], i["line"])):
         out += [f"- {it['line']}행 · {it['why'].split(' — ')[0]} — {it['title']}"] + facts_text(it["facts"]) if it.get("facts") else [f"- {it['line']}행 · {it['why']}"]
+    more = [w for i in g["items"] for w in i.get("with") or ()]
+    if more:
+        out += ["", f"## 이 답이 함께 적용되는 주소 {len(more)}개", f"아래 주소도 위에 적은 확인 함수(`{next(i['same'] for i in g['items'] if i.get('with')).split(' ')[0]}`)를 똑같이 지난다. **그 후보의 결론이 아래 주소 모두의 답이 된다.** "
+                "그래서 확인 함수 안에서 멈추는지로 정한다. 이 묶음의 처리 함수에만 있는 줄이 막으면 `stop` 에 그 줄을 적는다(그때는 아래 주소에 답을 붙이지 않는다). `finding.locations` 의 첫 줄에는 그 확인 함수를 적는다."]
+        out += [f"- {w['title'].split(' — ')[0]} · `{w['file']}:{w['line']}`" for w in more[:SHOWN]] + ([f"- … 외 {len(more) - SHOWN}개 (index.json 의 `with`)"] if len(more) > SHOWN else [])
     top = len(out)
     out += ["", "## 코드", "```"]
     prev = None
@@ -1639,6 +1674,7 @@ def aside(src: Src, idx: dict, pid: str, x: dict) -> tuple:
     return {**{k: g[k] for k in ("id", "kind", "file", "name", "start", "end")}, "cats": [x["cat"]], "keys": [], "aside": x["from"], **ask_of(g, idx)}, render(src, g, [], idx)
 
 
+SHOWN = 30                                              # 함께 적용되는 주소를 묶음에 몇 줄까지 적는가
 TIERS = {"small": 700, "large": 2400}          # 모델 급 → batch 하나의 줄 수
 
 
@@ -1681,7 +1717,7 @@ def make(root: Path, analysis: Path, out: Path | None, max_a: int = 300, budget:
                           "file": g["file"], "name": g["name"], "start": g["start"], "end": g["end"], "shown": g["shown"],
                           "list": [[i["file"], i["line"]] for i in g["items"]] if g.get("list") else None,
                           "top": g["kind"] == "A" and any(i["rank"] < 1000 for i in g["items"] if i["kind"] == "A"),          # 1순위 후보가 든 묶음
-                          "keys": [i["key"] for i in g["items"] if i.get("key")], "cats": sorted({i["cat"] for i in g["items"] if i["cat"]}), **ask_of(g, idx),
+                          "keys": [i["key"] for i in g["items"] if i.get("key")], **({"with": w} if (w := {i["key"]: [x["key"] for x in i["with"] if x.get("key")] for i in g["items"] if i.get("with") and i.get("key")}) else {}), "cats": sorted({i["cat"] for i in g["items"] if i["cat"]}), **ask_of(g, idx),
                           **({"entries": [[e["method"], e["path"], e["file"], e["line"], list(dict.fromkeys(w["path"] for w in e.get("ways") or [] if w["path"] != e["path"]))[:4]] for e in g["gate"]["entries"]]}
                              if g.get("gate") else {})}
                          for g in packs],

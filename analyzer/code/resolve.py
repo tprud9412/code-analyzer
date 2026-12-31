@@ -28,6 +28,7 @@ from ..common import is_test_code
 from .callnos import CallNos
 from .golang import GoNames
 from .imported import FOLLOW, JS, Imported, required
+from .libs import Libs
 from .modules import services
 
 LOMBOK = {"Data", "Getter", "Setter", "Value", "Builder", "AllArgsConstructor", "Entity", "Getter_", "Setter_"}
@@ -45,6 +46,8 @@ _BUILT_IN = {"String", "System", "Math", "Integer", "Long", "Short", "Byte", "Bo
 _LIBS = ("java.", "javax.", "jakarta.", "kotlin.", "kotlinx.", "android.", "androidx.", "org.springframework.", "org.apache.", "org.junit.", "com.google.", "io.netty.")
 _LOCALS = (*FOLLOW, "go")                                    # 함수를 변수에 담아 부르는 언어
 _WEB = ("req", "request", "res", "response", "resp", "reply")          # 서버나 라이브러리가 넘겨주는 요청·응답 객체의 이름
+# 자바스크립트가 기본으로 주는 묶음들. window 와 document 에는 저장소가 함수를 달아 쓰기도 해서 넣지 않는다
+_JS_OWN = frozenset(("Object", "Array", "JSON", "Math", "Promise", "Number", "String", "Boolean", "Date", "URL", "Symbol", "Reflect", "Intl", "Buffer", "BigInt", "RegExp", "console", "localStorage", "sessionStorage", "navigator", "performance"))
 _SAME_RESPONSE = frozenset(("status", "type", "set", "header", "headers", "cookie", "clearCookie", "append", "attachment", "links", "location", "vary", "format", "code", "setHeader"))          # 응답 객체를 그대로 돌려준다
 # 서로 부를 수 있는 언어끼리 한 묶음
 _FAMILY = {"typescript": "js", "tsx": "js", "javascript": "js", "kotlin": "java", "scala": "java", "groovy": "java", "cpp": "c", "objc": "c", "swift": "c"}
@@ -108,6 +111,7 @@ class Resolver:
         self._reach: dict[tuple, tuple] = {}
         self._fit: dict[tuple, list] = {}
         self._here: set | None = None
+        self.libs, self._called = Libs(g.root), {}          # package.json 에 적어 둔 꾸러미 · 이름으로만 부르는 함수인가
 
     # ============================================================ 공통
     def file_scope(self, fn: dict) -> dict:
@@ -533,6 +537,30 @@ class Resolver:
         return bool(first) and (first[0].isalpha() or first[0] == "@" and len(first) > 1) and first not in self._here and \
             not any(mod == n or mod.startswith(n + "/") for n in self.npm)
 
+    def _bought(self, repo: str, mod: str) -> bool:
+        """package.json 에 버전을 적어 밖에서 받아 오는 꾸러미인가. 같은 이름의 폴더가 있어도(packages/zod) import 가 가리키는 것은 받아 온 쪽이다"""
+        name = "/".join(mod.split("/")[:2 if mod[:1] == "@" else 1]).lower()
+        got = self.libs.js(repo).get(name) if name[:1] not in ("", ".", "/") else None
+        return bool(got) and not any(v.startswith(("workspace:", "file:", "link:", "portal:", "../", "./")) for v in got) and not any(name == n.lower() for n in self.npm)
+
+    def _by_name_only(self, f: dict) -> bool:
+        """이름으로만 부르는 함수인가: 내보내지도, 객체에 담지도, 어디에 넘기지도 않은 함수는 x.f() 로 부를 수 없다"""
+        if f["id"] not in self._called:
+            nm, ok, told = f["name"], bool(f["name"]) and f["name"].isidentifier(), False
+            for no, l in enumerate(self.g._file_lines(f["repo"], f["file"]) or [], 1) if ok else ():
+                i = l.find(nm)
+                while i >= 0 and ok:
+                    j = i + len(nm)
+                    if not (l[i - 1:i].isalnum() or l[i - 1:i] in ("_", "$")) and not (l[j:j + 1].isalnum() or l[j:j + 1] in ("_", "$")):
+                        head, tail = l[:i].split(), l[j:].lstrip()
+                        if head[-1:] and head[-1] in ("function", "function*", "const", "let", "var"):
+                            ok, told = "export" not in head, told or no == f["line"]
+                        else:
+                            ok = tail[:1] == "(" and no != f["line"] and l[i - 1:i] != "."
+                    i = l.find(nm, j)
+            self._called[f["id"]] = ok and told
+        return self._called[f["id"]]
+
     def _raw_type(self, var: str, caller: dict, field: bool) -> str:
         """변수나 필드에 적힌 타입 이름 그대로"""
         t = "" if field else caller["local_types"].get(var) or caller["param_types"].get(var)
@@ -551,6 +579,8 @@ class Resolver:
             recv = (call.get("on") or call["recv"]).strip()
             imp = (self.file_scope(caller).get("imports") or {}).get(recv)
             if imp and imp.get("mod") and self._foreign(imp["mod"]) or recv in _WEB and (imp or self._handed(caller, recv)):
+                return ""
+            if caller["lang"] in JS and (self._bought(caller["repo"], imp["mod"]) if imp and imp.get("mod") else recv in _JS_OWN and not self.g.classes.get((caller["repo"], recv))):
                 return ""
             ci = self.cid_index.get((caller["repo"], caller["file"], call["recv_cid"])) if call.get("recv_cid") else None                # res.status(401).end()
             return "" if ci is not None and ci != idx and self.g.calls[ci]["name"] in _SAME_RESPONSE and self.outer_recv(ci) == "" else None
@@ -848,6 +878,8 @@ class Resolver:
                 if rr.get("role") == "library":
                     cands += [f for f in g.by_name.get((r, name), []) if f != caller["id"] and fits(f)]
             lib = bool(cands)
+        if cands and recv and fam == "js" and all(not g.funcs[f]["cls"] and self._by_name_only(g.funcs[f]) for f in cands):
+            return [], "", "", "typed_external"
         if cands and recv:
             t = self.outer_recv(idx)
             if t is not None:                                # 라이브러리 객체의 메서드다: 그 타입을 저장소에서 구현한 것만 남긴다

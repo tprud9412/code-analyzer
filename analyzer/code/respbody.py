@@ -64,6 +64,8 @@ class Bodies:
         got = self.declared(fn, call)
         if got is None and fn["lang"] == "python" and call["name"] == "Response" and call.get("recv") == "web" and args and not any(a.get("name") == "headers" for a in call["args"]):
             got = True                                       # aiohttp: 형식을 적지 않은 web.Response(text=…) 는 text/plain, body= 는 내려받는 파일
+        if got is None and fn["lang"] == "python" and call["name"] in ("write", "finish") and call.get("recv") == "self" and self._api_page(fn) and not any(a.get("name") == "set_content_type" for a in call["args"]):
+            return "Jupyter 의 APIHandler 는 답을 application/json 으로 보낸다"
         if got is None and fn["lang"] == "python" and call["name"] == "Response" and as_json(self.g, fn):
             return "Django REST framework 의 Response 는 글도 JSON 으로 바꾸어 보낸다"
         if got is not None:
@@ -78,6 +80,16 @@ class Bodies:
             ok = fn["lang"] in _JS and all(self._json(fn, a.get("text") or "", call, call["name"] in ("send", "=body")) for a in args) or \
                 fn["lang"] == "python" and call["name"] in ("write", "finish") and call.get("recv") == "self" and all(self._dict(fn, a.get("text") or "") for a in args)
         return "객체를 JSON 으로 바꾸어 보내는 응답 (브라우저가 태그로 읽지 않는다)" if ok else None
+
+    def _api_page(self, fn: dict) -> bool:
+        """주피터의 APIHandler 를 물려받은 클래스인가: class Items(APIHandler) · from jupyter_server.services.sessions.handlers import SessionHandler"""
+        for c in self.g._class_chain(fn["repo"], fn["cls"]) if fn.get("cls") else ():
+            top = self.g.funcs.get(self.g.file_scope.get((c["repo"], c["file"]), "")) or {}
+            for b in c["bases"]:
+                mod = ((top.get("imports") or {}).get(b.split(".")[0]) or {}).get("mod") or ""
+                if b.split(".")[-1] == "APIHandler" or mod.startswith(("jupyter_server.services.", "notebook.services.")) and not b.endswith(("RedirectHandler", "TrustNotebooksHandler")):
+                    return True
+        return False
 
     def _streamed(self, fn: dict) -> str | None:
         """이 함수의 echo 가 화면이 아니라 파일로 나가는가: response()->streamDownload(function () { echo $pdf; }, 'a.pdf')"""

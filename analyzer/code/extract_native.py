@@ -419,8 +419,15 @@ def _len_vars(self, names: set) -> set:
     return out
 
 
-def _str_checked(self, src: Node, call: Node) -> bool:
-    """복사 원본의 길이를 호출 전에 검사하는 조건이 보이는가"""
+def _too_wide(ct: str, names: set, room) -> bool:
+    """길이를 묻기는 하는데 담을 곳보다 크게 허락한다: char b[64]; if (strlen(s) >= 640) return"""
+    who, _, rest = "".join(ct.split()).strip("()").removeprefix("strlen(").removeprefix("wcslen(").partition(")")
+    op = rest[:2] if rest[1:2] == "=" else rest[:1]
+    return isinstance(room, int) and room > 0 and who in names and op in (">", ">=", "<", "<=") and rest[len(op):].isdigit() and int(rest[len(op):]) + (op in (">", "<=")) > room
+
+
+def _str_checked(self, src: Node, call: Node, room=None) -> bool:
+    """복사 원본의 길이를 호출 전에 검사하는 조건이 보이는가. room: 담을 배열의 크기"""
     ctx = _ctx(self)
     if ctx is None:
         return False
@@ -430,6 +437,8 @@ def _str_checked(self, src: Node, call: Node) -> bool:
         if sb >= call.start_byte:
             continue
         toks = set(_IDENT.findall(ct))
+        if _too_wide(ct, names, room):
+            continue
         if toks & lv and ("<" in ct or ">" in ct):
             return True
         if toks & names and ("strlen" in ct or "strnlen" in ct or "sizeof" in ct or "wcslen" in ct or ".length()" in ct or
@@ -591,7 +600,7 @@ def _call_effects(self, node: Node, name: str, recv: Node | None, args: list, sc
         _pseudo(self, node, "!gets", [node])
     if name in _STRCPY and len(args) >= 2:
         dst = _fixed_array(self, args[0])
-        if dst and not _literalish(self, args[1]) and not _str_checked(self, args[1], node):
+        if dst and not _literalish(self, args[1]) and not _str_checked(self, args[1], node, ctx["arrays"].get(dst)):
             s0 = _fixed_array(self, args[1])
             a, b = ctx["arrays"].get(s0), ctx["arrays"].get(dst)
             if not (s0 and a is not None and b is not None and a <= b and name in ("strcpy", "stpcpy", "wcscpy")):
@@ -773,6 +782,17 @@ _G_DOTDOT = re.compile(r"strstr\(\s*([A-Za-z_]\w*)\s*,\s*\"\.\.")
 _G_PREFIX = re.compile(r"(?:strncmp|memcmp|strncasecmp)\(\s*([A-Za-z_]\w*)\s*,")
 
 
+def _no_slash(x: str) -> str:
+    """strchr(name, '/') != NULL · strpbrk(name, "/:") → name"""
+    call, _, args = x.lstrip("(").partition("(")
+    who, _, what = args.partition(",")
+    for w in ("!=NULL", "!=nullptr", "!=0"):
+        what = what.replace(w, "")
+    what = what.rstrip(")")
+    return who if who.isidentifier() and (call == "strchr" and what == "'/'" or call == "strpbrk" and "/" in what and what[:1] == what[-1:] == '"') else ""
+
+
+
 def _loop_le_sizeof(self, node: Node) -> None:
     """for (i = 0; i <= sizeof(buf); i++) — buf 가 이 함수의 고정 크기 배열이면 마지막 바퀴에서 한 칸 넘는다 (바이트 배열 기준).
     Shellphish 의 invalid-sizeof-comparisons 규칙에서 '반복문 조건 + 지역 고정 배열' 인 경우만 가져왔다 (n <= sizeof(buf) 길이 검사는 정상)."""
@@ -807,6 +827,12 @@ def _c_guard(self, node: Node) -> None:
     m = _G_PREFIX.search(ct)
     if m and "==0" not in flat and not flat.startswith(("(!", "!")):
         self._fn_stack[-1].setdefault("guards", []).append({"var": m.group(1), "line": line, "kind": "path", "text": ct[:120]})
+    for x in "".join(ct.split()).split("||") if "'/'" in flat and "&&" not in flat or "strpbrk" in flat and "&&" not in flat else ():          # if (strcmp(name, "..") == 0 || strchr(name, '/')) die(…)
+        if nm := _no_slash(x):
+            of = [a.get("text") or "" for a in (self._fn_stack[-1].get("assigns") or {}).get(nm, ())]          # name = path + len: 덧붙인 조각을 가리킨다
+            base = _IDENT.match(of[0]) if len(of) == 1 and "+" in of[0] else None
+            for v in (nm, *([base.group(0)] if base else ())):
+                self._fn_stack[-1].setdefault("guards", []).append({"var": v, "line": line, "kind": "path", "text": ct[:120]})
 
 
 # ----------------------------------------------------------------------------- 방문

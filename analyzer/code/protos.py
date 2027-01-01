@@ -102,6 +102,20 @@ def _number(text: str) -> bool:
         any(w in text for w in ("ndexOf(", "findIndex(", "findLastIndex(", "parseInt(", "Number("))
 
 
+def _levels(text: str, i: int) -> int:
+    """[a][b][c] = … : 이 자리부터 대괄호가 몇 겹 이어지는가. 사이에 이름이 끼면(box[a].b[c]) 세지 않는다"""
+    n = 0
+    while text[i:i + 1] == "[":
+        depth = 0
+        while i < len(text):
+            depth += (text[i] == "[") - (text[i] == "]")
+            i += 1
+            if not depth:
+                break
+        n += 1
+    return n if text[i:i + 1] == "=" else 0
+
+
 class Looked:
     """이름이 키로 꺼낸 객체를 가리킬 수 있는지 함수·부르는 쪽·감싸는 함수까지 따라가 본다"""
 
@@ -142,6 +156,20 @@ class Looked:
         if not seen:                                           # 돌아가는 길에서 얻은 답은 그 길에서만 맞다
             self.memo[key] = got
         return got
+
+    def bare(self, fn: dict, name: str, code: str) -> bool:
+        """원형 없이 만든 객체에 담는가: box = Object.create(null); box[k][a] = v. 세 겹째부터는 안쪽 객체의 원형이 나온다"""
+        t = "".join(code.split())
+        if not name or _levels(t, t.find(name + "[") + len(name)) not in (1, 2):
+            return False
+        if name[:5] == "this.":
+            held = [a for f in self.g.funcs_in_file(fn["repo"], fn["file"]) for a in (f.get("assigns") or {}).get(name) or () if not a.get("into")]
+        else:
+            held, at = [], fn
+            while at is not None and not held and name not in self._params(at):
+                held, up = [a for a in (at.get("assigns") or {}).get(name) or () if not a.get("into")], self._outer(at)
+                at = up or (self.g.funcs.get(self.g.file_scope.get((fn["repo"], fn["file"]), "")) if at.get("kind") != "file" else None)
+        return bool(held) and all("".join((a.get("text") or "").split()).startswith("Object.create(null)") for a in held)
 
     def _read(self, fn: dict, name: str, depth: int, seen: frozenset) -> bool:
         held = [a for a in (fn.get("assigns") or {}).get(name) or () if not a.get("acc") and not a.get("into") and not a.get("handed")]

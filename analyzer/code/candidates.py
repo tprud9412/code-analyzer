@@ -88,7 +88,7 @@ def _injection_candidates(g, findings) -> list[dict]:
                 "fn": f.get("fn_label", ""), "finding_idx": fi,
                 "entry": None, "flags": [f"판정 {f['verdict']}", f"신뢰도 {f['confidence']}", f"경로 {f.get('path_count', 0)}개"] +
                 ([f"인증 {f['auth']}"] if f.get("auth") else []) + ([f"검증 거친 경로 {f['sanitized_paths']}개"] if f.get("sanitized_paths") else []) +
-                ([f"지금 부르는 곳은 시험 · 초기 데이터 파일뿐이고 고정값만 넘긴다 ({', '.join(f['only_from'])}): 서비스 코드가 부르기 시작하면 위험해진다"] if f.get("only_from") else []) +
+                ([f"지금 부르는 곳은 시험 · 예제 · 초기 데이터 파일뿐이다 ({', '.join(f['only_from'])}): 서비스 코드가 부르기 시작하면 위험해진다"] if f.get("only_from") else []) +
                 ([f"빗금(`/`)만 막는다({half['line']}행 `{half['text'][:60]}`): 리눅스 서버라면 위 폴더로 나가지 못하고, 윈도우 서버라면 `..\\` 로 지나간다"] if half else []) +
                 ([f"보낸 값이 아니라 서버가 채운 `{ours[:60]}` 에서 온다: 가입 · 프로필 화면에서 정할 수 있는 글이면 위험하고, 번호나 서버가 만든 값이면 아니다"] if ours else []) +
                 (["값이 오류 객체에서 온다 — 오류 글에 보낸 값이 들어가는 경우(형 변환 실패 · 없는 이름)에만 위험하다"] if thrown else []) +

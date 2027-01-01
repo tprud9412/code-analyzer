@@ -352,8 +352,12 @@ class Before:
             if fam in ("py", "js", "cs"):
                 for a, file in [*((a, at) for a in fn.get("annotations") or []), *((a, cc["file"]) for cc in chain for a in cc.get("annotations") or [])]:
                     n, args, place = a["name"], [str(x) for x in a.get("args") or []], (repo, file, a.get("line") or fn["line"])
-                    if fam == "py" and n.split(".")[-1] not in _ROUTE_MARKS:
-                        self.put(self.defs(repo, file, args[0] if n == "method_decorator" and args else n), fid, "이 기능에 붙은 데코레이터", place, f"@{n}")
+                    if fam == "py" and n == "method_decorator":          # @method_decorator(member_of("org"), name="post"): 그 메서드에만 걸린다
+                        if (a.get("kv") or {}).get("name", "dispatch").strip("'\"") in ("dispatch", "as_view", "setup", fn["name"]):
+                            for x in PR.heads(args[0]) if args else ():
+                                self.put(self.defs(repo, file, x), fid, "이 기능에 붙은 데코레이터", place, f"@{n}({x})")
+                    elif fam == "py" and n.split(".")[-1] not in _ROUTE_MARKS:
+                        self.put(self.defs(repo, file, n), fid, "이 기능에 붙은 데코레이터", place, f"@{n}")
                     elif fam == "js" and n in _NEST:
                         for x in (y for t in args for y in PR.split(t)):
                             self.put(self.defs(repo, file, x.strip().removeprefix("new ").split("(")[0]), fid, _NEST[n], place, f"@{n}({x.strip()[:80]})")

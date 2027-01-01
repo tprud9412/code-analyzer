@@ -30,6 +30,52 @@ app.get("/run", (req, res) => {
 app.listen(3000);
 """,
     },
+    # 콜백 안에서 우리 함수를 거친 배열: 콜백의 인자는 바깥 함수의 이름이 아니지만 배열에 든 값은 그대로다
+    "cb_shape": {
+        "package.json": '{"dependencies": {"express": "4"}}\n',
+        "app.js": r"""const express = require("express");
+const { exec } = require("child_process");
+const { shape, tag } = require("./shape");
+const app = express();
+app.use(express.json());
+
+app.post("/1", (req, res) => {
+  const rows = req.body.rows.map((r) => shape(r));
+  exec("ls " + rows[0].name); // RUN:CMDI js_shaped
+  res.end();
+});
+
+app.post("/2", (req, res) => {
+  const names = req.body.names.filter((n) => n).map((n) => tag(n)).filter((n) => n.length > 1);
+  exec("ls " + names.join(" ")); // RUN:CMDI js_tagged
+  res.end();
+});
+
+app.post("/3", (req, res) => {
+  const names = ["a", "b"].map((n) => tag(n));
+  exec("ls " + names.join(" ")); // NOT:CMDI js_tagged_fixed
+  res.end();
+});
+
+app.post("/4", (req, res) => {
+  const names = req.body.names.map(function (n) { return tag(n); });
+  exec("ls " + names.join(" ")); // RUN:CMDI js_tagged_fn
+  res.end();
+});
+
+function copyAll(rows) {
+  for (const row of rows.map((r) => shape(r))) {
+    const { name } = row;
+    exec("cp " + name); // RUN:CMDI js_shaped_arg
+  }
+}
+app.post("/5", (req, res) => { copyAll(req.body.rows); res.end(); });
+app.listen(3000);
+""",
+        "shape.js": r"""exports.shape = (row) => ({ name: row.name, at: Date.now() });
+exports.tag = (x) => "-" + x;
+""",
+    },
     "cb_php": {
         "index.php": r"""<?php
 class Runner {
@@ -138,6 +184,43 @@ public class Runner
     },
     "cb_java": {
         "pom.xml": '<project><artifactId>cb</artifactId></project>\n',
+        "src/main/java/a/Finder.java": r"""package a;
+
+import java.util.Map;
+import java.util.function.Consumer;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class Finder {
+    private static void find(String name, Class<?> type, Map<String, String> all) {
+        find(name, s -> run(s), type.getSimpleName(), all);
+    }
+
+    private static void find(String name, String kind, Map<String, String> all) {
+        find(name, s -> run(s), kind, all);
+    }
+
+    private static void find(String name, Consumer<String> then, String kind, Map<String, String> all) {
+        then.accept(all.get(kind));
+        then.accept(kind);
+    }
+
+    private static void run(String s) {
+        try {
+            Runtime.getRuntime().exec(s); // RUN:CMDI java_overload
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @GetMapping("/a")
+    public void a(@RequestParam String kind) {
+        find("x", kind, Map.of());
+    }
+}
+""",
         "src/main/java/a/RunController.java": r"""package a;
 
 import java.util.List;

@@ -154,7 +154,9 @@ _NOT_ACT = {"issue": {"state", "type", "assign", "list", "count", "label", "labe
             "accept": {"header", "headers", "json", "language", "languages", "encoding", "type", "types", "html", "loop"},
             "mark": {"modified", "dirty", "up", "position", "event", "line", "text"},
             "complete": {"at", "date", "path", "name", "list", "ness"}, "cancel": {"button", "url", "able", "animation", "frame"},
-            "publish": {"date", "at", "url", "event", "events"}, "pay": {"load"}, "ship": {"date"}, "transfer": {"encoding", "size"}}
+            "publish": {"date", "at", "url", "event", "events"}, "pay": {"load"}, "ship": {"date"}, "transfer": {"encoding", "size"},
+            "verify": {"connect", "credential", "yaml", "json", "xml", "config", "format", "schema", "input", "param", "path", "url", "host", "access", "permission", "integrity", "version", "size"},
+            "reject": {"unknown", "invalid", "unsupported", "malformed"}, "unlock": {"osthread"}}
 _SAME_STEM = ("markdown", "marker", "market", "markup", "payload", "issuer", "shipment", "transferr", "accepts", "acceptable", "acceptor", "issues",
               "publisher", "verifier", "completion", "activated", "completed", "canceled", "cancelled", "publication", "charger", "charges")
 

@@ -47,7 +47,7 @@ _BUILDS = frozenset(("where", "query", "with", "select", "filter", "filter_by", 
                      "prepare", "limit", "include", "includes", "populate", "lean", "eq", "exclude", "values", "only", "wherehas", "latest", "options"))
 _SCHEMES = ("OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "HTTPBearer", "HTTPBasic", "HTTPDigest", "APIKeyHeader", "APIKeyCookie", "APIKeyQuery", "OpenIdConnect")      # FastAPI: 없으면 스스로 401·403
 # 처리 함수가 누구인지 묻는 말이 있을 만한가 (없으면 돌려 보지 않는다)
-_WHO_AT = re.compile(r"(?i)check_?(any)?permission|has_?permission|ispermitted|checkroles?\b|session|principal|auth|token|jwt|login|logged|user|member|cookie|sso|\bsid\b|identity|account")
+_WHO_AT = re.compile(r"(?i)check_?(any)?permission|has_?permission|ispermitted|checkroles?\b|session|principal|auth|token|jwt|login|logged|user|member|cookie|sso|\bsid\b|identity|account|granted")
 # 서버가 '누구인지' 를 채워 두는 자리: req.user · ctx.state.user · request.getAttribute("member") · User.Identity
 _SEAT = frozenset(("req", "request", "ctx", "context", "c", "r", "g", "flask", "locals", "state", "info", "exchange", "event", "httpcontext", "httprequest", "httpservletrequest", "self", "this", "current_user", "currentuser", "sess", "webauth", "securitycontext"))
 _SEAT_IN = frozenset(("user", "auth", "identity", "principal", "viewer", "member", "account"))          # 앞에 무엇이 더 붙어 있을 때만: req.user.id · User.Identity.Name
@@ -70,6 +70,7 @@ _HASHES = frozenset(("hash", "hmac", "digest", "hexdigest", "md5", "sha1", "sha2
 _CRYPTO = ("crypto", "hmac", "hashlib", "createhash", "messagedigest", "mac.getinstance", "sha256", "sha512", "bcrypt", "argon2")
 _ENDS = frozenset(("all", "first", "one", "last", "get", "find", "count", "exists", "single", "scalar", "scalars", "list", "tolist", "toarray", "exec", "execute", "fetch", "fetchall", "fetchone", "paginate", "pluck", "one_or_none", "firstordefault",
                    "singleordefault", "getresultlist", "getsingleresult", "values", "iterator", "stream", "get_or_404", "first_or_404", "one_or_404", "firstorfail", "findorfail"))          # 만들던 조회를 실제로 묻는 말
+_NO_SUCH = ("404", "NotFound", "not_found", "MustGet(")          # 그런 것이 없다는 답, 앞 함수가 넣어 두었어야 할 것이 없다는 오류
 _WRITES = ("save", "update", "upsert", "insert", "delete", "remove", "destroy", "create", "add", "send", "write", "upload", "store", "put", "patch", "post", "pay", "transfer", "register", "approve", "cancel", "publish", "unlink", "charge", "refund")
 _HEAVY = tuple("""save update upsert insert delete remove destroy create add find select query exec send fetch load read write upload download store put patch post pay order transfer register approve cancel publish move copy unlink mkdir open
 import export charge refund grant revoke reset change mysql pg_ sqlite_ oci_ odbc_ file_get file_put curl_exec getall getlist getone getby get_all get_list get_one get_by list search count_by countby aggregate run call invoke process handle apply submit""".split())
@@ -120,6 +121,7 @@ class Passes:
         self.drops: dict[tuple, list] = {}                   # (레포, 파일, 미들웨어) → 건너뛰는 조건으로 준 함수들
         self.twists: dict[tuple, list] = {}                  # 검사들 → [넣어 본 기능 수, 통한 방법들]
         self.g, self.sv, self.names, self.runs, self.helps, self.trees, self.nodes, self.pages, self.hooks = g, sv, {}, {}, {}, {}, {}, {}, {}
+        self.placed, self.plants = frozenset(), {}           # 지금 보는 주소 앞에서 로그인과 상관없이 채워 둔 사람의 자리 (placed) · 함수마다 채우는 자리
         self.consts = Consts(self)                           # 파일과 클래스에 적은 상수
 
     # ------------------------------------------------------------------ 이름 → 본문
@@ -552,7 +554,7 @@ class Passes:
             deeper = [f for f in self.g.funcs_in_file(fn["repo"], fn["file"]) if f["kind"] != "file" and fn["line"] <= f["line"] and f["end_line"] <= fn["end_line"] and f is not fn]
             if n in ("process_request", "process_view") or any(a.get("name") in ("before_request", "before_app_request") for a in fn.get("annotations") or []):
                 r.mode = "resp"
-            elif n not in ("__call__", "dispatch") and "call_next(" not in own and not (deeper and (set(ps) & _HANDS or "(*" in own)):
+            elif n not in ("__call__", "dispatch") and "call_next(" not in own and not (deeper and ({*ps, *(str(p).lstrip("*") for f in deeper for p in f.get("params") or ())} & _HANDS or "(*" in own)):
                 r.mode, r.loose = "fall", True
                 for p, a in [*(fn.get("param_types") or {}).items(), *(fn.get("param_defaults") or {}).items()]:
                     m = re.search(r"\b(?:Depends|Security)\(\s*([\w.]*)", str(a))
@@ -750,7 +752,7 @@ class Passes:
     def page(self, fn: dict, method: str = "") -> tuple:
         """처리 함수 본문이 로그인하지 않은 요청을 막는가 → (판정, 돌려 본 것). 판정은 blocks 막는다 · after 거절하는 응답을 보내고도 이어서 일한다 · present 토큰이 있는지만 본다 · idle 로그인한 요청일 때만 일을 한다 · some 어떤 조건에서만 거절한다 · open 누구나 끝까지 간다 · 빈 글 모른다"""
         here = self.here if self.here is not None and self.sees(fn) else None
-        return self._once(self.pages, (fn["id"], method), here, lambda: self._page(fn, method if method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") else "", here))
+        return self._once(self.pages, (fn["id"], method, self.placed), here, lambda: self._page(fn, method if method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") else "", here))
 
     def greets(self, fn: dict) -> bool:
         """웹소켓: 연결을 맺을 때 도는 함수가 로그인하지 않은 쪽을 돌려보내는가. 로그인하지 않으면 끊고 로그인했으면 끊지 않는다"""
@@ -788,7 +790,9 @@ class Passes:
                         any(_is_me(w, "") or S.auth_like(w) for w in re.findall(r"[A-Z]\w+", on)):          # @LoginUser SessionUser user: 값을 넣어 주는 쪽이 로그인하지 않았으면 비워 둔다
                     r.env[str(p)], r.told = r._mine(EMPTY, sent), r.told | {str(p)}
             ps = [str(p).lstrip("$*&") for p in fn.get("params") or []]
-            r.out = r.body(fnode, [r.env.get(p) for p in (ps[1:] if ps[:1] in (["self"], ["cls"]) else ps)] if r.env else ())
+            given = [r.env.get(p) for p in (ps[1:] if ps[:1] in (["self"], ["cls"]) else ps)] if r.env else ()
+            r.env.update(dict.fromkeys(self.placed))
+            r.out = r.body(fnode, given)
             return r
         return go
 
@@ -845,6 +849,8 @@ class Passes:
                 fake = go("fake", False)
                 if (sure.where or sure.turns) and fake.out & GO and not fake.out & STOP and extra <= set(fake.did) and not (fake.unsure or fake.vague):
                     return "present", fake
+            elif not extra and fn.get("kind") != "file" and sure.where and sure.where[2] and not any(w in sure.where[1] for w in _NO_SUCH) and fake.where and member.free and not (member.where or any(r.free or r.unsure or r.vague for r in (sure, fake))):
+                return "blocks", sure                        # 확인한 뒤에 답만 돌려주는 기능: 로그인하지 않은 요청은 어느 길로도 끝까지 가지 못한다. 끼워 넣는 파일(확인만 하고 끝난다)은 기능이 아니다
         if sure.free and not sure.unsure:                    # 로그인하지 않아도 끝까지 가는 길이 있다
             worked = sure.leak or bool(sure.peeks)
             if (at := sure.part or worked and sure.slack and sure.where) and at[2] and (any(w in at[1].lower() for w in _DENIES) or at[1].lower().startswith(("throw", "raise", "exit", "die", "abort", "halt", "panic"))):

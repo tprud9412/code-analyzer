@@ -1079,6 +1079,8 @@ class FileExtractor:
                     calls[-1]["holds"] = kind
                 if cname in charset.NAMES.get(self.family, ()) and len(left := self._cut(n).left(n)) < 128:
                     calls[-1]["left"] = "".join(sorted(left))                    # 걸러 낸 뒤에 남을 수 있는 글자 (ASCII)
+                if cname in charset.NAMES.get(self.family, ()) and (esc := {q: how for q, how in self._cut(n).esc(n).items() if q != "\\"}):
+                    calls[-1]["esc"] = "".join(q + how for q, how in sorted(esc.items()))                      # 안에 든 따옴표를 바꿔 적었다 (quoting.py)
                 if not recv and self.family == "python" and (imp := (self._fn_stack[0].get("imports") or {}).get(cname) if self._fn_stack else None):
                     calls[-1]["mod"] = imp.get("mod") or ""  # from shlex import quote → quote(x) 는 shlex.quote(x)
                 if cname == "compact" and self.family == "php":
@@ -1374,7 +1376,8 @@ class FileExtractor:
                         self._acc_assign = False
         return call
 
-    def add_assign(self, var: str, value: Node | None, line: int, vtype: str = "", part: str | None = None, key: str = "", named: dict | None = None) -> None:
+    def add_assign(self, var: str, value: Node | None, line: int, vtype: str = "", part: str | None = None, key: str = "", named: dict | None = None,
+                   nth: int | None = None) -> None:
         """part: { name } = value 처럼 값의 한 조각만 받을 때 그 조각의 이름 (나머지를 모두 받는 ...rest 는 None). key: 묶음의 어느 칸에 담는가 (칸 이름이 글자로 적혀 있을 때)"""
         if not self._fn_stack or not var:
             return
@@ -1412,6 +1415,8 @@ class FileExtractor:
                  "_n": value, "_b": value.start_byte if value is not None else self._begun}
         if part is not None:
             entry["part"] = part
+        if nth is not None:
+            entry["nth"] = nth                               # a, b = f(): 몇째 것을 받았나
         if key:
             entry["key"] = key
         elif named and (named["idents"] or named["sources"]):
@@ -2222,8 +2227,9 @@ class FileExtractor:
                 for nm, v in ((nm, v) for ns, v in rows for nm in ns):
                     self.add_assign(nm, v, node.start_point[0] + 1)
             elif left is not None and left.type in ("pattern_list", "tuple_pattern"):
-                for c in left.named_children:
-                    self.add_assign(_t(c, self.src).lstrip("*"), right, node.start_point[0] + 1)
+                flat = not any(c.type == "list_splat_pattern" for c in left.named_children)
+                for i, c in enumerate(left.named_children):
+                    self.add_assign(_t(c, self.src).lstrip("*"), right, node.start_point[0] + 1, nth=i if flat else None)
             else:
                 self.add_assign(lt, right, node.start_point[0] + 1, vtype)
                 if lt.startswith("this.") and vtype and self._cls_stack:

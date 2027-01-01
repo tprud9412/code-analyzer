@@ -290,9 +290,10 @@ rule("php-dyn-new", "REFLECT", "medium", "php", name_re=r"^\$", recv="new", kind
      always=True)
 rule("php-include", "LFI", "critical", "php", ["include", "require"], kind="include")
 rule("php-file", "PATH", "high", "php", ["file_get_contents", "fopen", "readfile", "file", "unlink",
-                                          "file_put_contents", "copy", "rename", "opendir", "scandir",
+                                          "file_put_contents", "opendir", "scandir",
                                           "highlight_file", "show_source", "parse_ini_file", "fpassthru", "rmdir",
                                           "mkdir", "simplexml_load_file"], recv="", nocode=r"php://input", require_source=True)
+rule("php-file-move", "PATH", "high", "php", ["copy", "rename", "symlink", "link"], recv="", args=[0, 1], require_source=True)
 rule("php-glob", "PATH", "medium", "php", ["glob"], recv="", args=[0], require_source=True)
 rule("php-upload", "PATH", "high", "php", ["move_uploaded_file"], recv="", args=[1])
 rule("py-send-header-location", "REDIRECT", "medium", "python", ["send_header"], args=[1], code=r"(?i)[\"']Location[\"']")
@@ -435,8 +436,10 @@ rule("py-et-find", "XPATH", "medium", "python", ["find", "findall", "findtext", 
 rule("py-archive", "PATH", "high", "python", ["extractall", "extract"], recv=r"(?i)zip|tar|^z$|^t$|archive|^zf$|^tf$|\)$",
      args=[], recv_arg=True)
 rule("py-pathlib", "PATH", "high", "python", ["read_text", "read_bytes", "write_text", "write_bytes", "open", "unlink",
-                                              "rmdir", "touch", "iterdir", "rename", "replace"],
+                                              "rmdir", "touch", "iterdir"],
      recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[], recv_arg=True, require_source=True)
+rule("py-pathlib-move", "PATH", "high", "python", ["rename", "replace"], recv=r"(?i)Path\(|path|/|^(p|fp|f|target|dest|file)\w*$", args=[0], recv_arg=True, require_source=True,
+     nocode=r"\.replace\([^()]{0,80},")          # Path(a).rename(갈 곳). 글자를 바꾸는 replace(a, b) 는 파일을 옮기지 않는다
 # pathlib 에만 있는 메서드는 받는 변수 이름과 상관없이 경로 접근이다 (out = ROOT / name; out.write_text(..))
 rule("py-pathlib-any", "PATH", "high", "python", ["read_text", "read_bytes", "write_text", "write_bytes", "iterdir"],
      recv=r"^[A-Za-z_]\w*$", args=[], recv_arg=True, require_source=True)
@@ -461,8 +464,7 @@ rule("py-httpx-stream", "SSRF", "high", "python", ["stream"], recv=r"(?i)(httpx|
 rule("py-urlopen", "SSRF", "high", "python", ["urlopen", "urlretrieve", "Request"], recv=r"(?i)^(urllib.*|request|)$", require_source=True,
      nocode=r"Request\(\s*(?:self\.)?_?scope\b")          # Request(scope, receive): 받은 요청을 감싼 Starlette 의 객체다
 rule("py-open", "PATH", "high", "python", ["open"], recv="", require_source=True)
-rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "copy", "copyfile", "move", "listdir",
-                                                "rename"], recv=r"^(os|shutil)$", require_source=True)
+rule("py-file-ops", "PATH", "high", "python", ["remove", "unlink", "rmtree", "listdir"], recv=r"^(os|shutil)$", require_source=True)
 # 존재/속성 확인 (파일 존재 여부 노출 · 경로 탐색) — 낮은 심각도
 rule("py-path-probe", "PATH", "low", "python", ["exists", "isfile", "isdir", "getsize", "getmtime", "stat", "access", "lstat",
                                                 "scandir", "walk", "mkdir", "makedirs"],
@@ -1016,8 +1018,8 @@ rule("py-aiohttp-request", "SSRF", "high", "python", ["request"], recv=r"^aiohtt
 rule("py-sqla-ddl", "SQLI", "high", "python", ["DDL"], recv=r"^(sa|sqlalchemy|schema|)$", args=[0], concat=True)
 rule("py-django-template-expr", "SQLI", "medium", "python", ["Func", "Expression"], ctx=r"template\s*=", concat=True, require_source=True)
 rule("py-python-ldap", "LDAP", "high", "python", ["search", "search_s", "search_st", "search_ext", "search_ext_s"], recv=r"(?i)ldap|^l$|^con$|conn", args=[0, 2], concat=True)
-rule("py-os-path2", "PATH", "high", "python", ["open", "chmod", "chown", "lchown", "link", "symlink", "truncate", "utime", "mkfifo", "replace"], recv=r"^os$", args=[0, 1], require_source=True)
-rule("py-shutil2", "PATH", "high", "python", ["copytree", "copy2", "copyfileobj", "make_archive", "unpack_archive", "chown"], recv=r"^shutil$", args=[0, 1], require_source=True)
+rule("py-os-path2", "PATH", "high", "python", ["open", "chmod", "chown", "lchown", "link", "symlink", "truncate", "utime", "mkfifo", "replace", "rename", "renames"], recv=r"^os$", args=[0, 1], require_source=True)
+rule("py-shutil2", "PATH", "high", "python", ["copy", "copyfile", "move", "copytree", "copy2", "make_archive", "unpack_archive", "chown"], recv=r"^shutil$", args=[0, 1], require_source=True)          # 옮겨 적을 자리(둘째)가 더 위험하다
 rule("py-fileio", "PATH", "high", "python", ["FileIO"], recv=r"^(io|)$", args=[0])
 rule("py-django-static-serve", "PATH", "high", "python", ["serve"], recv=r"(?i)static|views", args=[1])
 rule("py-django-resp-family", "XSS", "medium", "python", ["HttpResponseBadRequest", "HttpResponseNotFound", "HttpResponseForbidden", "HttpResponseServerError", "HttpResponseNotAllowed", "HttpResponseGone"], args=[0], require_source=True)
@@ -1160,7 +1162,7 @@ sanitizer("java-jooq-bind", "java", ["val", "inline", "param", "name", "quotedNa
 sanitizer("java-ldap-encode", "java", ["filterEncode", "nameEncode", "encodeValue", "encodeForLDAP", "encodeForDN", "escapeLDAPSearchFilter", "escapeDN"], {"LDAP"})
 sanitizer("swift-num", "swift", ["Int", "Int64", "Int32", "Double", "Float", "Bool", "UUID", "UInt"], NUMERIC)
 sanitizer("swift-bind", "swift", ["sqlite3_bind_text", "sqlite3_bind_int"], {"SQLI"})
-sanitizer("swift-path", "swift", ["lastPathComponent", "standardizedFileURL"], {"PATH"})
+sanitizer("swift-path", "swift", ["lastPathComponent", "pathExtension", "standardizedFileURL"], {"PATH"})
 sanitizer("swift-html", "swift", ["addingPercentEncoding", "htmlEscaped", "escapingHTML"], {"XSS", "REDIRECT"})
 sanitizer("java-num", "java", ["parseInt", "parseLong", "parseShort", "parseDouble", "parseFloat", "parseBoolean",
                                "valueOf", "fromString", "toInt", "toLong", "createInteger", "createLong"],
@@ -1172,7 +1174,8 @@ sanitizer("java-xml-escape-xpath", "java", ["escapeXml", "escapeXml10", "escapeX
 sanitizer("java-esapi-os", "java", ["encodeForOS"], {"CMDI"})
 sanitizer("java-html", "java", ["encodeForHTML", "encodeForHTMLAttribute", "escapeHtml4", "escapeHtml", "htmlEscape",
                                 "forHtml", "forHtmlContent", "forHtmlAttribute", "escapeXml"], {"XSS"})
-sanitizer("java-filename", "java", ["getName", "getBaseName"], {"PATH", "LFI"}, recv=r"^FilenameUtils$")
+sanitizer("java-filename", "java", ["getName", "getBaseName", "getExtension"], {"PATH", "LFI"}, recv=r"^FilenameUtils$")
+sanitizer("java-fileext", "java", ["getFilename", "getFilenameExtension", "getFileExtension", "getNameWithoutExtension", "extName"], {"PATH", "LFI"}, recv=r"^(StringUtils|Files|FileUtil|FileNameUtil)$")
 sanitizer("java-urlencode-header", "java", ["encode"], {"HEADER"}, recv=r"^(java\.net\.)?URLEncoder$")
 sanitizer("java-path-filename", "java", ["getFileName"], {"PATH", "LFI"}, recv=r"(?i)Paths\.get\(|Path\.of\(|path$")
 sanitizer("php-num", "php", ["intval", "floatval", "boolval", "abs", "cast:int", "cast:integer", "cast:float",
@@ -1187,6 +1190,7 @@ sanitizer("php-wpdb-prepare", "php", ["prepare"], {"SQLI"}, recv=r"(?i)wpdb")
 sanitizer("php-html", "php", ["htmlspecialchars", "htmlentities", "strip_tags", "esc_html", "esc_attr", "e",
                               "xss_clean", "html_escape"], {"XSS"})
 sanitizer("php-basename", "php", ["basename"], {"PATH", "LFI"})
+sanitizer("php-pathinfo", "php", ["pathinfo"], {"PATH", "LFI"}, text=r"PATHINFO_(EXTENSION|BASENAME|FILENAME)")
 sanitizer("py-num", "python", ["int", "float", "bool", "UUID", "Decimal"], NUMERIC, recv=r"^(|uuid|decimal)$")
 # len(x): 결과는 정수 — 주입 값이 될 수 없고, 요청 크기에 비례할 뿐이라 반복 횟수 증폭(DoS)도 아님
 sanitizer("py-len", "python", ["len"], NUMERIC | {"DOS"}, recv=r"^$")
@@ -1211,7 +1215,7 @@ sanitizer("js-html", "js", ["escape", "escapeHtml", "encode", "sanitize", "sanit
 sanitizer("js-sql-escape", "js", ["escape", "escapeId", "format"], {"SQLI"},
           recv=r"(?i)^(mysql|connection|conn|pool|db|SqlString|sqlstring|pgFormat)$")
 sanitizer("js-shell", "js", ["quote"], {"CMDI"}, recv=r"(?i)shell|shellQuote|^$")
-sanitizer("js-basename", "js", ["basename"], {"PATH", "LFI"}, recv=r"^(path|)$")
+sanitizer("js-basename", "js", ["basename", "extname"], {"PATH", "LFI"}, recv=r"^(path|)$")
 sanitizer("js-dotdot-strip", "js", ["replace", "replaceAll"], {"PATH", "LFI"},
           text=r"normalize\([^)]*\)\s*\.\s*replace(All)?\(\s*/[^/]*\\.\\.")
 sanitizer("js-nosql-string", "js", ["toString", "String", "trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase", "normalize", "replace", "replaceAll", "substring", "substr",
@@ -1857,7 +1861,8 @@ rule("go-sql-ctx", "SQLI", "critical", "go", ["QueryContext", "QueryRowContext",
 rule("go-exec", "CMDI", "critical", "go", ["Command", "CommandContext"], recv=r"^exec$", args="all",
      nocode=r"""Command(Context)?\(\s*(\w+\s*,\s*)?["'`](?!(/bin/|/usr/bin/)?(ba|z|da|k)?sh["'`]|cmd(\.exe)?["'`]|powershell|pwsh)[^"'`]+["'`]""")
 rule("go-syscall-exec", "CMDI", "critical", "go", ["Exec", "StartProcess", "ForkExec"], recv=r"^(syscall|os)$", args=[0, 1])
-rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll", "Rename",
+rule("go-file-move", "PATH", "high", "go", ["Rename", "Link", "Symlink"], recv=r"^os$", args=[0, 1], require_source=True)
+rule("go-file", "PATH", "high", "go", ["Open", "OpenFile", "ReadFile", "Create", "WriteFile", "Remove", "RemoveAll",
                                        "Mkdir", "MkdirAll", "Chmod", "ReadDir", "Truncate"],
      recv=r"^(os|ioutil)$", args=[0], require_source=True)
 rule("go-file-probe", "PATH", "low", "go", ["Lstat", "Stat"], recv=r"^os$", args=[0], require_source=True)          # 있는지만 알 수 있다
@@ -1918,9 +1923,10 @@ rule("cs-process", "CMDI", "critical", "csharp", ["Start"], recv=r"^(System\.Dia
 rule("cs-psi", "CMDI", "critical", "csharp", ["ProcessStartInfo"], recv="new", kind="new", args="all")
 rule("cs-psi-assign", "CMDI", "critical", "csharp", ["=FileName", "=Arguments"], kind="assign", args=[0], require_source=True)
 rule("cs-file", "PATH", "high", "csharp", ["ReadAllText", "ReadAllBytes", "ReadAllLines", "OpenRead", "Open", "OpenText", "WriteAllText",
-                                           "WriteAllBytes", "AppendAllText", "Delete", "Copy", "Move", "Create", "ReadLines",
+                                           "WriteAllBytes", "AppendAllText", "Delete", "Create", "ReadLines",
                                            "ReadAllTextAsync", "ReadAllBytesAsync", "WriteAllTextAsync", "WriteAllBytesAsync"],
      recv=r"^(System\.IO\.)?(File|Directory)$", args=[0])
+rule("cs-file-move", "PATH", "high", "csharp", ["Copy", "Move", "Replace"], recv=r"^(System\.IO\.)?(File|Directory)$", args=[0, 1])
 rule("cs-filestream", "PATH", "high", "csharp", ["FileStream", "StreamReader", "StreamWriter", "FileInfo"], recv="new", kind="new",
      args=[0], require_source=True)
 rule("cs-physicalfile", "PATH", "high", "csharp", ["PhysicalFile"], recv="", args=[0])
@@ -1963,8 +1969,9 @@ rule("rb-system", "CMDI", "critical", "ruby", ["system", "exec", "spawn", "`", "
                                                "popen2", "popen3", "pipeline"],
      recv=r"^(|Kernel|IO|Open3|Process)$", args="all")
 rule("rb-file", "PATH", "high", "ruby", ["read", "open", "write", "readlines", "binread", "binwrite", "delete", "unlink",
-                                         "foreach", "new", "rename", "copy", "cp", "rm", "rm_rf", "mv", "readlink"],
+                                         "foreach", "new", "rm", "rm_rf", "readlink"],
      recv=r"^(File|IO|FileUtils|Pathname|Dir)$", args=[0])
+rule("rb-file-move", "PATH", "high", "ruby", ["rename", "copy", "cp", "cp_r", "mv", "ln", "ln_s", "copy_stream", "symlink", "link"], recv=r"^(File|IO|FileUtils)$", args=[0, 1])
 rule("rb-glob", "PATH", "medium", "ruby", ["glob", "entries", "children", "each_child", "[]"], recv=r"^Dir$", args=[0], require_source=True)
 rule("rb-send-file", "PATH", "high", "ruby", ["send_file", "send_data_file"], recv="", args=[0])
 rule("rb-kernel-open", "CMDI", "high", "ruby", ["open"], recv="", args=[0], require_source=True)
@@ -1987,12 +1994,12 @@ rule("rb-weak-hash", "CONFIG", "low", "ruby", ["hexdigest", "digest", "new", "ba
 sanitizer("rb-sanitize", "ruby", ["sanitize", "strip_tags", "h", "html_escape", "escape_html", "ERB::Util.html_escape"], {"XSS"})
 sanitizer("rb-quote", "ruby", ["quote", "sanitize_sql", "sanitize_sql_array", "sanitize_sql_like", "connection.quote"], {"SQLI"})
 sanitizer("rb-shellescape", "ruby", ["shellescape", "escape", "shelljoin"], {"CMDI"}, recv=r"(?i)^(Shellwords|)$|shell")
-sanitizer("rb-basename", "ruby", ["basename"], {"PATH", "LFI"}, recv=r"^File$")
+sanitizer("rb-basename", "ruby", ["basename", "extname"], {"PATH", "LFI"}, recv=r"^File$")
 sanitizer("cs-htmlencode", "csharp", ["HtmlEncode", "Encode", "JavaScriptStringEncode", "UrlEncode"], {"XSS"},
           recv=r"(?i)HttpUtility|WebUtility|HtmlEncoder|Encoder|AntiXss")
-sanitizer("cs-getfilename", "csharp", ["GetFileName"], {"PATH", "LFI"}, recv=r"^(System\.IO\.)?Path$")
+sanitizer("cs-getfilename", "csharp", ["GetFileName", "GetFileNameWithoutExtension", "GetExtension"], {"PATH", "LFI"}, recv=r"^(System\.IO\.)?Path$")
 sanitizer("cs-islocalurl", "csharp", ["IsLocalUrl"], {"REDIRECT"})
-sanitizer("go-base", "go", ["Base"], {"PATH", "LFI"}, recv=r"^(filepath|path)$")
+sanitizer("go-base", "go", ["Base", "Ext"], {"PATH", "LFI"}, recv=r"^(filepath|path)$")
 # filepath.Clean(x) 는 앞쪽 ../ 를 그대로 둔다 (Clean("../../etc") == "../../etc") — 검증이 아니다. 루트를 붙여 정리하는 관용구만 안전:
 # Clean("/" + x) · Clean(filepath.Join("/", x)). 그 밖에는 securejoin.SecureJoin.
 sanitizer("go-clean-rooted", "go", ["Clean"], {"PATH", "LFI"}, recv=r"^(filepath|path)$",

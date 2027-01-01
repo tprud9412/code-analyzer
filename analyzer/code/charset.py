@@ -32,6 +32,7 @@ _BREAK = {
     "REDIRECT": frozenset("/\\:.@"),
     "GOTO": frozenset("/\\:.@"),
     **dict.fromkeys(("PATH", "LFI", "REQ_PATH"), frozenset("/\\")),
+    "LABEL": frozenset("/\\?#@:%&;=,!*'\"`()[]{}<>|^$~+") | _SPACE | _CTRL,          # https://api.${region}.example.com 에서 서버 이름의 한 마디
     "PATH~": frozenset("/"),                                 # 윈도우가 아닌 서버에서만 막히는가
 }
 _NUMBER = _DIGIT | frozenset("-.+,: ")
@@ -265,6 +266,7 @@ class Cut:
     def __init__(self, src: bytes, fam: str, call, root):
         self.src, self.fam, self.call, self.root = src, fam, call, root
         self._vals: dict | None = None
+        self._steps: list = []                               # 방금 읽은 부르기가 바꾸는 것: [(없어지는 글자들, 대신 적는 글)]
 
     def t(self, n) -> str:
         return self.src[n.start_byte:n.end_byte].decode("utf-8", errors="replace")
@@ -361,13 +363,40 @@ class Cut:
             keep = ALL                                       # $& · \\0 · $1: 걸린 글자를 도로 넣는다
         return self.left(seq, deep + 1) & keep | (set(to) & ALL) if seq is not None else keep | (set(to) & ALL)
 
+    # -------------------------------------------------------------- 따옴표를 바꿔 적기
+    def esc(self, n, deep: int = 0) -> dict:
+        """안에 든 따옴표를 바꿔 적은 식 → {따옴표: d 두 번 적기 · s 앞에 \\ · h 셸의 홑따옴표를 닫았다 다시 열기}. \\ 를 먼저 바꾸지 않았으면 s 가 아니다"""
+        n = _bare(n)
+        name, parts = self.call(n) if deep < 12 else ("", [])
+        recv, args = next((c for c, k in parts if k in ("recv", "pkg") and c is not None), None), self.args(n) if name else []
+        if name in _SAME or name in ("str", "String", "strval", "toString", "to_s", "string", "ToString"):
+            x = recv if recv is not None and not args else args[0] if args else None
+            return self.esc(x, deep + 1) if x is not None else {}
+        if name not in NAMES.get(self.fam, ()):
+            return {}
+        self._steps = []
+        way = getattr(self, "_" + self.fam)(name, recv, args, n)
+        steps, self._steps = self._steps, []
+        if way is None or way[0] is None or not steps:
+            return {}
+        have = self.esc(way[0], deep + 1)
+        for olds, new in steps:
+            have = _marked(have, olds, new)
+        return have
+
     def _rx(self, seq, rx, to) -> tuple | None:
-        got = self.rule(rx)
+        got, new = self.rule(rx), self.word(to)
+        if got and got[1] and new is not None:
+            if self.fam in ("python", "java", "kotlin", "php"):                  # 바꿔 넣는 글에서도 \\ 가 \ 하나다
+                new = new.replace("\\\\", "\0\0").replace("\\1", "$1").replace("\\g<0>", "$0").replace("\\g<1>", "$1").replace("\\0", "$0").replace("\0\0", "\\")
+            self._steps.append((ALL - kept(got[0]), new))
         return seq, kept(got[0]) if got and got[1] else ALL, self.word(to)
 
     def _lit(self, seq, olds, news) -> tuple | None:
         """글자 그대로 바꾸기: 한 글자짜리만 없어진다"""
         a, b = self.words(olds), self.words(news)
+        if a and b and len(b) in (1, len(a)):
+            self._steps += [(frozenset(x) if len(x) == 1 else frozenset(), b[i if len(b) > 1 else 0]) for i, x in enumerate(a)]
         return seq, ALL - {x for x in a or () if len(x) == 1}, None if b is None else _plain("".join(b))
 
     def _js(self, name, recv, args, n):
@@ -648,6 +677,24 @@ class _Body:
 
     def __init__(self, case):
         self.named_children = case.named_children[1:]
+
+
+def _marked(have: dict, olds: frozenset, new: str) -> dict:
+    """한 번 바꾼 뒤의 {따옴표: 방법}. \\ 도 열쇠로 둔다: 이미 바꿔 적었다는 뜻이다"""
+    if not olds:
+        return {}                                            # 무엇을 바꾸는지 모른다
+    q = next(iter(olds)) if len(olds) == 1 else ""
+    if new in ("\\$&", "\\$0", "\\$1") or q and new == "\\" + q:             # 걸린 글자마다 앞에 \ 를 붙인다
+        if "\\" in olds:                                     # 따옴표를 먼저 바꿨으면 그때 붙인 \ 까지 둘이 된다
+            have = {**{k: v for k, v in have.items() if v != "s"}, "\\": "s"}
+        return {**have, **{c: "s" for c in olds if c in "'\"`"}} if "\\" in have else {k: v for k, v in have.items() if k not in olds}
+    if q and q in "'\"`" and new == q * 2:
+        return {**have, q: "d"}
+    if q == "'" and new in ("'\\''", "'\"'\"'"):
+        return {**have, q: "h"}
+    if new.replace("\\\\", "").endswith("\\") or any(c in new for c in "'\"`"):
+        return {}
+    return {k: v for k, v in have.items() if k not in olds}
 
 
 def _bare(n):

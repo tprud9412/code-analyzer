@@ -12,11 +12,13 @@
 """
 from __future__ import annotations
 
+from . import anyteam
 from .anon import _BINARY, _CALL, _DEFINE, _IF, _LAMBDA, _RETURN
 from .conds import _SAYS, picks_of
 from .keys import Keys, _depends, _name, _split
 from .reqread import as_names, asked_by_name, chains, closing
 from .samedata import _one
+from .whose import ways
 
 _JS = ("typescript", "tsx", "javascript")
 _YES = frozenset(("preHandle", "canActivate", "test_func", "has_permission", "authorize", "isAccessAllowed"))          # 참을 돌려주면 지나간다
@@ -27,7 +29,8 @@ _CHOSEN = ("params[", "params.", "request.headers", "request.query", "request.fo
 _NOTHING = ("false", "null", "none", "nil", "undefined", "")
 _WIDE = ("IgnoreQueryFilters", "withoutGlobalScope", "newQueryWithoutScope", "unscoped", "without_tenant")          # 모델에 걸어 둔 조건을 떼고 찾는다
 _ACTIONS = ("show", "edit", "update", "destroy")             # authorizeResource 가 거는 자원 기능
-_HARMLESS = ("options", "instanceof", "admin", "role", "superuser", "staff", "handlermethod", "runninginconsole")          # 확인 없이 지나가도 되는 때
+_STAFF = ("admin", "superuser", "staff")
+_HARMLESS = ("options", "instanceof", *_STAFF, "role", "handlermethod", "runninginconsole")          # 확인 없이 지나가도 되는 때
 _THROWING = ("findorfail", "firstorfail", "soleorfail", "sole(", "orelsethrow", "orthrow(", "get_object_or_404", "get_or_404", "first_or_404", "find_by!", "one_or_404", "getorfail", "singleasync(", "firstasync(", ".single(", ".first(")
 
 
@@ -38,6 +41,7 @@ class Fronts:
         self._rec, self._did = {}, {}                        # 기능 → {앞에서 찾아 둔 이름: 번호들} · [앞에서 대신 한 일]
         self.slack = {}                                      # 기능 → 앞에서 확인하기는 하는데 요청이 건너뛸 수 있는 자리
         self._sets = {}                                      # 저장소 → {EF 의 자료 이름: 모델}
+        self._only = {}                                      # 앞의 함수 → 관리자만 지나가게 하는 줄
 
     def of(self, fn: dict) -> dict:
         """이 주소 앞에서 로그인한 사람의 것인지 확인한 요청의 이름 → (참, "path", 말, 자리). handed.front 와 같은 꼴"""
@@ -84,6 +88,42 @@ class Fronts:
         """앞의 함수가 대신 찾아 온 기록. 누구의 것인지 확인한 번호의 것은 뺀다 → [(번호, 어디에서, 담은 이름, 앞의 함수, 줄)] (owners.stead 와 같은 꼴)"""
         self.of(fn)
         return self._did.get(fn["id"]) or []
+
+    def staff(self, fn: dict) -> tuple:
+        """앞에 선 함수가 관리자만 지나가게 하는가: if not user.is_superuser and not user.groups.filter(name=ADMIN_GROUP).exists(): return 403 → (말, 저장소, 파일, 줄, 글)"""
+        for f, no, _free in self._who_passes(fn):
+            if no:
+                return f"앞에 선 {_said(f)} 이(가) 관리자만 지나가게 한다", f["repo"], f["file"], no, self._line(f, no)
+        return ()
+
+    def anyone(self, fn: dict) -> set:
+        """앞에 선 함수 가운데 로그인만 하면 지나가는 것의 이름: if not user.is_authenticated and not user.is_staff: return 403. 이름에 staff 가 들어도 역할은 보지 않는다"""
+        return {n for f, _no, free in self._who_passes(fn) if free
+                for n in (f["name"], *(x["name"] for x in self.g.funcs_in_file(f["repo"], f["file"]) if x["kind"] != "file" and x["line"] <= f["line"] and (x.get("end_line") or x["line"]) >= (f.get("end_line") or f["line"])))}
+
+    def _who_passes(self, fn: dict):
+        """앞에 선 함수마다 → (함수, 관리자만 지나가게 하는 줄, 로그인만 하면 지나가는가)"""
+        for f, _binds, how, _into in self._rows(fn, ()) if fn.get("lang") not in (*_JS, "go") else ():
+            if f["id"] not in self._only:
+                self._only[f["id"]] = 0, False
+                ks = Keys(self.la, self.la.keys.principal)
+                ks.gate = True
+                ks.of(f["id"], [], rec={})
+                view = ks.eyes.get(f["id"])
+                ways = self._ways(view, view.body, how, False) if view is not None and view.body is not None else []
+                at = [next((x.line for x in needs if self._by_staff(view.body, x)), 0) for _p, needs in ways]
+                self._only[f["id"]] = at[0] if at and all(at) else 0, any(needs and all(self._logged(view.body, x) for x in needs) for _p, needs in ways)
+            yield f, *self._only[f["id"]]
+
+    @staticmethod
+    def _by_staff(b, x) -> bool:
+        """이 조건이 그렇게 되는 길이 모두 관리자인가"""
+        return all(want == ("!=" not in (t := b.t(n).lower())) and any(w in t for w in _STAFF) and not any(w in t for w in ("path", "url", "route")) and not anyteam.role_only(b.t(n)) for n, want in ways(b, x.node, x.want))
+
+    @staticmethod
+    def _logged(b, x) -> bool:
+        """로그인만 하면 이 조건을 맞출 수 있는가"""
+        return any(want == ("anonymous" not in (t := b.t(n).lower().rstrip("()"))) and t.endswith(("is_authenticated", "is_anonymous", "isauthenticated", "is_logged_in", "isloggedin")) for n, want in ways(b, x.node, x.want))
 
     # ------------------------------------------------------------------ 걸리는 자리
     def _rows(self, fn: dict, names: tuple) -> list:
@@ -400,7 +440,7 @@ class Fronts:
         said = b.t(line).lower() if line is not None else ""
         if deep or any(w in said for w in _THROWING) and line is not None and line.type not in _IF or f["lang"] == "ruby" and ".find(" in said and line.type not in _IF:          # 없으면 거기서 멈춘다
             return True
-        ways = self._ways(view, b, how)
+        ways = self._ways(view, b, how, it=on)
         return bool(ways) and all(any(on(x.node) and self._fits(view, x) for x in needs) or p is not None and on(p) and p.type in _RETURN | _CALL and how != "end" for p, needs in ways)
 
     @staticmethod
@@ -413,26 +453,40 @@ class Fronts:
         other = b.t(z if view.me(b.t(a)) else a).strip().lower()
         return other in _NOTHING or x.want == (op in ("==", "===", "is"))
 
-    def _ways(self, view, b, how: str) -> list:
-        """지나가는 자리마다 → [(마디, 거기까지 오려면 맞아야 하는 조건들)]. 역할을 보거나 OPTIONS 라서 그냥 보내는 자리는 뺀다"""
+    def _ways(self, view, b, how: str, spare: bool = True, it=None) -> list:
+        """지나가는 자리마다 → [(마디, 거기까지 오려면 맞아야 하는 조건들)]. 역할을 보거나 OPTIONS 라서 그냥 보내는 자리는 뺀다.
+        it: 바로 그 확인의 조건인가. 그것은 빼지 않는다: Member.objects.filter(user=request.user, org=kwargs["org"], role__in=roles).exists() 는 역할이 아니라 그 단체의 회원인지 본다"""
         spots = [n for n in _under(b.node) if (n.type in _RETURN and _worth(b.t(n)) if how in ("yes", "value") else n.type in _CALL and n.id in b.by and (
             b.by[n.id].name == "Succeed" if how == "succeed" else b.by[n.id].name.lower().lstrip("$") in _ONWARD) if how != "end" else False)]
-        out = [(n, b.needs(n)) for n in spots]
+        out = [(n, x) for n in spots for x in self._forks(b, b.needs(n), _earlier(b, n))]
         if how == "value" and not spots:                     # fn ($value) => Auth::user()->forms()->findOrFail($value)
             out = [(b.node, [])]
         if how == "end":                                     # 던지거나 답을 정하지 않으면 처리 함수로 간다. return 은 거기서 끝날 뿐이다
             box = b.node.child_by_field_name("body") or b.node
             flow = [n for n in (box.named_children if box.type not in _IF else [box]) if "comment" not in n.type]
-            out = [(n, b.needs(n)) for n in _under(b.node) if n.type in _RETURN and not self._answered(view, b, n)]
+            out = [(n, x) for n in _under(b.node) if n.type in _RETURN and not self._answered(view, b, n) for x in self._forks(b, b.needs(n), _earlier(b, n))]
             if not flow or b.leaves(flow[-1]) not in ("throw", "stop", "return") and not any(n.type not in _IF and self._replies(view, b, n, n) for n in flow):
-                out.append((None, [x for n in flow for x in (b.guard(n) or view.told_off(n))]))
-        return [(p, needs) for p, needs in out if p is None or not any(x.want and w in b.t(x.node).lower() for x in needs for w in _HARMLESS) and not any(_gone(b, x, view.rec) for x in needs)]
+                out += [(None, x) for x in self._forks(b, [x for n in flow for x in (b.guard(n) or view.told_off(n))], flow)]
+        easy = _HARMLESS if spare else ("options", "instanceof", "handlermethod", "runninginconsole")
+        return [(p, needs) for p, needs in out if not any(x.want != ("!=" in b.t(x.node)) and w in b.t(x.node).lower() for x in needs if it is None or not it(x.node) for w in easy) and (p is None or not any(_gone(b, x, view.rec) for x in needs))]
+
+    @staticmethod
+    def _forks(b, needs: list, before: list) -> list:
+        """관리자만 건너뛰는 확인을 지나온 길은 둘이다: if (!user.isAdmin()) { if (!member) return 403; } → [관리자라서 들어가지 않은 길, 들어가서 안의 확인을 지나온 길]"""
+        rows = [needs]
+        for s in before:
+            cond, yes, no = b.split(s) if s.type in _IF and not b.guard(s) else (None, None, ())
+            inner = [x for t in yes.named_children for x in b.guard(t)] if cond is not None and yes is not None and not no else []
+            if inner and len(rows) < 8:
+                flip = "unless" in s.type
+                rows = [[*r, *x] for r in rows for x in (b._need(cond, flip), [*b._need(cond, not flip), *inner])]
+        return rows
 
     @staticmethod
     def _answered(view, b, n) -> bool:
         """이 return 앞에서 이미 답을 정했는가: render(…, status: 403); return · context.Result = new ForbidResult(); return"""
-        up = n
-        while up.parent is not None and up.parent.id != b.node.id and up.parent.type not in _IF and up.parent.type != "body_statement":
+        up, box = n, b.node.child_by_field_name("body")
+        while up.parent is not None and up.parent.id not in (b.node.id, box.id if box is not None else 0) and up.parent.type not in _IF and up.parent.type != "body_statement":
             up = up.parent
         return Fronts._replies(view, b, up, n)
 
@@ -544,6 +598,15 @@ class Fronts:
 
 
 _RIGHTS = frozenset(("can", "allows", "authorize", "check", "inspect", "canAny"))
+
+
+def _earlier(b, n) -> list:
+    """n 에 이르기 전에 지나온 문장들"""
+    out = []
+    while n.id != b.node.id and n.parent is not None:
+        out += [s for s in n.parent.named_children if s.start_byte < n.start_byte] if n.parent.type not in _IF else []
+        n = n.parent
+    return out
 
 
 def _under(top):

@@ -273,6 +273,31 @@ app.get('/i8/:id', (req, res) => {
     res.json(rows);
   });
 });
+// blocks
+app.get('/j1', (req, res) => {
+  if (!req.session.userId) return res.status(401).end();
+  res.send('ok');
+});
+// -
+app.get('/j2', (req, res) => {
+  if (!req.query.name) return res.status(400).end();
+  res.send('ok');
+});
+// blocks
+app.post('/j3', async (req, res) => {
+  const endpoint = req.body.endpoint;
+  if (!req.session.userId) return res.status(401).end();
+  if (!endpoint) return res.status(400).end();
+  await Order.destroy({ where: { id: endpoint } });
+  res.json({ ok: true });
+});
+// -
+app.post('/j4', async (req, res) => {
+  const endpoint = req.body.endpoint;
+  if (!endpoint) return res.status(400).end();
+  await Order.destroy({ where: { id: endpoint } });
+  res.json({ ok: true });
+});
 '''
 SRC["app/api/cart/route.ts"] = r'''
 import { getServerSession } from 'next-auth';

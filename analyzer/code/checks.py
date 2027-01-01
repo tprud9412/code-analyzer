@@ -15,12 +15,13 @@
   mark   is 에 적은 꼴이다 (Email)                                 redirect  이 사이트 안의 주소인지 본다
   or     of 의 묶음마다 하나씩은 맞아야 한다                       any       이름으로 보아 확인하는 함수다
   text   객체가 아니라 글이나 수 하나다 (몽고 연산자를 담지 못한다)
+  stay   / 가 들어도 위 폴더로 가거나 / 로 시작할 수 없는 꼴이다. bare 1 은 . 으로 시작하지도 않고 : 도 없다 (꾸러미 이름)
 함수가 돌려주는 값은 fn["back"] 에 [줄, 참일 때, 거짓일 때, 몇 번째 값] 으로 남긴다. 그 값이 될 수 없으면 0, 될 수 있지만 아는 것이 없으면 1 이다.
 """
 from __future__ import annotations
 
-from . import charset, each
-from .anon import _BLOCKS, _CALL, _CASE, _CATCH, _DEFINE, _IF, _INDEX, _LAMBDA, _MEMBER, _NAME, _NEW, _NOT, _RETURN, _SWITCH, _TRY
+from . import charset, each, redos
+from .anon import _BLOCKS, _CALL, _CASE, _CATCH, _DEFINE, _FINAL, _IF, _INDEX, _LAMBDA, _MEMBER, _NAME, _NEW, _NOT, _RETURN, _SWITCH, _TRY
 from .conds import _CMP_CALL, _ELIF, _LIFT, _PUTS, _SAY, _TOPS, _UNLESS, _WHEN, Body
 from .reqread import family
 
@@ -96,7 +97,15 @@ _DENY = ("invalid", "notallowed", "disallowed", "isprivate", "isinternal", "islo
 _INNER = frozenset(("isprivate", "isloopback", "isloopbackaddress", "issitelocaladdress", "islinklocal", "islinklocaladdress", "isanylocaladdress", "isreserved", "isunspecified", "isinternal", "islinklocalunicast", "ismulticast",
                     "ismulticastaddress"))
 # 부르기만 해 두면 알아서 막는 함수의 이름에 드는 말
-_CHECKS = ("check", "valid", "verif", "assert", "ensure", "require", "must", "guard", "allow", "restrict", "forbid", "reject", "enforce", "safe", "permit")
+_CHECKS = ("check", "valid", "verif", "assert", "ensure", "require", "must", "guard", "allow", "restrict", "forbid", "reject", "enforce", "safe", "permit", "refuse", "deny", "block", "prevent", "protect", "secur",
+           "abort", "throw", "raise", "fail", "confirm", "inspect", "screen", "stop", "bail", "except")
+# 글로 적은 IP 주소를 읽는 부르기. 읽은 것을 확인했으면 그 글을 확인한 것이다
+_IPS = frozenset(("ip_address", "ipv4address", "ipv6address", "parseip", "parseaddr", "mustparseaddr", "getbyname", "inetaddress", "ipaddress", "ip_interface"))
+# 이름 하나에 걸린 주소들을 찾는 부르기
+_WRAPS = frozenset(("stream", "of", "aslist", "list", "set", "tuple", "sorted", "from", "tolist", "toarray", "values", "asiterable", "aslazy", "assequence", "asenumerable"))
+_LOOKUPS = frozenset(("getaddrinfo", "gethostbyname_ex", "gethostbynamel", "dns_get_record", "getallbyname", "lookupip", "lookuphost", "lookupipaddr", "lookupnetip", "lookup", "resolve", "resolve4", "resolve6",
+                      "gethostaddresses", "gethostaddressesasync", "gethostentry", "getaddresses", "getresources", "each_address"))
+_IP_PARTS = frozenset(("address", "ip", "addr", "ipaddress", "ip_address"))          # 찾은 것 하나가 객체일 때 주소가 든 칸
 _PATTERNS = frozenset(("pattern", "case_pattern", "constant_pattern", "parenthesized_pattern", "switch_pattern", "expression_list", "match_condition_list", "when_subject", "switch_label", "case_switch_label"))
 _BOXES = _BLOCKS | _TOPS | {"statement_list", "then", "colon_block", "compilation_unit", "control_structure_body", "begin_block", "else"}
 _THROUGH = frozenset(("with_statement", "synchronized_statement", "using_statement", "lock_statement", "checked_statement", "begin", "do_statement", "fixed_statement"))
@@ -107,10 +116,33 @@ _LOGIC = frozenset(("binary_expression", "boolean_operator", "binary", "conjunct
 _TWO = _LOGIC | {"comparison_operator", "equality_expression", "comparison_expression", "in_expression", "infix_expression", "check_expression", "is_expression"}
 _CALLS = _CALL | _NEW
 _SKIP = frozenset(("comment", "line_comment", "block_comment"))
+_FELL = frozenset((_CATCH - {"rescue_modifier"}) | _FINAL)
 _KINDS = {**dict.fromkeys(_IF - _ELIF | {"guard_statement"}, "_if"), **dict.fromkeys(_SWITCH, "_switch"), **dict.fromkeys(_RETURN | {"control_transfer_statement"}, "_return"),
-          **dict.fromkeys(_LOGIC, "_joined"), **dict.fromkeys(("expression_statement", "assert_statement"), "_said")}
+          **dict.fromkeys(_LOGIC, "_joined"), **dict.fromkeys(("expression_statement", "assert_statement"), "_said"),
+          **dict.fromkeys(("lexical_declaration", "variable_declaration", "local_variable_declaration", "local_declaration_statement"), "_declared")}          # Kotlin 과 Swift 의 선언은 _said 가 본다
 _BARE = frozenset(("kotlin", "ruby", "swift"))               # 문장을 감싸는 마디가 없는 언어
 _MAX = 600
+_ADDS = "+-.*/%|&^?"                                         # 대입 기호 앞에 붙어 앞의 값을 이어 쓰게 하는 것: += .= ??= ||=
+
+
+def _join(ends) -> dict:
+    """[(아는 것, 비어 있는 이름들)] 가운데 어느 쪽으로 왔는지 모를 때 아는 것"""
+    if not ends:
+        return {}
+    out, none = ends[0]
+    for facts, void in ends[1:]:
+        both = _meet(out, facts)
+        for have, other in ((out, void), (facts, none)):
+            for k, v in have.items():
+                if any(w and (k == w or k.startswith(w + ".")) for w in other):
+                    both[k] = v
+        out, none = both, none & void
+    return out
+
+
+def _of_host(r: dict) -> bool:
+    """어느 서버로 갈지를 보는 확인인가: ip.is_private · isInternalIp(ip)"""
+    return r["kind"] == "site" or r["kind"] == "by" and any(w in r["name"].lower().replace("_", "") for w in ("private", "internal", "loopback", "reserved", "local", "public", "global", "blocked"))
 
 
 class _Shape(Body):
@@ -212,6 +244,31 @@ def _meet(a: dict, b: dict) -> dict:
     return out
 
 
+# 비어 있는지를 묻는 부르기. 참이면 비었다 / 거짓이면 비었다
+_BLANK = frozenset(("isempty", "isblank", "isnullorempty", "isnullorblank", "isnullorwhitespace", "empty", "empty?", "blank?", "nil?", "isnull", "isnil", "isundefined"))
+_FILLED = frozenset(("isnotempty", "isnotblank", "hastext", "haslength", "notempty", "present?", "isset", "nonnull", "isnotnull", "isdefined"))
+_SIZES = frozenset(("len", "length", "strlen", "mb_strlen", "count", "size", "sizeof"))
+_RESOLVES = frozenset(("getcanonicalpath", "getcanonicalfile", "torealpath", "normalize", "realpath", "realpathsync", "resolve", "abspath", "normpath", "getfullpath", "clean", "abs", "evalsymlinks", "expandpath", "canonicalpath"))
+_VIEWS = frozenset(("toabsolutepath", "tostring", "topath", "tofile", "getpath", "getabsolutepath", "getabsolutefile", "touri", "aspx", "str"))
+_SOLVED_AS = frozenset(("canonicalpath", "canonicalfile", "fullname", "standardizedfileurl", "standardized", "standardizingpath", "resolvingsymlinksinpath"))
+_SEEN_AS = frozenset(("path", "absolutepath", "absolutefile", "absolutestring"))
+_INSIDE_WORDS = frozenset(("private", "local", "localhost", "internal", "inner", "loopback", "intranet", "lan"))
+
+
+def _split(name: str) -> set:
+    """이름을 이룬 낱말들: allowPrivateIps → allow · private · ips"""
+    out, last = [""], ""
+    for c in name:
+        if not c.isalnum():
+            out.append("")
+        elif c.isupper() and not last.isupper():
+            out.append(c.lower())
+        else:
+            out[-1] += c.lower()
+        last = c
+    return set(out) - {""}
+
+
 class Checks:
     """파일 하나. ex 는 이 파일을 읽는 FileExtractor 다"""
 
@@ -246,11 +303,11 @@ class Checks:
             n = up
         return False
 
-    def _put(self, facts: dict, a: int, z: int, line: int, text: str, others=(), past: bool = False, at=None, one=None) -> None:
-        """알게 된 것을 그 줄들에 적어 둔다. 다른 갈래나 앞뒤 문장이 같은 줄에서 그 이름을 쓰면 어느 쪽인지 가릴 수 없어 적지 않는다"""
+    def _put(self, facts: dict, a: int, z: int, line: int, text: str, others=(), past: int = 0, at=None, one=None, out=()) -> None:
+        """알게 된 것을 그 줄들에 적어 둔다. past: 지나온 뒤 (1: a 가 그 문장의 끝 줄이다 · 2: a 는 그다음 줄이다). 다른 갈래나 앞뒤 문장이 같은 줄에서 그 이름을 쓰면 어느 쪽인지 가릴 수 없어 적지 않는다"""
         if not facts or z < a or self.rows > 20000:
             return
-        rows = self.ex._fn_stack[-1].setdefault("guards", [])
+        rows, out = self.ex._fn_stack[-1].setdefault("guards", []), [x for x in out if x[0] <= z and x[1] >= a]
         for name, recs in facts.items():
             root = name.split(".")[0].split("(")[0]
             if len(rows) >= _MAX or any(o is not None and o.start_point[0] + 1 <= z and o.end_point[0] + 1 >= a and used(self.t(o)[:4000], root) for o in others):
@@ -260,7 +317,9 @@ class Checks:
             for r in recs[:6]:
                 row = {"var": name, "line": line, "text": text[:120], **r, "scope": [a, z]}
                 if past:
-                    row["past"] = 1
+                    row["past"] = past
+                if out:                                      # 그 사이에서 빼는 줄들
+                    row["out"] = out
                 if row not in rows:
                     rows.append(row)
                     self.rows += 1
@@ -353,7 +412,7 @@ class Checks:
             return
         line, text = n.start_point[0] + 1, " ".join(" ".join(self.t(c) for c in arms[0][0]).split())
         no: dict = {}                                        # 앞의 조건들이 틀려서 알게 된 것
-        ends, bodies = [], [b for _c, _w, b in arms]
+        bodies = [b for _c, _w, b in arms]
         whole = self._stands(n)                              # 값을 고르는 식이면 그 식이 든 문장의 줄들
         for conds, want, body in arms:
             facts = no
@@ -363,25 +422,176 @@ class Checks:
             if body is not None:
                 a, z = whole or self._lines(body)
                 self._put(facts, a, z, line, text, [b for b in bodies if b is not None and b.id != body.id], at=self._sentence(n) if whole else n, one=n if whole else None)
+        if not whole:
+            self._past(n, self._after(arms), line, text, bodies)
+
+    def _after(self, arms, deep: int = 0) -> dict:
+        """어느 갈래로 지나왔든 맞는 것. 비어 있어서 지나온 갈래에는 확인할 것이 없다: if (u) { if (!ok(u)) return; }"""
+        no, none, ends = {}, set(), []
+        for conds, want, body in arms:
+            facts, void = no, set(none)
+            if conds is not None:
+                facts, no = _merge(no, self._all(conds, want)), _merge(no, self._all(conds, not want))
+                void |= {self._void(c, want) for c in conds} if want or len(conds) == 1 else set()
+                none |= {self._void(c, not want) for c in conds} if not want or len(conds) == 1 else set()
             if not self._gone(body):
-                ends.append(self._after_body(body, facts))
-        if whole or not ends:
-            return
-        left = ends[0]
-        for e in ends[1:]:
-            left = _meet(left, e)
-        self._past(n, left, line, text, bodies)
+                ends.append((self._after_body(body, facts, deep), void - self._refilled(body)))
+        return _join(ends)
+
+    def _refilled(self, body) -> set:
+        """이 갈래에서 새로 담은 이름들"""
+        out, stack = set(), [body] if body is not None else []
+        while stack:
+            x = stack.pop()
+            if x.type in _PUTS and (to := x.child_by_field_name("left") or x.child_by_field_name("name")) is not None:
+                out.update((self.name(to), *each.names_in(to, self.src)))
+            if x.type not in _DEFINE and x.type not in _LAMBDA:
+                stack.extend(x.named_children)
+        return out
+
+    def _void(self, n, want: bool, deep: int = 0) -> str:
+        """조건 n 이 want 이면 비어 있다(빈 글 · null)고 알게 되는 이름: !u · u == null · StringUtils.isBlank(u) · len(u) == 0. 없으면 빈 글"""
+        n = self.core(n)
+        if n is None or deep > 8:
+            return ""
+        t = n.type
+        if t in _NOT and n.named_children:
+            kid = n.child_by_field_name("argument") or n.child_by_field_name("operand") or n.named_children[-1]
+            return self._void(kid, not want, deep + 1) if self.t(n)[:kid.start_byte - n.start_byte].strip() in ("!", "not") else ""
+        if t in _TWO:
+            a, op, b = self.s.two(n)
+            if a is None:
+                return ""
+            if op in _ANDS | _ORS:
+                x, y = self._void(a, want, deep + 1), self._void(b, want, deep + 1)
+                return x or y if (op in _ANDS) == want else x if x == y else ""
+            x, ly, sign = a, self.lit(b), _SAY.get(op, op)
+            if ly is None:
+                x, ly, sign = b, self.lit(a), {"<": ">", ">": "<", "<=": ">=", ">=": "<="}.get(sign, sign)
+            if ly is None:
+                return ""
+            if ly[0] == "null" or ly == ("text", ""):
+                return self.name(x) if sign in ("==", "!=") and want == (sign == "==") else ""
+            if ly[0] == "num" and sign in ("==", "!=", "<", ">", "<=", ">="):        # len(u) > 0 이 거짓: 될 수 있는 길이가 0 뿐이다
+                v = ly[1]
+                ways = [i for i in (0, 1, 2, v + 1) if i >= 0 and {"==": i == v, "!=": i != v, "<": i < v, ">": i > v, "<=": i <= v, ">=": i >= v}[sign] == want]
+                return self._sized(x) if ways and not any(ways) else ""
+            return ""
+        if t in _CALL:
+            name, recv, args, _ = self.run._parts(n)
+            flat = name.lower().replace("_", "")
+            if flat in (_BLANK if want else _FILLED):
+                return self.name(args[0]) if len(args) == 1 else self.name(recv) if not args and recv is not None else ""
+        if t == "is_pattern_expression":                     # C#: u is null · u is not null
+            p, yes = n.named_children[-1], want
+            while p.type in ("parenthesized_pattern", "negated_pattern") and p.named_child_count == 1:
+                yes, p = yes != (p.type == "negated_pattern"), p.named_children[0]
+            return self.name(n.named_children[0]) if yes and self.t(p).strip() in ("null", '""') else ""
+        if t in _MEMBER and self.run._parts_of(n)[1].lower().replace("_", "") in (_BLANK if want else _FILLED):          # Swift: u.isEmpty
+            return self.name(self.run._parts_of(n)[0])
+        return "" if want else self._sized(n) or self.name(n)
+
+    def _sized(self, n) -> str:
+        """길이를 재는 식이면 무엇의 길이인지: len(u) · u.length · strlen($u)"""
+        n = self.core(n)
+        if n is not None and n.type in _CALL:
+            name, recv, args, _ = self.run._parts(n)
+            return "" if name.lower() not in _SIZES else self.name(args[0]) if len(args) == 1 else self.name(recv) if not args and recv is not None else ""
+        if n is not None and n.type in _MEMBER:
+            obj, last, _ = self.run._parts_of(n)
+            return self.name(obj) if last.lower() in _SIZES else ""
+        return ""
 
     def _past(self, n, facts: dict, line: int, text: str, bodies) -> None:
         """이 문장을 지나온 뒤"""
         z = self._rest(n) if facts else 0
         if not z:
             return
-        last = n.end_point[0] + 1
+        last, out = n.end_point[0] + 1, self._fell(n)
         for name, recs in facts.items():
             root = name.split(".")[0].split("(")[0]
             said = any(b is not None and b.end_point[0] + 1 == last and used(self.t(b)[-600:], root) for b in bodies) or self._beside(n, root, last, True, text)          # 떠나면서 그 값을 적었다: return res.send("no " + q)
-            self._put({name: recs}, last + said, z, line, text, past=True)
+            self._put({name: recs}, last + said, z, line, text, past=1 + said, out=out)
+        self._every(n, facts, line, text)
+
+    @staticmethod
+    def _fell(n) -> list:
+        """이 문장을 지나지 못했을 때 도는 줄들: 둘러싼 try 의 catch · except · rescue 와 finally. 한 줄에 몰아 적은 것은 가릴 수 없어 두고 본다"""
+        out, at = [], n
+        while (p := at.parent) is not None and at.type not in _DEFINE and at.type not in _LAMBDA:
+            for c in p.named_children:
+                if c.start_byte < at.end_byte or c.type not in _FELL:
+                    continue
+                a, z, b = c.start_point[0] + 1, c.end_point[0] + 1, c.prev_named_sibling
+                while b is not None and (b.type in _BOXES or b.type in _FELL) and b.named_child_count:
+                    b = b.named_children[-1]
+                if b is not None and b.end_point[0] + 1 == a:          # } catch 앞에 같은 줄에 적은 것
+                    a += 1
+                if a <= z:
+                    out.append([a, z])
+            at = p
+        return out
+
+    def _every(self, n, facts: dict, line: int, text: str, deep: int = 0) -> None:
+        """묶음을 도는 반복문에서 하나라도 걸리면 떠난다: 다 돌고 난 뒤에는 묶음에 든 모든 것이 확인된 것이다. for ip in ips: if ip.is_private: raise"""
+        at, box = n, n.parent
+        while box is not None and (box.type in _BOXES or box.type in _PASSES or box.type in _THROUGH):
+            at, box = box, box.parent
+        got = each.turn(box, self.fam) if box is not None and deep < 3 else None
+        if got is None or got[0] is None or at.start_byte < max(x.end_byte for x in got):
+            return
+        ones, seq = each.names_in(got[0], self.src), self.core(got[1])
+        soft, about, stack = False, set(ones), [at]          # soft: 읽지 못한 것은 건너뛴다 · about: 그 하나에서 만든 이름들
+        while stack:
+            x = stack.pop()
+            if x.type in _DEFINE or x.type in _LAMBDA or x.type in _SKIP:
+                continue
+            inner = x.id != box.id and each.turn(x, self.fam) is not None or x.type.startswith(("while", "do_"))
+            if not inner and x.is_named and (x.type in ("break_statement", "continue_statement", "break_expression", "continue_expression", "next", "break") or x.type == "control_transfer_statement" and self.s.leaves(x) == "skip"):
+                up = x.parent
+                while up is not None and up.id != box.id and up.type not in _CATCH:
+                    up = up.parent
+                if up is None or up.id == box.id or "continue" not in self.t(x) and "next" not in self.t(x):
+                    return                                   # 확인하지 않고 지나간 것이 있을 수 있다
+                soft = True
+            if x.type in _PUTS and (to := x.child_by_field_name("left") or x.child_by_field_name("name")) is not None and any(used(self.t(x)[:400], w) for w in about):
+                about.update(w for w in (self.name(to), *each.names_in(to, self.src)) if w)
+            if not inner or x.id == at.id:
+                stack.extend(reversed(x.named_children))
+        z, a, out = self._rest(box), box.end_point[0] + 2, self._fell(box)
+        for name, recs in facts.items():
+            root = name.split(".")[0].split("(")[0].split("[")[0]
+            if root not in about or not (recs := [r for r in recs if not soft or _of_host(r)]):
+                continue
+            self._put({name: recs}, a, z, line, text, past=2, out=out)
+            for whole, rs in self._of_all(seq, ones, {name: recs}).items():
+                self._put({whole: rs}, a, z, line, text, past=2, out=out)
+            self._every(box, {name: recs}, line, text, deep + 1)
+
+    def _of_all(self, box, ones, facts: dict, fields: bool = False) -> dict:
+        """묶음에 든 것마다 알게 된 것으로 묶음에 대해 아는 것. 주소를 찾아 준 부르기면 찾은 이름에 대해 아는 것이다: lookup(host). fields: ones 가 그 하나에서 꺼낸 칸들이다"""
+        out, box = {}, self.core(box)
+        while box is not None and box.type in _CALLS:        # Arrays.stream(xs) · list(xs) · xs.stream()
+            name, recv, args, _ = self.run._parts(box)
+            if name.lower() not in _WRAPS or len(args) > 1:
+                break
+            box = self.core(args[0] if args else recv)
+        for name, recs in facts.items():
+            root, _, part = name.rpartition(".")
+            if (name not in ones or fields) and not (part.lower() in _IP_PARTS and (root in ones or fields and name in ones)):
+                continue                                     # 그 하나의 다른 칸을 본 것이다: rows.every((r) => OK.has(r.kind))
+            if who := self.name(box):
+                out[who] = recs
+            elif box is not None and box.type in _CALLS:
+                name, _recv, args, _ = self.run._parts(box)
+                if name.lower() in _LOOKUPS and args and (who := self.name(args[0]) or self._root(args[0])):
+                    out[who] = recs
+        return out
+
+    @staticmethod
+    def _but(facts: dict, ones) -> dict:
+        """하나는 그렇다는 것만 안다: 묶음에 든 것을 두고 한 말은 어느 것인지 몰라 버린다. ALLOWED.some((a) => a === q) 의 q 는 남는다"""
+        return {k: v for k, v in facts.items() if k.split(".")[0].split("(")[0].split("[")[0] not in ones}
 
     def _is_alt(self, n, up) -> bool:
         _c, yes, alts = self.s.split(up)
@@ -419,13 +629,13 @@ class Checks:
         """이 갈래로 들어가면 뒤로 이어지지 않는가"""
         return body is not None and bool(self.s.leaves(body))
 
-    def _after_body(self, body, facts: dict) -> dict:
-        """갈래를 끝까지 지난 뒤에 아는 것: if (!ALLOWED.includes(q)) { q = "ls"; }"""
+    def _after_body(self, body, facts: dict, deep: int = 0) -> dict:
+        """갈래를 끝까지 지난 뒤에 아는 것: if (!ALLOWED.includes(q)) { q = "ls"; } · { if (!ok(q)) return; … }"""
         if body is None:
             return facts
         out = dict(facts)
         top = [body]
-        while len(top) == 1 and top[0].type in _BOXES | _PASSES:
+        while len(top) == 1 and (top[0].type in _BOXES or top[0].type in _PASSES or top[0].type in ("else_clause", "else")):
             top = [c for c in top[0].named_children if c.type not in _SKIP]
         flat = [c.named_children[0] if c.type in _PASSES and c.named_child_count else c for c in top]
         stack = [body]
@@ -433,14 +643,23 @@ class Checks:
             x = stack.pop()
             if x.type in _DEFINE or x.type in _LAMBDA:
                 continue
+            if x.type in _IF and x.type not in _CHOICES and deep < 6 and any(c.id == x.id for c in flat):          # 갈래 안에서 확인하고 떠나지 않았다
+                for w in self._refilled(x):
+                    out.pop(w, None)
+                out = _merge(out, self._after(self._chain(x), deep + 1))
+                continue
             if x.type in _PUTS:
                 a, b = x.child_by_field_name("left") or x.child_by_field_name("name"), x.child_by_field_name("right") or x.child_by_field_name("value")
                 if a is not None and b is not None:
+                    how = "".join(self.src[a.end_byte:b.start_byte].decode("utf-8", "replace").split())
                     while b.type == "expression_list" and b.named_child_count == 1:
                         b = b.named_children[0]
                     for to in ([a] if a.type != "expression_list" else a.named_children):
                         name = self.name(to)
-                        if name:
+                        if name and self.lit(b) is not None and how[-1:] == "=" and how[-2:-1] in _ADDS and how[-2:-1]:          # s .= "…" 는 앞의 것에 덧붙인다: 앞의 것이 정해진 글이었을 때만 정해진 글이다
+                            if how[-3:] not in ("||=", "??=") and any(r["kind"] != "one" for r in out.get(name) or ()):
+                                out.pop(name)
+                        elif name:
                             out.pop(name, None)
                             if self.lit(b) is not None and any(c.id == x.id for c in flat):
                                 out[name] = [{"kind": "one"}]
@@ -459,8 +678,8 @@ class Checks:
                 up = p.parent
                 if up is None or t in _TOPS or t == "compilation_unit":
                     return p.end_point[0] + 1
-                if up.type in _DEFINE:                       # def … end 의 끝 줄까지
-                    return up.end_point[0] + 1
+                if up.type in _DEFINE:                       # def … end 의 끝 줄까지. 파이썬은 닫는 줄이 없어 다 지나온 자리를 끝 줄의 다음으로 적는다 (끝 줄은 갈래 안일 수 있다)
+                    return up.end_point[0] + 1 + (self.fam == "python")
                 if t == "else" and up.type in _IF or t == "then" and up.type not in _BOXES:
                     return p.end_point[0] + 1
                 if up.type in _BOXES or up.type in _THROUGH:
@@ -637,8 +856,8 @@ class Checks:
             while v is not None and v.type in _LIFT | {"equals_value_clause", "variable_declarator"} and v.named_child_count:
                 v = v.named_children[-1]
             facts = self._picked(v, self.name(s.child_by_field_name("left") or s.child_by_field_name("name") or s.named_children[0])) if v is not None else {}
-            if not facts and v is not None and v.type in _CALLS and self.fam != "go":            # Go 는 오류를 돌려줄 뿐 멈추지 않는다
-                facts = self._parsed(v)
+            if not facts and v is not None and (v := self.core(v)) is not None and v.type in _CALLS and self.fam != "go":            # Go 는 오류를 돌려줄 뿐 멈추지 않는다
+                facts = self._parsed(v) or v.type in _CALL and self._must(v, *self.run._parts(v)[:3]) or {}          # const addresses = await checkUrl(url)
         elif s.type in _CALL:
             name, recv, args, _ = self.run._parts(s)
             low = name.lower()
@@ -650,9 +869,26 @@ class Checks:
                 facts = self.tells(args[0], True)
             elif low in _WHEN and args:
                 facts = self.tells(args[0], False)
+            if not facts and low == "relative_to" and self.fam == "python" and recv is not None and len(args) == 1:          # target.relative_to(BASE): 밖이면 ValueError
+                facts = {k: [{"kind": "path"}] for k in self._paths_in(recv)}
             if not facts and self.fam != "go":
                 facts = self._parsed(s) or self._must(s, name, recv, args)
         self._past(n, facts, line, text, ())
+
+    def _declared(self, n) -> None:
+        """const addresses = await checkUrl(url): 답을 받아 두었지만, 어긋나면 예외를 내는 함수를 지나온 것은 같다"""
+        ones = [d for c in n.named_children for d in (c, *(c.named_children if c.type == "variable_declaration" else ())) if d.type in ("variable_declarator", "init_declarator")] or [n]
+        for d in ones[:4]:
+            kids = [c for c in d.named_children if c.type not in _SKIP]
+            v = d.child_by_field_name("value") or (kids[-1] if len(kids) > 1 else None)
+            while v is not None and v.type == "equals_value_clause" and v.named_child_count:
+                v = v.named_children[-1]
+            v = self.core(v)
+            if v is None or v.type not in _CALLS:
+                continue
+            name, recv, args, _ = self.run._parts(v)
+            if facts := self._parsed(v) or v.type in _CALL and not self._module(recv, name) and self._must(v, name, recv, args):
+                self._past(n, facts, n.start_point[0] + 1, " ".join(self.t(n).split()), ())
 
     def _module(self, recv, name: str) -> bool:
         return name == "require" and recv is None and self.fam in ("js", "ruby", "php")
@@ -662,7 +898,7 @@ class Checks:
         low = name.lower()
         if not any(w in low for w in _CHECKS):
             return {}
-        return {k: [self._by(s, name, i, None)] for i, a in enumerate(args) if (k := self.name(a))}
+        return {k: [self._by(s, name, i, None)] for i, a in enumerate(args) if (k := self.name(a))} | {k: [{**self._by(s, name, i, None), "solved": 1}] for i, a in enumerate(args) if not self.name(a) and (k := self._solved(a))}
 
     def _by(self, s, name: str, i: int, want, nth: int = 0) -> dict:
         return {"kind": "by", "name": name, "at": i, "want": want, "cid": f"{s.start_byte}:{s.end_byte}", **({"nth": nth} if nth else {})}
@@ -735,9 +971,30 @@ class Checks:
             return
         rows.append([line, *self._both(v), 0])
 
+    def _some(self, v) -> bool:
+        """비어 있지 않다는 조건을 지나와야 이르는 이름인가: if err != nil { return err }"""
+        said, at = self.t(v).lstrip("$"), v
+        while (up := at.parent) is not None and up.type not in _DEFINE and up.type not in _LAMBDA:
+            if up.type in _IF and up.type not in _CHOICES:
+                cond, yes, _alts = self.s.split(up)
+                todo = [cond] if cond is not None and yes is not None and yes.start_byte <= v.start_byte and v.end_byte <= yes.end_byte else []
+                while todo:
+                    c = self.core(todo.pop())
+                    a, op, b = self.s.two(c) if c is not None and c.type in _TWO else (None, "", None)
+                    if op in _ANDS:
+                        todo += [a, b]
+                    elif c is not None and (self.t(c).lstrip("$") == said or _SAY.get(op, op) in ("!=", "is not") and any(self.t(x).lstrip("$") == said and (self.lit(y) or ("",))[0] == "null" for x, y in ((a, b), (b, a)))):
+                        return True
+            elif up.type in _PUTS and any(self.t(x).lstrip("$") == said for x in (up.child_by_field_name("left"), up.child_by_field_name("name")) if x is not None):
+                return False
+            at = up
+        return False
+
     def _both(self, v) -> tuple:
         if v is None:
             return 0, 1
+        if v.type in _NAME and self._some(v):
+            return 1, 0
         got = self.lit(v) or v.type in _NAME and (x := self._last(v)) is not None and self.lit(x) or None       # boolean ok = false; … return ok;
         if got is not None:
             yes = got[0] == "bool" and got[1] or got[0] in ("text", "num") and got[1] not in ("", 0) or got[0] == "const"
@@ -879,7 +1136,12 @@ class Checks:
                 return {}
             if op in _ANDS | _ORS:
                 x, y = self.tells(a, want, deep + 1), self.tells(b, want, deep + 1)
-                return _merge(x, y) if (op in _ANDS) == want else _meet(x, y)
+                if (op in _ANDS) == want:
+                    return _merge(x, y)
+                for got, other in ((x, b), (y, a)):          # if (kind === "private" && !allowPrivate) throw: 운영자가 일부러 열어 두지 않았으면 막는다
+                    if got and self._lets_in(other, want):
+                        return {k: rs for k, v in got.items() if (rs := [r for r in v if r["kind"] in ("site", "by")])}
+                return _join([(x, {self._void(a, want)}), (y, {self._void(b, want)})]) if x or y else {}          # if (u && !ok(u)) return: 비어 있으면 확인할 것도 없다
             return self._cmp(n, a, op, b, want, deep)
         if t == "is_pattern_expression":                     # C#: q is "ls" or "pwd"
             on, p, yes = n.named_children[0], n.named_children[-1], want
@@ -899,8 +1161,8 @@ class Checks:
             obj, last, _ = self.run._parts_of(n)
             flat = last.lower().replace("_", "")
             if flat in _INNER or flat == "isglobal":         # ip.is_private
-                who = self.name(obj) if want == (flat == "isglobal") else ""
-                return {who: [{"kind": "site"}]} if who else {}
+                who = self._ip(obj) if want == (flat == "isglobal") else ""
+                return {who: [{"kind": "site", "open": 1}]} if who else {}
             on = self.core(obj)
             if last == "Success" and on is not None and on.type in _NAME:        # var m = RX.Match(q); if (!m.Success)
                 on = self._last(on)
@@ -908,6 +1170,23 @@ class Checks:
         if t in _NAME:
             return self._flag(n, want, deep)
         return {}
+
+    def _ip(self, n) -> str:
+        """IP 주소를 가리키는 이름: ip · ip_address(host) 의 host"""
+        n = self.core(n)
+        if n is None or n.type not in _CALLS:
+            return self.name(n)
+        name, _recv, args, _ = self.run._parts(n)
+        if n.type in _NEW and n.named_children:
+            name = self.t(n.child_by_field_name("constructor") or n.child_by_field_name("type") or n.named_children[0])
+        return self.name(args[0]) or self._root(args[0]) if args and name.rpartition(".")[2].lower() in _IPS else self.name(n)
+
+    def _root(self, n) -> str:
+        """info[4][0] → info: 그 안의 한 칸을 확인했다"""
+        n = self.core(n)
+        while n is not None and n.type in _INDEX and n.named_children:
+            n = self.core(n.child_by_field_name("object") or n.child_by_field_name("value") or n.named_children[0])
+        return self.t(n).lstrip("$") if n is not None and n.type in _NAME else ""
 
     def _table(self, n, want: bool) -> dict:
         f = n.child_by_field_name
@@ -969,9 +1248,44 @@ class Checks:
                     two = self.run._parts(c)[2][:2]
                     return self._same(*two, want == (sign == "=="), n) if val == 0 and len(two) == 2 else {}
                 return self.tells(x, bool(val) == same, deep + 1)
+            if same and val == "unicast" and fname == "range" and (recv := self.core(self.run._parts(c)[1])) is not None and recv.type in _CALLS:          # ipaddr.parse(ip).range() === "unicast"
+                name, _r, args, _ = self.run._parts(recv)
+                who = self.name(args[0]) if name in ("parse", "process") and args else ""
+                return {who: [{"kind": "site", "open": 1}]} if who else {}
+            if not same and val in ("private", "internal"):  # kind !== "private"
+                return self._sorted(x)
+            if same and (up := self._parent(x)):             # os.path.dirname(target) == "/srv/data"
+                return {up: [{"kind": "under", "of": self.t(y)[:160]}]}
+            if same and (got := self._shared(x, y)):
+                return got
             who = self.name(x) if same else ""
             return {who: [{"kind": "one"}]} if who else {}
         return self._same(a, b, want == (sign == "=="), n) if sign in ("==", "!=") and ly is None else {}
+
+    def _sorted(self, x) -> dict:
+        """어떤 주소인지 말로 돌려받은 것: const kind = classify(address) → 안쪽 주소는 아니라고 했다"""
+        c = self.core(x)
+        c = self._last(c) if c is not None and c.type in _NAME else c
+        if c is None or c.type not in _CALLS:
+            return {}
+        name, _recv, args, _ = self.run._parts(c)
+        who = self.name(args[0]) or self._root(args[0]) if len(args) == 1 and name != "range" else ""
+        return {who: [{"kind": "site", "open": 1}]} if who else {}
+
+    def _lets_in(self, n, want: bool) -> bool:
+        """안쪽 주소를 열어 두는 설정이 켜져 있다는 말인가: allowPrivate · settings.ALLOW_INTERNAL_IPS · privateNetworkAllowed() · env.ALLOW_PRIVATE === "1" """
+        n = self.core(n)
+        while n is not None and n.type in _NOT and n.named_children:
+            n, want = self.core(n.named_children[-1]), not want
+        if n is not None and n.type in _TWO:
+            a, op, b = self.s.two(n)
+            if a is None or self.lit(b) is None or op not in ("==", "===", "!=", "!=="):
+                return False
+            n, want = self.core(a), want == (op[0] == "=")
+        if n is None or not want or n.type not in _NAME | _CALL and n.type not in _MEMBER or self._asked(n):
+            return False
+        said = _split(self.t(n).split("(")[0].rpartition(".")[2])
+        return bool(said & {"allow", "allows", "allowed", "permit", "permitted"} and said & _INSIDE_WORDS) and ((v := self._last(n) if n.type in _NAME else None) is None or not self._asked(v))
 
     def _letter_set(self, a, b) -> dict:
         """set(q) <= set("abc")"""
@@ -986,6 +1300,10 @@ class Checks:
         if not same:
             return {}
         for x, y in ((a, b), (b, a)):
+            if up := self._parent(y):                        # path.dirname(file) === DIR: 그 폴더 바로 아래의 것이다
+                return {up: [{"kind": "under", "of": self.t(x)[:160]}]}
+            if got := self._shared(y, x):                    # os.path.commonpath([os.path.realpath(p), BASE]) == BASE
+                return got
             who = self.name(y)
             if not who:
                 continue
@@ -995,6 +1313,33 @@ class Checks:
                 return {who: [{"kind": "one"}]}
         x, y = self.name(a), self.name(b)
         return {x: [{"kind": "same", "of": y}], y: [{"kind": "same", "of": x}]} if x and y and x != y else {}
+
+    def _shared(self, n, top) -> dict:
+        """commonpath([realpath(p), BASE]) == BASE: 함께 있는 가장 긴 폴더가 우리 것이다"""
+        n = self.core(n)
+        name, _recv, args, _ = self.run._parts(n) if n is not None and n.type in _CALL else ("", None, [], False)
+        if name not in ("commonpath", "commonprefix") or len(args) != 1:
+            return {}
+        box = [self.core(x) for x in self.core(args[0]).named_children if x.type != "comment"]
+        said = self.t(self.core(top)).strip()
+        rest = [x for x in box if self.t(x).strip() != said]
+        return {k: [{"kind": "path"}] for k in self._paths_in(rest[0])} if len(box) == 2 and len(rest) == 1 else {}
+
+    def _parent(self, n) -> str:
+        """path.dirname(file) · file.getParentFile() · target.parent 의 file"""
+        n = self.core(n)
+        if n is None:
+            return ""
+        if n.type in _MEMBER and self.fam == "python":
+            obj, last, _ = self.run._parts_of(n)
+            return self.name(obj) if last == "parent" else ""
+        if n.type not in _CALLS:
+            return ""
+        name, recv, args, _ = self.run._parts(n)
+        low = name.lower().replace("_", "")
+        if low in ("getparent", "getparentfile") and not args and recv is not None:
+            return self.name(recv)
+        return self.name(args[0]) if len(args) == 1 and (low in ("dirname", "getdirectoryname") or low == "dir" and self.fam == "go") else ""
 
     def _asked(self, box) -> bool:
         """보낸 쪽이 채운 묶음인가"""
@@ -1031,10 +1376,18 @@ class Checks:
     def _in(self, box, v, yes: bool) -> dict:
         """v 가 box 에 있는가: 묶음에 있는 값인지, 글에 들어 있는 글자인지"""
         got, box = self.lit(v), self.core(box)
+        if yes and box is not None and box.type in _MEMBER and self.fam == "python" and self.t(box).endswith(".parents"):          # BASE in target.parents
+            return {k: [{"kind": "path"}] for k in self._paths_in(self.run._parts_of(box)[0])}
         if got is not None:                                  # ".." in q · q.includes(";")
             who = self.name(box)
             return self._lacks(who, got[1], yes) if who and got[0] == "text" else {}
         who = self.name(v)
+        if not yes and box is not None and (x := self.core(v)) is not None and (x := self._last(x) if x.type in _NAME else x) is not None and x.type in _CALLS and "private" in (said := self.t(self._near(box)).lower()) and "loopback" in said:
+            name, recv, args, _ = self.run._parts(x)         # ["private", "loopback"].includes(ipaddr.parse(ip).range())
+            if name == "range" and recv is not None and self.core(recv).type in _CALLS:
+                name, _r, args, _ = self.run._parts(self.core(recv))
+            who = self.name(args[0]) or self._root(args[0]) if len(args) == 1 else ""
+            return {who: [{"kind": "site", "open": 1}]} if who else {}
         if not yes or not who or box is None or self._asked(box):
             return {}
         return {who: [{"kind": "one"}]}
@@ -1077,6 +1430,10 @@ class Checks:
             ways = ["^" + w for w in ways]
         have = None if lines and not full else charset.whole("|".join(ways), full)
         out = [] if have is None else [{"kind": "left", "left": "".join(sorted(have | {c.swapcase() for c in have if c.isalpha()}))}]
+        if not (lines and not full) and (full or all(w.startswith(("^", "\\A")) and w.endswith(("$", "\\z", "\\Z")) for w in ways)):
+            got = [redos.wander(w) for w in ways]            # / 와 . 을 허락해도 .. 는 만들지 못하는 꼴이 있다
+            if None not in got and not (went := set().union(*got)) & {"UP", "ROOT"} and (not went or have is None or have & set("/\\")):
+                out.append({"kind": "stay", "bare": 0 if went else 1})
         pins = [_pinned(w) for w in ways]
         if not (lines and not full) and pins and all(pins):
             out.append({"kind": pins[0] if len(set(pins)) == 1 else "site"})
@@ -1140,7 +1497,8 @@ class Checks:
             return self._edge(low, on, args, want, lib)
         if low in _INSIDE | _HERE:
             kind = {"kind": "path" if low in _INSIDE else "redirect"}            # 이 저장소에 같은 이름의 함수가 있으면 그 본문을 먼저 본다
-            return {k: [{**self._by(n, name, i, True), "else": [kind]} if i >= 0 else kind] for i, x in [(-1, on)] * (on is not None) + list(enumerate(args)) for k in self._parts_in(x)} if want else {}
+            return {k: [{**self._by(n, name, i, True), "else": [kind]} if i >= 0 else kind] for i, x in [(-1, on)] * (on is not None) + list(enumerate(args))
+                    for k in self._paths_in(x)} if want else {}
         if flat in _NOT_NUMBER and args:
             who = self.name(args[0])
             return {who: [{"kind": "left", "left": _NUMBER + _HEX + "xXoOInfity"}]} if who and not want else {}
@@ -1148,10 +1506,10 @@ class Checks:
 
     def _asks(self, n, name: str, flat: str, on, args, want: bool) -> dict:
         """그 밖의 물음: isUUID(q) · q.isdigit() · fine(q) · int.TryParse(q, out _)"""
-        own = on is not None and not args and self.name(on)
+        own = on is not None and not args and (self._ip(on) if flat in _INNER else self.name(on))
         if own:
             if flat in _INNER:                               # addr.isLoopbackAddress() · ip.IsPrivate()
-                return {} if want else {own: [{"kind": "site"}]}
+                return {} if want else {own: [{"kind": "site", "open": 1}]}
             if flat in _IS:
                 return {own: [{"kind": "left", "left": _IS[flat]}]} if want and _IS[flat] else {}
             return {}                                        # form.is_valid(): 객체의 꼴이 맞다는 것이지 담긴 글을 묶은 것은 아니다
@@ -1169,6 +1527,9 @@ class Checks:
         out = {}
         for i, a in enumerate(args[:6]):
             who = self.name(a)
+            if not who and (who := self._solved(a)):         # isInside(BASE, path.resolve(p))
+                out[who] = [{**self._by(n, name, i, want), "solved": 1}]
+                continue
             if not who:
                 if want and any(w in flat for w in _TRUST):                      # isSafePath(path.join(BASE, q))
                     for k in self._parts_in(a):
@@ -1211,8 +1572,8 @@ class Checks:
     def _edge(self, low: str, on, args, want: bool, lib: bool) -> dict:
         """앞글자나 끝글자를 본다"""
         v, by = (args[0], args[1]) if len(args) == 2 and (on is None or lib or on.type in _NAME and self.fam == "go") else (on, args[0]) if on is not None and args else (None, None)
-        if v is None or not want:
-            return {}
+        if v is None or not want:                            # rel = path.relative(BASE, file); if (rel.startsWith("..")) return
+            return {k: [{"kind": "path"}] for k in self._relative(v)} if v is not None and low in _STARTS and self.t(by).strip()[1:3] == ".." and self.t(by).strip()[:1] in ("'", '"', "`") else {}
         got, who = self.lit(by), self.name(v)
         said = got[1] if got is not None and got[0] == "text" else None
         if low in _ENDS:
@@ -1220,7 +1581,51 @@ class Checks:
             return {who: [{"kind": "site"}]} if who and host and said and said[0] == "." and "." in said[1:] else {}
         if said is not None and who and "://" in said:
             return {who: [{"kind": "site"}]} if "/" in said.partition("://")[2] else {}
-        return {k: [{"kind": "path"}] for k in self._parts_in(v)} if said is None or said not in ("/", "//", "http", "https") else {}
+        return {k: [{"kind": "path"}] for k in self._paths_in(v)} if said is None or said not in ("/", "//", "http", "https") else {}
+
+    def _paths_in(self, n) -> list:
+        """경로를 본 확인이 말해 주는 이름들: f.getCanonicalPath().startsWith(BASE) 는 f 가 가리키는 바로 그 파일에 대한 말이기도 하다"""
+        return list(dict.fromkeys((*self._parts_in(n), *filter(None, (self._solved(n),)))))
+
+    def _solved(self, n) -> str:
+        """.. 을 풀어 본 것이면 무엇을 풀었는지: f.getCanonicalPath() · p.toAbsolutePath().normalize() · realpath($f) · path.resolve(file) → f"""
+        n, hit = self.core(n), False
+        for _ in range(6):
+            if n is not None and n.type in _MEMBER:          # Kotlin: f.canonicalPath · C#: new FileInfo(p).FullName · Swift: url.standardizedFileURL.path
+                obj, last, _ = self.run._parts_of(n)
+                if last.lower() not in _SOLVED_AS | _SEEN_AS:
+                    break
+                n, hit = self.core(obj), hit or last.lower() in _SOLVED_AS
+                continue
+            if n is None or n.type not in _CALLS:
+                break
+            name, recv, args, _ = self.run._parts(n)
+            low, on = name.lower().replace("_", ""), self.core(recv)
+            if not args and on is not None and low in _RESOLVES | _VIEWS:
+                n = on
+            elif len(args) == 1 and low in _RESOLVES and (on is None or self.t(on).lower() in ("path", "os.path", "fs", "fspromises", "filepath", "pathlib", "file")):
+                n = self.core(args[0])
+            elif len(args) == 1 and low in ("path", "purepath", "file", "fileinfo", "directoryinfo") and (on is None or n.type in _NEW):          # Path(target).resolve()
+                n = self.core(args[0])
+                continue
+            else:
+                return ""
+            hit = hit or low in _RESOLVES
+        return self.name(n) if hit and n is not None and n.type in _NAME else ""
+
+    def _relative(self, n) -> list:
+        """기준 폴더에서 본 길이면 그 이름과 본래의 이름: rel = path.relative(BASE, file) → [rel, file]"""
+        n = self.core(n)
+        puts = self._puts(n) if n is not None and n.type in _NAME else []
+        c = self.core(puts[0][0].val) if len(puts) == 1 and not puts[0][1] else None if puts or n is not None and n.type in _NAME else n
+        while c is not None and c.type == "expression_list" and c.named_child_count == 1:
+            c = self.core(c.named_children[0])
+        if c is None or c.type not in _CALLS:
+            return []
+        name, _recv, args, _ = self.run._parts(c)
+        low = name.lower().replace("_", "")
+        at = {"relative": 1, "rel": 1, "relpath": 0, "relativize": 0, "relativeto": 0, "getrelativepath": 1}.get(low, 9)
+        return [k for k in (self.name(n), self.name(args[at]) or self._solved(args[at])) if k] if at < len(args) else []
 
     def _lambda(self, a):
         """콜백으로 적은 것이면 그 마디"""
@@ -1251,7 +1656,9 @@ class Checks:
             one, box = loop.child_by_field_name("left"), loop.child_by_field_name("right")
             if low in ("all",) and want and (who := self._letters(box)) and (got := self.ex._cut(fnode)._pred(body, {self.t(one)}, True)) is not None:
                 return {who: [{"kind": "left", "left": "".join(sorted(got[0]))}]}
-            return self.tells(body, True, deep + 1) if low == "any" and want else {}
+            if low in ("any", "all") and want == (low == "all"):          # if any(ip.is_private for ip in ips): raise
+                return self._of_all(box, each.names_in(one, self.src), self.tells(body, want, deep + 1)) if sum(c.type in ("for_in_clause", "if_clause") for c in fnode.named_children) == 1 else {}
+            return self._but(self.tells(body, True, deep + 1), each.names_in(one, self.src)) if low == "any" and want else {}
         ps = fnode.child_by_field_name("parameters") or fnode.child_by_field_name("parameter") or next((c for c in fnode.named_children if "parameter" in c.type), None)
         body = fnode.child_by_field_name("body") or next((c for c in reversed(fnode.named_children) if ps is None or c.id != ps.id), None)
         while body is not None and body.type in _BOXES | _PASSES | _RETURN and body.named_child_count == 1:
@@ -1261,10 +1668,18 @@ class Checks:
         if low in _ALL and want and on is not None and (who := self._letters(on)):
             one = set(each.names_in(ps, self.src)) if ps is not None else {"it"}
             got = self.ex._cut(fnode)._pred(body, one, True)
-            return {who: [{"kind": "left", "left": "".join(sorted(got[0]))}]} if got is not None and len(got[0]) < 128 else {}
+            if got is not None:
+                return {who: [{"kind": "left", "left": "".join(sorted(got[0]))}]} if len(got[0]) < 128 else {}
+        ones = each.names_in(ps, self.src) if ps is not None else ["it"]
+        if self.fam == "go" and ps is not None:              # func(ip net.IP) bool
+            ones = [self.t(x) for c in ps.named_children for x in c.named_children[:1]]
+        if want == (low not in _ANY):                        # if (addrs.some((a) => isPrivate(a.address))) throw
+            many = args[0] if lib and args else on
+            fields = ps is not None and any(c.type in ("object_pattern", "destructured_parameter") for c in (ps, *ps.named_children, *(x for c in ps.named_children for x in c.named_children)))
+            return self._of_all(many, ones, self.tells(body, low in _ALL, deep + 1), fields) if many is not None and ones else {}
         if low in _ANY and want or low in _NONE and not want:
-            return self.tells(body, True, deep + 1)
-        return self.tells(body, False, deep + 1) if low in _ALL and not want else {}
+            return self._but(self.tells(body, True, deep + 1), ones)
+        return self._but(self.tells(body, False, deep + 1), ones) if low in _ALL and not want else {}
 
     def _letters(self, n) -> str:
         """글자를 하나씩 도는 것이면 그 글의 이름: q · q.chars() · [...q] · q.split("")"""

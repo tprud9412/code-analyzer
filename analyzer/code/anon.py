@@ -56,6 +56,9 @@ _LATER = frozenset(("setrequesthandler", "setnotificationhandler", "registertool
                     "setinterval", "schedule", "addjob", "onshutdown", "onclose"))
 _HANDS = frozenset(("next", "done", "cb", "callback", "chain", "filterchain", "handler", "f", "fn", "func", "function", "view", "view_func", "viewfunc", "wrapped", "call_next", "endpoint", "h", "hf", "handler_func", "handlerfunc", "resolver",
                     "controller", "wrapped_function", "original", "target", "inner", "get_response"))
+_SURE = frozenset(("next", "done", "cb", "callback", "chain", "filterchain", "call_next", "get_response"))          # 보낸 값의 이름일 수 없는 것
+_VALUES = frozenset(("string", "str", "int", "integer", "long", "short", "byte", "double", "float", "float64", "float32", "int64", "int32", "uint", "uint64", "decimal", "bigdecimal", "number", "bigint", "boolean", "bool",
+                     "char", "charsequence", "uuid", "guid", "date", "datetime", "localdate", "localdatetime", "instant", "bytes", "multipartfile"))
 _HANGS = frozenset(("close", "disconnect", "terminate", "destroy", "end", "abort"))          # 웹소켓 연결을 끊는 부르기 · 연결을 가리키는 이름
 _SOCKETS = frozenset(("ws", "socket", "client", "conn", "connection", "websocket", "session", "sock"))
 _IF = {"if_statement", "if_expression", "if", "unless", "elif_clause", "elsif", "else_if_clause", "if_modifier", "unless_modifier", "conditional_expression", "ternary_expression", "conditional"}
@@ -1106,7 +1109,7 @@ class Run:
         if s in ("null", "nil", "None", "undefined", "NULL"):
             return EMPTY, FALL
         if nm in self.given:
-            return (HAND if nm.lower() in _HANDS else None), FALL
+            return (HAND if self._steps(nm) else None), FALL
         if self.fam == "ruby" and n.type == "identifier":    # 괄호 없이 부르는 메서드
             return self._word(n, nm)
         if self.fam == "python" and nm == "current_user":
@@ -1116,6 +1119,11 @@ class Run:
         if self.turning and s in ("break", "continue") and self.fam == "java":               # Kotlin
             return None, LEAVE if s == "break" else AGAIN
         return self.box.consts.value(self, [nm]), FALL
+
+    def _steps(self, nm: str) -> bool:
+        """이 인자가 다음 단계인가. endpoint · target · view 는 보낸 값의 이름이기도 하다: 글이나 수로 적어 두었거나, 처리 함수가 주소 · 본문에서 받은 것이면 부를 함수가 아니다"""
+        low, kind = nm.lower(), str((self.fn.get("param_types") or {}).get(nm, ""))
+        return low in _HANDS and kind.split("<")[0].split(".")[-1].strip("?*[] ").lower() not in _VALUES and (low in _SURE or not self.page or self.depth > 0)
 
     def _text(self, n):
         s = self.t(n)
@@ -1888,6 +1896,8 @@ class Run:
             return None, STOP
         if fam == "go" and (low == "value" and len(vals) == 1 and self._in_ctx(n, self._parts(n)[2]) or vals and of_ctx(name, root) and not self.box.callee(self.fn, n)):
             return self._mine(EMPTY), FALL                   # r.Context().Value(userKey) · jwtauth.FromContext(ctx)
+        if fam == "go" and vals and "§담은." + key.strip("\"'`").rpartition(".")[2] in self.env and low in ("get", "mustget", "locals", "getstring", "getint", "getint64", "getuint"):          # 앞 함수가 주소의 번호로 찾아 담았다 (placed)
+            return None, FALL
         if fam == "go" and name == "MustGet":                # gin: 앞에서 넣어 두지 않았으면 panic. db 처럼 늘 넣어 두는 것은 있다고 본다
             return None, THROW if who(key) and self._mine(EMPTY) is EMPTY else FALL
         if fam in ("java", "python") and root.startswith("super") and low == self.fn["name"].lower():

@@ -42,6 +42,7 @@ from .libs import Libs
 from .queries import direct, key_name
 from .reqread import has
 from .routers import Used, early
+from .shields import Shields
 from .modules import node_files, services
 from .mounts import Mounts
 from . import outputs
@@ -51,7 +52,7 @@ from . import sqlkeys
 from .typed import apart
 from .unroll import Unrolled
 
-CACHE_VERSION = "311"
+CACHE_VERSION = "312"
 COMMON_NAMES = {
     "get", "set", "put", "add", "remove", "size", "length", "toString", "equals", "hashCode", "map", "filter",
     "forEach", "push", "pop", "log", "info", "debug", "warn", "error", "append", "format", "join", "split", "trim",
@@ -2987,6 +2988,8 @@ class Graph:
             t = (fn.get("local_types") or {}).get(head) or (fn.get("param_types") or {}).get(head)
             if not t and recv.startswith("this."):
                 t = self._field_type(fn["repo"], fn["cls"], recv[5:].split(".")[0]) if fn.get("cls") else ""
+            if fn["lang"] == "python" and call["name"] == "from_string" and self.shields.env(fn, recv):
+                t = "Environment"                                      # PLAIN = Environment() · self.raw.from_string(q) · Mine().from_string(q): 이름만으로는 템플릿을 그리는 것인지 알 수 없다
             if not t and fn.get("cls") and re.match(r"^\w+$", recv):
                 t = self._field_type(fn["repo"], fn["cls"], recv)
             if t:
@@ -3006,6 +3009,20 @@ class Graph:
         elif imp and imp.get("fqcn"):
             alts.append(imp["fqcn"].split(".")[-1].split("\\")[-1])
         return [a for a in dict.fromkeys(alts) if a]
+
+    def _by_orm(self, fn: dict, recv: str) -> bool:
+        """이름이 session 이지만 데이터베이스의 것인가: await self._session.delete(item). 파일이 SQLAlchemy 를 들여오고 요청을 보내는 라이브러리는 들여오지 않는다"""
+        if recv.rpartition(".")[2].lstrip("_").lower() not in ("s", "sess", "session"):
+            return False
+        at = (fn["repo"], fn["file"])
+        if at not in self._orm_files:
+            mods = set()
+            for l in self._file_lines(*at):
+                w = l.split(None, 1)
+                if len(w) == 2 and w[0] in ("import", "from"):
+                    mods.update(x.split()[0].split(".")[0] for x in (w[1].split(",") if w[0] == "import" else [w[1]]) if x.split())
+            self._orm_files[at] = bool(mods & {"sqlalchemy", "sqlmodel", "flask_sqlalchemy"}) and not mods & {"requests", "httpx", "aiohttp", "niquests", "curl_cffi", "requests_html", "cloudscraper", "authlib"}
+        return self._orm_files[at]
 
     def _canon_name(self, call: dict, fn: dict) -> str:
         """from pickle import loads as ploads → loads"""
@@ -3113,7 +3130,7 @@ class Graph:
             self._c_format_wrapper_calls()
         self._washes = {}
         self.dropped = []      # 후보에서 빠진 sink (단계·사유와 함께 dropped.jsonl 로 보관)
-        bodies, libs = Bodies(self), self.resolver.libs
+        bodies, libs, self.shields, self._orm_files = Bodies(self), self.resolver.libs, Shields(self), {}
         seen_line: set = set()
         file_code: dict = {}
         # PHP define("ALGO", "aes-128-cbc") 상수 → 값 문맥에 풀어 넣기
@@ -3233,12 +3250,15 @@ class Graph:
                         why = "찾아 온 기록 하나를 고치는 부르기다: 인자는 찾을 조건이 아니라 적을 값이다"
                     elif r["id"] in ("js-mongo-input", "js-nosql-operator") and (at := self._washed(libs, fn)):
                         why = f"요청에서 $ 로 시작하는 이름을 지우고 받는다 ({at})"
+                    if r["id"] == "py-requests" and call["name"] in ("get", "delete") and self._by_orm(fn, call.get("recv") or ""):
+                        why = "데이터베이스 세션(SQLAlchemy)의 부르기다: 서버로 보내는 요청이 아니다"
                     if cat2 == "REDIRECT" and outgoing.made(r["id"], "\n".join(self._file_lines(fn["repo"], fn["file"])[max(0, fn["line"] - 4):fn.get("end_line") or fn["line"]])):          # 데코레이터의 status_code=202 까지
                         why = "새로 만든 것의 주소를 알려 주는 응답(201 · 202)이다: 브라우저는 3xx 가 아닌 Location 을 따라가지 않는다"
                     if r["id"] == "js-sqlite" and args and key_name(args[0].get("text") or ""):
                         why = "SQL 문이 아니라 열쇠-값 저장소의 열쇠다: 글자로 적힌 부분에 빈칸도 SQL 낱말도 없다"
                     if r["id"] == "java-url" and outgoing.only_read(self._file_lines(fn["repo"], fn["file"]), fn, call):
                         why = "주소 객체를 만들어 이름 · 경로만 읽고 접속하지 않는다"
+                    why = why or self.shields.why(cat2, fn, call)
                     if r["id"] == "sg-go-path-3" and not self._opens(fn, call):
                         why = "경로로 적은 글자를 다듬기만 하고 그 값으로 파일을 열지 않는다"
                     if r["id"] == "php-callback" and S.fixed_method(call, fn):
@@ -3438,7 +3458,7 @@ class Graph:
         return got
 
     def __getstate__(self):
-        return {k: v for k, v in self.__dict__.items() if k not in ("_src_cache", "_src_lines")}
+        return {k: v for k, v in self.__dict__.items() if k not in ("_src_cache", "_src_lines", "shields")}
 
     def _ctx_later_use(self, fn: dict, call: dict, ctx: str) -> bool:
         """호출 결과를 받은 변수가 같은 함수의 뒤 줄에서 그 맥락(세션·쿠키·토큰 등)에 쓰인다:
@@ -4843,6 +4863,8 @@ class Graph:
             m = re.match(r"""^([rRbBuU]{0,2})(['"])(.*)\2$""", text, re.S)
             if not pats and m:
                 pats = [(m.group(3) if "r" in m.group(1).lower() else _redos.js_unescape(m.group(3)), "")]
+        elif lang == "php":
+            pats = _redos.extract_php(text)
         else:
             pats = _redos.extract_js("=" + text)
             m = re.match(r"""^(['"`])(.*)\1$""", text, re.S)
@@ -5071,6 +5093,9 @@ class Graph:
                 if fn["id"] not in gcache:
                     gcache[fn["id"]] = self._pp_guards(self._fn_src(fn), "\n".join(self._file_lines(fn["repo"], fn["file"])), fn["repo"])
                 if {"__proto__", "constructor"} <= gcache[fn["id"]]:
+                    continue
+                if looked.bare(fn, s["detail"].split(".=[]()")[0], s.get("code") or ""):
+                    self.dropped.append(self._drop_rec(s, "sink", "원형이 없는 객체(Object.create(null))에 담는다"))
                     continue
                 if self._one_level(looked, fn, s):
                     s["one_level"] = True
@@ -7602,9 +7627,10 @@ class Graph:
                         continue                                # 이 함수도 그 검사를 부른다 (다른 값에) — 모르는 것은 아니다
                     if any(e.get("type") == "call" and g in self._dgs_resolved(e["src"]) for e in self.rev.get(f, [])):
                         continue                                # 검사를 거친 함수가 부르는 내부 도우미 — 값은 이미 검사됨
-                    s = min((x for x in lst if x["fid"] == f), key=lambda x: x.get("line") or 0)
-                    if any(d["fid"] == f and d["cat"] == cat for d in new):
+                    mine = [x for x in lst if x["fid"] == f and not (cat == "SSRF" and x["args"] and all(outgoing.heads(a.get("text") or "", fn["lang"]) == [] for a in x["args"][:1]))]
+                    if not mine or any(d["fid"] == f and d["cat"] == cat for d in new):          # 어느 서버로 보낼지 이미 적어 둔 요청은 그 검사를 거칠 일이 없다
                         continue
+                    s = min(mine, key=lambda x: x.get("line") or 0)
                     new.append({"fid": f, "rule": "deviant-missing-guard", "cat": cat, "sev": s.get("sev") or "medium", "file": file,
                                 "line": s["line"], "repo": repo, "args": [], "local_proof": True, "code": (s.get("code") or "")[:200],
                                 "detail": f"이 파일에서 같은 유형({cat})의 위험 호출을 하는 함수 {len(fids)}개 중 {k}개는 값을 {g}() 에 거치는데 "

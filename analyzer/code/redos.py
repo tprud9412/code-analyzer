@@ -639,6 +639,45 @@ _JS_NEW = _re.compile(r"""\bRegExp\(\s*(?:(['"])((?:\\.|(?!\1)[^\\\n])*)\1|`((?:
 _PY_RE = _re.compile(r"""\bre\.(?:compile|match|search|fullmatch|findall|finditer|sub|subn|split)\(\s*([rRbBuU]{0,2})(['"])((?:\\.|(?!\2)[^\\\n])*)\2""")
 
 
+# 글을 읽어 나가며 기억할 것: 0 처음 · 1 조각의 처음(바로 앞이 / 또는 \\) · 2 조각이 . 하나 · 3 조각이 .. · 4 그 밖
+_WALK = {"/": {0: "ROOT", 1: 1, 2: 1, 3: "UP", 4: 1}, ".": {0: 2, 1: 2, 2: 3, 3: 4, 4: 4}, ":": {0: 4, 1: 4, 2: 4, 3: 4, 4: "COLON"}}
+
+
+def wander(pattern: str, flags: str = "") -> set | None:
+    """이 정규식에 통째로 맞는 글이 할 수 있는 일: UP 위 폴더로(..) · ROOT / 나 \\ 로 시작 · DOT . 으로 시작 · COLON 콜론이 든다. 읽지 못하면 None.
+    글자 묶음으로 보면 / 와 . 이 다 들어 있어도 ^[\\w-]+(/[\\w-]+)*\\.json$ 으로는 .. 를 만들 수 없다"""
+    try:
+        ast = _P(pattern, flags).parse()
+        if _count_pos(ast) > MAX_POS:
+            return None
+        nfa = _NFA()
+        nul, first, last = nfa.build(ast)
+    except (Bail, ValueError, IndexError, RecursionError):
+        return None
+    marks = {c: {p for p in range(1, len(nfa.cls)) if any(lo <= ord(x) <= hi for x in chars for lo, hi in nfa.cls[p])} for c, chars in (("/", "/\\"), (".", "."), (":", ":"))}
+    rest = {p for p in range(1, len(nfa.cls)) if sum(hi - lo + 1 for lo, hi in nfa.cls[p]) > sum(any(lo <= ord(x) <= hi for lo, hi in nfa.cls[p]) for x in "/\\.:")}
+    out, seen, todo = set(), set(), [(p, 0) for p in first]
+    while todo:
+        p, st = todo.pop()
+        if (p, st) in seen:
+            continue
+        seen.add((p, st))
+        nexts = {4} if p in rest else set()
+        for c in "/.:":
+            if p in marks[c]:
+                to = _WALK[c][st]
+                if isinstance(to, str):
+                    out.add(to)
+                    to = 1 if c == "/" else 4
+                if st == 0 and c == ".":
+                    out.add("DOT")
+                nexts.add(to)
+        if 3 in nexts and p in last:
+            out.add("UP")
+        todo += [(q, s) for q in nfa.follow[p] for s in nexts]
+    return out
+
+
 def extract_js(line: str) -> list[tuple[str, str]]:
     """JS 한 줄에서 정규식 (패턴, 플래그) 목록: 리터럴 /../f 와 new RegExp('..', 'f')"""
     out = []
@@ -661,6 +700,68 @@ def extract_py(line: str) -> list[tuple[str, str]]:
             body = js_unescape(body)
         out.append((body, ""))
     return out
+
+
+_PHP_END = {"(": ")", "[": "]", "{": "}", "<": ">"}
+_PHP_AS = {"\\A": "^", "\\z": "$", "\\Z": "$", "\\h": "[ \\t]"}
+# [..] 안에 적는 POSIX 묶음 → 같은 뜻의 글자 묶음
+_PHP_POSIX = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z", "space": "\\s", "blank": " \\t",
+              "punct": "!-\\/:-@\\[-`{-~", "print": " -~", "graph": "!-~", "xdigit": "0-9a-fA-F", "word": "\\w", "cntrl": "\\x00-\\x1f\\x7f"}
+
+
+def _counted(s: str, i: int) -> bool:
+    """s[i] 의 } 가 {2} · {2,} · {2,5} 같은 횟수를 닫는가. 그러면 뒤의 + 는 되돌아가지 않는 반복이고, 글자 } 면 보통 반복이다"""
+    mid = s[s.rfind("{", 0, i) + 1:i]
+    return "{" in s[:i] and mid[:1].isdigit() and mid.replace(",", "", 1).isdigit()
+
+
+def extract_php(text: str) -> list[tuple[str, str]]:
+    """PHP 정규식 문자열 하나 ('/../i', "~..~", '(..)u') → [(패턴, 플래그)]. 역슬래시는 \\\\ 와 따옴표 앞에서만 풀린다.
+    [[:alpha:]] 같은 POSIX 묶음은 같은 뜻의 글자 묶음으로 옮긴다.
+    이어 붙이거나 값을 끼운 문자열, 되돌아가지 않는 반복(a++, a{2}+, (?>..)) 처럼 여기서 다루지 않는 문법은 빈 목록"""
+    s = text.strip()
+    q = s[:1]
+    if len(s) < 4 or q not in ("'", '"') or s[-1] != q:
+        return []
+    got, i = [], 1
+    while i < len(s) - 1:
+        c, d = s[i], s[i + 1]
+        if c == q or q == '"' and (c == "$" and (d.isalpha() or d in "_{") or c == "{" and d == "$"):
+            return []
+        bare = c == "\\" and (d == "\\" or d == q or q == '"' and d == "$")
+        got.append(d if bare else c + d if c == "\\" else c)
+        i += 2 if c == "\\" else 1
+    s = "".join(got).lstrip()
+    z = s.rfind(_PHP_END.get(s[:1], s[:1]))
+    flags = s[z + 1:].strip()
+    if z < 1 or s[0].isalnum() or s[0] == "\\" or flags.strip("imsuADSUXJ"):
+        return []
+    s, out, i, box = s[1:z], [], 0, -1                  # box: 지금 들어 있는 [..] 이 열린 자리
+    while i < len(s):
+        c, two = s[i], s[i:i + 2]
+        if c == "\\":
+            if two[1:] in tuple("HVRKXQEgGN") or two == "\\h" and box >= 0:
+                return []
+            z = s.find("}", i) + 1 if two in ("\\x", "\\p", "\\P") and s[i + 2:i + 3] == "{" else 0      # \\x{1F600} · \\p{L}
+            out.append(s[i:z].replace("\\x", "\\u") if z else two if box >= 0 else _PHP_AS.get(two, two))
+            i = z or i + 2
+            continue
+        if two == "[:" and box >= 0:
+            z = s.find(":]", i + 2)
+            if z < 0 or s[i + 2:z] not in _PHP_POSIX:
+                return []
+            out.append(_PHP_POSIX[s[i + 2:z]])
+            i = z + 2
+            continue
+        if box < 0 and (two in ("*+", "++", "?+") or two == "}+" and _counted(s, i) or two == "(?" and s[i + 2:i + 3] not in (":", "=", "!", "<", "P")):
+            return []
+        if c == "[" and box < 0:
+            box = i + (2 if two == "[^" else 1)
+        elif c == "]" and box >= 0 and i > box:
+            box = -1
+        out.append(c)
+        i += 1
+    return [("".join(out), "".join(f for f in flags if f in "ims") + ("y" if "A" in flags else ""))]
 
 
 def js_unescape(s: str) -> str:

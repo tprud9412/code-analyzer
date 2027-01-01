@@ -81,6 +81,21 @@ def close(t: str, at: int) -> int:
     return n
 
 
+def heads(text: str) -> list:
+    """(staff_of(admin=True)) · [never_cache, member_only()] 에 적힌 것들의 이름. 부르면서 넘긴 값은 세지 않는다"""
+    out, name, deep = [], "", 0
+    for ch in text + " ":
+        if deep:
+            deep += (ch in "([{") - (ch in ")]}")
+        elif ch.isalnum() or ch in "_.":
+            name += ch
+        else:
+            if name and not name[0].isdigit():
+                out.append(name)
+            name, deep = "", int(ch == "(" and bool(name))
+    return out
+
+
 def split(t: str) -> list:
     """맨 바깥 쉼표로 나눈 인자들"""
     out, start, i, n = [], 0, 0, len(t)

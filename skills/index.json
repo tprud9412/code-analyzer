@@ -1784,6 +1784,9 @@
    "cs-assembly-load": {
     "code.reflection": 1
    },
+   "cs-file-move": {
+    "path.traversal": 1
+   },
    "cs-reflect-method": {
     "code.reflection": 1
    },
@@ -1828,6 +1831,9 @@
     "cmdi.shell-string": 1
    },
    "go-file": {
+    "path.traversal": 1
+   },
+   "go-file-move": {
     "path.traversal": 1
    },
    "go-glob": {
@@ -2156,6 +2162,9 @@
    "js-fs": {
     "path.traversal": 1
    },
+   "js-fs2": {
+    "path.traversal": 1
+   },
    "js-glob": {
     "path.traversal": 1
    },
@@ -2456,6 +2465,9 @@
    "php-file": {
     "path.traversal": 1
    },
+   "php-file-move": {
+    "path.traversal": 1
+   },
    "php-glob": {
     "path.traversal": 1
    },
@@ -2562,6 +2574,9 @@
    "py-os-system": {
     "cmdi.shell-string": 1
    },
+   "py-pathlib-move": {
+    "path.traversal": 1
+   },
    "py-pickle": {
     "deser.native": 1
    },
@@ -2588,6 +2603,9 @@
    },
    "py-return-model": {
     "logic.info-exposure": 1
+   },
+   "py-shutil2": {
+    "path.traversal": 1
    },
    "py-sql": {
     "sqli.concat": 1
@@ -2644,6 +2662,9 @@
    },
    "rb-constantize": {
     "code.reflection": 1
+   },
+   "rb-file-move": {
+    "path.traversal": 1
    },
    "rb-glob": {
     "path.traversal": 1
@@ -13768,6 +13789,7 @@
     "authz.passable-check": 1,
     "guard.redirect-hop": 1,
     "mobile.webview": 1,
+    "path.traversal": 1,
     "php.events": 1
    },
    "갈라지는": {
@@ -16545,6 +16567,7 @@
    "고르면": {
     "authz.passable-check": 1,
     "code.client-method": 1,
+    "path.traversal": 1,
     "servlet.raw-uri": 1
    },
    "고른": {
@@ -16768,6 +16791,7 @@
     "memory.format-string": 1,
     "mobile.deeplink": 1,
     "mobile.tls": 1,
+    "path.traversal": 1,
     "redirect.host-header": 1,
     "sqli.identifier": 1,
     "validation.incomplete-fix": 1,
@@ -20398,6 +20422,7 @@
     "identity.client-ip": 1,
     "node.next-action": 1,
     "node.trpc": 1,
+    "path.traversal": 1,
     "pay.binding": 1,
     "php.ci-hooks": 1,
     "php.laravel-nested": 1,
@@ -21564,6 +21589,7 @@
     "identity.settings-list": 1,
     "kubernetes.snippet": 1,
     "mobile.shared-file": 1,
+    "path.traversal": 1,
     "path.upload": 1,
     "proxy.header-pass": 1,
     "redirect.local-check": 1
@@ -22379,6 +22405,7 @@
     "identity.settings-list": 5,
     "node.next-action": 1,
     "node.path-compare": 1,
+    "path.traversal": 1,
     "pay.binding": 1,
     "php.laravel-nested": 1,
     "proxy.inherit": 1,
@@ -27686,6 +27713,9 @@
    "베껴서": {
     "contract.visible": 1
    },
+   "베끼는": {
+    "path.traversal": 1
+   },
    "벡터": {
     "agent.data-scope": 3
    },
@@ -28491,6 +28521,7 @@
     "node.optional": 1,
     "node.path-compare": 1,
     "node.trust-proxy": 1,
+    "path.traversal": 1,
     "pay.amount": 1,
     "pay.binding": 1,
     "pay.refund": 1,
@@ -33681,6 +33712,7 @@
     "guard.redirect-hop": 1,
     "mobile.store": 1,
     "mobile.tls": 1,
+    "path.traversal": 1,
     "python.token-only": 1,
     "spring-security.filter-skip": 1,
     "spring-security.method-off": 1
@@ -36673,7 +36705,8 @@
     "contract.visible": 1
    },
    "옮기거나": {
-    "code.client-method": 1
+    "code.client-method": 1,
+    "path.traversal": 1
    },
    "옮기고": {
     "guard.folder-prefix": 1
@@ -37341,6 +37374,9 @@
    "원본": {
     "assume.permission-implies": 1,
     "validation.check-use-mismatch": 1
+   },
+   "원본과": {
+    "path.traversal": 1
    },
    "원시": {
     "sqli.concat": 1
@@ -47657,6 +47693,7 @@
    "파일이나": {
     "guard.fetched-binary": 1,
     "mobile.store": 1,
+    "path.traversal": 1,
     "php.htaccess": 1
    },
    "파일인가": {
@@ -56023,7 +56060,14 @@
     "java-files",
     "php-file",
     "java-file-new",
-    "go-servefile"
+    "go-servefile",
+    "go-file-move",
+    "php-file-move",
+    "cs-file-move",
+    "rb-file-move",
+    "py-pathlib-move",
+    "py-shutil2",
+    "js-fs2"
    ],
    "signals": [
     "safepath",
@@ -59224,10 +59268,10 @@
     "863",
     "915"
    ],
-   "defense": "세션·토큰에서 꺼낸 신원과 **이 대상**의 소유자·역할을 비교해 실패하면 거절; 조회 조건에 소유자를 넣은 질의; 진입점 전체에 걸린 정책·미들웨어(이 경로가 실제로 그 아래인지 확인)",
+   "defense": "세션·토큰에서 꺼낸 신원과 **이 대상**의 소유자·역할을 비교해 실패하면 거절; 조회 조건에 소유자를 넣은 질의; 내 것일 때만 그 값을 실음(`mine ? order.memo : null`); 진입점 전체에 걸린 정책·미들웨어(이 경로가 실제로 그 아래인지 확인)",
    "file": "types/authz.md",
    "id": "authz",
-   "not_defense": "로그인 여부만 확인; 화면에서 버튼을 숨김; 요청이 보낸 역할·조직·소유자 값을 그대로 믿음; 같은 조직·테넌트인지만 확인(대상 하나하나의 소유자는 아님); 다른 동작의 권한으로 대신함(읽기 권한으로 쓰기·공유·내려받기); 목록 화면에서만 거름; 추측하기 어려운 id; 아니라고 답만 보내고 멈추지 않는 확인; 고친 다음에 하는 확인; 요청에 값을 더 보내면 건너뛰는 확인; `또는` 으로 이어져 번호만 맞아도 되는 조건",
+   "not_defense": "로그인 여부만 확인; 화면에서 버튼을 숨김; 요청이 보낸 역할·조직·소유자 값을 그대로 믿음; 같은 조직·테넌트인지만 확인(대상 하나하나의 소유자는 아님); 다른 동작의 권한으로 대신함(읽기 권한으로 쓰기·공유·내려받기); 목록 화면에서만 거름; 추측하기 어려운 id; 아니라고 답만 보내고 멈추지 않는 확인; 고친 다음에 하는 확인; 요청에 값을 더 보내면 건너뛰는 확인; `또는` 으로 이어져 번호만 맞아도 되는 조건; 내 것인지 견준 답을 화면이나 응답에 싣기만 하고 그대로 내줌(`{ order, mine: order.owner === me }`)",
    "sections": [
     "authz.missing-check",
     "authz.idor",

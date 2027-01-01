@@ -87,7 +87,7 @@ _PAGE = (".jsp", ".jspx", ".php", ".asp", ".aspx", ".ashx")                     
 _WEB_ROOT = ("/webcontent/", "/webroot/", "/webapp/", "/webapps/", "/htdocs/", "/public_html/", "/wwwroot/")
 _TRIAL = frozenset(("test", "tests", "__tests__", "spec", "specs", "e2e", "cypress", "playwright", "fixture", "fixtures", "__mocks__", "testdata", "test_data"))
 _SHOWN = frozenset(("benchmark", "benchmarks", "bench", "perf", "example", "examples", "demo", "demos", "sample", "samples", "doc", "docs", "coverage"))
-_ASIDE_NAME = re.compile(r"(?i)(?:^|/)(?:tests?|benchmark|bench|perf|example)\.(?:js|ts|mjs|cjs)$|(?:^|/)conftest\.py$|\.(?:test|spec|e2e|cy|bench)\.(?:js|ts|mjs|cjs|jsx|tsx)$|_tests?\.py$")
+_ASIDE_NAME = re.compile(r"(?i)(?:^|/)(?:tests?|benchmark|bench|perf|example)\.(?:js|ts|mjs|cjs)$|(?:^|/)conftest\.py$|\.(?:test|spec|e2e|cy|bench)\.(?:js|ts|mjs|cjs|jsx|tsx)$|_test\.py$|(?:^|[/_])tests\.py$")
 
 
 @functools.lru_cache(maxsize=65536)
@@ -97,7 +97,7 @@ def is_test_file(f: str) -> bool:
     low = n.lower()
     if low.endswith(_PAGE):
         return n.endswith("Test.php") and n != "Test.php"                  # PHPUnit 의 클래스
-    return low.startswith(("test_", "conftest.")) or low.endswith(_TEST_FILE) or n.endswith(_TEST_CLASS)
+    return low.startswith(("test_", "conftest.")) or low.endswith(_TEST_FILE) or n.endswith(_TEST_CLASS) or low == "tests.py"          # Django 는 앱마다 tests.py 를 둔다
 
 
 @functools.lru_cache(maxsize=65536)

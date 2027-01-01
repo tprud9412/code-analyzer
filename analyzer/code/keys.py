@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from . import sqlkeys
 from .samedata import does, table, thing
-from .reqread import _word, as_names, asked, chains, closing, family, mask, uncast, shed
+from .reqread import _REQS, _word, as_names, asked, chains, closing, family, mask, uncast, shed
 
 DEPTH = 4
 _LAST = {"id", "ids", "no", "nos", "seq", "idx", "uuid", "guid", "num", "sn", "srl", "pk"}
@@ -231,7 +231,9 @@ class Keys:
     def __init__(self, la, principal):
         self.la, self.g, self.principal = la, la.g, principal
         self._chains: dict = {}
+        self.entry = ""                                      # 지금 보는 기능의 처리 함수
         self.beside: list = []                               # 옆 자료만 나로 거른 줄들 (파일, 처음, 끝)
+        self._still: dict = {}                               # 요청이 보낸 것을 읽지 않는 함수인가 (_unsent)
         self.puts: dict = {}                                 # 함수마다: 이름 → 담은 값들
         self.also, self.told, self.fam, self.now, self.at = frozenset(), set(), "", {}, None         # at: 지금 읽는 함수
         self.sure = frozenset()                              # 이 기능이 받는 번호들: 이름만으로는 알 수 없는 것(lineId · deviceId)도 여기 있으면 번호다
@@ -247,13 +249,13 @@ class Keys:
     # ------------------------------------------------------------------ 바깥에서 부르는 것
     def of(self, fid: str, inputs: list, also: frozenset = frozenset(), front: dict | None = None, rec: dict | None = None, idle: frozenset = frozenset()) -> tuple:
         """→ ([{name, path, where, line, how}] 자료를 고르는 데 쓰인 번호, [근거] 로그인 값과 함께 쓰인 자리, [(전체 이름, 어디에서)] 요청 객체에서 꺼내 쓴 값)"""
-        fn, self.also = self.g.funcs[fid], also                # also: 번호 모양이 아니어도 볼 이름 (쿠키의 loggedInUser)
+        fn, self.also, self.entry = self.g.funcs[fid], also, fid                # also: 번호 모양이 아니어도 볼 이름 (쿠키의 loggedInUser)
         self.sure = frozenset(i["name"] for i in inputs if i["id_like"] and not i["whole"])
         self.changing = str((self.g.entries.get(fid) or {}).get("method") or "").upper() in ("PUT", "PATCH", "DELETE")
         self.fam, self.sock = family(fn.get("lang") or ""), self.socket_of(fn)
         self.front = {nm: x[:2] for nm, x in (front or {}).items()}
         self.told = {i["name"] for i in inputs if not i["whole"] and not i.get("who") and self.principal(i["name"])}      # 요청이 보낸 loginUser 는 로그인한 사람이 아니다
-        self.onpath, self.done, self.ajar, self.eyes = frozenset(i["name"] for i in inputs if i["where"] == "path"), [], {}, {}
+        self.onpath, self.done, self.ajar, self.eyes = frozenset(i["name"] for i in inputs if i["where"] == "path" and not i["whole"]), [], {}, {}
         objs, ids, mine = {}, {}, set()
         for i in inputs:
             nm = i["name"].rstrip("()")
@@ -571,6 +573,7 @@ class Keys:
         flat = [(a.get("line") or 0, v, a.get("text") or "", a) for v, lst in self._puts(fn).items() if v != "<return>" for a in lst]
         if fam == "go":
             flat = [(no, v, self.la.stash.plain(fn, t), a) for no, v, t, a in flat]
+            flat += [(no, v, self.la.stash.plain(fn, t), {}) for no, v, t in self._poured(fn) if v.isidentifier()]          # db.Where("user_id = ?", uid).First(&me)
         flat += [(c["line"], f"request.{k}", v, {}) for c in self.g._calls_by_caller.get(fn["id"], ()) if fam == "php" and c["name"] in ("merge", "replace", "add") and (c["recv"] or "").lstrip("$").startswith("request") and c["args"] for k, v in _pairs(c["args"][0].get("text") or "")]
         flat.sort(key=lambda x: (x[0], x[1]))
         if fam == "python":                                  # updated = serializer.save(edited_by=request.user): 저장할 값일 뿐이고 돌려받는 것은 그 기록이다
@@ -677,6 +680,7 @@ class Keys:
                 if of := self.la.stash.tied(r, self.onpath):
                     rec[r] = of
         view, ps = View(self, fn, objs, mine, up, call), [_name(p) for p in fn.get("params") or ()]
+        view.hook = up is None and (self.gate or fn["id"] != self.entry)
         view.told = view.renamed(ps) if call is not None else set(self.told)
         for p, a in zip(ps, call["args"]) if call is not None and up is not None else ():
             if who := up.instead.names(a.get("text") or ""):
@@ -832,9 +836,7 @@ class Keys:
         got = dict(rec)
         free = lambda v: v.isidentifier() and v not in mine and v not in ids and (v not in objs or any(a.get("text") and _fetched(a["text"]) for a in self._puts(fn).get(v) or ())) and v not in rec          # tray = trays.findById(id); tray.setGrams(dto.grams())
         rows = [(v, self.la.stash.full(fn, a) if fam == "go" else a.get("text") or "") for x, lst in self._puts(fn).items() if free(v := x[5:] if fam == "ruby" and x.startswith("this.") else x) for a in lst]          # @hive 는 this.hive 로 적혀 있다
-        for c in self.g._calls_by_caller.get(fn["id"], ()) if fam == "go" else ():          # db.First(&pin, "id = ?", c.Param("pinID")): 가리켜 준 곳에 채운다
-            ts = [(a.get("text") or "").strip() for a in c["args"]]
-            rows += [(t[1:], f"{c['recv'] or ''}.{c['name']}({', '.join(x for x in ts if x[:1] != '&' or '{' in x)})") for t in ts if t[:1] == "&" and free(t[1:]) and not c["name"].startswith(_TURNS)]
+        rows += [(v, t) for _no, v, t in self._poured(fn) if free(v)] if fam == "go" else []
         for _ in range(3):
             more = {}
             for v, t in rows:
@@ -845,6 +847,14 @@ class Keys:
                 break
             got.update(more)
         return got
+
+    def _poured(self, fn: dict) -> list:
+        """Go: 가리켜 준 곳에 채우는 부르기 → [(줄, 채운 이름, 채운 것)]. db.First(&pin, "id = ?", c.Param("pinID"))"""
+        out = []
+        for c in self.g._calls_by_caller.get(fn["id"], ()):
+            ts = [(a.get("text") or "").strip() for a in c["args"]] if not c["name"].startswith(_TURNS) else ()
+            out += [(c["line"], t[1:], f"{c['recv'] or ''}.{c['name']}({', '.join(x for x in ts if x[:1] != '&' or '{' in x)})") for t in ts if t[:1] == "&"]
+        return out
 
     def _taken_over(self, fn: dict, view, ids: dict, mine: set, rec: dict) -> dict:
         """로그인한 사람을 담았던 이름에 보낸 번호로 찾은 다른 사람을 담는 자리 → {이름: (그 줄, 다시 로그인한 사람을 담는 줄)}. user = db.get(User, reminder.user_id). 어떤 때만 담는 것은 뺀다"""
@@ -871,7 +881,7 @@ class Keys:
         held = {v for v, lst in (fn.get("assigns") or {}).items() for a in lst if self._kept_by_front(self._read(a.get("text") or ""))} if fam_go and self.bag else ()
         for a, b, no, line in self.la.handed.compares(fn):
             same, mine = twins(a, b), view.still(given, no)
-            if not (rec or ids or same or fam_go and view.objs) or view.label(no):
+            if not (rec or ids or same or fam_go and view.objs) or view.label(no) or view.flaunts(no):
                 continue
             x, y, me, my = self._from(a, rec, ids), self._from(b, rec, ids), self._me(a, mine), self._me(b, mine)
             if same and me != my and fn.get("lang") != "go" and "quals(" not in line and (at := self.la.blanks.open(fn, same, int(bool(my)), no)):          # 소속이 없는 사람끼리는 같다고 나온다
@@ -1105,6 +1115,74 @@ class Keys:
                 if not self.found.get(k) or self.found[k].get("new"):
                     self.found[k] = row
 
+    def strange(self, fid: str, line: int, beside: bool = False) -> bool:
+        """그 줄에서 로그인한 사람으로 거르는 조회가 보낸 번호와 상관없는 것인가. beside: 거르는지 확실하지 않은 줄이라, 나를 답에 함께 실어 보여 주기만 하는지도 본다. 내 회원 정보를 찾는 것은 보낸 번호가 가리키는 기록의 주인을 본 것이 아니다. 어디서 왔는지 모르는 이름이 섞였으면 아니라고 한다"""
+        from .whose import View
+        fn = self.g.funcs[fid]
+        view, was = self.eyes.get(fid) or View(self, fn, {}, set()), (self.now, self.at, self.told)
+        self.now, self.at, self.told = view.objs, fn, view.told
+        try:
+            if beside and view.displayed(line):
+                return True
+            seen = False
+            for t, c in {view.body.t(n): c for n, c in self._tops(fid, view, line)}.items():
+                i = t.find("(") % (len(t) + 1)
+                if beside and not self._me(t[i:], view.mine):
+                    continue
+                if self._me(t[i:], view.mine) and not view.toggles(c) and (self._murky(fn, t[i:], view) or self._from(t[:i], view.rec) or {x.partition(".")[0] for x in (*view.ids, *view.rec)} & _said(t[:i])):          # course.members.filter(user=me)
+                    return False
+                seen = True
+            return seen                                      # 조회에 내가 들어 있지 않으면 그 줄의 다른 자리에 적은 나를 본 것이다
+        finally:
+            self.now, self.at, self.told = was
+
+    def _tops(self, fid: str, view, line: int) -> list:
+        """그 줄에 걸친 조회들의 (마디, 부르기). 새로 적는 부르기는 뺀다: Comment(post=…, author=me).save()"""
+        data, fam = {id(d["call"]) for d in self.la.data_calls(fid)}, family(self.g.funcs[fid].get("lang") or "")
+        return [(n, c) for c in self.g._calls_by_caller.get(fid, ()) if view.body is not None and (id(c) in data or self._picks(c, fam)) and not c["name"].rpartition(".")[2].lower().startswith(_NEW) and c["line"] <= line and (n := view.chain(c)) is not None and n.start_point[0] < line <= n.end_point[0] + 1]
+
+    def elsewhere(self, fid: str, line: int) -> bool:
+        """그 줄에서 나로 거르는 조회가, 보낸 번호로 고른 바로 그 조회가 아닌 다른 조회인가"""
+        view, at = self.eyes.get(fid), [k["line"] for k in self.found.values() if k["fid"] == fid]
+        return view is None or not any(n.start_point[0] < no <= n.end_point[0] + 1 for n, _c in self._tops(fid, view, line) for no in at)
+
+    def _murky(self, fn: dict, text: str, view, seen: tuple = ()) -> bool:
+        """이 글에 요청이 보낸 것이나 어디서 왔는지 모르는 이름이 있는가"""
+        fam = family(fn.get("lang") or "")
+        if {x.partition(".")[0].partition("@")[0] for x in (*view.ids, *view.rec, *self.onpath)} & _said(text) or self._from(text, view.rec):
+            return True
+        ps = {_name(p) for p in fn.get("params") or ()}
+        for r, m, _i in self._read(text):
+            if r in _OWN and len(m) > 1 and m[0][0].lower() in _REQS:
+                r, m = m[0][0], m[1:]                        # self.request.session
+            at = f"{r}.{m[0][0]}" if m else r
+            if r in seen or r in view.mine or at in view.mine or self._me(at, view.mine):
+                continue
+            own = r in _OWN and bool(m)
+            if asked(r, m, fam)[0] or r in ps and (not m or r.lower() not in _REQS) and not own or (own or not m) and not self._apart(fn, m[0][0] if own else r, own):
+                return True
+            if len(seen) > 5 or any(self._murky(fn, a.get("text") or "", view, (*seen, r)) for a in (fn.get("assigns") or {}).get(r) or ()):
+                return True
+        return False
+
+    def _apart(self, fn: dict, name: str, own: bool) -> bool:
+        """이 이름으로 부르는 함수들이 요청이 보낸 것을 읽지 않는가. own: 제 클래스의 것이라 본문을 찾지 못하면 모른다고 본다"""
+        g, by = self.g, self.g.fwd_by_call(fn["id"])
+        to = [[g.funcs[e["dst"]] for e in by.get(self.la.nos.of(c), ()) if e["type"] == "call" and e["dst"] in g.funcs]
+              for c in g._calls_by_caller.get(fn["id"], ()) if c["name"].rpartition(".")[2] == name and ((c["recv"] or "") in _OWN) == own]
+        return (not own or bool(to) and all(to)) and all(self._unsent(f) for fs in to for f in fs)
+
+    def _unsent(self, f: dict, depth: int = 3) -> bool:
+        """요청이 보낸 것을 읽지 않는 함수인가. 부르는 함수까지 본다"""
+        k = (f["id"], depth)
+        if k not in self._still:
+            self._still[k] = False                           # 서로 부르는 함수
+            fam, by = family(f.get("lang") or ""), self.g.fwd_by_call(f["id"])
+            to = [(c, [self.g.funcs[e["dst"]] for e in by.get(self.la.nos.of(c), ()) if e["type"] == "call" and e["dst"] in self.g.funcs]) for c in self.g._calls_by_caller.get(f["id"], ())]
+            self._still[k] = depth > 0 and f.get("has_body", True) and not any(fs == [] and (c["recv"] or "") in (*_OWN, "super()") for c, fs in to) and \
+                not any(asked(r, m, fam)[1] for _no, l in self.la.src.inside(f) for r, m, _i in chains(l)) and all(self._unsent(x, depth - 1) for _c, fs in to for x in fs)
+        return self._still[k]
+
     def _minted(self, fn: dict, c: dict) -> bool:
         """없으면 새로 적는 찾기이거나, 이어서 그렇게 부르는가: Where(Pass{PilotID: me, HangarID: id}).FirstOrCreate(&p)"""
         view = self.eyes.get(fn["id"])
@@ -1290,6 +1368,8 @@ class Keys:
             if fam == "js" and own and "data" in (a.get("text") or "") and not picks:          # user.update({ where: { id: me }, data: { entries: { update: { where: { id } } } } }): 내 기록에 딸린 것만 고친다
                 picks += [x[:3] for s in _nested(a["text"]) for x in self._parts(s, fam, objs, ids)[0] if self._key(x[0])]
             of |= self._from(t, rec) if rec or self.dock else set()       # members.find({ where: { teamId: doc.teamId, userId: user.id } })
+        if me and rec and not of and any(r in rec and m and m[0][1] == "." for r, m, _i in self._read(c["recv"] or "")):
+            of |= self._from(c["recv"], rec)                 # course.org.member_set.filter(user=me). 조건을 모으는 qb 에 덧붙이는 것은 아니다
         if picks and not loose and self._me(line := _unsaved(self._chain_text(fn, c, True)), mine):          # 같은 줄에 이어 적은 다른 조건: .eq("id", id).eq("member_id", user.id)
             if self._resets(fn, fam, line) and not self._me(_last_where(line), mine):
                 loose, why = True, _TWICE
@@ -1305,7 +1385,16 @@ class Keys:
         if loose and not me:
             self._loosen(fn, c, why)
         wide = self.la.fronts.limited(fn, c["recv"] or "", self._chain_text(fn, c)) if picks and not me else ()
-        self._hit(fn, c, picks, me or bool(wide), f"{c['name']}() 의 조건", of, wide=wide)
+        self._hit(fn, c, picks, me or bool(wide), f"{c['name']}() 의 조건", of, op=self._deed(fn, c) if fam == "python" else "", wide=wide)
+
+    @staticmethod
+    def _deed(fn: dict, c: dict) -> str:
+        """SQLAlchemy 의 execute 는 넘긴 문장에 따라 읽거나 고친다: session.execute(select(Order).where(…))"""
+        t = (c["args"][0].get("text") or "").strip() if c["args"] and c["name"].rpartition(".")[2] in ("execute", "exec") else ""
+        if t.isidentifier():
+            t = next((a.get("text") or "" for a in reversed((fn.get("assigns") or {}).get(t) or ()) if (a.get("line") or 0) <= c["line"]), "")
+        w = t.lstrip("( \r\n\t").partition("(")[0].rpartition(".")[2]
+        return "read" if w == "select" else "write" if w in ("update", "delete", "insert") else ""
 
     @staticmethod
     def _sought(c: dict) -> list:
@@ -1389,6 +1478,7 @@ class Keys:
                      and 0 <= c["line"] - (a.get("line") or 0) <= t.count("\n") + 1), c.get("code") or "")          # 다른 줄의 같은 글은 이 문장이 아니다
         view = self.eyes.get(fn["id"])
         top = view.chain(c) if view is not None else None
+        said = view is not None and (view.sole(c) or view.alone(c)) or said
         got = max(_right(said), view.body.t(top) if top is not None else "", key=len)          # 여러 줄에 이어 적은 것은 줄마다 끊어 적혀 있다
         for t in view.after(c) if bare and view is not None else ():
             got = got.replace(t, "")
@@ -1463,6 +1553,20 @@ def coins(line: str) -> bool:
     for op in ("==", "!=", "<>") if got else ():
         got = got and all(t.lstrip("= ").lower().startswith(("nil", "null", "none", "undefined", "true", "false", "0")) for t in line.split(op)[1:])
     return got and not _itself(line)
+
+
+_OWN = ("self", "this", "cls")
+
+
+def _said(t: str) -> set:
+    """글에 나오는 낱말들. 다른 것의 칸 이름은 아니다: user.id · Auth::id() 의 id"""
+    out, i = set(), 0
+    while i < len(t):
+        j = _word(t, i)
+        if j > i and t[i - 1:i] not in (".", ">", ":"):
+            out.add(t[i:j])
+        i = max(j, i + 1)
+    return out
 
 
 def _itself(t: str) -> bool:

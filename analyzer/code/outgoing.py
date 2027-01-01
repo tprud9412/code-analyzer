@@ -281,9 +281,11 @@ def _chain(t: str) -> tuple | None:
 
 
 class _Read:
-    def __init__(self, lang: str, value=None, go: bool = False):
+    def __init__(self, lang: str, value=None, go: bool = False, said=None):
         self.lang, self.go = "js" if lang in _JS else lang, go
         self.value, self.left = value or (lambda name: None), _STEPS          # 이름 → 그 이름에 늘 들어 있는 글자
+        self.said = said or (lambda name: [])                # 이름 → 그 이름에 들 수 있는 글자들을 모두 알 때 그 목록
+        self.inner = []                                      # 뒤에 우리가 적은 도메인이 붙어, 서버 이름의 한 마디만 정하는 식
 
     def expr(self, t: str, first: bool) -> tuple[list, bool]:
         """(서버를 정하는 식들, 여기서 서버 이름이 끝났는가)"""
@@ -320,7 +322,9 @@ class _Read:
     def row(self, parts: list, first: bool) -> tuple[list, bool]:
         """차례로 이어 붙인 조각들"""
         got, led = [], False                                 # led: 앞에 이미 이 사이트의 주소가 왔다
-        for kind, s in parts:
+        for at, (kind, s) in enumerate(parts):
+            if kind != "s" and not self.go and at + 1 < len(parts) and (more := self.after(parts[at + 1:])) and all(map(_own_domain, more)):
+                self.inner.append(s)
             if kind == "s":
                 if s == "":
                     continue
@@ -338,6 +342,21 @@ class _Read:
             if shut:
                 return got, True
         return got, False
+
+    def after(self, parts: list) -> list:
+        """이 뒤에 오는 것을 우리가 적어 두었으면 그 글자들: "." + domain → [".amazonaws.com.cn", ".amazonaws.com"]"""
+        out = [""]
+        for kind, s in parts[:4]:
+            t = None if kind == "s" else _text(s.strip(), self.lang)
+            ways = [s] if kind == "s" else [t[0][1]] if t and len(t) == 1 and t[0][0] == "s" else [] if t else self.said(s.strip())
+            if not ways and t and t[0][0] == "s":            # f".{x}": 앞의 글자까지만 안다
+                return [a + t[0][1] for a in out]
+            if not ways:
+                break
+            out = [a + b for a in out for b in ways][:9]
+            if all("/" in a for a in out):
+                break
+        return out if out != [""] else []
 
     def shuts(self, s: str, first: bool) -> bool:
         """이 글자까지 오면 서버 이름이 끝나는가"""
@@ -544,6 +563,41 @@ def read(text: str, lang: str, value=None, go: bool = False) -> tuple[list, bool
     except (_Cut, IndexError, RecursionError):
         pass
     return None
+
+
+_SHARED = frozenset(("co", "com", "or", "ne", "go", "ac", "net", "org", "gov", "edu", "re", "pe", "gob", "gouv", "mil", "nom", "ltd", "plc", "me", "asn", "id"))
+
+
+def _own_domain(s: str) -> bool:
+    """뒤에 붙은 글이 도메인을 정해 주는가: .amazonaws.com · .example.co.kr/x. ".com" 이나 ".co.kr" 앞은 누구나 살 수 있는 이름이다"""
+    if s[:1] != ".":
+        return False
+    end = min((i for i in map(s.find, "/?#:") if i > 0), default=len(s))
+    parts = s[1:end].split(".")
+    if len(parts) < 2 or not all(p and p.replace("-", "a").isalnum() and p.isascii() for p in parts):
+        return False
+    return len(parts) > 2 or not (parts[0].lower() in _SHARED and len(parts[1]) == 2)
+
+
+def choices(text: str, lang: str) -> list:
+    """적어 둔 글자 하나이거나 그 가운데서 고르는 식이면 그 글자들: cn ? "a.com.cn" : "a.com" → ["a.com.cn", "a.com"]"""
+    lang = "js" if lang in _JS else lang
+    try:
+        ways = _branches(text.strip().rstrip(";").strip(), lang) or [text.strip().rstrip(";").strip()]
+        got = [_text(w.strip(), lang) for w in ways]
+    except (IndexError, RecursionError):
+        return []
+    return [g[0][1] for g in got] if all(g and len(g) == 1 and g[0][0] == "s" for g in got) else []
+
+
+def labels(text: str, lang: str, value=None, said=None) -> list:
+    """서버를 정하는 식들 가운데 서버 이름의 한 마디만 정하는 것: "https://api." + region + ".example.com" → ["region"]"""
+    try:
+        r = _Read(lang, value, said=said)
+        got, _shut = r.expr(text or "", True)
+    except (_Cut, IndexError, RecursionError):
+        return []
+    return [x for x in dict.fromkeys(r.inner) if got.count(x) == r.inner.count(x)]
 
 
 def heads(text: str, lang: str, value=None, go: bool = False) -> list | None:

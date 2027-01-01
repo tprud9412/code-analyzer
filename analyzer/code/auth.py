@@ -32,6 +32,7 @@ from .moreplaces import OPEN as _MORE_OPEN
 from .mounts import covers
 from .passes import Spared
 from .pathrules import ant_regex, listed, outside, path_match
+from .placed import placed
 from .struts import applies
 from .unwired import Unwired
 
@@ -776,9 +777,9 @@ class AuthDetector:
                 return "REQUIRED", _ev("drf", f"{where} @{nm}({inner[:60]})", fn["file"], a["line"], fn["repo"])
             if nm in ("method_decorator", "decorator_from_middleware", "apply_decorators", "use") and S.auth_like(argtxt):
                 return "REQUIRED", _ev("annotation", f"{where} @{nm}({argtxt.strip()[:60]})", fn["file"], a["line"], fn["repo"])
-            if nm == "UseGuards" and not S.auth_like(argtxt) or nm in ("ServiceFilter", "TypeFilter"):
-                # 이름으로 모르는 가드(@UseGuards(VipOnly)) · 필터([TypeFilter(typeof(LoginFilter))]): 본문을 본다
-                names = [w for w in re.findall(r"[A-Za-z_]\w+", argtxt) if w not in ("typeof", "Arguments", "new", "object")]
+            if nm == "UseGuards" and not S.auth_like(argtxt) or nm in ("ServiceFilter", "TypeFilter", "method_decorator"):
+                # 이름으로 모르는 가드(@UseGuards(VipOnly)) · 필터([TypeFilter(typeof(LoginFilter))]) · 장고의 @method_decorator(staff_of_team(admin=True), name="post"): 본문을 본다
+                names = [w for x in a.get("args") or () for w in PR.heads(str(x))] if nm == "method_decorator" else [w for w in re.findall(r"[A-Za-z_]\w+", argtxt) if w not in ("typeof", "Arguments", "new", "object")]
                 got = next((x for w in names if (x := self.off.gate(fn["repo"], fn["file"], w))), None)
                 if got:
                     return "REQUIRED", self._stands(dict(got), fn["repo"], fn["file"], names)
@@ -958,7 +959,7 @@ class AuthDetector:
             self._trick(fid, r)
             r = self._cloaked(r)
         finally:
-            self.off.passes.verb, self.off.passes.here = "", None
+            self.off.passes.verb, self.off.passes.here, self.off.passes.placed = "", None, frozenset()
         self._off += self.off.let
         away = [x for x in self._off if x["kind"] == "by-address"]
         if away and r["status"] == "UNKNOWN" and r.get("sub") != "N/A":
@@ -1112,6 +1113,7 @@ class AuthDetector:
         self._cur_method = (e.get("method") or "").upper()
         self.off.passes.verb = self._cur_method if self._cur_method in _VERBS else ""
         self.off.passes.here = here = self._here(fn, e, path) if e["framework"] not in NON_HTTP_FW else None
+        self.off.passes.placed = placed(self.off.passes, e)
         # 1. 메서드 어노테이션/데코레이터 (인터페이스에서 상속된 매핑이면 인터페이스 쪽도)
         annos = list(fn["annotations"])
         if e.get("anno_from") and e["anno_from"] in g.funcs:
